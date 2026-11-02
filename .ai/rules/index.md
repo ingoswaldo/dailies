@@ -1,0 +1,15 @@
+# Dailies agent rules
+
+Dailies is a desktop app where every coding-agent session gets its own running full-stack environment. Product scope: `docs/requirements/requirements.md`. Design: `docs/requirements/architecture.md`.
+
+Change files only on a `feature/`, `bugfix/`, `release/` or `hotfix/` branch. `main` and `develop` change only through PRs the maintainer merges.
+
+Each line below is a trigger and what you must use when it fires. Project skills live in `.ai/skills/` (Claude Code finds them through `.claude/skills`); `mattpocock-skills:*` skills come from a Claude Code plugin.
+
+- **Branching, pushing, opening a PR, releasing**: `.ai/rules/git-flow.md`
+- **Committing**: `commit-atomic` skill (`.ai/skills/commit-atomic/SKILL.md`)
+- **Writing a PR body**: `mattpocock-skills:pr` skill
+- **Writing, reviewing or refactoring Rust**: `rust-skills` skill (`.ai/skills/rust-skills/SKILL.md`)
+- **Reviewing a branch or PR**: `mattpocock-skills:code-review` skill
+- **Issues**: GitHub issues in `ingoswaldo/dailies`, through `gh`: `.ai/rules/issue-tracker.md`. Triage labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix` (`.ai/rules/triage-labels.md`).
+- **Domain terms and ADRs**: before naming a domain concept or changing an area an ADR covers, `.ai/rules/domain.md` (single context: `GLOSSARY.md` and `docs/adr/` at the root).
