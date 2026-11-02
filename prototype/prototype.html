@@ -1,0 +1,542 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dailies — Prototype</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#111214; --side:#141518; --panel:#18191C; --panel2:#1F2024; --deep:#0D0E10;
+  --line:#26272C; --line2:#2E2F35; --line3:#34353B;
+  --text:#ECECEE; --soft:#C9CBD1; --muted:#A0A3AB; --faint:#8A8E97;
+  --amber:#F2A93B; --amber-ink:#1A1204; --blue:#6AA5FF; --blue-t:#8DBBFF; --green:#46D39A; --red:#FF8A8A;
+  --mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
+  --sans:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font-family:var(--sans);font-size:14px;-webkit-font-smoothing:antialiased}
+a{color:var(--amber)} a:hover{color:#FFC56B}
+button,input,select,textarea{font:inherit;color:inherit}
+.mono{font-family:var(--mono)}
+.muted{color:var(--muted)} .faint{color:var(--faint)}
+.add{color:var(--green)} .del{color:var(--red)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* layout */
+.app{min-height:100vh;display:flex;flex-wrap:wrap}
+.side{flex:1 1 240px;min-width:220px;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;gap:2px;padding:16px 12px}
+.main{flex:999 1 560px;min-width:0;display:flex;flex-direction:column}
+.brand{display:flex;align-items:center;gap:10px;padding:4px 8px 16px;text-decoration:none;color:var(--text);font-weight:700;font-size:16px}
+.cap{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);padding:4px 8px 6px}
+.proj{display:flex;justify-content:space-between;align-items:center;padding:6px 8px;font-size:13px;font-weight:600}
+.proj span{font-size:11px;font-weight:500;color:var(--faint)}
+.sess{display:flex;align-items:center;gap:8px;min-height:34px;padding:0 8px 0 14px;border-radius:6px;text-decoration:none;font-size:13px;color:var(--soft)}
+.sess:hover{background:#1D1E22;color:var(--text)}
+.sess.on{background:#25262B;color:#fff}
+.sess .b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sess .m{font-size:11px;color:var(--faint)}
+.sidefoot{margin-top:auto;border-top:1px solid var(--line);padding-top:10px;display:flex;flex-direction:column;gap:2px}
+.sidefoot a{display:flex;align-items:center;gap:10px;min-height:36px;padding:0 8px;border-radius:6px;text-decoration:none;color:var(--soft);font-size:13px}
+.sidefoot a:hover{background:#1D1E22}
+.dot{width:8px;height:8px;border-radius:50%;flex:none;display:inline-block}
+
+/* buttons */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:40px;padding:0 14px;border-radius:8px;border:1px solid var(--line3);background:transparent;color:var(--text);font-weight:500;font-size:13px;text-decoration:none;cursor:pointer;white-space:nowrap}
+.btn:hover{background:#1D1E22;color:var(--text)}
+.btn.pri{background:var(--amber);border-color:var(--amber);color:var(--amber-ink);font-weight:600}
+.btn.pri:hover{background:#FFB955;color:var(--amber-ink)}
+.btn.danger{border-color:#4A2A2C;color:#FF9A9A}
+.btn.sm{min-height:32px;padding:0 10px;font-size:12px;border-radius:6px}
+.btn.lg{min-height:44px;padding:0 18px;font-size:14px}
+.iconbtn{width:36px;height:36px;display:inline-flex;align-items:center;justify-content:center;border-radius:8px;border:1px solid var(--line2);background:var(--panel2);color:var(--soft);cursor:pointer;flex:none}
+
+/* header */
+.hdr{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;padding:16px 24px;border-bottom:1px solid var(--line)}
+.hdr .t{display:flex;flex-direction:column;gap:6px;min-width:0;flex:1 1 300px}
+.crumb{font-size:12px;color:var(--muted)}
+.title{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.title h1{margin:0 4px 0 0;font-size:19px;font-weight:650;letter-spacing:-.01em}
+.badge{display:inline-flex;align-items:center;gap:6px;font-size:11px;padding:3px 8px;border-radius:999px;background:#222328;border:1px solid var(--line2);color:var(--soft)}
+.badge.work{background:#15233A;border-color:#27406A;color:var(--blue-t)}
+.urlchip{display:flex;align-items:center;gap:8px;background:var(--panel);border:1px solid #2A2B30;border-radius:10px;padding:4px 4px 4px 12px;min-height:44px;max-width:100%}
+.urlchip .u{font-family:var(--mono);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tabs{display:flex;gap:4px;padding:0 24px;border-bottom:1px solid var(--line);overflow-x:auto}
+.tabs a{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 12px;border-bottom:2px solid transparent;color:var(--muted);text-decoration:none;font-weight:500;font-size:13px}
+.tabs a.on{border-color:var(--amber);color:var(--text);font-weight:600}
+.count{font-size:11px;padding:1px 6px;border-radius:999px;background:#26272C;color:var(--soft)}
+
+/* cards */
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.card h2{margin:0;font-size:14px;font-weight:600}
+.pad{padding:16px}
+.row{display:flex;align-items:center;gap:10px}
+.between{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.term{background:var(--deep);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.termhead{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;border-bottom:1px solid #1F2024;font-size:12px;color:var(--muted)}
+.termbody{padding:14px 18px;font-family:var(--mono);font-size:13px;line-height:1.75;color:var(--soft)}
+.warn{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 14px;border-radius:10px;background:#261D0E;border:1px solid #5A4419;color:#F2D9A6;font-size:13px;line-height:1.5}
+.okbox{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px 14px;border-radius:10px;background:#13281E;border:1px solid #22513A;font-size:13px}
+.chip{font-size:11px;padding:3px 8px;border-radius:999px;background:#222328;color:var(--soft);border:1px solid var(--line2)}
+.field{display:flex;flex-direction:column;gap:6px}
+.field label,.legend{font-size:12px;font-weight:600;color:var(--muted)}
+.input{min-height:42px;padding:0 12px;border-radius:8px;border:1px solid var(--line2);background:var(--bg);color:var(--text)}
+textarea.input{padding:10px 12px;min-height:80px;line-height:1.5;resize:vertical}
+.seg{display:inline-flex;padding:3px;border-radius:9px;background:var(--panel);border:1px solid #2A2B30}
+.seg button{min-height:34px;padding:0 12px;border-radius:7px;border:0;background:transparent;color:var(--muted);font-weight:500;font-size:13px;cursor:pointer}
+.seg button.on{background:#2B2C32;color:#fff}
+.pill{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--line2);background:var(--bg);color:var(--soft);font-weight:500;font-size:13px;cursor:pointer}
+.pill.on{background:var(--amber);border-color:var(--amber);color:var(--amber-ink)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;font-weight:500;color:var(--muted);padding:10px 16px}
+td{padding:9px 16px;border-top:1px solid #212227;vertical-align:top}
+
+/* diff */
+.diff{overflow-x:auto;font-family:var(--mono);font-size:12.5px;line-height:1.7}
+.dl{display:flex;min-width:640px}
+.dl .n{width:40px;flex:none;text-align:right;padding-right:8px;color:#6B6F78;user-select:none}
+.dl .s{width:16px;flex:none}
+.dl .x{white-space:pre}
+.dl.a{background:#12291C}.dl.a .x{color:#CDEFD9}.dl.a .s{color:var(--green)}
+.dl.d{background:#2E1517}.dl.d .x{color:#F5C6C6}.dl.d .s{color:var(--red)}
+.dl.c .x{color:#B5B8BF}
+.sp{display:grid;grid-template-columns:1fr 1fr;min-width:760px}
+.sp>div{display:flex;min-width:0}
+.sp>div:first-child{border-right:1px solid #1F2024}
+.sp .x{white-space:pre;overflow:hidden}
+.sp .a{background:#12291C;color:#CDEFD9}.sp .d{background:#2E1517;color:#F5C6C6}.sp .e{background:var(--side)}.sp .c{color:#B5B8BF}
+
+/* modal */
+.backdrop{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#0A0A0C}
+.dialog{width:100%;background:var(--panel);border:1px solid var(--line2);border-radius:14px;box-shadow:0 24px 64px rgba(0,0,0,.5);display:flex;flex-direction:column;max-height:calc(100vh - 48px);overflow:auto}
+.dhead{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:20px 24px 8px}
+.dhead h1{margin:0;font-size:18px;font-weight:650}
+.dbody{display:flex;flex-direction:column;gap:18px;padding:12px 24px 20px}
+.dfoot{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;padding:16px 24px;border-top:1px solid var(--line)}
+.close{width:36px;height:36px;display:inline-flex;align-items:center;justify-content:center;border-radius:8px;color:var(--muted);text-decoration:none;flex:none}
+.close:hover{background:#222328;color:var(--text)}
+.choice{text-align:left;padding:12px 14px;border-radius:10px;background:var(--bg);border:1px solid var(--line2);cursor:pointer;display:flex;flex-direction:column;gap:4px}
+.choice.on{background:#261D0E;border-color:var(--amber)}
+.check{display:flex;align-items:flex-start;gap:10px;font-size:13px;line-height:1.5}
+.check input{accent-color:var(--amber);width:16px;height:16px;margin:2px 0 0;flex:none}
+dl.kv{margin:0;display:grid;grid-template-columns:110px 1fr;gap:8px 12px;font-size:13px}
+dl.kv dt{color:var(--muted)} dl.kv dd{margin:0}
+
+/* prototype helper */
+.viewnav{position:fixed;right:16px;bottom:16px;z-index:10}
+.viewnav select{min-height:38px;padding:0 10px;border-radius:8px;border:1px solid var(--line3);background:#1F2024;color:var(--text);font-size:13px}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<div class="viewnav"><label class="sr" for="jump">Jump to view</label>
+<select id="jump" aria-label="Jump to view">
+<option value="home">1 · Home</option>
+<option value="agent">2 · Session — Agent</option>
+<option value="changes">3 · Session — Changes</option>
+<option value="env">4 · Session — Environment</option>
+<option value="compare">5 · Session — Compare</option>
+<option value="new">6 · New session</option>
+<option value="add">7 · Add project</option>
+<option value="merge">8 · Merge &amp; clean up</option>
+<option value="settings">9 · Settings</option>
+</select></div>
+
+<script>
+(function(){
+var esc = function(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); };
+var ICON = {
+  film:'<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#F2A93B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>',
+  plus:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
+  gear:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>',
+  ext:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>',
+  lock:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#46D39A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="HTTPS, trusted certificate"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
+  x:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  warn:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#F2A93B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><path d="M12 9v4M12 17h.01M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>',
+  term:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17l6-5-6-5M12 19h8"/></svg>',
+  db:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#A0A3AB" stroke-width="2" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>',
+  restart:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></svg>',
+  stop:'<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>',
+  tile:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="8" height="16" rx="1.5"/><rect x="13" y="4" width="8" height="16" rx="1.5"/></svg>',
+  shield:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#46D39A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
+  back:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>'
+};
+var ST = {
+  working:{c:'#6AA5FF',t:'#8DBBFF',l:'Working'},
+  input:{c:'#F2A93B',t:'#F2A93B',l:'Needs input'},
+  done:{c:'#46D39A',t:'#46D39A',l:'Done'},
+  running:{c:'#46D39A',t:'#46D39A',l:'Env running'},
+  stopped:{c:'#6B6F78',t:'#9DA1AA',l:'Stopped'}
+};
+var PROJECTS = [
+  {name:'shop',stack:'Laravel',path:'~/Code/shop',chips:['Laravel 12','MySQL 8.4','Vite','Herd available'],sessions:[
+    ['main','single','running','No agent · shop.localhost'],
+    ['feat-checkout-v2','worktree','working','Claude Code · feat-checkout-v2.shop.localhost'],
+    ['fix-invoice-tax','worktree','input','Codex · fix-invoice-tax.shop.localhost'],
+    ['feat-checkout-alt','worktree','done','Gemini CLI · feat-checkout-alt.shop.localhost']]},
+  {name:'storefront',stack:'Next.js',path:'~/Code/storefront',chips:['Next.js 16','PostgreSQL 17','Prisma'],sessions:[
+    ['main','single','running','No agent · storefront.localhost'],
+    ['feat-search','worktree','working','OpenCode · feat-search.storefront.localhost']]},
+  {name:'billing',stack:'Rails',path:'~/Code/billing',chips:['Rails 8','SQLite','Solid Queue'],sessions:[
+    ['main','single','stopped','Auto-stopped after 30 min idle · billing.localhost']]}
+];
+var state = {scope:'branch', layout:'unified', proc:'web', mode:'worktree', db:'clone', agents:{claude:true,codex:false,gemini:false,opencode:false}, settingsTab:'agents'};
+
+function dot(k){ var s=ST[k]; return '<span class="dot" role="img" aria-label="'+s.l+'" style="background:'+s.c+'"></span>'; }
+
+function sidebar(active){
+  var h = '<nav class="side" aria-label="Projects and sessions"><a class="brand" href="#home">'+ICON.film+'<span>Dailies</span></a><div class="cap">Projects</div>';
+  PROJECTS.forEach(function(p){
+    h += '<div style="margin-bottom:10px"><div class="proj">'+p.name+'<span>'+p.stack+'</span></div>';
+    p.sessions.forEach(function(s){
+      var on = (p.name+'/'+s[0])===active;
+      h += '<a class="sess'+(on?' on':'')+'" href="#agent">'+dot(s[2])+'<span class="b">'+s[0]+'</span><span class="m">'+s[1]+'</span></a>';
+    });
+    h += '</div>';
+  });
+  h += '<div class="sidefoot"><a href="#add">'+ICON.plus+'Add project</a><a href="#settings">'+ICON.gear+'Settings</a></div></nav>';
+  return h;
+}
+
+function sessionHeader(tab){
+  var t = function(id,label,extra){ return '<a href="#'+id+'"'+(tab===id?' class="on" aria-current="page"':'')+'>'+label+(extra||'')+'</a>'; };
+  return '<header class="hdr"><div class="t"><div class="crumb">shop / worktree session · from <span class="mono">main</span></div>'+
+    '<div class="title"><h1>feat-checkout-v2</h1><span class="badge">Worktree</span><span class="badge">Claude Code</span><span class="badge work"><span class="dot" style="width:6px;height:6px;background:#6AA5FF"></span>Working</span></div></div>'+
+    '<div class="urlchip">'+ICON.lock+'<span class="u">feat-checkout-v2.shop.localhost</span><button class="btn pri" style="min-height:36px" type="button" data-act="open">'+ICON.ext+'Open in browser</button></div>'+
+    '<div class="row" style="flex-wrap:wrap;gap:8px"><button class="btn" type="button">Open in editor</button><a class="btn" href="#merge">Merge…</a><button class="btn danger" type="button">End session</button></div></header>'+
+    '<nav class="tabs" aria-label="Session views">'+t('agent','Agent')+t('changes','Changes',' <span class="count">12</span>')+t('env','Environment')+t('compare','Compare')+'</nav>';
+}
+
+function shell(active, inner){ return '<div class="app">'+sidebar(active)+'<main class="main">'+inner+'</main></div>'; }
+
+/* ---------- 1 Home ---------- */
+function vHome(){
+  var cards = PROJECTS.map(function(p){
+    var rows = p.sessions.map(function(s){
+      var st = ST[s[2]];
+      return '<li style="display:flex;align-items:center;gap:12px;padding:10px 12px 10px 18px;border-bottom:1px solid #212227">'+dot(s[2])+
+        '<a href="#agent" style="flex:1;min-width:0;text-decoration:none;color:var(--text);display:flex;flex-direction:column;gap:3px"><span style="font-weight:600;font-size:13px">'+s[0]+'</span><span class="muted" style="font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+s[3]+'</span></a>'+
+        '<span style="font-size:12px;color:'+st.t+';white-space:nowrap">'+st.l+'</span>'+
+        '<button class="iconbtn" type="button" data-act="open" aria-label="Open '+s[0]+' in browser">'+ICON.ext+'</button></li>';
+    }).join('');
+    return '<section class="card" style="overflow:hidden;display:flex;flex-direction:column" aria-label="'+p.name+'">'+
+      '<div style="display:flex;align-items:baseline;gap:10px;padding:16px 18px 10px;flex-wrap:wrap"><h2 style="font-size:16px">'+p.name+'</h2><span class="muted mono" style="font-size:12px">'+p.path+'</span></div>'+
+      '<div style="display:flex;gap:6px;flex-wrap:wrap;padding:0 18px 14px">'+p.chips.map(function(c){return '<span class="chip">'+c+'</span>';}).join('')+'</div>'+
+      '<ul style="list-style:none;margin:0;padding:0;border-top:1px solid var(--line)">'+rows+'</ul>'+
+      '<a href="#new" style="display:flex;align-items:center;min-height:44px;padding:0 18px;font-size:13px;text-decoration:none;font-weight:500">+ New session in '+p.name+'</a></section>';
+  }).join('');
+  return shell('', '<div style="display:flex;flex-direction:column;gap:24px;padding:28px 32px 40px">'+
+    '<header style="display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:16px"><div style="max-width:640px"><h1 style="margin:0 0 6px;font-size:26px;font-weight:700;letter-spacing:-.02em">Today\'s dailies</h1><p class="muted" style="margin:0;line-height:1.5">Every session is a running copy of your app. Open it in your browser, judge it, keep it or cut it.</p></div>'+
+    '<div class="row" style="flex-wrap:wrap"><a class="btn" href="#add">Add project</a><a class="btn pri" href="#new">'+ICON.plus+'New session</a></div></header>'+
+    '<section class="warn" aria-label="Needs your attention" style="padding:14px 18px">'+dot('input')+'<div style="flex:1 1 360px;min-width:0;display:flex;flex-direction:column;gap:2px"><span style="font-weight:600;color:var(--text)">shop / fix-invoice-tax — Codex needs your input</span><span>“Should tax be calculated before or after the coupon discount?”</span></div><a class="btn pri" href="#agent" style="min-height:36px">Reply</a></section>'+
+    '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:20px;align-items:start">'+cards+'</div></div>');
+}
+
+/* ---------- 2 Agent ---------- */
+function vAgent(){
+  var procs = [['web',':41231'],['vite',':41232'],['queue','worker']].map(function(p){
+    return '<div class="row" style="font-size:13px">'+dot('running')+'<span style="font-weight:500;width:52px">'+p[0]+'</span><span class="muted mono" style="flex:1;font-size:12px">'+p[1]+'</span><span class="add" style="font-size:12px">Running</span></div>';
+  }).join('');
+  return shell('shop/feat-checkout-v2', sessionHeader('agent')+
+  '<div style="flex:1;display:flex;flex-wrap:wrap;gap:20px;padding:20px 24px 24px;align-items:flex-start">'+
+  '<section aria-label="Agent" style="flex:999 1 480px;min-width:0;display:flex;flex-direction:column;gap:14px">'+
+    '<div class="term"><div class="termhead"><span>Claude Code · <span class="mono">~/.dailies/worktrees/shop/feat-checkout-v2</span></span><span>Your Claude login · no API key</span></div>'+
+    '<div class="termbody" style="height:300px;overflow-y:auto">'+
+      '<div style="color:#F2C77E">&gt; Add Stripe\'s Payment Element to the checkout page and keep the legacy card form behind a feature flag.</div>'+
+      '<div class="muted">● Read app/Http/Controllers/CheckoutController.php</div>'+
+      '<div class="muted">● Read resources/js/Pages/Checkout.vue</div>'+
+      '<div>● Edited app/Http/Controllers/CheckoutController.php <span class="add">+42</span> <span class="del">−8</span></div>'+
+      '<div>● Created database/migrations/2026_11_02_140211_add_payment_intent_to_orders.php</div>'+
+      '<div>● Ran <span style="color:var(--text)">php artisan migrate</span> <span class="add">✓</span> <span class="faint">on shop_feat_checkout_v2</span></div>'+
+      '<div>● Ran <span style="color:var(--text)">php artisan test --filter=Checkout</span> <span class="add">✓ passed</span></div>'+
+      '<div>● Editing resources/js/Pages/Checkout.vue …</div>'+
+      '<div style="color:var(--blue-t)">◐ Working — wiring the Payment Element to the new endpoint</div></div>'+
+    '<form style="display:flex;gap:8px;padding:10px;border-top:1px solid #1F2024;background:#121316" onsubmit="return false"><label for="agent-msg" class="sr">Message Claude Code</label><input id="agent-msg" class="input" style="flex:1;min-width:0;min-height:44px;background:var(--panel)" placeholder="Message Claude Code…  (queued while it works)"><button class="btn pri lg" type="submit">Send</button></form></div>'+
+    '<div class="term"><div class="termhead"><span class="row" style="gap:8px">'+ICON.term+'Shell · session environment loaded</span><button class="btn sm" type="button">New shell</button></div>'+
+    '<div class="termbody" style="padding:12px 18px;line-height:1.7"><div><span class="add">feat-checkout-v2</span> $ echo $DB_DATABASE</div><div class="muted">shop_feat_checkout_v2</div><div><span class="add">feat-checkout-v2</span> $ <span style="display:inline-block;width:8px;height:15px;background:var(--soft);vertical-align:-2px"></span></div></div></div>'+
+  '</section>'+
+  '<aside aria-label="Session summary" style="flex:1 1 280px;min-width:260px;display:flex;flex-direction:column;gap:14px">'+
+    '<div class="card pad" style="display:flex;flex-direction:column;gap:12px"><div class="between"><h2 style="font-size:13px">Environment</h2><a href="#env" style="font-size:12px;text-decoration:none">Details</a></div>'+procs+
+    '<div style="border-top:1px solid var(--line);padding-top:12px;display:flex;flex-direction:column;gap:6px"><div class="row" style="gap:8px">'+ICON.db+'<span class="mono" style="font-size:12px">shop_feat_checkout_v2</span></div><div class="muted" style="font-size:12px">MySQL 8.4 · cloned from <span class="mono">shop</span> · main DB untouched</div></div></div>'+
+    '<div class="card pad" style="display:flex;flex-direction:column;gap:10px"><div class="between"><h2 style="font-size:13px">Changes</h2><a href="#changes" style="font-size:12px;text-decoration:none">Review</a></div><div class="row" style="gap:14px;font-size:13px"><span>12 files</span><span class="add">+348</span><span class="del">−91</span></div><div class="muted" style="font-size:12px">3 commits · 4 uncommitted files</div>'+
+    '<div class="warn" style="font-size:12px;padding:8px 10px">fix-invoice-tax also changed <span class="mono">app/Models/Order.php</span></div></div>'+
+    '<div class="card pad" style="display:flex;flex-direction:column;gap:8px"><h2 style="font-size:13px">What the agent knows</h2><p class="muted" style="margin:0;font-size:12px;line-height:1.55">Injected as env vars and <span class="mono">.dailies/context.md</span>, so the agent can test its own work.</p><div class="mono" style="font-size:11.5px;color:var(--soft);line-height:1.7">DAILIES_URL=https://feat-checkout-v2…<br>DAILIES_DB=shop_feat_checkout_v2<br>DAILIES_PORT_WEB=41231</div></div>'+
+  '</aside></div>');
+}
+
+/* ---------- 3 Changes ---------- */
+var FILES = [
+  ['M','app/Http/Controllers/CheckoutController.php','+42','−8',true,true],
+  ['M','app/Models/Order.php','+6','−1',false,false],
+  ['A','database/migrations/2026_11_02_140211_add_payment_intent_to_orders.php','+28','',false,false],
+  ['M','resources/js/Pages/Checkout.vue','+96','−41',true,false],
+  ['A','resources/js/Components/PaymentElement.vue','+118','',true,false],
+  ['A','tests/Feature/CheckoutPaymentIntentTest.php','+44','',true,false],
+  ['M','routes/web.php','+3','',false,false],
+  ['M','config/services.php','+4','',false,false],
+  ['M','composer.json','+1','−1',false,false],
+  ['M','composer.lock','+3','−39',false,false],
+  ['M','package.json','+1','',false,false],
+  ['D','resources/js/Components/LegacyCardForm.spec.js','','−1',false,false]
+];
+var LINES = [
+  [' ',28,28,"    public function store(CheckoutRequest $request): RedirectResponse"],
+  [' ',29,29,"    {"],
+  [' ',30,30,"        $order = $this->orders->createFromCart($request->user()->cart);"],
+  ['-',31,'',"        $charge = $this->legacyGateway->charge($order, $request->card());"],
+  ['-',32,'',"        return redirect()->route('orders.show', $order);"],
+  ['+','',31,"        if (Feature::active('legacy-card-form')) {"],
+  ['+','',32,"            $charge = $this->legacyGateway->charge($order, $request->card());"],
+  ['+','',33,"            return redirect()->route('orders.show', $order);"],
+  ['+','',34,"        }"],
+  ['+','',35,""],
+  ['+','',36,"        $intent = $this->stripe->paymentIntents->create(["],
+  ['+','',37,"            'amount' => $order->total_cents,"],
+  ['+','',38,"            'currency' => 'usd',"],
+  ['+','',39,"            'metadata' => ['order_id' => $order->id],"],
+  ['+','',40,"        ]);"],
+  ['+','',41,""],
+  ['+','',42,"        $order->update(['payment_intent_id' => $intent->id]);"],
+  [' ',33,43,"    }"]
+];
+function vChanges(){
+  var kinds = {M:['#8DBBFF','Modified'],A:['#46D39A','Added'],D:['#FF8A8A','Deleted']};
+  var files = FILES.filter(function(f){ return state.scope==='branch' || f[4]; });
+  var list = files.map(function(f){
+    return '<li style="display:flex;align-items:center;gap:8px;min-height:34px;padding:0 12px;font-size:12.5px;'+(f[5]?'background:#232429':'')+'">'+
+      '<input type="checkbox" aria-label="Stage '+f[1]+'" style="accent-color:var(--amber);width:15px;height:15px;margin:0">'+
+      '<span class="mono" style="width:14px;font-weight:600;color:'+kinds[f[0]][0]+'" title="'+kinds[f[0]][1]+'">'+f[0]+'</span>'+
+      '<span class="mono" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left">'+f[1]+'</span>'+
+      '<span class="add" style="font-size:11px">'+f[2]+'</span><span class="del" style="font-size:11px">'+f[3]+'</span></li>';
+  }).join('');
+  var diff = '';
+  if (state.layout==='unified'){
+    LINES.forEach(function(r){
+      var cls = r[0]==='+'?'a':(r[0]==='-'?'d':'c');
+      diff += '<div class="dl '+cls+'"><span class="n">'+r[1]+'</span><span class="n">'+r[2]+'</span><span class="s">'+(r[0]==='+'?'+':(r[0]==='-'?'−':''))+'</span><span class="x">'+esc(r[3])+'</span></div>';
+      if (r[2]===38){
+        diff += '<div style="margin:6px 14px 8px 96px;padding:10px 12px;border-radius:8px;background:var(--panel);border:1px solid var(--line3);font-family:var(--sans);font-size:13px;display:flex;flex-direction:column;gap:8px;max-width:520px">'+
+          '<div><strong>You</strong> <span class="faint" style="font-size:12px">on line 38</span></div><div style="color:var(--soft)">Use <span class="mono">config(\'cashier.currency\')</span> instead of hard-coding usd.</div>'+
+          '<div class="row" style="gap:8px"><button class="btn pri sm" type="button">Send to agent</button><button class="btn sm" type="button">Add to batch</button></div></div>';
+      }
+    });
+  } else {
+    var dels=[],adds=[];
+    var flush=function(){ var n=Math.max(dels.length,adds.length); for(var i=0;i<n;i++){ var a=dels[i],b=adds[i];
+      diff += '<div class="sp"><div class="'+(a?'d':'e')+'"><span class="n" style="width:40px;flex:none;text-align:right;padding-right:8px;color:#6B6F78">'+(a?a[1]:'')+'</span><span class="x">'+(a?esc(a[3]):'')+'</span></div><div class="'+(b?'a':'e')+'"><span class="n" style="width:40px;flex:none;text-align:right;padding-right:8px;color:#6B6F78">'+(b?b[2]:'')+'</span><span class="x">'+(b?esc(b[3]):'')+'</span></div></div>'; }
+      dels=[];adds=[]; };
+    LINES.forEach(function(r){
+      if(r[0]==='-'){dels.push(r);return;} if(r[0]==='+'){adds.push(r);return;}
+      flush();
+      diff += '<div class="sp"><div class="c"><span class="n" style="width:40px;flex:none;text-align:right;padding-right:8px;color:#6B6F78">'+r[1]+'</span><span class="x">'+esc(r[3])+'</span></div><div class="c"><span class="n" style="width:40px;flex:none;text-align:right;padding-right:8px;color:#6B6F78">'+r[2]+'</span><span class="x">'+esc(r[3])+'</span></div></div>';
+    });
+    flush();
+  }
+  var commits = [['a1c4e9f','Add payment_intent_id to orders','18 min ago'],['7d02b3a','Create PaymentIntent on checkout behind feature flag','11 min ago'],['e94f1c0','Add @stripe/stripe-js dependency','6 min ago']]
+    .map(function(c){ return '<div style="display:flex;gap:10px;font-size:12.5px;line-height:1.4"><span class="mono" style="color:#F2C77E">'+c[0]+'</span><span style="flex:1">'+c[1]+'<span class="faint" style="display:block;font-size:11.5px">Claude Code · '+c[2]+'</span></span></div>'; }).join('');
+  return shell('shop/feat-checkout-v2', sessionHeader('changes')+
+  '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:12px 24px;border-bottom:1px solid var(--line)">'+
+    '<div class="seg" role="group" aria-label="Compare against"><button type="button" data-act="scope:uncommitted" class="'+(state.scope==='uncommitted'?'on':'')+'">Uncommitted · 4</button><button type="button" data-act="scope:branch" class="'+(state.scope==='branch'?'on':'')+'">Branch vs main · 12</button></div>'+
+    '<div class="seg" role="group" aria-label="Diff layout"><button type="button" data-act="layout:unified" class="'+(state.layout==='unified'?'on':'')+'">Unified</button><button type="button" data-act="layout:split" class="'+(state.layout==='split'?'on':'')+'">Split</button></div>'+
+    '<span class="muted" style="font-size:13px"><span class="add">+348</span> <span class="del">−91</span> on this branch</span>'+
+    '<span class="faint row" style="margin-left:auto;gap:6px;font-size:12px"><span class="dot" style="width:6px;height:6px;background:#6AA5FF"></span>Live — updates as the agent edits</span></div>'+
+  '<div class="warn" style="margin:14px 24px 0">'+ICON.warn+'<span style="flex:1 1 300px">Possible conflict: <strong style="color:var(--text)">fix-invoice-tax</strong> also changed <span class="mono">app/Models/Order.php</span>. Merge one first, then rebase the other.</span></div>'+
+  '<div style="flex:1;display:flex;flex-wrap:wrap;gap:16px;padding:14px 24px 0;align-items:flex-start">'+
+    '<aside aria-label="Changed files" style="flex:1 1 260px;min-width:240px;display:flex;flex-direction:column;gap:12px">'+
+      '<div class="card" style="overflow:hidden"><div class="between muted" style="padding:10px 12px;border-bottom:1px solid var(--line);font-size:12px"><span>'+files.length+' files</span><button class="btn sm" type="button">Stage all</button></div><ul style="list-style:none;margin:0;padding:4px 0;max-height:300px;overflow-y:auto">'+list+'</ul></div>'+
+      '<div class="card" style="padding:12px;display:flex;flex-direction:column;gap:8px"><h2 class="muted" style="font-size:12px;text-transform:uppercase;letter-spacing:.06em">Commits on this branch · 3</h2>'+commits+'</div>'+
+    '</aside>'+
+    '<section class="term" aria-label="Diff" style="flex:999 1 480px;min-width:0">'+
+      '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 14px;border-bottom:1px solid #1F2024;background:var(--side)"><span class="mono" style="font-size:13px;flex:1 1 260px">app/Http/Controllers/CheckoutController.php</span><span style="font-size:12px"><span class="add">+42</span> <span class="del">−8</span></span><button class="btn sm" type="button">Open in editor</button><button class="btn sm danger" type="button">Discard file</button></div>'+
+      '<div class="diff"><div style="padding:4px 14px;color:var(--blue-t);background:#111A28">@@ -28,6 +28,16 @@ class CheckoutController extends Controller</div>'+diff+'</div>'+
+    '</section></div>'+
+  '<form onsubmit="return false" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:14px 24px 18px;margin-top:14px;border-top:1px solid var(--line);background:var(--side)"><label for="cmsg" class="sr">Commit message</label><input id="cmsg" class="input" style="flex:1 1 300px;min-width:0;min-height:44px;background:var(--panel)" placeholder="Commit message — or let the agent write one"><button class="btn lg" type="button" style="background:var(--panel2)">Commit 4 files</button><button class="btn lg danger" type="button">Discard…</button><a class="btn pri lg" href="#merge">Merge into main…</a></form>');
+}
+
+/* ---------- 4 Environment ---------- */
+function vEnv(){
+  var logs = {
+    web:['GET /checkout ........................ 200 · 41 ms','POST /checkout ....................... 302 · 188 ms','GET /orders/1042 ..................... 200 · 36 ms','GET /build/assets/app.js (via vite) .. 200'],
+    vite:['VITE ready in 612 ms','➜ Local: https://feat-checkout-v2.shop.localhost:41232','hmr update /resources/js/Pages/Checkout.vue','hmr update /resources/js/Components/PaymentElement.vue'],
+    queue:['Processing App\\Jobs\\SendOrderConfirmation ... DONE','Processing App\\Jobs\\SyncPaymentIntent ....... DONE','Waiting for jobs on [default]']
+  };
+  var procs = [['web','php artisan serve --port=41231',':41231'],['vite','npm run dev -- --port=41232',':41232'],['queue','php artisan queue:work','—']].map(function(p){
+    return '<div style="display:flex;align-items:center;gap:10px;padding:8px 12px 8px 16px;border-bottom:1px solid #212227;'+(state.proc===p[0]?'background:#222328':'')+'">'+
+      '<button type="button" data-act="proc:'+p[0]+'" aria-label="Show '+p[0]+' logs" style="flex:1;min-width:0;display:flex;align-items:center;gap:10px;min-height:40px;background:transparent;border:0;text-align:left;cursor:pointer;padding:0">'+dot('running')+
+      '<span style="font-weight:600;font-size:13px;width:48px">'+p[0]+'</span><span class="mono muted" style="flex:1;min-width:0;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+p[1]+'</span><span class="mono" style="font-size:12px;color:var(--soft)">'+p[2]+'</span></button>'+
+      '<button class="iconbtn" style="width:34px;height:34px;background:transparent" type="button" aria-label="Restart '+p[0]+'">'+ICON.restart+'</button><button class="iconbtn" style="width:34px;height:34px;background:transparent" type="button" aria-label="Stop '+p[0]+'">'+ICON.stop+'</button></div>';
+  }).join('');
+  var envs = [['APP_URL','https://feat-checkout-v2.shop.localhost','https://shop.localhost'],['DB_DATABASE','shop_feat_checkout_v2','shop'],['SESSION_DOMAIN','feat-checkout-v2.shop.localhost','shop.localhost'],['SANCTUM_STATEFUL_DOMAINS','feat-checkout-v2.shop.localhost','shop.localhost'],['REDIS_DB','3','0']]
+    .map(function(e){ return '<tr><td class="mono" style="color:#F2C77E;white-space:nowrap;font-size:12.5px">'+e[0]+'</td><td class="mono" style="word-break:break-all;font-size:12.5px">'+e[1]+'<span class="faint" style="display:block;font-size:11.5px">main: '+e[2]+'</span></td></tr>'; }).join('');
+  var steps = [['Created worktree and branch','~/.dailies/worktrees/shop/feat-checkout-v2 from main'],['Copied gitignored files','.env, storage/app/public'],['Reused vendor/ and node_modules/','Lock files match main — copy-on-write clone'],['Cloned database','shop → shop_feat_checkout_v2'],['Rewrote .env','5 keys for this session'],['Ran after_create hooks','key:generate, storage:link'],['Started 3 processes and HTTPS route','feat-checkout-v2.shop.localhost']]
+    .map(function(s){ return '<li style="display:flex;gap:10px;font-size:13px;line-height:1.45"><span class="add" style="width:16px;flex:none" aria-label="Done">✓</span><span style="flex:1">'+s[0]+'<span class="faint" style="display:block;font-size:12px">'+s[1]+'</span></span></li>'; }).join('');
+  return shell('shop/feat-checkout-v2', sessionHeader('env')+
+  '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:12px 24px;border-bottom:1px solid var(--line)"><span class="row" style="gap:8px;font-size:13px">'+dot('running')+'Environment running · ready in 21 s</span><span class="faint" style="font-size:12px">Built-in environment · <span class="mono">.dailies.toml</span></span><div class="row" style="margin-left:auto;gap:8px;flex-wrap:wrap"><button class="btn" type="button" style="min-height:36px">Restart all</button><button class="btn" type="button" style="min-height:36px">Stop environment</button></div></div>'+
+  '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px;padding:16px 24px 24px;align-items:start">'+
+    '<section class="card" aria-label="Processes and logs" style="grid-column:1/-1;overflow:hidden"><div class="between" style="padding:12px 16px;border-bottom:1px solid var(--line)"><h2>Processes</h2><span class="faint" style="font-size:12px">Ports assigned automatically · no collisions</span></div>'+
+    '<div style="display:flex;flex-wrap:wrap"><div style="flex:1 1 380px;min-width:0;border-right:1px solid var(--line)">'+procs+'</div>'+
+    '<div style="flex:1 1 380px;min-width:0;background:var(--deep)"><div class="muted" style="padding:8px 14px;font-size:12px;border-bottom:1px solid #1F2024">Logs · '+state.proc+'</div><div class="mono" style="padding:10px 14px;font-size:12px;line-height:1.7;color:#B5B8BF;height:150px;overflow-y:auto">'+logs[state.proc].map(function(l){return '<div style="white-space:pre-wrap">'+esc(l)+'</div>';}).join('')+'</div></div></div></section>'+
+    '<section class="card pad" aria-label="Database" style="display:flex;flex-direction:column;gap:12px"><div class="between"><h2>Database</h2><span class="badge" style="background:#13281E;border-color:#22513A;color:#7BE3B5">Created by Dailies</span></div>'+
+      '<dl class="kv"><dt>Name</dt><dd class="mono" style="font-size:12.5px">shop_feat_checkout_v2</dd><dt>Server</dt><dd>MySQL 8.4 · 127.0.0.1:3306</dd><dt>Mode</dt><dd>Clone of <span class="mono">shop</span>, then migrated</dd><dt>Main DB</dt><dd class="add">Never touched</dd></dl>'+
+      '<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn" type="button" style="min-height:36px">Copy connection URL</button><button class="btn" type="button" style="min-height:36px">Re-clone from main</button><button class="btn" type="button" style="min-height:36px">Reset empty + seed</button></div>'+
+      '<div class="muted" style="font-size:12px;border-top:1px solid var(--line);padding-top:10px">Redis · logical DB 3 · flushed when the session ends</div></section>'+
+    '<section class="card" aria-label="Environment variables" style="overflow:hidden"><div style="padding:14px 16px;border-bottom:1px solid var(--line)"><h2>.env — rewritten for this session</h2></div><table><thead><tr><th scope="col">Key</th><th scope="col">This session</th></tr></thead><tbody>'+envs+'</tbody></table></section>'+
+    '<section class="card pad" aria-label="Setup" style="display:flex;flex-direction:column;gap:10px"><div class="between"><h2>Setup</h2><button class="btn sm" type="button">Re-run setup</button></div><ol style="list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px">'+steps+'</ol></section>'+
+  '</div>');
+}
+
+/* ---------- 5 Compare ---------- */
+function vCompare(){
+  var cols = [
+    ['Claude Code','feat-checkout-v2','Working','#8DBBFF','#3A2C12','12 files','+348','−91','Checkout suite passing (agent run)','shop_feat_checkout_v2','New PaymentElement.vue component; legacy form kept behind a Pennant feature flag.'],
+    ['Gemini CLI','feat-checkout-alt','Done','#46D39A','#26272C','9 files','+251','−64','Not run yet','shop_feat_checkout_alt','Inline Stripe Elements in Checkout.vue; flag read from config instead of Pennant.']
+  ].map(function(c){
+    return '<section class="card" aria-label="'+c[1]+'" style="border-color:'+c[4]+';display:flex;flex-direction:column;overflow:hidden">'+
+      '<div style="padding:16px 18px;display:flex;flex-direction:column;gap:8px;border-bottom:1px solid var(--line)"><div class="row" style="gap:8px;flex-wrap:wrap"><h2 style="font-size:16px">'+c[0]+'</h2><span class="badge" style="color:'+c[3]+'"><span class="dot" style="width:6px;height:6px;background:'+c[3]+'"></span>'+c[2]+'</span></div><span class="mono muted" style="font-size:12.5px">'+c[1]+'</span></div>'+
+      '<div class="urlchip" style="margin:14px 18px 0;background:var(--bg)"><span class="u" style="flex:1;font-size:12.5px">'+c[1]+'.shop.localhost</span><button class="btn" type="button" style="min-height:36px;background:var(--panel2)" data-act="open">Open</button></div>'+
+      '<dl class="kv" style="padding:14px 18px;grid-template-columns:120px 1fr"><dt>Files changed</dt><dd>'+c[5]+' · <span class="add">'+c[6]+'</span> <span class="del">'+c[7]+'</span></dd><dt>Tests</dt><dd>'+c[8]+'</dd><dt>Database</dt><dd class="mono" style="font-size:12px">'+c[9]+'</dd><dt>Approach</dt><dd style="color:var(--soft);line-height:1.5">'+c[10]+'</dd></dl>'+
+      '<div class="row" style="margin-top:auto;gap:8px;padding:14px 18px;border-top:1px solid var(--line);flex-wrap:wrap"><a class="btn pri" href="#merge">Keep this one</a><a class="btn" href="#changes">Review changes</a><button class="btn danger" type="button">Cut</button></div></section>';
+  }).join('');
+  var diffs = [['resources/js/Pages/Checkout.vue','Both changed it, in different ways'],['resources/js/Components/PaymentElement.vue','Only Claude Code'],['config/checkout.php','Only Gemini CLI']]
+    .map(function(d){ return '<div style="display:flex;flex-wrap:wrap;gap:6px 12px;font-size:13px"><span class="mono" style="font-size:12.5px;flex:1 1 320px">'+d[0]+'</span><span class="muted">'+d[1]+'</span></div>'; }).join('');
+  return shell('shop/feat-checkout-v2', sessionHeader('compare')+
+  '<div style="display:flex;flex-direction:column;gap:16px;padding:20px 24px 24px">'+
+    '<section class="card" aria-label="Shared prompt" style="display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;padding:14px 18px"><div style="flex:1 1 420px;min-width:0;display:flex;flex-direction:column;gap:4px"><span class="muted" style="font-size:12px">Same prompt, sent to 2 agents · one worktree each</span><span style="line-height:1.5">“Add Stripe\'s Payment Element to the checkout page and keep the legacy card form behind a feature flag.”</span></div><button class="btn pri lg" type="button" data-act="open">'+ICON.tile+'Open both side by side in browser</button></section>'+
+    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px">'+cols+'</div>'+
+    '<section class="card" aria-label="Where they differ" style="padding:14px 18px;display:flex;flex-direction:column;gap:8px"><h2 style="font-size:13px">Where the two results differ</h2>'+diffs+'</section>'+
+  '</div>');
+}
+
+/* ---------- 6 New session ---------- */
+function vNew(){
+  var wt = state.mode==='worktree';
+  var defs = [['claude','Claude Code'],['codex','Codex'],['gemini','Gemini CLI'],['opencode','OpenCode']];
+  var count = defs.filter(function(a){return state.agents[a[0]];}).length;
+  var agents = defs.map(function(a){ var on=state.agents[a[0]]; return '<button type="button" class="pill'+(on?' on':'')+'" aria-pressed="'+on+'" data-act="agent:'+a[0]+'">'+(on?'✓ ':'')+a[1]+'</button>'; }).join('');
+  var hints = {shared:'Uses the main database. Migrations here affect main too.',clone:'Copies shop into shop_feat_checkout_v2 on MySQL 127.0.0.1:3306.',empty:'Creates shop_feat_checkout_v2 and runs php artisan migrate --seed.'};
+  var dbm = [['shared','Shared with main'],['clone','Clone from main'],['empty','Empty + migrate']].map(function(m){ var on=state.db===m[0]; return '<button type="button" class="pill'+(on?' on':'')+'" aria-pressed="'+on+'" data-act="db:'+m[0]+'" style="min-height:38px">'+m[1]+'</button>'; }).join('');
+  var worktreeBlock = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px"><div class="field"><label for="ns-branch">Branch name</label><input id="ns-branch" class="input mono" value="feat-checkout-v2"></div><div class="field"><label for="ns-base">Branch from</label><select id="ns-base" class="input mono"><option>main</option><option>develop</option></select></div></div>'+
+    '<fieldset style="border:0;margin:0;padding:0;display:flex;flex-direction:column;gap:8px"><legend class="legend" style="padding:0;margin-bottom:8px">Database</legend><div class="row" style="gap:8px;flex-wrap:wrap">'+dbm+'</div><span class="muted" style="font-size:12px">'+hints[state.db]+'</span></fieldset>';
+  var singleBlock = '<div class="warn" role="alert" style="align-items:flex-start">'+ICON.warn+'<div style="flex:1;display:flex;flex-direction:column;gap:8px"><span>Another agent session is already active in <span class="mono">~/Code/shop</span>. Two agents editing the same files can overwrite each other\'s work.</span><label class="check" style="color:var(--text)"><input type="checkbox">Start anyway</label></div></div>';
+  var agentHint = wt ? (count>1 ? 'Each agent gets its own worktree, database and URL, so you can compare the results side by side.' : 'Pick 2 or more agents to compare their results as running apps.') : 'A single session runs one agent in the main folder. Comparing agents needs worktree sessions.';
+  var url = wt ? (count>1 ? 'Each session gets its own URL, e.g. feat-checkout-v2-claude.shop.localhost' : 'Will be live at https://feat-checkout-v2.shop.localhost') : 'Uses the main environment at https://shop.localhost';
+  return '<div class="backdrop"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="ns-t" style="max-width:640px">'+
+    '<div class="dhead"><h1 id="ns-t">New session</h1><a class="close" href="#home" aria-label="Close">'+ICON.x+'</a></div>'+
+    '<div class="dbody">'+
+      '<div class="field"><label for="ns-project">Project</label><select id="ns-project" class="input"><option>shop — Laravel · ~/Code/shop</option><option>storefront — Next.js · ~/Code/storefront</option><option>billing — Rails · ~/Code/billing</option></select></div>'+
+      '<fieldset style="border:0;margin:0;padding:0"><legend class="legend" style="padding:0;margin-bottom:8px">Where should the agent work?</legend><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">'+
+        '<button type="button" class="choice'+(wt?' on':'')+'" aria-pressed="'+wt+'" data-act="mode:worktree"><span style="font-weight:600">Worktree session</span><span class="muted" style="font-size:12px;line-height:1.45">New branch, own folder, own database and URL. Runs in parallel.</span></button>'+
+        '<button type="button" class="choice'+(!wt?' on':'')+'" aria-pressed="'+(!wt)+'" data-act="mode:single"><span style="font-weight:600">Single session</span><span class="muted" style="font-size:12px;line-height:1.45">Works directly in ~/Code/shop on the current branch. No setup.</span></button></div></fieldset>'+
+      (wt ? worktreeBlock : singleBlock)+
+      '<fieldset style="border:0;margin:0;padding:0;display:flex;flex-direction:column;gap:8px"><legend class="legend" style="padding:0;margin-bottom:8px">Agents <span style="font-weight:400">· detected on this Mac</span></legend><div class="row" style="gap:8px;flex-wrap:wrap">'+agents+'</div><span class="muted" style="font-size:12px">'+agentHint+'</span></fieldset>'+
+      '<div class="field"><label for="ns-prompt">First prompt <span style="font-weight:400">(optional)</span></label><textarea id="ns-prompt" class="input" rows="3">Add Stripe\'s Payment Element to the checkout page and keep the legacy card form behind a feature flag.</textarea></div>'+
+      '<div class="row" style="padding:10px 12px;border-radius:8px;background:var(--bg);border:1px dashed var(--line3);font-size:13px;color:var(--soft)">'+ICON.lock+'<span>'+url+'</span></div>'+
+    '</div>'+
+    '<div class="dfoot"><a class="btn lg" href="#home">Cancel</a><a class="btn pri lg" href="#agent">'+(wt&&count>1?'Create '+count+' sessions':'Create session')+'</a></div>'+
+  '</section></div>';
+}
+
+/* ---------- 7 Add project ---------- */
+function vAdd(){
+  var found = [['Laravel 12','artisan · composer.json'],['Vite','vite.config.js · package.json "dev"'],['MySQL','.env DB_CONNECTION=mysql · 127.0.0.1:3306 reachable'],['Queue worker','.env QUEUE_CONNECTION=database'],['Files git ignores but the app needs','.env · storage/app/public']]
+    .map(function(f){ return '<li style="display:flex;gap:10px;font-size:13px;line-height:1.4"><span class="add" style="width:16px;flex:none" aria-label="Detected">✓</span><span style="flex:1"><span style="font-weight:500">'+f[0]+'</span><span class="faint mono" style="display:block;font-size:12px">'+esc(f[1])+'</span></span></li>'; }).join('');
+  var toml = ['default_mode = "worktree"','','[copy]','files = [".env", "storage/app/public"]','','[install]','steps = ["composer install", "npm install"]','reuse_when_lockfiles_match = true','','[database]','mode = "clone"   # shared | clone | empty','','[env]','APP_URL = "{{url}}"','DB_DATABASE = "{{database}}"','SESSION_DOMAIN = "{{domain}}"','','[processes]','web   = "php artisan serve --port={{ports.web}}"','queue = "php artisan queue:work"','vite  = "npm run dev -- --port={{ports.vite}}"','','[hooks]','after_create = ["php artisan storage:link"]','','[herd]','delegate = true']
+    .map(function(s){ return '<div style="white-space:pre;color:'+(s.charAt(0)==='['?'#F2C77E':'var(--soft)')+'">'+(s===''?' ':esc(s))+'</div>'; }).join('');
+  return '<div class="backdrop"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="ap-t" style="max-width:900px">'+
+    '<div class="dhead"><div style="display:flex;flex-direction:column;gap:4px"><h1 id="ap-t">Add project</h1><span class="muted" style="font-size:13px">Point Dailies at a git repository. It detects the stack and drafts a setup you can edit.</span></div><a class="close" href="#home" aria-label="Close">'+ICON.x+'</a></div>'+
+    '<div style="display:flex;gap:8px;padding:8px 24px 16px;align-items:flex-end"><div class="field" style="flex:1"><label for="ap-path">Repository folder</label><input id="ap-path" class="input mono" value="~/Code/shop"></div><button class="btn" type="button" style="min-height:42px;background:var(--panel2)">Choose…</button></div>'+
+    '<div style="display:flex;flex-wrap:wrap;gap:16px;padding:0 24px 20px">'+
+      '<div style="flex:1 1 360px;min-width:0;display:flex;flex-direction:column;gap:14px">'+
+        '<div style="background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:14px 16px;display:flex;flex-direction:column;gap:10px"><h2 style="margin:0;font-size:13px">Detected</h2><ul style="list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:9px">'+found+'</ul></div>'+
+        '<div class="okbox" style="align-items:flex-start"><div style="flex:1;display:flex;flex-direction:column;gap:4px"><span style="font-weight:600">Laravel Herd serves this site</span><span style="font-size:12px;color:#B9E8D2;line-height:1.5">Let Herd Workspaces create each session\'s site, database and certificate. Dailies keeps the agents, diffs and merges.</span></div><label class="check" style="white-space:nowrap"><input type="checkbox" checked style="accent-color:#46D39A">Use Herd</label></div>'+
+        '<div class="field"><label for="ap-mode">Default session mode</label><select id="ap-mode" class="input"><option>Worktree session</option><option>Single session</option></select></div>'+
+      '</div>'+
+      '<div class="term" style="flex:1 1 420px;min-width:0;display:flex;flex-direction:column"><div class="termhead"><span class="mono" style="font-size:12.5px;color:var(--text)">.dailies.toml <span class="faint">· draft</span></span><button class="btn sm" type="button">Edit</button></div>'+
+      '<div class="mono" style="padding:12px 14px;font-size:12px;line-height:1.65;overflow:auto;max-height:380px">'+toml+'</div><div class="muted" style="padding:10px 14px;border-top:1px solid #1F2024;font-size:12px">Commit it to share the setup. Personal overrides go in <span class="mono">.dailies.local.toml</span>.</div></div>'+
+    '</div>'+
+    '<div class="dfoot"><a class="btn lg" href="#home">Cancel</a><a class="btn pri lg" href="#home">Add project</a></div>'+
+  '</section></div>';
+}
+
+/* ---------- 8 Merge ---------- */
+function vMerge(){
+  var clean = [['Stop 3 processes and remove the HTTPS route','feat-checkout-v2.shop.localhost'],['Drop the session database (created by Dailies)','shop_feat_checkout_v2 · Redis DB 3'],['Remove the worktree folder','~/.dailies/worktrees/shop/feat-checkout-v2'],['Delete the branch after merging','feat-checkout-v2']]
+    .map(function(c){ return '<label class="check" style="padding:10px 12px;border-radius:8px;background:var(--bg);border:1px solid var(--line)"><input type="checkbox" checked><span style="flex:1">'+c[0]+'<span class="faint mono" style="display:block;font-size:12px">'+c[1]+'</span></span></label>'; }).join('');
+  var radio = function(label,checked){ return '<label class="check" style="min-height:32px;align-items:center"><input type="radio" name="strategy"'+(checked?' checked':'')+' style="margin:0">'+label+'</label>'; };
+  return '<div class="backdrop"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="mg-t" style="max-width:600px">'+
+    '<div class="dhead"><div style="display:flex;flex-direction:column;gap:4px"><h1 id="mg-t">Merge feat-checkout-v2 into main</h1><span class="muted" style="font-size:13px">3 commits · 12 files · <span class="add">+348</span> <span class="del">−91</span></span></div><a class="close" href="#changes" aria-label="Close">'+ICON.x+'</a></div>'+
+    '<div class="dbody" style="gap:16px">'+
+      '<div class="warn" style="align-items:flex-start">'+ICON.warn+'<span style="flex:1">4 files are still uncommitted. They\'ll be committed first as <span class="mono">“Wire Payment Element to checkout”</span>.</span></div>'+
+      '<fieldset style="border:0;margin:0;padding:0;display:flex;flex-direction:column;gap:4px"><legend class="legend" style="padding:0;margin-bottom:8px">Strategy</legend>'+radio('Squash into one commit',true)+radio('Merge commit (keep the agent\'s 3 commits)')+radio('Rebase onto main')+'</fieldset>'+
+      '<div style="display:flex;flex-direction:column;gap:8px"><h2 class="legend" style="margin:0">After merging, clean up</h2>'+clean+'</div>'+
+      '<div class="row muted" style="font-size:12.5px;line-height:1.5;align-items:flex-start">'+ICON.shield+'<span>Only resources Dailies created are removed. Your main database <span class="mono">shop</span> and main folder are never touched. The merged commits stay in git history.</span></div>'+
+    '</div>'+
+    '<div class="dfoot"><a class="btn lg" href="#changes">Cancel</a><button class="btn lg" type="button" style="background:var(--panel2)">Merge only</button><a class="btn pri lg" href="#home">Merge &amp; clean up</a></div>'+
+  '</section></div>';
+}
+
+/* ---------- 9 Settings ---------- */
+function vSettings(){
+  var secs = [['agents','Agents'],['browser','Browser'],['domains','Domains & HTTPS'],['databases','Database servers'],['herd','Laravel Herd'],['general','General']];
+  var nav = '<nav class="side" aria-label="Settings sections"><a class="brand" href="#home">'+ICON.film+'<span>Dailies</span></a><a class="sess" href="#home" style="padding-left:8px;margin-bottom:8px">'+ICON.back+'<span class="b">Back to sessions</span></a><div class="cap">Settings</div>'+
+    secs.map(function(s){ return '<a class="sess'+(state.settingsTab===s[0]?' on':'')+'" style="padding-left:10px" href="#settings" data-act="sec:'+s[0]+'"><span class="b">'+esc(s[1])+'</span></a>'; }).join('')+'</nav>';
+  var agents = [['Claude Code','claude','ACP + terminal','Ready',1],['Codex','codex','ACP + terminal','Ready',1],['Gemini CLI','gemini','ACP + terminal','Ready',1],['OpenCode','opencode','Terminal','Ready',1],['Aider','aider','Terminal','Not installed',0]]
+    .map(function(a){ return '<tr><td style="font-weight:500">'+a[0]+'</td><td class="mono" style="font-size:12px;color:var(--soft)">'+a[1]+'</td><td class="muted">'+a[2]+'</td><td style="color:'+(a[4]?'var(--green)':'#9DA1AA')+'">'+a[3]+'</td></tr>'; }).join('');
+  var dbs = [['MySQL 8.4','127.0.0.1:3306 · via Herd'],['PostgreSQL 17','127.0.0.1:5432 · Postgres.app'],['Redis 7','127.0.0.1:6379']]
+    .map(function(d){ return '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:12px 18px;border-top:1px solid #212227;font-size:13px"><span style="font-weight:500;width:140px">'+d[0]+'</span><span class="mono" style="flex:1 1 200px;font-size:12px;color:var(--soft)">'+d[1]+'</span><span class="add">Reachable</span></div>'; }).join('');
+  var sel = function(id,label,opts){ return '<div class="field" style="flex:1 1 220px"><label for="'+id+'">'+label+'</label><select id="'+id+'" class="input">'+opts.map(function(o){return '<option>'+o+'</option>';}).join('')+'</select></div>'; };
+  var body = '<div style="display:flex;flex-direction:column;gap:20px;padding:28px 32px 40px;max-width:980px">'+
+    '<header><h1 style="margin:0 0 6px;font-size:24px;font-weight:700;letter-spacing:-.02em">Settings</h1><p class="muted" style="margin:0">No account, no telemetry. Everything here stays on this Mac.</p></header>'+
+    '<section id="s-agents" class="card" style="overflow:hidden"><div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:16px 18px;border-bottom:1px solid var(--line)"><div style="display:flex;flex-direction:column;gap:4px"><h2 style="font-size:15px">Agents</h2><span class="muted" style="font-size:12.5px">Found on your PATH. Each one uses its own login — Dailies never sees an API key.</span></div><div class="row" style="gap:8px"><button class="btn" type="button" style="min-height:36px">Rescan</button><button class="btn pri" type="button" style="min-height:36px">Add custom agent</button></div></div><table><thead><tr><th scope="col">Agent</th><th scope="col">Command</th><th scope="col">Protocol</th><th scope="col">Status</th></tr></thead><tbody>'+agents+'</tbody></table></section>'+
+    '<section id="s-browser" class="card pad" style="display:flex;flex-direction:column;gap:14px"><h2 style="font-size:15px">Browser</h2><div style="display:flex;flex-wrap:wrap;gap:16px">'+sel('st-b','Open sessions in',['Safari (system default)','Google Chrome','Firefox','Arc'])+sel('st-c','Side-by-side compare opens',['Two windows, tiled left and right','Two tabs in the same window'])+'</div></section>'+
+    '<section id="s-domains" class="card pad" style="display:flex;flex-direction:column;gap:14px"><h2 style="font-size:15px">Domains &amp; HTTPS</h2><fieldset style="border:0;margin:0;padding:0;display:flex;flex-direction:column;gap:8px"><legend class="legend" style="padding:0;margin-bottom:8px">Local domain</legend>'+
+      '<label class="check"><input type="radio" name="domain" checked><span><span class="mono">.test</span> — works in every browser, including Safari. Dailies runs a tiny local DNS resolver.</span></label>'+
+      '<label class="check"><input type="radio" name="domain"><span><span class="mono">.localhost</span> — no setup in Chrome and Firefox; subdomains may not resolve in Safari.</span></label></fieldset>'+
+      '<div class="okbox"><span class="add" aria-label="Trusted">✓</span><span style="flex:1 1 260px">Local certificate authority is trusted by macOS — Safari and Chrome show a valid lock.</span><button class="btn sm" type="button" style="border-color:#2F6A4D;color:#B9E8D2">Reinstall certificate</button></div></section>'+
+    '<section id="s-databases" class="card" style="overflow:hidden"><div style="display:flex;flex-direction:column;gap:4px;padding:16px 18px"><h2 style="font-size:15px">Database servers</h2><span class="muted" style="font-size:12.5px">Dailies uses servers you already run; it never installs or manages them.</span></div>'+dbs+'</section>'+
+    '<section id="s-herd" class="card pad" style="display:flex;flex-direction:column;gap:12px"><h2 style="font-size:15px">Laravel Herd</h2><div style="display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px;font-size:13px;line-height:1.5"><span style="flex:1 1 300px">Herd is installed. For Laravel sites it serves, Dailies can let Herd Workspaces create each session\'s site, database and certificate.</span><label class="check" style="white-space:nowrap"><input type="checkbox" checked>Use Herd when available</label></div></section>'+
+    '<section id="s-general" class="card pad" style="display:flex;flex-direction:column;gap:14px"><h2 style="font-size:15px">General</h2><div style="display:flex;flex-wrap:wrap;gap:16px">'+sel('st-i','Stop idle environments after',['30 minutes','1 hour','Never'])+sel('st-e','Open files in',['PhpStorm','VS Code','Zed'])+
+      '<div class="field" style="flex:1 1 220px"><label for="st-r">Worktrees folder</label><input id="st-r" class="input mono" style="font-size:13px" value="~/.dailies/worktrees"></div></div><label class="check"><input type="checkbox" checked>Notify me when an agent finishes, fails or needs input</label></section>'+
+  '</div>';
+  return '<div class="app">'+nav+'<main class="main">'+body+'</main></div>';
+}
+
+var VIEWS = {home:vHome, agent:vAgent, changes:vChanges, env:vEnv, compare:vCompare, 'new':vNew, add:vAdd, merge:vMerge, settings:vSettings};
+var root = document.getElementById('root');
+var jump = document.getElementById('jump');
+function current(){ var h=(location.hash||'#home').slice(1); return VIEWS[h]?h:'home'; }
+function render(keepScroll){
+  var v = current();
+  var y = window.scrollY;
+  root.innerHTML = VIEWS[v]();
+  jump.value = v;
+  document.title = 'Dailies — ' + jump.options[jump.selectedIndex].text.replace(/^\d+ · /,'');
+  window.scrollTo(0, keepScroll ? y : 0);
+}
+window.addEventListener('hashchange', function(){ render(false); });
+jump.addEventListener('change', function(){ location.hash = jump.value; });
+root.addEventListener('click', function(e){
+  var el = e.target.closest('[data-act]'); if(!el) return;
+  var a = el.getAttribute('data-act'), p = a.split(':'), k=p[0], val=p[1];
+  if (k==='open'){ e.preventDefault(); alert('In the real app this opens the session URL in your browser (Safari by default).'); return; }
+  if (k==='sec'){ e.preventDefault(); state.settingsTab=val; render(true); var t=document.getElementById('s-'+val); if(t) t.scrollIntoView({behavior:'smooth',block:'start'}); return; }
+  if (k==='scope') state.scope=val;
+  else if (k==='layout') state.layout=val;
+  else if (k==='proc') state.proc=val;
+  else if (k==='db') state.db=val;
+  else if (k==='mode'){
+    state.mode=val;
+    if (val==='single'){ var first = Object.keys(state.agents).filter(function(x){return state.agents[x];})[0]||'claude'; Object.keys(state.agents).forEach(function(x){state.agents[x]=(x===first);}); }
+  }
+  else if (k==='agent'){
+    if (state.mode==='single'){ Object.keys(state.agents).forEach(function(x){state.agents[x]=(x===val);}); }
+    else { state.agents[val]=!state.agents[val]; if(!Object.keys(state.agents).some(function(x){return state.agents[x];})) state.agents[val]=true; }
+  }
+  render(true);
+});
+render(false);
+})();
+</script>
+</body>
+</html>
