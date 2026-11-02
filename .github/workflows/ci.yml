@@ -31,12 +31,13 @@ jobs:
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
+      # scripts/check holds the commands, so CI and local runs can't drift apart.
       - name: Format
-        run: cargo fmt --all --check
+        run: scripts/check fmt
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: scripts/check clippy
       - name: Test
-        run: cargo test --workspace --locked
+        run: scripts/check test
 
   msrv:
     name: MSRV

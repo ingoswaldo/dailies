@@ -15,10 +15,10 @@ cargo build
 cargo run -p dailies-cli -- --version
 ```
 
-The binary is `target/debug/dailies`. Before opening a pull request, run the checks CI runs:
+The binary is `target/debug/dailies`. Before opening a pull request, run the checks CI runs: formatting, clippy with warnings as errors, and the tests.
 
 ```bash
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+scripts/check
 ```
+
+`scripts/check clippy test` runs only the checks you name. CI also builds on Rust 1.96; that check runs only in CI.
