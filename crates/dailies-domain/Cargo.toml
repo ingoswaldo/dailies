@@ -10,5 +10,9 @@ publish.workspace = true
 # Pure on purpose (architecture §4.1). tests/purity.rs fails when a new crate shows up here.
 [dependencies]
 
+# tests/purity.rs parses this crate's source to check it does no I/O and no async.
+[dev-dependencies]
+syn.workspace = true
+
 [lints]
 workspace = true
