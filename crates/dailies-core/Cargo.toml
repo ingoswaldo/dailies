@@ -1,0 +1,14 @@
+[package]
+name = "dailies-core"
+description = "Dailies' core: the host, the public API and the multi-step workflows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+dailies-domain.workspace = true
+
+[lints]
+workspace = true
