@@ -8,6 +8,7 @@ Each line below is a trigger and what you must use when it fires. Project skills
 
 - **Branching, pushing, opening a PR, releasing**: `.ai/rules/git-flow.md`
 - **Committing**: `commit-atomic` skill (`.ai/skills/commit-atomic/SKILL.md`)
+- **Verifying a change**, before each commit and PR: `scripts/check`, the checks CI runs
 - **Writing a PR body**: `mattpocock-skills:pr` skill
 - **Writing, reviewing or refactoring Rust**: `rust-skills` skill (`.ai/skills/rust-skills/SKILL.md`)
 - **Reviewing a branch or PR**: `mattpocock-skills:code-review` skill
