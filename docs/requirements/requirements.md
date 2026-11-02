@@ -2,8 +2,11 @@
 
 > **Name:** Dailies (in film, "dailies" are the raw footage reviewed each day to decide what makes the cut)
 > **Tagline:** Watch every agent's work run before it makes the cut.
-> **Status:** Draft v0.2 — 2026-11-02
+> **Status:** Draft v0.3 — 2026-11-02 (design review applied; decisions in `docs/adr/`, vocabulary in `GLOSSARY.md`)
 > **Owner:** Personal project, to be published as open source on GitHub
+
+Terms in **bold** throughout (project, main checkout, session, environment, keep, cut…) are defined in [`GLOSSARY.md`](../../GLOSSARY.md).
+UI prototype: [`prototype/prototype.html`](../../prototype/prototype.html), screenshots in [`prototype/screens/`](../../prototype/screens/). Some screens predate v0.3 (structured agent transcript, Herd, a Dailies-run main checkout) and are being updated to match.
 
 ---
 
@@ -11,9 +14,9 @@
 
 Dailies is a desktop app that brings the **Laravel Herd Workspaces experience to every stack**, with **coding-agent sessions built in**.
 
-Every session (an agent working in the main checkout, or in its own git worktree) becomes a **complete, running copy of your full-stack app**: env files in place, dependencies installed, its own database, background processes running, and its own HTTPS URL that you open and test **in your real browser**.
+Every **worktree session** (an agent, or just you, working on its own branch in its own git worktree) becomes a **complete, running copy of your full-stack app**: env files in place, dependencies installed, its own database, background processes running, and its own HTTPS URL that you open and test **in your real browser**. A **single session** lets an agent work directly in your **main checkout**, which keeps running however you run it today.
 
-It is agent-agnostic (Claude Code, Codex, Gemini CLI, OpenCode, any CLI agent), stack-agnostic (Laravel, Node, Rails, Django, …), uses the agents and subscriptions you already have, and needs no account, license, or API key of its own.
+It is agent-agnostic (Claude Code, Codex, Gemini CLI, OpenCode, any CLI agent), stack-agnostic through **stack presets** (Laravel first; Node, Rails and Django next), works alongside the tools you already use (Sail, Valet, Herd, Docker), uses the agents and subscriptions you already have, and needs no account, license, or API key of its own.
 
 ## 2. Problem Statement
 
@@ -23,7 +26,7 @@ Agents now write code faster than developers can **run and judge** it. For full-
 - Dependencies (`vendor`, `node_modules`, gems) must be reinstalled.
 - Every branch shares **one database**, so one branch's migrations break another.
 - Dev servers, workers, and Vite collide on ports.
-- Sessions, cookies, Sanctum/CSRF, and OAuth callbacks break when the URL changes.
+- Sessions, cookies, Sanctum/CSRF, and OAuth callbacks break when the URL changes. (OAuth callbacks are not solved in v1; see §5.)
 
 ### What exists today (researched 2026-11-02)
 
@@ -51,101 +54,114 @@ Dailies does not try to be the best agent orchestrator (Maestro and Orca are). I
 | ID | Goal |
 |----|------|
 | G1 | Two session modes: **single sessions** in the main checkout, and **worktree sessions** isolated for parallel work. |
-| G2 | **Every session is a running full-stack environment**: env files, dependencies, own database, all processes, stable HTTPS URL. |
+| G2 | **Every worktree session is a running full-stack environment**: env files, dependencies, own database, all processes, stable HTTPS URL. |
 | G3 | **Test in the user's real browser** (Chrome, Firefox, Safari, Arc…), not an embedded preview. |
-| G4 | **Stack-agnostic**: Laravel, Node (Next, Nuxt, Remix, Express), Rails, Django, and anything that serves HTTP. |
+| G4 | **Stack-agnostic through stack presets**: Laravel first, then Node (Next, Nuxt, Remix, Express), Rails, Django, and anything that serves HTTP. |
 | G5 | **Agent-agnostic**, using the user's own installed and logged-in agent CLIs. |
-| G6 | **Plays well with existing tools**: delegate to Laravel Herd when present; interoperate with isola-style configs. |
+| G6 | **Plays well with existing tools**: works next to Sail, Valet and Herd, using the services the main checkout already runs, and never takes over the main checkout. |
 | G7 | Native macOS app first; Linux and Windows on the same Rust core. |
 | G8 | Free, open source (MIT), no telemetry, no account, no backend. |
 
 ## 5. Non-Goals (v1)
 
 - Not a code editor or IDE (opens files in the user's editor).
-- Not an AI service: no bundled models, no API keys, no billing.
+- Not an AI service: no bundled models, no API keys, no billing, no AI-written summaries.
 - Not a multi-agent orchestrator (no group chat, playbooks, agent-to-agent coordination).
 - No embedded browser as the primary testing surface.
 - No cloud execution, team features, or mobile app.
-- Does not install or manage database **servers**; it uses servers the user already runs (Herd, DBngin, Homebrew, Docker, Postgres.app…).
+- Does not install, start, or manage database, cache or mail servers. It uses the **shared services** the main checkout already runs (Sail containers, DBngin, Homebrew, Postgres.app…). ([ADR-0002](../adr/0002-sessions-run-on-the-host-with-shared-services.md))
+- Does not run, serve, or rewrite the **main checkout**. ([ADR-0004](../adr/0004-dailies-never-runs-the-main-checkout.md))
+- Does not make OAuth callbacks work on session URLs; providers must be configured by the user.
+- Does not import other tools' configs (`herd.yml`, `.isola.toml`, `conductor.json`).
 
 ## 6. Target Users
 
-1. **Primary:** a full-stack web developer (the author: Laravel, daily changes, tests the full stack in the browser) running one or more coding agents.
+1. **Primary:** a full-stack web developer (the author: Laravel 11–13 on Sail and Valet, PHP and Node on the host, Chrome; daily changes; tests the full stack in the browser) running one or more coding agents.
 2. **Secondary:** Node, Rails, and Django developers with the same workflow, who have no Herd equivalent.
 
 ## 7. Functional Requirements
 
-Priority: **P0** = MVP, **P1** = soon after MVP, **P2** = later.
+Priority: **P0** = MVP (M0–M1), **P1** = soon after MVP (M2–M3), **P2** = later. Milestones in §11.
 
 ### 7.1 Projects
 
 | ID | Requirement | Priority |
 |----|-------------|----------|
-| PR-1 | Add a local git repository as a project. | P0 |
-| PR-2 | Read the per-repo config file `.dailies.toml` (see §9). | P0 |
-| PR-3 | **Stack detection**: suggest a starter config by detecting the framework (`artisan`, `package.json` scripts, `Gemfile`/`bin/rails`, `manage.py`, `docker-compose.yml`). | P1 |
-| PR-4 | List projects with their sessions, environments, and URLs at a glance. | P0 |
+| PR-1 | Add a local git repository as a **project**. Its name comes from the folder name, is unique across projects, and can be edited when adding. | P0 |
+| PR-2 | Read the per-repo config `.dailies.toml` and the personal, gitignored `.dailies.local.toml` (see §9). | P0 |
+| PR-3 | **Stack detection**: suggest the stack preset and a starter `.dailies.toml` by detecting the framework (`artisan`, `package.json` scripts, `Gemfile`/`bin/rails`, `manage.py`). | P1 |
+| PR-4 | List projects with their sessions, agent states, and session URLs at a glance. | P0 |
+| PR-5 | **Stack presets**: built-in defaults per framework (env keys to rewrite, database connection, dependency pairs, process source, which process receives the URL). `dailies config show` prints the effective config and where each value came from. ([ADR-0008](../adr/0008-stack-presets-instead-of-full-config-files.md)) | P0 Laravel · P1 Rails, Node, Django |
 
 ### 7.2 Agents
 
 | ID | Requirement | Priority |
 |----|-------------|----------|
 | AG-1 | Detect installed agent CLIs on `PATH` (claude, codex, gemini, opencode, aider…). | P0 |
-| AG-2 | Run any agent in a real pseudo-terminal (PTY), so every CLI agent works unmodified with its own login. | P0 |
-| AG-3 | Custom agents defined as data (name + command + args), editable by the user. | P0 |
-| AG-4 | Structured sessions via **ACP (Agent Client Protocol)** where supported: status, tool calls, permission prompts. | P1 |
-| AG-5 | Agent state shown per session: working / needs input / done / error. | P0 basic → P1 via ACP |
-| AG-6 | Give the agent its environment's details (URL, database name, ports) via env vars and a generated context file, so it can test its own work. | P1 |
+| AG-2 | Run any agent in a real pseudo-terminal (PTY), so every CLI agent works unmodified with its own login. Until ACP lands, a session's Agent view **is** this terminal: the agent's own interface. | P0 |
+| AG-3 | **Agent definitions** as data: name, command, arguments, **prompt argument** (how to pass a first prompt), and an optional **context argument** (AG-6). Built in for known agents; users can add custom ones. | P0 |
+| AG-4 | Structured sessions via **ACP (Agent Client Protocol)** where supported: status, tool calls, permission prompts, the agent's question quoted in notifications. | P1 |
+| AG-5 | **Agent state** per session: working / needs input / done / error. Basic: from the agent's own hooks where it has them (Claude Code: hooks passed with `--settings` that call the control endpoint) and output heuristics otherwise, shown as a guess. Precise: via ACP. | P0 basic → P1 via ACP |
+| AG-6 | The agent knows its environment: `DAILIES_URL`, `DAILIES_DATABASE`, `DAILIES_SESSION` and `DAILIES_PORT_<PROCESS>` in its terminal and the session shell; a `.dailies/context.md` file in the worktree, excluded through `.git/info/exclude`; and the agent definition's context argument (Claude Code: `--append-system-prompt`) to point the agent at it. Dailies never edits `CLAUDE.md` or `AGENTS.md`. | P1 |
 
 ### 7.3 Sessions
 
-| Mode | Where the agent works | Branch | Environment |
-|------|----------------------|--------|-------------|
-| **Single session** | The project's main working directory | Current branch | The project's main environment |
-| **Worktree session** | A new git worktree | New branch | Its own full environment (§7.4) |
+| Mode | Where the agent works | Branch | Environment | Agent |
+|------|----------------------|--------|-------------|-------|
+| **Single session** | The main checkout | Its current branch | None; uses whatever already runs the main checkout | Required |
+| **Worktree session** | A new git worktree | New branch from the **base branch** | Its own (§7.4) | Optional |
+
+The main checkout is **not** a session.
 
 | ID | Requirement | Priority |
 |----|-------------|----------|
-| SE-1 | Create a **single session**: launch an agent in the main working directory, no new branch or worktree. | P0 |
-| SE-2 | Create a **worktree session**: new branch + worktree + environment + agent, in one action. | P0 |
+| SE-1 | Create a **single session**: launch an agent in the main checkout, no new branch or worktree. | P0 |
+| SE-2 | Create a **worktree session**: new branch + worktree + environment, then the agent (if any), in one action. | P0 |
 | SE-3 | Choose the mode per session; default mode configurable per project. | P0 |
 | SE-4 | Run several sessions and switch between them; worktree sessions run fully in parallel. | P0 |
-| SE-5 | Warn before starting a single session where another session is already active in the same directory. | P0 |
-| SE-6 | Same prompt to multiple agents (one worktree session each) to compare their results as running apps. | P1 |
-| SE-7 | Persist sessions across app restarts; reattach or resume where the agent supports it. | P1 |
-| SE-8 | End a session. Single: stop agent; never modify the working directory. Worktree: stop agent and environment; optionally remove worktree and **drop its database** (warn on uncommitted changes). | P0 |
+| SE-5 | Warn before starting a single session where another session is already active in the main checkout. | P0 |
+| SE-6 | Same prompt to multiple agents (one worktree session each, named `<branch>-<agent>`) to compare their results as running apps. | P1 |
+| SE-7 | Persist sessions. When the host restarts, environments come back up (P0, [ADR-0001](../adr/0001-one-host-process-runs-the-core.md)); agents resume where their CLI supports it (P1). | P0 / P1 |
+| SE-8 | **Session outcomes.** Worktree session: **Stop** (stop agent and processes, keep everything), **Keep** (RV-6), **Cut** (remove every owned resource including the branch, without merging; the confirmation lists unmerged commits and the database that will be lost). Single session: **End** (stop the agent; never touch the main checkout). Kept or cut sessions leave the app; no archive in v1. | P0 |
 | SE-9 | Move a single session into a worktree, carrying its uncommitted changes. | P2 |
+| SE-10 | The agent starts once the environment is ready, so it never races dependency installs or database cloning. If setup fails, the session shows the error and offers **Start agent anyway**. | P0 |
+| SE-11 | **Naming.** The session name is the branch name as typed. Its slug (lowercase; runs of other characters become `-`; at most 40 characters; `-xxxx` appended on collision or truncation) is fixed at creation and used for the session URL, the worktree folder (`~/.dailies/worktrees/<project>/<slug>`) and the session database name (`<project>_<slug>`, `-` → `_`, within engine limits). The base branch is the main checkout's current branch unless `base_branch` is set. | P0 |
+| SE-12 | A worktree session can have **no agent**: a running copy of any branch, e.g. a teammate's. | P0 |
 
 ### 7.4 Environments (the core differentiator)
 
-Each worktree session gets an environment; the main checkout has one too.
+Each worktree session gets an **environment**. The main checkout has none in Dailies; it keeps running however the user runs it.
 
 | ID | Requirement | Priority |
 |----|-------------|----------|
-| EN-1 | **Copy or symlink gitignored files** listed in config (`.env`, `.env.local`, certs, `config/master.key`, `storage/app/public`…). | P0 |
-| EN-2 | **Dependencies**: run configured install steps; reuse the parent's `vendor`/`node_modules` when lock files are identical (copy-on-write clone where the filesystem supports it). | P0 |
-| EN-3 | **Database per session**, modes `shared` / `clone` / `empty` (+ migrate), for **MySQL, MariaDB, PostgreSQL, and SQLite**, on servers the user already runs. | P0 (SQLite, MySQL, Postgres) |
-| EN-4 | **Env rewriting**: update `APP_URL`, `DB_DATABASE`/`DATABASE_URL`, `SESSION_DOMAIN`, `SANCTUM_STATEFUL_DOMAINS`, CORS origins, and any key listed in config, with placeholders like `{{url}}`, `{{domain}}`, `{{branch}}`, `{{database}}`, `{{port}}`. | P0 |
-| EN-5 | **Multiple processes per environment** (web server, queue worker, scheduler, Vite, websockets), each with an auto-assigned port and injected env. Procfile-compatible. | P0 |
-| EN-6 | **Stable HTTPS URLs** via a built-in reverse proxy and local certificate authority: `<branch>.<project>.localhost` (or `.test`). Subdomains of the parent so parent-scoped cookies keep working. | P0 |
+| EN-1 | **Copy or link gitignored files** listed in config: `[copy] files` are copied, `[copy] link` are symlinked to the main checkout (`.env`, certs, `config/master.key`, `storage/app/public`…). | P0 |
+| EN-2 | **Dependencies**: for each dependency pair (lockfile → directory → install command), reuse the main checkout's directory by copy-on-write clone when the lockfile is identical; otherwise run the install command. | P0 |
+| EN-3 | **Session database** per worktree session, modes `shared` / `clone` / `empty`, plus an `after` command (e.g. migrate). Engines: SQLite, MySQL (P0); PostgreSQL, MariaDB (P1). Created on the project's shared services ([ADR-0007](../adr/0007-session-databases-use-an-admin-login-and-server-side-cloning.md)): the connection is read from the env file through the preset; Sail container host names become `127.0.0.1` and the published port; an admin login creates the database and grants the app user access; MySQL is cloned on the server with SQL, so no client tools are needed. If the shared services are down, setup stops with a clear message. | P0 (SQLite, MySQL) |
+| EN-4 | **Env rewriting**: the worktree's env file (default `.env`) is the source of truth and is rewritten with the session's values (`APP_URL`, `DB_DATABASE`/`DATABASE_URL`, `SESSION_DOMAIN`, `SANCTUM_STATEFUL_DOMAINS`, CORS origins, any key in config) using placeholders like `{{url}}`, `{{domain}}`, `{{session}}`, `{{branch}}`, `{{database}}`, `{{ports.<process>}}`. `DAILIES_*` variables are also injected into every process. ([ADR-0005](../adr/0005-session-env-file-is-the-source-of-truth.md)) | P0 |
+| EN-5 | **Multiple processes per environment** (web server, queue workers, scheduler, Vite, websockets), each supervised separately with its own allocated port (`{{ports.<name>}}`, `SERVER_PORT`/`PORT`) and injected env. The list comes from a **process source**: Laravel's `php artisan dev:list --json` (Laravel with `artisan dev`; older versions fall back to preset defaults), Rails' `Procfile.dev` (P1), or the `[processes]` table, whose entries add to or override the imported ones. The process named `server` or `web` (configurable) receives the session URL. ([ADR-0006](../adr/0006-laravel-processes-come-from-artisan-dev.md)) | P0 |
+| EN-6 | **Session URLs** via a built-in reverse proxy and local certificate authority: `https://<slug>.<project>.localhost:7443` (port configurable), served on loopback with no admin rights. Cookies are **isolated per session** by rewriting `SESSION_DOMAIN`. An opt-in, one-time admin setup gives **clean URLs** (port 443, no port in the URL) and makes the system resolve `*.localhost`, so Safari and server-side calls work. ([ADR-0003](../adr/0003-localhost-urls-on-a-high-port.md)) | P0 (clean URLs in M1) |
 | EN-7 | **Open in real browser**: one click opens the session's URL in the user's default (or chosen) browser. | P0 |
 | EN-8 | **Lifecycle hooks**: `after_create`, `before_start`, `before_delete` commands (e.g. `php artisan storage:link`, `bin/rails db:prepare`, `npx prisma migrate deploy`). | P0 |
-| EN-9 | Start / stop / restart an environment; stream each process's logs. | P0 |
+| EN-9 | Start / stop / restart an environment and each of its processes; stream each process's logs. | P0 |
 | EN-10 | Redis isolation per session (separate logical DB or key prefix). | P1 |
-| EN-11 | Auto-stop idle environments after a configurable time. | P1 |
-| EN-12 | **Herd delegation**: for a Laravel project served by Laravel Herd, create and manage the session via Herd Workspaces (`herd workspace …`) instead of the built-in environment layer. | P1 |
+| EN-11 | Auto-stop idle environments after a configurable time (a **Stop**). | P1 |
+| EN-12 | **Herd delegation**: for a Laravel project served by Laravel Herd, create and manage the session via Herd Workspaces instead of the built-in environment layer. | P2 |
 | EN-13 | Per-session `docker compose` stack with a unique project name, for apps that need it. | P2 |
 | EN-14 | Open two sessions in the browser side by side (e.g. two agents' results, or a session vs main). | P1 |
+| EN-15 | **The app works under the HTTPS session URL without code changes**: the app sees requests as HTTPS (Laravel: the preset's `server` process tells PHP the request is secure), and the Vite dev server, including hot reload, works on the session page. The exact Vite approach is settled by an M0 spike. | P0 |
+| EN-16 | Session database actions: **Re-clone from main** and **Reset empty** (then the `after` command). | P1 |
 
 ### 7.5 Review and Git
 
 | ID | Requirement | Priority |
 |----|-------------|----------|
-| RV-1 | Changed files and diffs per session. | P0 |
-| RV-2 | Single session: commit or discard on the current branch. Worktree session: commit, discard, or **merge into base and clean up** (worktree, database, URL) in one action. | P0 |
+| RV-1 | Changed files and diffs per session, as uncommitted changes or the whole branch vs its base branch, refreshed live while the agent edits. | P0 |
+| RV-2 | Stage or discard per file; commit. A single session commits or discards on the current branch. | P0 |
 | RV-3 | Open a file or the worktree in the user's editor (VS Code, PhpStorm, Zed…). | P0 |
 | RV-4 | Comments on diff lines, sent back to the agent as a follow-up prompt. | P1 |
 | RV-5 | Create a GitHub PR from a session branch (via `gh` if installed). | P2 |
+| RV-6 | **Keep**: merge the session branch into its base branch, then remove the chosen owned resources (one checkbox each: processes and route, session database, worktree, branch). Strategy: **squash** by default, or merge commit, or rebase. The merge runs inside the main checkout only if it is on the base branch, has no uncommitted changes, and has no active single session; otherwise Dailies refuses and says why. If the base branch isn't checked out anywhere, Dailies merges without a checkout. Uncommitted session files are committed first with a message the user writes. On a conflict, nothing changes, and Dailies offers to ask the agent to rebase onto the base branch. Afterwards, Dailies reminds the user that the main checkout may need migrations or an install. | P0 |
+| RV-7 | **Overlap** warning: show when two open sessions of a project changed the same file. | P1 |
 
 ### 7.6 Terminals and Notifications
 
@@ -160,134 +176,171 @@ Each worktree session gets an environment; the main checkout has one too.
 |----|-------------|
 | NF-1 | No account, no telemetry, no network calls of its own; only the agents talk to their providers. |
 | NF-2 | Never stores or handles model credentials; agents use their own existing auth. |
-| NF-3 | A new worktree session is browsable in under ~30 seconds for a typical project with warm dependencies. |
+| NF-3 | A new worktree session is browsable in under ~30 seconds for a typical project with warm dependencies (lockfiles unchanged). |
 | NF-4 | Lightweight: native app + Rust core, low idle memory. |
 | NF-5 | A crashing agent, process, or environment never takes down the app or other sessions. |
-| NF-6 | Destructive actions (drop database, remove worktree, discard changes) always confirm and state exactly what will be lost; never drop a database Dailies didn't create; never touch the main database. |
-| NF-7 | Proxy and control endpoints listen on loopback only and require a per-install token, so other local processes or browser tabs can't trigger actions. |
+| NF-6 | Destructive actions (drop database, remove worktree, delete branch, discard changes) always confirm and state exactly what will be lost. Dailies removes only **owned resources**, each recorded the moment it is created (before the next setup step runs, so a half-finished setup can still be cut). It never touches the main checkout's database or files. |
+| NF-7 | The proxy and the control endpoint listen on loopback only. The control endpoint requires a per-install token; agent hooks use a per-session token. Other local processes or browser tabs can't trigger actions. |
 | NF-8 | License: **MIT**. Do not copy code from AGPL projects (e.g. Maestro); MIT projects (isola, Orca, Sidebranch) may be studied and reused with attribution. |
+| NF-9 | From M1, macOS releases are signed and notarized (Apple Developer Program) and distributed through GitHub Releases and a Homebrew cask. |
+| NF-10 | Exactly one host process runs the core at a time (`dailies serve` or the app); every other caller is a client of its control endpoint. ([ADR-0001](../adr/0001-one-host-process-runs-the-core.md)) |
 
 ## 9. Per-Repository Config (`.dailies.toml`)
 
-Committed to the repo; a `.dailies.local.toml` (gitignored) holds personal overrides. Laravel example:
+Committed to the repo; `.dailies.local.toml` (gitignored) holds personal overrides. Values merge in this order: **stack preset → `.dailies.toml` → `.dailies.local.toml`**. Unknown keys are errors.
+
+A typical Laravel project needs only this, because the `laravel` preset supplies everything else:
 
 ```toml
-default_mode = "worktree"          # or "single"
+stack = "laravel"                  # stack preset: laravel (P0) | rails | node | django (P1)
+default_mode = "worktree"          # worktree | single
 
 [copy]
-files = [".env", "storage/app/public"]
-
-[install]
-steps = ["composer install", "npm install"]
-reuse_when_lockfiles_match = true
+files = [".env"]                   # copied into each worktree
+link  = ["storage/app/public"]     # symlinked to the main checkout
 
 [database]
-mode = "clone"                     # shared | clone | empty
-migrate = true                     # run migrations on "empty"
-migrate_command = "php artisan migrate --seed"
-
-[env]
-APP_URL = "{{url}}"
-DB_DATABASE = "{{database}}"
-SESSION_DOMAIN = "{{domain}}"
-VITE_PORT = "{{ports.vite}}"
-
-[processes]
-web   = "php artisan serve --port={{ports.web}}"
-queue = "php artisan queue:work"
-vite  = "npm run dev -- --port={{ports.vite}}"
+mode  = "clone"                    # shared | clone | empty
+after = "php artisan migrate --force"   # runs after clone or empty, against the session database
 
 [hooks]
-after_create  = ["php artisan key:generate --force", "php artisan storage:link"]
+after_create  = ["php artisan storage:link"]
 before_delete = ["php artisan queue:clear"]
-
-[herd]
-delegate = true                    # use Herd Workspaces when Herd serves this site
 ```
 
-Rails example (`processes`):
+Never run `php artisan key:generate` in a hook when cloning: a new `APP_KEY` makes encrypted columns and stored sessions in the cloned database unreadable.
+
+What the `laravel` preset supplies (each can be overridden in either file):
+
+```toml
+base_branch = "<main checkout's current branch>"
+
+[env]
+file = ".env"                      # the env file Dailies rewrites
+
+[env.set]                          # rewritten in the session's env file
+APP_URL                  = "{{url}}"
+DB_DATABASE              = "{{database}}"
+SESSION_DOMAIN           = "{{domain}}"
+SANCTUM_STATEFUL_DOMAINS = "{{domain}}:{{proxy_port}}"
+SERVER_PORT              = "{{ports.server}}"
+
+[database.connection]              # where the connection is read from
+keys = "DB_*"                      # DB_CONNECTION, DB_HOST, DB_PORT, DB_DATABASE, DB_USERNAME, DB_PASSWORD
+
+[[install]]                        # dependency pairs; npm, yarn and pnpm lockfiles are detected
+lockfile = "composer.lock"
+dir      = "vendor"
+command  = "composer install"
+
+[[install]]
+lockfile = "package-lock.json"
+dir      = "node_modules"
+command  = "npm ci"
+
+[processes]
+from = "artisan-dev"               # process source; older Laravel falls back to server/queue/vite defaults
+
+[proxy]
+process = "server"                 # the process that receives the session URL
+```
+
+Personal overrides, e.g. the admin login used to create session databases (Sail preset default: `root` with `DB_PASSWORD`):
+
+```toml
+# .dailies.local.toml
+[database.admin]
+user         = "root"
+password_env = "DB_PASSWORD"       # read from the session's env file
+```
+
+Extra processes add to (or replace by name) the imported ones:
 
 ```toml
 [processes]
-web = "bin/rails server -p {{ports.web}}"
-css = "bin/rails tailwindcss:watch"
-job = "bin/jobs"
-
-[env]
-DATABASE_URL = "{{database_url}}"
+reverb = "php artisan reverb:start --port={{ports.reverb}}"
 ```
+
+Rails example (P1):
+
+```toml
+stack = "rails"                    # DATABASE_URL, Procfile.dev, process "web"
+
+[copy]
+files = ["config/master.key", ".env"]
+
+[database]
+mode  = "clone"
+after = "bin/rails db:prepare"
+```
+
+**Placeholders:** `{{url}}` (full session URL), `{{domain}}` (host without port), `{{session}}` (slug), `{{branch}}`, `{{database}}`, `{{database_url}}`, `{{ports.<process>}}`, `{{proxy_port}}`, `{{tls.cert}}`, `{{tls.key}}`.
 
 ## 10. Architecture
 
-Shared Rust core with thin native UI shells.
+Shared Rust core with thin native UI shells. Details in [`architecture.md`](architecture.md); decisions in [`docs/adr/`](../adr/).
 
 ```
-┌──────────────────┐ ┌──────────────────┐ ┌──────────────────┐
-│ macOS shell      │ │ Linux shell      │ │ Windows shell    │
-│ SwiftUI          │ │ GTK (gtk-rs)     │ │ WinUI / C#       │
-│ SwiftTerm        │ │ VTE              │ │ ConPTY terminal  │
-│      (v1)        │ │    (later)       │ │    (later)       │
-└────────┬─────────┘ └────────┬─────────┘ └────────┬─────────┘
-         │ UniFFI             │ direct Rust        │ UniFFI (C#)
-┌────────┴────────────────────┴────────────────────┴─────────┐
-│                    dailies-core (Rust)                      │
-│  projects · sessions · git/worktrees · agent runner         │
-│  environments: copy · install · database · env rewrite      │
-│  process manager · port allocator · HTTPS proxy + local CA  │
-│  Herd adapter · config · events · persistence               │
-└─────────────────────────────────────────────────────────────┘
+┌──────────────────┐ ┌──────────────────┐ ┌──────────────────┐ ┌──────────────────┐
+│ macOS shell      │ │ Linux shell      │ │ Windows shell    │ │ dailies CLI      │
+│ SwiftUI          │ │ GTK (gtk-rs)     │ │ WinUI / C#       │ │ serve = host     │
+│ SwiftTerm        │ │ VTE              │ │ ConPTY terminal  │ │ other = client   │
+│  (M1, host)      │ │  (M4, host)      │ │  (M5, host)      │ │  (M0)            │
+└────────┬─────────┘ └────────┬─────────┘ └────────┬─────────┘ └────────┬─────────┘
+         │ UniFFI             │ direct Rust        │ UniFFI (C#)        │ direct / control endpoint
+┌────────┴────────────────────┴────────────────────┴────────────────────┴─────────┐
+│                               dailies-core (Rust)                                │
+│  projects · sessions · git/worktrees · agent runner                              │
+│  environments: copy · deps · session database · env rewrite · hooks              │
+│  process sources · process manager · ports · HTTPS proxy + local CA              │
+│  stack presets · config · events · store (owned resources) · control endpoint    │
+└──────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-| Module | Responsibility | Candidate crates |
-|--------|----------------|------------------|
-| `git` | Worktrees, branches, diffs, commits, merges | shell out to `git` (simplest, full worktree support) |
-| `agents` | Detect agents, PTY runner, ACP client | `portable-pty`, ACP Rust crate |
-| `env` | File copy (copy-on-write where available), install steps, env rewriting | `reflink-copy`, `dotenvy` |
-| `db` | Create / clone / drop per-session databases | `sqlx` (MySQL, Postgres), file copy for SQLite; `mysqldump` fallback |
-| `procs` | Run and supervise multiple processes per environment, logs | `tokio::process` |
-| `ports` | Stable per-session port allocation (hash-based, skip in-use) | std |
-| `proxy` | `*.localhost` routing, HTTPS with local CA | `hyper`/`axum`, `rcgen`, `rustls` |
-| `herd` | Detect Herd; drive `herd workspace` commands | CLI calls |
-| `config` | Parse `.dailies.toml` + local overrides | `serde`, `toml` |
-| `store` | Persist projects and sessions | `rusqlite` |
-| `ffi` | API for native shells | `uniffi` |
-
-**Rules:** all logic lives in the core; shells only render state and forward actions. A `dailies` CLI exercises the core headlessly (useful for testing and for agents).
+**Rules:** all logic lives in the core; shells only render state and forward actions. One host process runs the core at a time; the `dailies` CLI either is the host (`dailies serve`) or a client of the running host.
 
 ## 11. Milestones
 
 | Milestone | Scope |
 |-----------|-------|
-| **M0 — Core spike (CLI)** | Worktree session for a Laravel project: copy `.env`, reuse/install deps, clone a **SQLite and MySQL** database, rewrite env, run `web` + `vite`, serve at `https://<branch>.<project>.localhost`, open in browser. Teardown drops everything it created. |
-| **M1 — macOS MVP** | SwiftUI app: projects, single + worktree sessions, agent terminal, environment status and logs, open-in-browser, diffs, commit / merge-and-clean-up. All P0. |
-| **M2 — Any stack** | Postgres, Rails/Node/Django templates, stack detection, Redis isolation, notifications, ACP. |
-| **M3 — Herd & compare** | Herd delegation, side-by-side browser compare, same-prompt-to-many-agents. |
+| **M0 — Core (CLI)** | Worktree sessions for Laravel projects from the CLI: `dailies serve` (host), `project add`, `session create / stop / start / cut`, `config show`, `trust`, `open`, `logs`. Copy and link files, reuse or install dependencies, SQLite and MySQL session databases on shared services, env rewrite, `artisan dev` processes, Vite and HTTPS working under `https://<slug>.<project>.localhost:7443` in Chrome. Store with owned resources from day one; sessions restored when the host restarts. Accepted on **vensure** (MySQL on Sail) and **techdepcrm** (SQLite). |
+| **M1 — macOS MVP** | SwiftUI app as the host: projects, single and worktree sessions, agent terminal with basic agent state, environment status and logs, changes with live diffs, staging and commit, Keep / Cut / Stop / End, session shell, open in browser and editor, opt-in clean URLs, signed and notarized releases. All P0. |
+| **M2 — Any stack** | Rails, Node and Django presets, stack detection, PostgreSQL and MariaDB, `Procfile.dev`, Redis isolation, idle auto-stop, session database re-clone and reset. |
+| **M3 — Agents & compare** | ACP structured view, agent environment context (AG-6), agent resume, notifications, same prompt to many agents, side-by-side browser compare, overlap warning, review comments to the agent. |
 | **M4 — Linux** | GTK shell; GitHub Actions releases. |
 | **M5 — Windows** | WinUI shell; ConPTY and path handling verified. |
+| **Later (P2)** | Herd delegation, per-session Docker Compose, move a single session into a worktree, GitHub PRs. |
 
-## 12. Validation Before Building
+## 12. Acceptance Targets
 
-Spend a few hours with existing tools to confirm the gap is real for the author's daily work:
+The pre-build validation spike (trying Herd Workspaces and isola + Orca first) was dropped: the requirements are clear enough. Instead:
 
-1. **Laravel Herd Workspaces** + an agent on a real Laravel project.
-2. **isola + Orca** on a Node or Rails project.
-3. Write down every friction point; those become the M0/M1 acceptance criteria.
+- **Manual acceptance** runs on the author's real projects: **vensure** (Laravel 13, MySQL on Sail, `artisan dev` with several queue listeners, Valet for main) and **techdepcrm** (Laravel 13, SQLite, Vite, database queue).
+- **Automated tests** run against small generated fixture repositories in `tests/fixtures/`.
 
 ## 13. Risks
 
 | Risk | Mitigation |
 |------|------------|
-| Herd already serves Laravel well. | Delegate to Herd (EN-12); win on Node, Rails, Django, Linux, and open source. |
-| Database cloning differs per engine and can be slow for large DBs. | Start with SQLite + MySQL; Postgres template cloning; `empty` + seed mode as a fast alternative. |
-| Agent state from raw PTY output is unreliable. | ACP where available; simple, clearly labeled heuristics otherwise. |
-| `*.localhost` and local CA trust vary by OS/browser. | One-time trust step with clear instructions; fallback to `localhost:<port>`. |
+| Herd already serves Laravel well. | Focus on Sail/Valet users and on other stacks; Herd delegation is P2. |
+| Database cloning differs per engine and can be slow for large DBs. | Server-side SQL cloning for MySQL (no data through the host); `empty` + `after` command as the fast alternative; Postgres template cloning in M2. |
+| Agent state from raw PTY output is unreliable. | The agent's own hooks where available (Claude Code); clearly labeled heuristics otherwise; ACP in M3. |
+| macOS doesn't resolve `*.localhost` subdomains: Safari, Node and server-side code fail; only Chrome and Firefox resolve them themselves. | Chrome/Firefox in M0; opt-in resolver + port 443 in M1 (needs research: whether macOS honors `/etc/resolver/localhost`). |
+| Laravel behind a TLS proxy sees plain HTTP by default (no trusted proxies), so it generates `http://` links. | The Laravel preset's `server` process tells PHP the request is HTTPS without app changes; verified in the M0 spike. |
+| `laravel-vite-plugin` derives Vite's host from `APP_URL` including its port, and Node can't resolve `*.localhost` on macOS, so its TLS env vars don't work with session URLs. | M0 spike compares plain Vite on `http://localhost` (treated as secure by Chrome), a proxy route for Vite, and TLS env vars once clean URLs exist. |
+| `php artisan dev` only exists in recent Laravel 13 releases. | The preset falls back to `serve`, `queue:listen` and `npm run dev` when `dev:list` is unavailable. |
+| Sail's app user can't create databases. | Admin login (Sail default: `root` with `DB_PASSWORD`), overridable locally. |
 | Three UI shells are a lot for one person. | Strict "logic in core" rule; Linux/Windows after the macOS MVP. |
 | Crowded market, fast-moving competitors. | Stay focused on the environment niche; interoperate rather than compete on orchestration. |
+| Signing and notarization cost money and need an Apple account. | Apple Developer Program from M1; M0 is a CLI built from source. |
 
 ## 14. Open Questions
 
 1. Confirm "Dailies" is free to use: domain (e.g. `dailies.dev`), GitHub org, and a USPTO trademark search.
-2. Default local domain: `.localhost` (no setup, works in modern browsers) vs `.test` (Herd/Valet convention, needs DNS setup).
-3. Should Dailies read existing `herd.yml` / `.isola.toml` / `conductor.json` files to import a project's setup?
-4. Proxy on port 443 (clean URLs, needs privileges) vs a high port.
-5. Merge strategy default: merge commit, squash, or rebase?
+
+Resolved in the 2026-11-02 design review:
+
+- ~~Default local domain~~ → `.localhost` on a high port, with opt-in clean URLs ([ADR-0003](../adr/0003-localhost-urls-on-a-high-port.md)).
+- ~~Import `herd.yml` / `.isola.toml` / `conductor.json`?~~ → No, not in v1.
+- ~~Proxy on 443 vs a high port~~ → High port by default; 443 through the opt-in admin setup in M1.
+- ~~Merge strategy default~~ → Squash.
