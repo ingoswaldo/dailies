@@ -1,0 +1,28 @@
+# Rust
+/target/
+**/*.rs.bk
+*.pdb
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Xcode / SwiftUI shell
+xcuserdata/
+DerivedData/
+*.xcuserstate
+.build/
+.swiftpm/
+
+# Editors
+.idea/
+.vscode/
+*.swp
+
+# Env and local config
+.env
+.env.*
+!.env.example
+.dailies.local.toml
