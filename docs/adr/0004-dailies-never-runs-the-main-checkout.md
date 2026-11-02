@@ -1,0 +1,3 @@
+# Dailies never runs or rewrites the main checkout
+
+The main checkout's app keeps running however the developer runs it today (Sail, Valet, `composer run dev`). Dailies only records its URL; it never starts its processes, rewrites its env file or gives it a Dailies URL. Single sessions use that external app as-is, and worktree sessions clone its database. A reader might expect "Dailies runs every environment, including main"; we chose not to because rewriting `APP_URL` and friends in the user's own `.env` would break the setup they already rely on, and NF-6 forbids touching main. Letting Dailies run the main checkout may come later as an opt-in.

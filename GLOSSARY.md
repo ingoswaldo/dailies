@@ -1,0 +1,97 @@
+# Dailies
+
+Dailies turns every coding-agent session into a running copy of a full-stack web app, which you open in your own browser, judge, and keep or cut.
+
+## Language
+
+### Projects
+
+**Project**:
+A git repository added to Dailies.
+_Avoid_: repo, app, site
+
+**Main checkout**:
+The project's own working directory, on whatever branch you have checked out. You run its app yourself (Sail, Valet, `composer run dev`); Dailies never starts it or rewrites its files.
+_Avoid_: main environment, main session, root
+
+**Shared services**:
+The database, cache and mail servers that the main checkout already runs, and that every session of the project uses (for example the Sail MySQL, Redis and Mailpit containers). Dailies uses them but never runs them.
+_Avoid_: infrastructure, backing services
+
+**Stack preset**:
+Dailies' built-in defaults for one kind of project (for example Laravel): which env values to rewrite, where the database connection comes from, how dependencies are installed, and the process source. A project's config names its preset and only states what differs.
+_Avoid_: template, starter, profile
+
+### Sessions
+
+**Session**:
+A unit of work on one checkout of a project, tracked by Dailies until it is kept or cut. Every session is either a single session or a worktree session.
+_Avoid_: task, job, workspace, run
+
+**Single session**:
+A session whose agent works directly in the main checkout, on its current branch. It has no environment of its own and always has an agent.
+_Avoid_: main session, in-place session
+
+**Worktree session**:
+A session on its own branch and git worktree, with its own environment. Its agent is optional, so it can also be a running copy of any branch, such as a teammate's.
+_Avoid_: branch session, parallel session
+
+**Environment**:
+Everything that makes a worktree session's checkout run as a complete app: copied files, dependencies, its session database, its rewritten env file, its processes and its session URL.
+_Avoid_: stack, instance, sandbox, workspace
+
+**Session database**:
+The database Dailies creates for one worktree session on the project's shared services, as a clone of the main checkout's database or empty.
+_Avoid_: branch database, child database
+
+**Session URL**:
+The HTTPS address a worktree session's app is served at, of the form `<session>.<project>.localhost`.
+_Avoid_: preview URL, site URL
+
+**Owned resource**:
+Something Dailies created and recorded (a session database, worktree, branch or session URL), and therefore the only kind of thing it may remove.
+_Avoid_: managed resource
+
+**Base branch**:
+The branch a worktree session was created from, and the branch it merges into when kept.
+_Avoid_: parent branch, target branch
+
+**Process source**:
+Where an environment's list of processes comes from: the project's own dev runner (`php artisan dev`, `Procfile.dev`) or the `[processes]` table in `.dailies.toml`.
+_Avoid_: process config, Procfile (when meaning the general idea)
+
+**Overlap**:
+Two open sessions of the same project have changed the same file. A warning, not a git merge conflict.
+_Avoid_: conflict (reserved for git merge conflicts)
+
+### Session outcomes
+
+**Stop**:
+Pause a session: stop its agent and processes, keeping its worktree, branch, session database and session URL so it can start again.
+_Avoid_: pause, suspend, end
+
+**Keep**:
+Merge a worktree session's branch into its base branch, then remove its owned resources.
+_Avoid_: accept, approve, ship
+
+**Cut**:
+Remove a worktree session and all its owned resources, including its branch, without merging.
+_Avoid_: delete, discard, end
+
+**End**:
+Close a single session: stop its agent and leave the main checkout exactly as it is.
+_Avoid_: cut, stop, close
+
+### Agents
+
+**Agent**:
+A coding-agent command-line tool the user has installed and logged in to, such as Claude Code, Codex or Gemini CLI.
+_Avoid_: model, assistant, bot
+
+**Agent definition**:
+The data that tells Dailies how to launch an agent: name, command, arguments, and how to pass it a first prompt.
+_Avoid_: agent config, agent profile
+
+**Agent state**:
+What a session's agent is doing right now: working, needs input, done, or error.
+_Avoid_: agent status
