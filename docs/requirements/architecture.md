@@ -1,7 +1,7 @@
 # Dailies — Architecture Specification
 
-> **Status:** Draft v0.1 — 2026-11-02
-> **Companion to:** `requirements.md` (Draft v0.2)
+> **Status:** Draft v0.2 — 2026-11-02 (design review applied)
+> **Companion to:** `requirements.md` (Draft v0.3), `GLOSSARY.md`, `docs/adr/`
 > **Scope:** How the Rust core is split into crates and modules, how they depend on each other, and how long-running work is supervised at runtime.
 
 ---
@@ -15,6 +15,9 @@
 5. **Events flow out, actions flow in.** Shells call the core's API to act; the core pushes state changes to shells through an event bus. Shells never poll.
 6. **No repository pattern.** Each feature crate owns both its logic and its I/O. Where a feature has an entry point worth naming (e.g. database create / clone / drop), it is a small service scoped to that crate.
 7. **Modules first, crates later.** A feature starts as a module inside `dailies-core` and is promoted to its own crate once it stabilizes or slows compilation. Module and crate share the same internal shape, so promotion is cheap.
+8. **One host.** Exactly one process hosts the core at a time: `dailies serve` (M0) or the app (M1+). Every other caller, including CLI commands and agent hooks, is a client of the host's control endpoint. ([ADR-0001](../adr/0001-one-host-process-runs-the-core.md))
+9. **Hands off the main checkout.** Dailies never runs, serves or rewrites the main checkout; single sessions use whatever already runs it. ([ADR-0004](../adr/0004-dailies-never-runs-the-main-checkout.md))
+10. **Record before you continue.** Every step that creates something (branch, worktree, session database, route) records it as an owned resource in the store before the next step runs, so a failed setup can always be cut cleanly.
 
 ### Legend
 
@@ -29,18 +32,18 @@
 
 | Crate | Kind | Responsibility |
 |-------|------|----------------|
-| `dailies-domain` | Pure | Types, config schema, placeholders, policies, events, errors. No I/O, no async. |
-| `dailies-git` | ƒ | Worktrees, branches, status, diffs, commits, merges, GitHub PRs (shells out to `git` / `gh`). |
-| `dailies-agents` | ƒ + ⚙ | Agent detection, PTY runner, state heuristics, ACP client, agent context file. |
-| `dailies-env` | ƒ | Copy gitignored files, dependency reuse/install, `.env` rewriting, hooks, stack detection. |
-| `dailies-db` | ƒ | Per-session databases for MySQL/MariaDB, PostgreSQL, SQLite; Redis isolation. |
-| `dailies-procs` | ƒ + ⚙ | Port allocation, Procfile parsing, process supervision, logs. |
-| `dailies-proxy` | ƒ + ⚙ | HTTPS reverse proxy for `*.localhost`, local CA, control endpoint, activity tracking. |
-| `dailies-herd` | ƒ | Detect Laravel Herd and drive `herd workspace` commands. |
-| `dailies-store` | ƒ | SQLite persistence for projects, sessions, custom agents, and ownership records. |
-| `dailies-core` | ⚙ + ƒ | Public API facade, wiring, runtime, supervision, multi-step workflows, view models. |
+| `dailies-domain` | Pure | Types, naming rules, config schema, stack presets, placeholders, policies, events, errors. No I/O, no async. |
+| `dailies-git` | ƒ | Worktrees, branches, status, diffs, staging, commits, Keep merges, excludes, GitHub PRs (shells out to `git` / `gh`). |
+| `dailies-agents` | ƒ + ⚙ | Agent detection, PTY runner, agent hooks, state heuristics, ACP client, agent context file. |
+| `dailies-env` | ƒ | Copy and link files, dependency reuse/install, env file rewriting, hooks, stack detection. |
+| `dailies-db` | ƒ | Session databases on shared services (connection from env, admin login, create / clone / drop) for SQLite, MySQL, later PostgreSQL and MariaDB; Redis isolation. |
+| `dailies-procs` | ƒ + ⚙ | Port allocation, process sources (`artisan dev`, `Procfile.dev`, table), process supervision, logs. |
+| `dailies-proxy` | ƒ + ⚙ | HTTPS reverse proxy for `*.localhost`, local CA and certificates, control endpoint, activity tracking. |
+| `dailies-herd` | ƒ | (P2) Detect Laravel Herd and drive `herd workspace` commands. |
+| `dailies-store` | ƒ | SQLite persistence for projects, sessions, agent definitions, port allocations, and owned resources. |
+| `dailies-core` | ⚙ + ƒ | Host, public API facade, wiring, runtime, supervision, multi-step workflows, view models. |
 | `dailies-ffi` | Wrapper | UniFFI wrapper over `dailies-core` for Swift and C#. |
-| `dailies-cli` | Binary | Headless CLI over `dailies-core` (M0 first deliverable; also used by agents and tests). |
+| `dailies-cli` | Binary | `dailies serve` hosts the core; every other command is a client of the control endpoint (M0 first deliverable; also used by agents and tests). |
 
 ---
 
@@ -49,13 +52,12 @@
 ```
 dailies/
 ├── Cargo.toml                          # [workspace]
-├── templates/                          # laravel / rails / node / django starters  PR-3
-├── tests/fixtures/                     # tiny Laravel / Rails / Node repos for e2e
+├── tests/fixtures/                     # small generated Laravel / Rails / Node repos for e2e
 ├── docs/
-├── .github/workflows/                  # CI + releases                              M4
+├── .github/workflows/                  # CI (M0) + releases (M1)
 │
 ├── apps/
-│   ├── macos/                          # SwiftUI + SwiftTerm → dailies-ffi          M1
+│   ├── macos/                          # SwiftUI + SwiftTerm → dailies-ffi; privileged helper for clean URLs  M1
 │   ├── linux/                          # gtk-rs + VTE → dailies-core directly       M4
 │   └── windows/                        # WinUI 3 / C# → dailies-ffi                 M5
 │
@@ -67,12 +69,14 @@ dailies/
     ├── dailies-db/
     ├── dailies-procs/
     ├── dailies-proxy/
-    ├── dailies-herd/
+    ├── dailies-herd/                   # P2
     ├── dailies-store/
     ├── dailies-core/
     ├── dailies-ffi/
     └── dailies-cli/
 ```
+
+Everything Dailies writes at runtime lives under `~/.dailies/`: the store (`dailies.db`), the host lock file, the control token, the CA and certificates, logs, and `worktrees/<project>/<slug>`.
 
 ---
 
@@ -84,20 +88,22 @@ No I/O, no async, no dependencies on other Dailies crates.
 
 ```
 dailies-domain/src/
-├── project                 # Project, ProjectId                        PR-1
-├── session                 # SessionId, Mode (single|worktree), Status SE-*
-├── agent                   # AgentDefinition, AgentState               AG-3 AG-5
-├── environment             # EnvStatus, ProcessSpec, ProcessStatus     EN-5 EN-9
-├── database                # Engine, Mode (shared|clone|empty), DbRef  EN-3
-├── site_url                # <branch>.<project>.localhost rules        EN-6
+├── project                 # Project, ProjectId, project name rules      PR-1
+├── session                 # SessionId, Mode (single|worktree), Status, Outcome (stop|keep|cut|end)  SE-*
+├── naming                  # slugs, session URL host, database names, collisions  SE-11
+├── agent                   # AgentDefinition (command, args, prompt arg, context arg), AgentState  AG-3 AG-5
+├── environment             # EnvStatus, ProcessSpec, ProcessStatus, ProcessSourceKind  EN-5 EN-9
+├── database                # Engine, Mode (shared|clone|empty), Connection, DbRef  EN-3
+├── session_url             # https://<slug>.<project>.localhost[:port]  EN-6
 ├── config/
-│   ├── schema              # .dailies.toml shape                       PR-2 §9
-│   ├── merge               # apply .dailies.local.toml overrides
-│   └── placeholders        # {{url}} {{domain}} {{branch}} {{database}} {{ports.x}}  EN-4
+│   ├── schema              # .dailies.toml shape (deny unknown fields)  PR-2 §9
+│   ├── presets             # laravel (P0); rails, node, django (P1)     PR-5
+│   ├── merge               # preset → .dailies.toml → .dailies.local.toml, with value origins
+│   └── placeholders        # {{url}} {{domain}} {{session}} {{branch}} {{database}} {{ports.x}} …  EN-4
 ├── policies/
-│   ├── destructive         # what may be dropped / removed             NF-6
-│   ├── conflict            # active session in the same directory      SE-5
-│   └── merge_strategy      # merge | squash | rebase                   RV-2
+│   ├── destructive         # only owned resources; exact list of what will be lost  NF-6
+│   ├── conflict            # active session in the main checkout        SE-5
+│   └── keep                # merge preconditions + strategy (squash default)  RV-6
 ├── events                  # SessionReady, AgentStateChanged, LogLine, ProcessExited…
 └── error
 ```
@@ -109,10 +115,12 @@ dailies-git/src/
 ├── cmd                     # runs the git binary, parses output
 ├── worktree                # add / remove worktree                     SE-2 SE-8
 ├── branch
-├── status                  # uncommitted-changes check                 SE-8 NF-6
-├── diff                    # changed files + hunks                     RV-1
-├── commit                  # commit / discard                          RV-2
-├── merge                   # merge into base                           RV-2
+├── status                  # uncommitted changes, unmerged commits     SE-8 NF-6
+├── diff                    # changed files + hunks, uncommitted or vs base  RV-1
+├── stage                   # stage / unstage / discard per file        RV-2
+├── commit                                                              RV-2
+├── merge                   # Keep: in the main checkout, or `merge-tree` when base isn't checked out  RV-6
+├── exclude                 # entries in .git/info/exclude              AG-6
 ├── carry                   # move uncommitted changes to a worktree    SE-9
 └── github                  # create PR via `gh`                        RV-5
 ```
@@ -124,42 +132,46 @@ dailies-agents/src/
 ├── detect          ƒ       # find claude, codex, gemini, opencode… on PATH  AG-1
 ├── pty             ƒ       # spawn in a pseudo-terminal (portable-pty)      AG-2
 ├── runner          ⚙       # one per agent: owns the PTY, streams output    AG-2
+├── hooks           ƒ       # agent hook settings that call the control endpoint (Claude Code --settings)  AG-5
 ├── heuristics      ƒ       # guess state from raw PTY output                AG-5
-├── acp/                    # Agent Client Protocol                          AG-4
+├── acp/                    # Agent Client Protocol                          AG-4 (M3)
 │   ├── client      ⚙
 │   └── mapping     ƒ       # ACP messages → AgentState
-└── context_file    ƒ       # URL, DB name, ports written for the agent      AG-6
+└── context_file    ƒ       # .dailies/context.md: URL, database, processes  AG-6 (M3)
 ```
 
 ### 4.4 `dailies-env` — ƒ
 
 ```
 dailies-env/src/
-├── copy                    # copy/symlink gitignored files, reflink where available  EN-1
-├── deps                    # lockfile hashing, reuse parent deps, install steps      EN-2
-├── dotenv                  # rewrite APP_URL, DB_DATABASE, SESSION_DOMAIN…           EN-4
-├── hooks                   # after_create, before_start, before_delete               EN-8
-└── stack_detect            # artisan, package.json, Gemfile, manage.py → template    PR-3
+├── copy                    # copy and link files, reflink where available     EN-1
+├── deps                    # dependency pairs: lockfile compare, clone or install  EN-2
+├── dotenv                  # rewrite the session's env file                   EN-4
+├── hooks                   # after_create, before_start, before_delete        EN-8
+└── stack_detect            # artisan, package.json, Gemfile, manage.py → preset  PR-3
 ```
 
 ### 4.5 `dailies-db` — ƒ
 
 ```
 dailies-db/src/
-├── service                 # create / clone / drop entry point         EN-3
-├── naming                  # safe database name from branch
-├── mysql                   # sqlx + mysqldump fallback (also MariaDB)
-├── postgres                # template cloning
+├── service                 # create / clone / drop entry point          EN-3
+├── connection              # read from env via preset; Sail host → 127.0.0.1 + published port; admin login
+├── mysql                   # server-side clone with SQL (no mysqldump)   ADR-0007
 ├── sqlite                  # file copy
-└── redis                   # logical DB / key prefix                   EN-10
+├── postgres                # template cloning                            M2
+└── redis                   # logical DB / key prefix                     EN-10 (M2)
 ```
 
 ### 4.6 `dailies-procs`
 
 ```
 dailies-procs/src/
-├── ports           ƒ       # hash-based allocator, skip in-use ports   EN-5
-├── spec            ƒ       # Procfile-compatible parsing               EN-5
+├── ports           ƒ       # hash-based allocator, skip in-use ports, persisted  EN-5
+├── source/         ƒ       # process sources                           EN-5 ADR-0006
+│   ├── artisan_dev         # `php artisan dev:list --json`, fallback to preset defaults
+│   ├── procfile            # Procfile.dev                               M2
+│   └── table               # [processes] entries (add / override by name)
 ├── process         ⚙       # one per process: run, restart, capture    EN-5
 ├── group           ⚙       # all processes of one environment          EN-9
 └── logs            ƒ       # ring buffer per process                   EN-9
@@ -169,18 +181,21 @@ dailies-procs/src/
 
 ```
 dailies-proxy/src/
-├── server          ⚙       # single app-wide HTTPS reverse proxy       EN-6
+├── server          ⚙       # single app-wide HTTPS reverse proxy, loopback :7443, WebSockets  EN-6
 ├── routes          ƒ       # host → port table
 ├── activity        ƒ       # last request time per route               EN-11
-├── control         ⚙       # local control endpoint                    NF-7
-├── auth            ƒ       # loopback only + per-install token         NF-7
+├── control         ⚙       # local control endpoint (CLI clients, agent hooks)  NF-7 NF-10
+├── auth            ƒ       # loopback only + per-install token + per-session hook tokens  NF-7
+├── resolver        ⚙       # tiny DNS for *.localhost, used by the opt-in clean-URL setup  M1
 └── ca/
     ├── authority   ƒ       # local certificate authority (rcgen + rustls)  EN-6
-    ├── leaf        ƒ       # per-host certificates
+    ├── leaf        ƒ       # per-host certificates, also written to disk for dev servers
     └── trust       ƒ       # one-time OS trust step                    Risks §13
 ```
 
-### 4.8 `dailies-herd` — ƒ
+The privileged part of the clean-URL setup (binding port 443, installing the resolver file) lives in a signed helper inside `apps/macos`, not in the core.
+
+### 4.8 `dailies-herd` — ƒ (P2)
 
 ```
 dailies-herd/src/
@@ -194,34 +209,39 @@ dailies-herd/src/
 dailies-store/src/
 ├── migrations/
 ├── projects                                                            PR-1 PR-4
-├── sessions                # persisted for restart / reattach          SE-7
+├── sessions                # persisted for restart / restore           SE-7
 ├── agents                  # custom agent definitions                  AG-3
-└── ownership               # every DB / worktree / route Dailies created  NF-6
+├── ports                   # stable port allocations per session process  EN-5
+└── ownership               # every branch / worktree / database / route Dailies created  NF-6
 ```
 
-**Rule:** `ownership` is the single source of truth for NF-6. No database, worktree, or route may be dropped or removed unless an ownership record says Dailies created it.
+**Rule:** `ownership` is the single source of truth for NF-6. No database, worktree, branch, or route may be dropped or removed unless an ownership record says Dailies created it. Records are written as each resource is created (principle 10). The store is part of M0.
 
-### 4.10 `dailies-core` — facade and orchestration
+### 4.10 `dailies-core` — host, facade and orchestration
 
 ```
 dailies-core/src/
+├── host                    # lock file, starts proxy + control endpoint + supervisor  ADR-0001
 ├── app                     # wiring: builds everything at startup (the "container")
 ├── runtime                 # owns the tokio runtime
-├── config                  # reads .dailies.toml + .dailies.local.toml  PR-2
+├── config                  # reads preset + .dailies.toml + .dailies.local.toml  PR-2 PR-5
 ├── events          ⚙       # event bus → shells                         AG-5 TN-2
 ├── supervisor/
-│   ├── session_manager ⚙   # owns all sessions, restores on start       SE-4 SE-7
+│   ├── session_manager ⚙   # owns all sessions, restores on host start  SE-4 SE-7
 │   ├── session         ⚙   # one per session, owns its subtree          NF-5
-│   └── idle_watcher    ⚙   # stops idle environments                    EN-11
+│   └── idle_watcher    ⚙   # stops idle environments                    EN-11 (M2)
 ├── workflows/      ƒ       # multi-step operations across feature crates
 │   ├── create_single                                                    SE-1 SE-5
-│   ├── create_worktree                                                  SE-2
-│   ├── end_session                                                      SE-8
+│   ├── create_worktree                                                  SE-2 SE-10 SE-12
+│   ├── environment_up      # copy → deps → db → env → after → hooks → procs → route
+│   ├── environment_down
+│   ├── stop_start                                                       SE-8 EN-9
+│   ├── restore             # bring environments back when the host starts  SE-7
+│   ├── keep                                                             RV-6
+│   ├── cut                                                              SE-8
+│   ├── end                 # single sessions                            SE-8
 │   ├── compare             # same prompt → many agents                  SE-6
 │   ├── move_to_worktree                                                 SE-9
-│   ├── environment_up      # copy → deps → db → env → hooks → procs → route
-│   ├── environment_down
-│   ├── merge_and_cleanup                                                RV-2
 │   └── review_comments     # diff comments → follow-up prompt           RV-4
 ├── api/                    # public surface, one module per UI area
 │   ├── projects                                                         PR-*
@@ -239,6 +259,7 @@ dailies-core/src/
 - `api/` is the only public surface. Shells, the CLI, and `dailies-ffi` never reach into feature crates directly.
 - `workflows/` is the only place that calls more than one feature crate.
 - `view_models/` are the only types returned to shells; domain types never cross the API boundary.
+- The control endpoint exposes the same `api/` operations to clients; it adds no logic of its own.
 
 ### 4.11 `dailies-ffi` — UniFFI wrapper
 
@@ -255,7 +276,9 @@ dailies-ffi/src/
 
 ```
 dailies-cli/src/
-└── commands/               # project, session, env, logs, trust
+├── serve                   # hosts the core in the foreground
+├── client                  # talks to the running host over the control endpoint
+└── commands/               # project, session, config, env, logs, trust, open
 ```
 
 Built first (M0). Exercises the core headlessly for testing, scripting, and use by agents.
@@ -288,32 +311,31 @@ A feature crate that needs something from another feature crate is a sign the lo
 
 ## 6. Runtime Model (Supervision Tree)
 
-What is alive while the app runs:
+What is alive in the host (`dailies serve` or the app) while it runs:
 
 ```
-dailies-core
+host
 ├── EventBus ⚙ ─────────────────────────────▶ shells (UI updates, notifications)
-├── Proxy ⚙              one for the whole app, routes every *.localhost
-├── ControlEndpoint ⚙
-├── IdleWatcher ⚙        asks Proxy for activity, stops idle environments
+├── Proxy ⚙              one for the whole host, loopback :7443, routes every session URL
+├── ControlEndpoint ⚙    ◀── dailies CLI commands, agent hooks (token-authenticated)
+├── IdleWatcher ⚙        asks Proxy for activity, stops idle environments (M2)
 └── SessionManager ⚙
-     ├── Project "shop" main environment
-     │    └── ProcessGroup ⚙ ── web ⚙ · queue ⚙ · vite ⚙
-     ├── Session "fix-cart" (single, uses the main environment)
+     ├── Session "fix-cart" (single; the main checkout runs outside Dailies)
      │    ├── AgentRunner ⚙  (claude)
      │    └── Terminal ⚙
      └── Session "new-checkout" (worktree)
-          ├── AgentRunner ⚙  (codex)
-          ├── Terminal ⚙
-          └── ProcessGroup ⚙ ── web ⚙ · queue ⚙ · vite ⚙
+          ├── ProcessGroup ⚙ ── server ⚙ · queue ⚙ · vite ⚙
+          ├── AgentRunner ⚙  (codex, started once the environment is ready)
+          └── Terminal ⚙
 ```
 
 **Rules:**
 
 1. Each actor owns its children. A crash affects only that actor; its parent decides whether to restart it or report an error (NF-5).
-2. Ending a session means telling one session actor to shut down its subtree, then running the `end_session` workflow.
-3. Single sessions never own an environment; they use the project's main environment and never modify the working directory on end (SE-8).
+2. Ending a session means telling one session actor to shut down its subtree, then running the `stop`, `keep`, `cut` or `end` workflow.
+3. Single sessions never own an environment. The main checkout is never run by Dailies (ADR-0004), and ending a single session never modifies it (SE-8).
 4. Actors communicate only through messages and the event bus. No shared mutable state between sessions.
+5. Quitting the host stops every actor after a confirmation; on the next start, `restore` brings environments back from the store (SE-7).
 
 ---
 
@@ -321,28 +343,30 @@ dailies-core
 
 ```
 workflows::create_worktree
+ ├─ domain::naming ........................ slug, session URL, database name  SE-11
  ├─ domain::policies::conflict ............ check
- ├─ git ................................... branch + worktree
- ├─ environment_up  (or herd::workspace if [herd] delegate = true)    EN-12
- │   ├─ env::copy ......................... .env, certs                EN-1
- │   ├─ env::deps ......................... reuse or install           EN-2
- │   ├─ db::service ....................... clone / empty + migrate    EN-3
- │   ├─ env::dotenv ....................... APP_URL, DB_DATABASE…      EN-4
- │   ├─ env::hooks ........................ after_create               EN-8
- │   ├─ procs ............................. web, queue, vite + ports   EN-5
- │   └─ proxy::routes ..................... HTTPS URL                  EN-6
- ├─ agents ................................ start agent in PTY         AG-2
- ├─ store ................................. session + ownership        SE-7 NF-6
- └─ events ................................ SessionReady { url } → shells
+ ├─ git ................................... branch + worktree           → owned
+ ├─ environment_up
+ │   ├─ env::copy ......................... copy + link files           EN-1
+ │   ├─ env::deps ......................... clone or install            EN-2
+ │   ├─ db::service ....................... create / clone (connection read from the copied env file)  EN-3 → owned
+ │   ├─ env::dotenv ....................... rewrite the session's env file  EN-4
+ │   ├─ db::service ....................... run the `after` command      EN-3
+ │   ├─ env::hooks ........................ after_create, before_start  EN-8
+ │   ├─ procs::source ..................... artisan dev:list / table    EN-5
+ │   ├─ procs ............................. start processes on allocated ports
+ │   └─ proxy::routes ..................... session URL + certificate   EN-6  → owned
+ ├─ events ................................ EnvironmentReady { url } → shells
+ └─ agents ................................ start agent, if any         SE-10 AG-2
 ```
 
-Teardown (`end_session`, SE-8) runs the same chain in reverse. `domain::policies::destructive` and `store::ownership` are checked before any drop or removal, and the user confirms with an exact list of what will be lost (NF-6).
+Each `→ owned` step writes its ownership record before the next step runs. **Cut** (SE-8) runs the chain in reverse, removing only what ownership records list; `domain::policies::destructive` builds the exact list of what will be lost (unmerged commits, the session database), which the user confirms (NF-6). **Keep** (RV-6) checks `domain::policies::keep`, merges, then runs the same removal for the items the user ticked.
 
 ---
 
 ## 8. Milestone Mapping
 
-### M0 — Core spike (CLI)
+### M0 — Core (CLI)
 
 Start with three crates; features are modules inside `dailies-core`:
 
@@ -351,23 +375,24 @@ crates/
 ├── dailies-domain/
 ├── dailies-core/
 │   └── src/
-│       ├── git/  env/  db/  procs/  proxy/     ← modules for now
-│       ├── supervisor/  workflows/  api/
+│       ├── git/  env/  db/  procs/  proxy/  store/     ← modules for now
+│       ├── host/  supervisor/  workflows/  api/
 │       └── …
 └── dailies-cli/
 ```
 
-Not needed for M0: `agents`, `herd`, `store`, `ffi`.
+Not needed for M0: `agents`, `herd`, `ffi`.
 
 ### Later milestones
 
 | Milestone | Architecture work |
 |-----------|-------------------|
-| **M1 — macOS MVP** | Add `dailies-agents`, `dailies-store`, `dailies-ffi`, `apps/macos`. Promote stable modules to feature crates. |
-| **M2 — Any stack** | Postgres + Redis in `dailies-db`, `stack_detect` + `templates/`, ACP in `dailies-agents`. |
-| **M3 — Herd & compare** | Add `dailies-herd`; `compare` workflow; side-by-side launch. |
+| **M1 — macOS MVP** | Add `dailies-agents` (PTY, hooks, heuristics), `dailies-ffi`, `apps/macos` (the app becomes the host), the signed clean-URL helper and `proxy/resolver`. Promote stable modules to feature crates. |
+| **M2 — Any stack** | Rails / Node / Django presets, `env/stack_detect`, `procs/source/procfile`, Postgres + MariaDB + Redis in `dailies-db`, `idle_watcher`. |
+| **M3 — Agents & compare** | ACP in `dailies-agents`, `context_file`, `compare` workflow, side-by-side launch, overlap detection, review comments. |
 | **M4 — Linux** | `apps/linux` on `dailies-core` directly; CI releases. |
 | **M5 — Windows** | `apps/windows` via `dailies-ffi` (C# bindings); ConPTY + path handling. |
+| **Later (P2)** | `dailies-herd`, a `dailies-compose` feature crate (EN-13), `move_to_worktree`, `git/github`. |
 
 **Promotion rule:** move a module out of `dailies-core` into its own `dailies-*` crate when its API has stopped changing often, or when recompiling it slows down iteration on unrelated code.
 
@@ -379,27 +404,29 @@ Not needed for M0: `agents`, `herd`, `store`, `ffi`.
 |-------------|----------|
 | PR-1, PR-4 | `core/api/projects`, `store/projects`, `domain/project` |
 | PR-2 | `core/config`, `domain/config/schema`, `domain/config/merge` |
-| PR-3 | `env/stack_detect`, `templates/` |
+| PR-3 | `env/stack_detect` |
+| PR-5 | `domain/config/presets`, `domain/config/merge` |
 | AG-1 | `agents/detect` |
 | AG-2 | `agents/pty`, `agents/runner` |
 | AG-3 | `domain/agent`, `store/agents` |
 | AG-4 | `agents/acp` |
-| AG-5 | `agents/heuristics`, `agents/acp/mapping`, `core/events` |
-| AG-6 | `agents/context_file` |
+| AG-5 | `agents/hooks`, `agents/heuristics`, `agents/acp/mapping`, `core/events` |
+| AG-6 | `agents/context_file`, `git/exclude` |
 | SE-1, SE-5 | `core/workflows/create_single`, `domain/policies/conflict` |
-| SE-2 | `core/workflows/create_worktree` |
+| SE-2, SE-10, SE-12 | `core/workflows/create_worktree` |
 | SE-3 | `domain/config/schema` (`default_mode`) |
 | SE-4 | `core/supervisor/session_manager` |
 | SE-6 | `core/workflows/compare` |
-| SE-7 | `store/sessions`, `core/supervisor/session_manager` |
-| SE-8 | `core/workflows/end_session`, `git/status` |
+| SE-7 | `store/sessions`, `core/workflows/restore`, `core/supervisor/session_manager` |
+| SE-8 | `core/workflows/stop_start`, `cut`, `end`, `git/status`, `domain/policies/destructive` |
 | SE-9 | `core/workflows/move_to_worktree`, `git/carry` |
+| SE-11 | `domain/naming` |
 | EN-1 | `env/copy` |
 | EN-2 | `env/deps` |
-| EN-3 | `db/service`, `db/mysql`, `db/postgres`, `db/sqlite` |
+| EN-3 | `db/service`, `db/connection`, `db/mysql`, `db/sqlite`, `db/postgres` |
 | EN-4 | `env/dotenv`, `domain/config/placeholders` |
-| EN-5 | `procs/process`, `procs/spec`, `procs/ports` |
-| EN-6 | `proxy/server`, `proxy/routes`, `proxy/ca`, `domain/site_url` |
+| EN-5 | `procs/source`, `procs/process`, `procs/ports`, `store/ports` |
+| EN-6 | `proxy/server`, `proxy/routes`, `proxy/ca`, `proxy/resolver`, `domain/session_url` |
 | EN-7, EN-14 | `core/api/launch` |
 | EN-8 | `env/hooks` |
 | EN-9 | `procs/group`, `procs/logs`, `core/api/environments` |
@@ -407,13 +434,18 @@ Not needed for M0: `agents`, `herd`, `store`, `ffi`.
 | EN-11 | `core/supervisor/idle_watcher`, `proxy/activity` |
 | EN-12 | `herd/detect`, `herd/workspace` |
 | EN-13 | (P2 — future `dailies-compose` feature crate) |
+| EN-15 | `domain/config/presets` (Laravel `server` process, Vite settings), `proxy/ca/leaf` |
+| EN-16 | `db/service` |
 | RV-1 | `git/diff` |
-| RV-2 | `git/commit`, `git/merge`, `core/workflows/merge_and_cleanup`, `domain/policies/merge_strategy` |
+| RV-2 | `git/stage`, `git/commit` |
 | RV-3 | `core/api/launch` |
 | RV-4 | `core/workflows/review_comments` |
 | RV-5 | `git/github` |
+| RV-6 | `core/workflows/keep`, `git/merge`, `domain/policies/keep` |
+| RV-7 | `git/diff`, `core/workflows` (overlap check across sessions) |
 | TN-1 | `core/api/terminals` |
 | TN-2 | `core/events` → shell-native notifications |
 | NF-5 | `core/supervisor` (actor isolation) |
 | NF-6 | `domain/policies/destructive`, `store/ownership`, `git/status` |
 | NF-7 | `proxy/auth`, `proxy/control` |
+| NF-10 | `core/host` |
