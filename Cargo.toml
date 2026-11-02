@@ -1,0 +1,49 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+# The Rust version the project's guidelines target (.ai/skills/rust-skills). CI checks it.
+rust-version = "1.96"
+repository = "https://github.com/ingoswaldo/dailies"
+publish = false
+
+# Members inherit these with `<name>.workspace = true`, so every crate uses the same version.
+# Libraries report errors with thiserror and log through tracing; the binary uses anyhow and
+# installs the tracing-subscriber.
+[workspace.dependencies]
+dailies-core = { path = "crates/dailies-core" }
+dailies-domain = { path = "crates/dailies-domain" }
+
+anyhow = "1.0.104"
+clap = { version = "4.6.7", features = ["derive"] }
+thiserror = "2.0.21"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+# Members opt in with `[lints] workspace = true`. Warnings fail CI (`-D warnings`).
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+# Restriction lints, opted into one by one. clippy.toml allows unwrap and printing in tests.
+dbg_macro = "warn"
+print_stderr = "warn"
+print_stdout = "warn"
+todo = "warn"
+unwrap_used = "warn"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+# Keep the default panic = "unwind": actor isolation (NF-5) depends on it.
