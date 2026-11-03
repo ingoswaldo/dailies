@@ -5,6 +5,9 @@ use std::fmt;
 use std::ops::RangeInclusive;
 use std::str::FromStr;
 
+use serde::Deserialize;
+
+use crate::config::placeholders::Template;
 use crate::hash::stable_hash;
 use crate::naming::{ProjectName, SessionSlug};
 
@@ -17,7 +20,8 @@ const MAX_PROCESS_NAME_LEN: usize = 32;
 
 /// The name of one of an environment's processes, such as `web` or `queue-high`. It is how
 /// placeholders refer to the process (`{{ports.web}}`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
+#[serde(try_from = "String")]
 pub struct ProcessName(String);
 
 impl ProcessName {
@@ -46,6 +50,14 @@ impl FromStr for ProcessName {
     }
 }
 
+impl TryFrom<String> for ProcessName {
+    type Error = ProcessNameError;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        text.parse()
+    }
+}
+
 impl fmt::Display for ProcessName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
@@ -69,12 +81,29 @@ impl fmt::Display for ProcessNameError {
 
 impl Error for ProcessNameError {}
 
+/// Where an environment's processes come from besides the `[processes]` table: the
+/// project's own dev runner (EN-5, ADR-0006).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProcessSourceKind {
+    /// Laravel's `php artisan dev:list --json`.
+    ArtisanDev,
+}
+
+impl ProcessSourceKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ArtisanDev => "artisan-dev",
+        }
+    }
+}
+
 /// One of an environment's processes: its name and the command that runs it, before
 /// placeholders are filled in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessSpec {
     pub name: ProcessName,
-    pub command: String,
+    pub command: Template,
 }
 
 /// The port a process of a session asks for first: derived from the project, the session

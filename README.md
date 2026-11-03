@@ -39,12 +39,14 @@ dailies session create shop feat-x
 dailies session list
 ```
 
-The session gets its own branch, from the main checkout's current branch, in a worktree at `~/.dailies/worktrees/shop/feat-x`. For now its processes come from the `[processes]` table of the repository's `.dailies.toml`, where `{{ports.<name>}}` is the port Dailies gave that process. The process named `web` is served at the session URL, such as `http://feat-x.shop.localhost:7080`, which Chrome and Firefox open without any setup:
+The session gets its own branch, from the main checkout's current branch, in a worktree at `~/.dailies/worktrees/shop/feat-x`. For now its processes come from the `[processes]` table of the repository's `.dailies.toml`, where `{{ports.<name>}}` is the port Dailies gave that process. The process that `[proxy] process` names, `web` unless it names another, is served at the session URL, such as `http://feat-x.shop.localhost:7080`, which Chrome and Firefox open without any setup:
 
 ```toml
 [processes]
 web = "php -S 127.0.0.1:{{ports.web}} -t public"
 ```
+
+`.dailies.local.toml`, next to `.dailies.toml` in the main checkout and gitignored, holds your personal overrides. With `stack = "laravel"`, the Laravel stack preset supplies the defaults listed in the [requirements](docs/requirements/requirements.md#9-per-repository-config-dailiestoml); sessions of such projects need the `artisan dev` process source, which isn't built yet. `dailies config show shop` prints the effective config, with a comment after each value naming where it came from: the preset, `.dailies.toml` or `.dailies.local.toml`.
 
 `dailies session cut shop/feat-x` stops the processes and removes the route, the worktree and the branch, without merging. It removes only what Dailies created, and asks first unless you pass `--yes`.
 

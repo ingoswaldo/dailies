@@ -15,8 +15,19 @@ use std::process::Command;
 use syn::visit::{self, Visit};
 use syn::{ExprAsync, ExprAwait, ExprClosure, Ident, Signature, UseTree};
 
-/// The crates `dailies-domain` may use at run time, itself included.
-const ALLOWED_RUNTIME_CRATES: &[&str] = &["dailies-domain"];
+/// The crates `dailies-domain` may use at run time, itself included. serde and toml (with
+/// the crates toml is built from) parse config text that the caller has already read.
+const ALLOWED_RUNTIME_CRATES: &[&str] = &[
+    "dailies-domain",
+    "serde",
+    "serde_core",
+    "serde_spanned",
+    "toml",
+    "toml_datetime",
+    "toml_parser",
+    "toml_writer",
+    "winnow",
+];
 
 /// The `std` modules that reach outside the process or drive async code.
 const FORBIDDEN_STD_MODULES: &[&str] = &["env", "fs", "future", "io", "net", "process", "task"];

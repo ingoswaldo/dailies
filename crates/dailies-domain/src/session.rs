@@ -4,9 +4,30 @@ use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
+use serde::Deserialize;
+
 /// The store's id for a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SessionId(pub i64);
+
+/// The two kinds of session (SE-3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SessionMode {
+    /// A worktree session: its own branch, worktree and environment.
+    Worktree,
+    /// A single session: the agent works in the main checkout.
+    Single,
+}
+
+impl SessionMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Worktree => "worktree",
+            Self::Single => "single",
+        }
+    }
+}
 
 /// How far a worktree session's setup got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

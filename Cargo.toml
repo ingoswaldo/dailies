@@ -24,6 +24,8 @@ getrandom = { version = "0.4.3", features = ["std"] }
 http-body-util = "0.1.5"
 hyper = { version = "1.12.0", features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1.21", features = ["tokio"] }
+# Snapshot tests: `.snap` files sit next to the tests and are reviewed like code.
+insta = "1.49.0"
 # Process groups and signals, so stopping a process also stops what it started.
 nix = { version = "0.31.3", features = ["process", "signal"] }
 # bundled: the store doesn't depend on the system's SQLite version.

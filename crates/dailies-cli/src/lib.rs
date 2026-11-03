@@ -32,6 +32,9 @@ enum Command {
     /// Manage projects: the git repositories Dailies knows.
     #[command(subcommand)]
     Project(ProjectCommand),
+    /// Inspect a project's config: its stack preset, .dailies.toml and .dailies.local.toml.
+    #[command(subcommand)]
+    Config(ConfigCommand),
     /// Manage worktree sessions.
     #[command(subcommand)]
     Session(SessionCommand),
@@ -43,6 +46,17 @@ enum ProjectCommand {
     Add {
         /// The top folder of the repository.
         path: PathBuf,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ConfigCommand {
+    /// Print the effective config of a project's main checkout, with a comment after each
+    /// value naming where it came from: the stack preset, .dailies.toml or
+    /// .dailies.local.toml.
+    Show {
+        /// The project's name.
+        project: String,
     },
 }
 
@@ -78,6 +92,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
     match command {
         Command::Serve { proxy_port } => commands::serve::run(proxy_port),
         Command::Project(ProjectCommand::Add { path }) => commands::project::add(&path),
+        Command::Config(ConfigCommand::Show { project }) => commands::config::show(&project),
         Command::Session(SessionCommand::Create { project, branch }) => {
             commands::session::create(&project, &branch)
         }

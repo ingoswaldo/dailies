@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 
 use bytes::Bytes;
-use dailies_domain::naming::SessionRef;
+use dailies_domain::naming::{NameError, ProjectName, SessionRef};
 use http_body_util::{BodyExt, Full};
 use hyper::header::{self, HeaderValue};
 use hyper::{Method, Request};
@@ -23,7 +23,7 @@ use crate::api::ApiError;
 use crate::host::lock::HostInfo;
 use crate::proxy::auth::Token;
 use crate::proxy::control::{self, AddProject, CreateSession};
-use crate::view_models::{CutView, ProjectView, SessionView};
+use crate::view_models::{ConfigView, CutView, ProjectView, SessionView};
 
 /// A connection to the host that runs on a `DAILIES_HOME`.
 #[derive(Debug)]
@@ -58,6 +58,16 @@ impl ControlClient {
         let path = std::path::absolute(path)
             .map_err(|source| ClientError::io("could not resolve the path", source))?;
         self.call(Method::POST, control::PROJECTS, Some(&AddProject { path }))
+    }
+
+    /// The effective config of `project`, with where each value came from (PR-5).
+    pub fn config(&self, project: &str) -> Result<ConfigView, ClientError> {
+        let project: ProjectName = project.parse().map_err(invalid_name)?;
+        self.call(
+            Method::GET,
+            &control::config_path(project.as_str()),
+            None::<&()>,
+        )
     }
 
     /// Creates a worktree session of `project` on the new branch `branch`.
@@ -148,16 +158,20 @@ impl ControlClient {
 }
 
 fn session_path(reference: &str) -> Result<String, ClientError> {
-    let reference: SessionRef =
-        reference
-            .parse()
-            .map_err(|error: dailies_domain::naming::NameError| {
-                ClientError::Api(ApiError::invalid(error.to_string()))
-            })?;
+    let reference: SessionRef = reference.parse().map_err(invalid_name)?;
     Ok(control::session_path(
         reference.project.as_str(),
         reference.slug.as_str(),
     ))
+}
+
+/// A name the caller typed that Dailies could not have given, refused before it is sent.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "taken by value so it fits map_err"
+)]
+fn invalid_name(error: NameError) -> ClientError {
+    ClientError::Api(ApiError::invalid(error.to_string()))
 }
 
 /// Why a call to the host failed.

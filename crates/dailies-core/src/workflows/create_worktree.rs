@@ -8,8 +8,9 @@ use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use dailies_domain::config::placeholders::{self, Placeholder, PlaceholderError};
-use dailies_domain::environment::{ProcessName, ProcessSpec};
+use dailies_domain::config::merge::Origin;
+use dailies_domain::config::placeholders::{MissingValue, Placeholder};
+use dailies_domain::environment::{ProcessName, ProcessSourceKind, ProcessSpec};
 use dailies_domain::naming::{ProjectName, SessionRef, SessionSlug};
 use dailies_domain::session::{OwnedResource, ResourceKind, SessionId, SetupState};
 use dailies_domain::session_url::SessionHost;
@@ -23,8 +24,11 @@ use crate::git::{self, GitError};
 use crate::procs::{Process, ProcessGroup, allocate_port};
 use crate::store::{NewSession, SessionRecord, SessionRow, StoreError};
 
-/// The process the session URL routes to (EN-5). The config can't change it yet.
-const ROUTED_PROCESS: &str = "web";
+/// The process the session URL routes to when the config's `[proxy] process` names none
+/// (EN-5).
+fn default_routed_process() -> ProcessName {
+    "web".parse().expect("`web` is a valid process name")
+}
 
 /// How long the routed process gets to start accepting connections.
 const START_TIMEOUT: Duration = Duration::from_secs(30);
@@ -164,10 +168,29 @@ async fn set_up(core: &Core, session: &SessionRow) -> Result<ProcessGroup, Setup
     )
     .await?;
 
-    let specs = config::read_processes(&session.worktree).await?;
+    let config = config::load(&session.worktree, repo).await?;
+    if let Some(source) = config.processes.from {
+        return Err(SetupError::UnsupportedProcessSource {
+            kind: source.value,
+            origin: source.origin,
+        });
+    }
+    let specs: Vec<ProcessSpec> = config
+        .processes
+        .entries
+        .into_iter()
+        .map(|(name, command)| ProcessSpec {
+            name,
+            command: command.value,
+        })
+        .collect();
+    let routed = config
+        .proxy
+        .process
+        .map_or_else(default_routed_process, |process| process.value);
     let ports = allocate_ports(core, session, &specs).await?;
-    let processes = start_processes(session, &specs, &ports).await?;
-    match route(core, session, &processes).await {
+    let processes = start_processes(core, session, &specs, &ports).await?;
+    match route(core, session, &processes, &routed).await {
         Ok(()) => Ok(processes),
         Err(failure) => {
             processes.stop().await;
@@ -209,19 +232,35 @@ async fn allocate_ports(
 
 /// Starts every process in the worktree. If one can't start, stops the ones that did.
 async fn start_processes(
+    core: &Core,
     session: &SessionRow,
     specs: &[ProcessSpec],
     ports: &BTreeMap<ProcessName, u16>,
 ) -> Result<ProcessGroup, SetupError> {
+    let host = SessionHost::new(&session.project.name, &session.slug);
+    // The values known before the processes start. `{{branch}}` is left out on purpose:
+    // a branch name may hold shell syntax, and commands run through a shell.
+    let value = |placeholder: &Placeholder| match placeholder {
+        Placeholder::Port(name) => ports.get(name).map(u16::to_string),
+        Placeholder::Url => Some(host.url(core.proxy_port)),
+        Placeholder::Domain => Some(host.to_string()),
+        Placeholder::Session => Some(session.slug.to_string()),
+        Placeholder::ProxyPort => Some(core.proxy_port.to_string()),
+        Placeholder::Branch
+        | Placeholder::Database
+        | Placeholder::DatabaseUrl
+        | Placeholder::TlsCert
+        | Placeholder::TlsKey => None,
+    };
     let mut commands = Vec::with_capacity(specs.len());
     for spec in specs {
-        let command = placeholders::render(&spec.command, |placeholder| match placeholder {
-            Placeholder::Port(name) => ports.get(name).map(u16::to_string),
-        })
-        .map_err(|source| SetupError::Placeholder {
-            process: spec.name.clone(),
-            source,
-        })?;
+        let command = spec
+            .command
+            .render(value)
+            .map_err(|source| SetupError::Placeholder {
+                process: spec.name.clone(),
+                source,
+            })?;
         commands.push((spec.name.clone(), command, ports[&spec.name]));
     }
 
@@ -241,14 +280,15 @@ async fn start_processes(
     Ok(processes)
 }
 
-/// Routes the session URL to the routed process, if the environment has one, and waits
-/// until it accepts connections.
+/// Routes the session URL to the process named `routed`, if the environment has one, and
+/// waits until it accepts connections.
 async fn route(
     core: &Core,
     session: &SessionRow,
     processes: &ProcessGroup,
+    routed: &ProcessName,
 ) -> Result<(), SetupError> {
-    let Some(web) = processes.get(ROUTED_PROCESS) else {
+    let Some(routed) = processes.get(routed.as_str()) else {
         return Ok(());
     };
     let host = SessionHost::new(&session.project.name, &session.slug);
@@ -256,8 +296,8 @@ async fn route(
     // entry in Dailies' own table, so cutting one that never went live removes nothing,
     // while a live route without a record could never be cut.
     record_owned(core, session.id, ResourceKind::Route, host.to_string()).await?;
-    core.routes.insert(&host, web.port());
-    wait_until_serving(core, web).await
+    core.routes.insert(&host, routed.port());
+    wait_until_serving(core, routed).await
 }
 
 /// Waits until `process` accepts connections on its port. Fails if it exits first, takes
@@ -355,13 +395,18 @@ fn git_failed(error: &GitError) -> ApiError {
 enum SetupError {
     #[error(transparent)]
     Config(#[from] ConfigError),
+    #[error("the process source `{}` (from the {origin}) is not supported yet", kind.as_str())]
+    UnsupportedProcessSource {
+        kind: ProcessSourceKind,
+        origin: Origin,
+    },
     #[error("no session port is free for the process {0}")]
     NoFreePort(ProcessName),
     #[error("could not fill in the command of the process {process}")]
     Placeholder {
         process: ProcessName,
         #[source]
-        source: PlaceholderError,
+        source: MissingValue,
     },
     #[error("could not start the process {process}")]
     Spawn {

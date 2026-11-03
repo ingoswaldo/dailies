@@ -17,7 +17,7 @@ pub(crate) fn create(project: &str, branch: &str) -> anyhow::Result<()> {
     let url = session
         .url
         .clone()
-        .unwrap_or_else(|| "none: the session has no web process".to_owned());
+        .unwrap_or_else(|| "none: no process of the session receives it".to_owned());
     output::line(&format!("  url       {url}"))?;
     output::line(&format!("  worktree  {}", session.worktree.display()))?;
     for process in &session.processes {
