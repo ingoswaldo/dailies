@@ -1,10 +1,12 @@
 //! Sessions in the store (SE-2, SE-7).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use dailies_domain::naming::SessionSlug;
+use dailies_domain::environment::ProcessName;
+use dailies_domain::naming::{SessionRef, SessionSlug};
 use dailies_domain::project::ProjectId;
-use dailies_domain::session::{SessionId, SetupState};
+use dailies_domain::session::{OwnedResource, SessionId, SetupState};
 use rusqlite::{OptionalExtension, Row, params};
 
 use super::projects::{ProjectColumns, path_text, project_columns_at};
@@ -23,6 +25,14 @@ pub(crate) struct SessionRow {
     pub(crate) setup: SetupState,
     /// Why setup failed, when it did.
     pub(crate) setup_error: Option<String>,
+}
+
+/// A session with what it owns and its ports.
+#[derive(Debug, Clone)]
+pub(crate) struct SessionRecord {
+    pub(crate) row: SessionRow,
+    pub(crate) owned: Vec<OwnedResource>,
+    pub(crate) ports: BTreeMap<ProcessName, u16>,
 }
 
 /// What [`Store::insert_session`] needs; the session starts out [`SetupState::Creating`].
@@ -70,7 +80,7 @@ impl Store {
     }
 
     /// Every session, by project name and then slug.
-    pub(crate) fn sessions(&self) -> Result<Vec<SessionRow>, StoreError> {
+    fn sessions(&self) -> Result<Vec<SessionRow>, StoreError> {
         let mut statement = self
             .connection
             .prepare(&format!("{SELECT_SESSIONS} ORDER BY p.name, s.slug"))?;
@@ -80,7 +90,36 @@ impl Store {
         rows.into_iter().map(SessionColumns::parse).collect()
     }
 
-    pub(crate) fn session(
+    /// Every session with what it owns and its ports, by project name and then slug.
+    pub(crate) fn session_records(&self) -> Result<Vec<SessionRecord>, StoreError> {
+        self.sessions()?
+            .into_iter()
+            .map(|row| self.record(row))
+            .collect()
+    }
+
+    /// The session `reference` names, with what it owns and its ports.
+    pub(crate) fn session_record(
+        &self,
+        reference: &SessionRef,
+    ) -> Result<Option<SessionRecord>, StoreError> {
+        let Some(project) = self.project_by_name(&reference.project)? else {
+            return Ok(None);
+        };
+        self.session(project.id, &reference.slug)?
+            .map(|row| self.record(row))
+            .transpose()
+    }
+
+    fn record(&self, row: SessionRow) -> Result<SessionRecord, StoreError> {
+        Ok(SessionRecord {
+            owned: self.owned(row.id)?,
+            ports: self.ports(row.id)?,
+            row,
+        })
+    }
+
+    fn session(
         &self,
         project: ProjectId,
         slug: &SessionSlug,

@@ -14,7 +14,8 @@ use tracing::{info, warn};
 
 use self::lock::{HostInfo, HostLock, LockError};
 use crate::DailiesHome;
-use crate::api::{Chain, Core};
+use crate::api::Chain;
+use crate::app::Core;
 use crate::proxy::auth::Token;
 use crate::proxy::control::ControlServer;
 use crate::proxy::{Proxy, Routes};

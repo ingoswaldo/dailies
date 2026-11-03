@@ -3,9 +3,12 @@
 
 use std::path::PathBuf;
 
+use dailies_domain::session::{OwnedResource, ResourceKind, SetupState};
+use dailies_domain::session_url::SessionHost;
 use serde::{Deserialize, Serialize};
 
-use crate::store::ProjectRow;
+use crate::procs::ProcessGroup;
+use crate::store::{ProjectRow, SessionRecord};
 
 /// A worktree session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +30,45 @@ pub struct SessionView {
 }
 
 impl SessionView {
+    /// The view of `record`, whose processes run in `environment` when its environment is
+    /// up, served by a proxy on `proxy_port`.
+    pub(crate) fn new(
+        record: &SessionRecord,
+        environment: Option<&ProcessGroup>,
+        proxy_port: u16,
+    ) -> Self {
+        let SessionRecord { row, owned, ports } = record;
+        let status = match (row.setup, environment) {
+            (SetupState::Creating, _) => SessionStatus::Creating,
+            (SetupState::Failed, _) => SessionStatus::Failed,
+            (SetupState::Ready, Some(_)) => SessionStatus::Running,
+            (SetupState::Ready, None) => SessionStatus::Stopped,
+        };
+        let url = owned
+            .iter()
+            .any(|resource| resource.kind == ResourceKind::Route)
+            .then(|| SessionHost::new(&row.project.name, &row.slug).url(proxy_port));
+        Self {
+            project: row.project.name.to_string(),
+            slug: row.slug.to_string(),
+            branch: row.branch.clone(),
+            base_branch: row.base_branch.clone(),
+            worktree: row.worktree.clone(),
+            status,
+            problem: row.setup_error.clone(),
+            url,
+            processes: ports
+                .iter()
+                .map(|(name, port)| ProcessView {
+                    name: name.to_string(),
+                    port: *port,
+                    running: environment.is_some_and(|group| group.is_running(name.as_str())),
+                })
+                .collect(),
+            owned: owned.iter().map(OwnedView::from).collect(),
+        }
+    }
+
     /// `<project>/<slug>`, the way commands name the session.
     pub fn reference(&self) -> String {
         format!("{}/{}", self.project, self.slug)
@@ -73,6 +115,15 @@ pub struct OwnedView {
     pub kind: String,
     /// The branch name, worktree path or session host.
     pub name: String,
+}
+
+impl From<&OwnedResource> for OwnedView {
+    fn from(resource: &OwnedResource) -> Self {
+        Self {
+            kind: resource.kind.to_string(),
+            name: resource.name.clone(),
+        }
+    }
 }
 
 /// What cutting a session removed.

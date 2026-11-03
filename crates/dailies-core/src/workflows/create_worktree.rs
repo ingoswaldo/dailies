@@ -16,12 +16,12 @@ use dailies_domain::session_url::SessionHost;
 use tokio::net::TcpStream;
 use tracing::{info, warn};
 
-use crate::api::{ApiError, Chain, Core, ErrorKind};
+use crate::api::{ApiError, Chain, ErrorKind};
+use crate::app::Core;
 use crate::config::{self, ConfigError};
 use crate::git::{self, GitError};
 use crate::procs::{Process, ProcessGroup, allocate_port};
-use crate::store::{NewSession, SessionRow, StoreError};
-use crate::view_models::SessionView;
+use crate::store::{NewSession, SessionRecord, SessionRow, StoreError};
 
 /// The process the session URL routes to (EN-5). The config can't change it yet.
 const ROUTED_PROCESS: &str = "web";
@@ -32,12 +32,13 @@ const START_TIMEOUT: Duration = Duration::from_secs(30);
 /// Output lines shown when a process exits during setup.
 const OUTPUT_SHOWN: usize = 10;
 
-pub(crate) async fn run(core: &Core, project: &str, branch: &str) -> Result<SessionView, ApiError> {
+pub(crate) async fn run(
+    core: &Core,
+    name: &ProjectName,
+    branch: &str,
+) -> Result<SessionRecord, ApiError> {
     let _workflow = core.begin_workflow().await?;
 
-    let name: ProjectName = project
-        .parse()
-        .map_err(|error| ApiError::invalid(format!("{error}")))?;
     let project = {
         let lookup = name.clone();
         core.store
@@ -95,7 +96,10 @@ pub(crate) async fn run(core: &Core, project: &str, branch: &str) -> Result<Sess
             .await?
     };
 
-    let reference = format!("{name}/{slug}");
+    let reference = SessionRef {
+        project: name.clone(),
+        slug,
+    };
     match set_up(core, &session).await {
         Ok(processes) => {
             core.environments().insert(session.id, processes);
@@ -115,13 +119,15 @@ pub(crate) async fn run(core: &Core, project: &str, branch: &str) -> Result<Sess
             ));
         }
     }
-    let record = core
-        .find_session(&SessionRef {
-            project: name,
-            slug,
+    core.store
+        .run(move |store| store.session_record(&reference))
+        .await?
+        .ok_or_else(|| {
+            ApiError::new(
+                ErrorKind::Failed,
+                "the new session is missing from the store",
+            )
         })
-        .await?;
-    Ok(core.view(&record))
 }
 
 /// The steps after the session is in the store. Stops at the first failure, leaving what

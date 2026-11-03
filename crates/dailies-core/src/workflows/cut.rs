@@ -4,19 +4,27 @@
 
 use std::path::Path;
 
+use dailies_domain::naming::SessionRef;
 use dailies_domain::session::{OwnedResource, ResourceKind, SessionId};
 use tracing::info;
 
-use crate::api::sessions::parse_reference;
-use crate::api::{ApiError, Core};
+use crate::api::ApiError;
+use crate::app::Core;
 use crate::git::{self, GitError};
 use crate::store::{SessionRow, StoreError};
-use crate::view_models::{CutView, OwnedView};
 
-pub(crate) async fn run(core: &Core, reference: &str) -> Result<CutView, ApiError> {
-    let reference = parse_reference(reference)?;
+/// Cuts the session `reference` names and returns what it removed, in the order it did.
+pub(crate) async fn run(
+    core: &Core,
+    reference: &SessionRef,
+) -> Result<Vec<OwnedResource>, ApiError> {
     let _workflow = core.begin_workflow().await?;
-    let record = core.find_session(&reference).await?;
+    let lookup = reference.clone();
+    let record = core
+        .store
+        .run(move |store| store.session_record(&lookup))
+        .await?
+        .ok_or_else(|| ApiError::not_found(format!("there is no session {reference}")))?;
     let session = &record.row;
 
     let processes = core.environments().remove(&session.id);
@@ -37,7 +45,7 @@ pub(crate) async fn run(core: &Core, reference: &str) -> Result<CutView, ApiErro
             )
         })?;
         forget(core, session.id, resource.clone()).await?;
-        removed.push(OwnedView::from(resource));
+        removed.push(resource.clone());
     }
 
     let id = session.id;
@@ -45,10 +53,7 @@ pub(crate) async fn run(core: &Core, reference: &str) -> Result<CutView, ApiErro
         .run(move |store| store.delete_session(id))
         .await?;
     info!(session = %reference, "cut a worktree session");
-    Ok(CutView {
-        session: reference.to_string(),
-        removed,
-    })
+    Ok(removed)
 }
 
 /// Removes one owned resource. Each kind is removed only through the main checkout's git

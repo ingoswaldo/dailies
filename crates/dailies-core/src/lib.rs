@@ -6,6 +6,7 @@
 //! the CLI reach the core; the CLI does so through the host's control endpoint.
 
 pub mod api;
+mod app;
 pub mod client;
 mod config;
 mod git;
