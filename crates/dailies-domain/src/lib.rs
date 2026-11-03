@@ -5,6 +5,7 @@
 //! Dailies crate, so every rule here can be tested without a file system, a network or a
 //! runtime.
 
+pub mod environment;
 mod hash;
 pub mod naming;
 pub mod project;
