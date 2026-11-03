@@ -157,7 +157,7 @@ async fn supervise(
         signal_group(group, Signal::SIGKILL);
     }
     let status = match status {
-        Ok(status) => describe(status),
+        Ok(status) => status.to_string(),
         Err(error) => format!("could not wait for it: {error}"),
     };
     info!(process = %name, %status, "a process exited");
@@ -188,10 +188,6 @@ fn signal_group(group: Pid, signal: Signal) {
             warn!(group = group.as_raw(), %signal, %error, "could not signal a process group");
         }
     }
-}
-
-fn describe(status: ExitStatus) -> String {
-    status.to_string()
 }
 
 /// Copies `stream` into `logs` line by line until it closes.
