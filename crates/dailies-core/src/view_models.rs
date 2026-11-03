@@ -1,0 +1,100 @@
+//! What the API returns: plain data for shells and clients, never domain types
+//! (architecture §4.10).
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::store::ProjectRow;
+
+/// A worktree session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionView {
+    pub project: String,
+    pub slug: String,
+    /// The session's branch, also its name.
+    pub branch: String,
+    pub base_branch: String,
+    pub worktree: PathBuf,
+    pub status: SessionStatus,
+    /// Why setup failed, when it did.
+    pub problem: Option<String>,
+    /// The session URL, once the session has a route.
+    pub url: Option<String>,
+    pub processes: Vec<ProcessView>,
+    /// What Dailies created for the session, and what cutting it removes.
+    pub owned: Vec<OwnedView>,
+}
+
+impl SessionView {
+    /// `<project>/<slug>`, the way commands name the session.
+    pub fn reference(&self) -> String {
+        format!("{}/{}", self.project, self.slug)
+    }
+}
+
+/// Where a session is in its life.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionStatus {
+    /// Setup is still running.
+    Creating,
+    /// Set up, with its processes started.
+    Running,
+    /// Set up, with no processes running (for example after the host restarted).
+    Stopped,
+    /// Setup failed; cutting the session removes what was created.
+    Failed,
+}
+
+impl SessionStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Creating => "creating",
+            Self::Running => "running",
+            Self::Stopped => "stopped",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+/// One of a session's processes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessView {
+    pub name: String,
+    pub port: u16,
+    pub running: bool,
+}
+
+/// Something Dailies created for a session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnedView {
+    /// `branch`, `worktree` or `route`.
+    pub kind: String,
+    /// The branch name, worktree path or session host.
+    pub name: String,
+}
+
+/// What cutting a session removed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CutView {
+    pub session: String,
+    pub removed: Vec<OwnedView>,
+}
+
+/// A project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectView {
+    pub name: String,
+    /// The main checkout.
+    pub path: PathBuf,
+}
+
+impl From<&ProjectRow> for ProjectView {
+    fn from(project: &ProjectRow) -> Self {
+        Self {
+            name: project.name.to_string(),
+            path: project.path.clone(),
+        }
+    }
+}
