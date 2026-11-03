@@ -3,6 +3,7 @@
 
 pub(crate) mod lock;
 
+use std::error::Error;
 use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -14,7 +15,6 @@ use tracing::{info, warn};
 
 use self::lock::{HostInfo, HostLock, LockError};
 use crate::DailiesHome;
-use crate::api::Chain;
 use crate::app::Core;
 use crate::proxy::auth::Token;
 use crate::proxy::control::ControlServer;
@@ -226,8 +226,10 @@ pub enum HostError {
         #[source]
         source: io::Error,
     },
-    #[error("could not open the store: {0}")]
-    Store(String),
+    /// The store couldn't be opened or brought up to date. Its own error type is internal,
+    /// so it travels boxed, as the source.
+    #[error("the store failed")]
+    Store(#[source] Box<dyn Error + Send + Sync>),
     #[error("could not start the host")]
     Prepare(#[source] io::Error),
     #[error("could not listen on 127.0.0.1:{port} for the {what}")]
@@ -245,6 +247,6 @@ pub enum HostError {
 
 impl From<StoreError> for HostError {
     fn from(error: StoreError) -> Self {
-        Self::Store(Chain(&error).to_string())
+        Self::Store(Box::new(error))
     }
 }
