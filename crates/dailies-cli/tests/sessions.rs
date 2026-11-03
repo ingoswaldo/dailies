@@ -6,25 +6,6 @@ mod support;
 
 use support::{Sandbox, assert_success, git, stderr, stdout};
 
-/// The fixture from the acceptance criteria: `public/index.php` and a `web` process that
-/// serves it with PHP's built-in server.
-fn php_fixture(sandbox: &Sandbox) -> std::path::PathBuf {
-    support::require_php();
-    let repo = sandbox.repo("fixture");
-    support::write(
-        &repo,
-        "public/index.php",
-        "<?php echo 'Hello from feat-x';\n",
-    );
-    support::write(
-        &repo,
-        ".dailies.toml",
-        "[processes]\nweb = \"php -S 127.0.0.1:{{ports.web}} -t public\"\n",
-    );
-    support::commit_all(&repo);
-    repo
-}
-
 /// The session URL `session create` printed, which names the proxy's port.
 fn url_from(created: &str) -> String {
     let url = created
@@ -43,7 +24,7 @@ fn url_from(created: &str) -> String {
 #[test]
 fn a_session_serves_its_page_through_the_proxy_until_it_is_cut() {
     let sandbox = Sandbox::new();
-    let repo = php_fixture(&sandbox);
+    let repo = support::php_fixture(&sandbox);
     support::write(
         &repo,
         "notes.txt",

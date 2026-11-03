@@ -105,6 +105,13 @@ impl ControlClient {
         self.call(Method::POST, &path, None::<&()>)
     }
 
+    /// Opens the session URL of the session `reference` (`<project>/<slug>`) names in the
+    /// browser (EN-7).
+    pub fn open_session(&self, reference: &str) -> Result<SessionView, ClientError> {
+        let path = format!("{}/open", session_path(reference)?);
+        self.call(Method::POST, &path, None::<&()>)
+    }
+
     fn call<T, B>(&self, method: Method, path: &str, body: Option<&B>) -> Result<T, ClientError>
     where
         T: DeserializeOwned,

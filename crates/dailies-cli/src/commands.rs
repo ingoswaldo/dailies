@@ -1,6 +1,7 @@
 //! One module per command group (architecture §4.12).
 
 pub(crate) mod config;
+pub(crate) mod open;
 pub(crate) mod project;
 pub(crate) mod serve;
 pub(crate) mod session;

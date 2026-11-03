@@ -7,6 +7,7 @@
 
 pub mod api;
 mod app;
+mod browser;
 pub mod client;
 mod config;
 mod git;

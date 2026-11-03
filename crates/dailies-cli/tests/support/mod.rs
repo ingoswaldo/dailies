@@ -13,6 +13,7 @@
 
 use std::fs::{self, File};
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -283,6 +284,39 @@ pub fn require_php() {
         found,
         "this test needs `php` on PATH (PHP's built-in server serves the fixture)"
     );
+}
+
+/// The fixture from the acceptance criteria: a repository in a folder named `fixture` with
+/// `public/index.php` and a `web` process that serves it with PHP's built-in server.
+pub fn php_fixture(sandbox: &Sandbox) -> PathBuf {
+    require_php();
+    let repo = sandbox.repo("fixture");
+    write(
+        &repo,
+        "public/index.php",
+        "<?php echo 'Hello from feat-x';\n",
+    );
+    write(
+        &repo,
+        ".dailies.toml",
+        "[processes]\nweb = \"php -S 127.0.0.1:{{ports.web}} -t public\"\n",
+    );
+    commit_all(&repo);
+    repo
+}
+
+/// A stand-in browser for the host's `$BROWSER`, as `(script, opened)`: the script writes
+/// the URL it is given to `opened`.
+pub fn recording_browser(sandbox: &Sandbox) -> (PathBuf, PathBuf) {
+    let script = sandbox.path().join("browser");
+    let opened = sandbox.path().join("opened.txt");
+    fs::write(
+        &script,
+        format!("#!/bin/sh\nprintf '%s' \"$1\" > '{}'\n", opened.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    (script, opened)
 }
 
 /// Waits up to ten seconds for `path` to exist with some content, and returns it.

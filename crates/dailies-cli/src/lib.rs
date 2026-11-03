@@ -42,6 +42,12 @@ enum Command {
     /// Manage worktree sessions.
     #[command(subcommand)]
     Session(SessionCommand),
+    /// Open a session's URL in your default browser, or in `$BROWSER` when `dailies serve`
+    /// runs with it set.
+    Open {
+        /// The session, as <project>/<slug>.
+        session: String,
+    },
     /// Trust the local certificate authority, so browsers accept session URLs. On macOS it
     /// becomes a trusted root in your login keychain, which asks for your password; elsewhere
     /// this prints the steps. Running it again changes nothing.
@@ -115,6 +121,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Session(SessionCommand::Cut { session, yes }) => {
             commands::session::cut(&session, yes)
         }
+        Command::Open { session } => commands::open::run(&session),
         Command::Trust { remove } => commands::trust::run(remove),
     }
 }
