@@ -8,6 +8,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use tokio::signal::unix::{SignalKind, signal};
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
@@ -128,7 +129,7 @@ impl Host {
     }
 }
 
-/// Runs a host in the foreground until Ctrl-C or SIGTERM (`dailies serve`).
+/// Runs a host in the foreground until Ctrl-C, SIGTERM or SIGHUP (`dailies serve`).
 pub fn serve(options: HostOptions) -> Result<(), HostError> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -143,12 +144,16 @@ pub fn serve(options: HostOptions) -> Result<(), HostError> {
     })
 }
 
-/// Waits for Ctrl-C or SIGTERM.
+/// Waits for Ctrl-C, SIGTERM, or SIGHUP (the terminal running `serve` was closed). Session
+/// processes run in process groups of their own, so none of these reach them; the host
+/// has to stop them itself.
 async fn shutdown_signal() -> io::Result<()> {
-    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut hangup = signal(SignalKind::hangup())?;
     tokio::select! {
         result = tokio::signal::ctrl_c() => result,
         _ = terminate.recv() => Ok(()),
+        _ = hangup.recv() => Ok(()),
     }
 }
 

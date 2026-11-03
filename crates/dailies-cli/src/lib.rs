@@ -22,7 +22,8 @@ pub struct Cli {
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Run the Dailies host in the foreground: the session proxy and the control endpoint
-    /// every other command talks to. Ctrl-C stops it and every session's processes.
+    /// every other command talks to. Ctrl-C, or closing the terminal, stops it and every
+    /// session's processes.
     Serve {
         /// The port the session proxy listens on, on 127.0.0.1.
         #[arg(long, default_value_t = DEFAULT_PROXY_PORT)]

@@ -20,7 +20,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use nix::sys::signal::{Signal, kill};
+pub use nix::sys::signal::Signal;
+use nix::sys::signal::kill;
 use nix::unistd::Pid;
 use tempfile::TempDir;
 
@@ -133,10 +134,15 @@ impl Serve {
 
     /// Sends SIGTERM and waits for `serve` to exit.
     pub fn stop(&mut self) -> std::process::ExitStatus {
+        self.stop_with(Signal::SIGTERM)
+    }
+
+    /// Sends `signal` and waits for `serve` to exit.
+    pub fn stop_with(&mut self, signal: Signal) -> std::process::ExitStatus {
         if let Ok(Some(status)) = self.child.try_wait() {
             return status;
         }
-        kill(Pid::from_raw(self.pid()), Signal::SIGTERM).unwrap();
+        kill(Pid::from_raw(self.pid()), signal).unwrap();
         let deadline = Instant::now() + Duration::from_secs(15);
         loop {
             if let Some(status) = self.child.try_wait().unwrap() {
@@ -144,7 +150,7 @@ impl Serve {
             }
             if Instant::now() > deadline {
                 self.child.kill().unwrap();
-                panic!("dailies serve ignored SIGTERM:\n{}", self.log());
+                panic!("dailies serve ignored {signal}:\n{}", self.log());
             }
             thread::sleep(Duration::from_millis(50));
         }
@@ -312,4 +318,43 @@ pub fn wait_for_file(path: &Path) -> String {
 /// Whether a process with this id exists.
 pub fn process_exists(pid: i32) -> bool {
     kill(Pid::from_raw(pid), None).is_ok()
+}
+
+/// Starts `serve` with one session whose process writes its pid, sends `signal` to `serve`,
+/// and asserts that `serve` exits cleanly, the process is gone and the host lock is free.
+pub fn assert_signal_stops_serve_and_its_sessions(signal: Signal) {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.repo("signal");
+    write(
+        &repo,
+        ".dailies.toml",
+        "[processes]\nworker = \"echo $$ > worker.pid; exec sleep 60\"\n",
+    );
+    commit_all(&repo);
+    let mut serve = sandbox.serve();
+    assert_success(&sandbox.dailies(&["project", "add", repo.to_str().unwrap()]));
+    assert_success(&sandbox.dailies(&["session", "create", "signal", "feat-x"]));
+    let worktree = sandbox
+        .home()
+        .canonicalize()
+        .unwrap()
+        .join("worktrees/signal/feat-x");
+    let worker: i32 = wait_for_file(&worktree.join("worker.pid"))
+        .trim()
+        .parse()
+        .unwrap();
+
+    let status = serve.stop_with(signal);
+
+    assert!(status.success(), "{signal}: {status}\n{}", serve.log());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while process_exists(worker) {
+        assert!(
+            Instant::now() < deadline,
+            "the worker outlived serve after {signal}"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(stderr(&sandbox.dailies(&["session", "list"])).contains("run `dailies serve` first"));
+    let _restarted = sandbox.serve();
 }

@@ -2,9 +2,7 @@
 
 mod support;
 
-use std::time::{Duration, Instant};
-
-use support::{Sandbox, assert_success, stderr};
+use support::{Sandbox, Signal, stderr};
 
 #[test]
 fn a_second_serve_refuses_to_start_while_the_first_runs() {
@@ -41,37 +39,12 @@ fn commands_say_to_run_serve_first_when_no_host_runs() {
 
 #[test]
 fn sigterm_stops_serve_and_every_session_process_and_frees_the_host_lock() {
-    let sandbox = Sandbox::new();
-    let repo = sandbox.repo("signal");
-    support::write(
-        &repo,
-        ".dailies.toml",
-        "[processes]\nworker = \"echo $$ > worker.pid; exec sleep 60\"\n",
-    );
-    support::commit_all(&repo);
-    let mut serve = sandbox.serve();
-    assert_success(&sandbox.dailies(&["project", "add", repo.to_str().unwrap()]));
-    assert_success(&sandbox.dailies(&["session", "create", "signal", "feat-x"]));
-    let worktree = sandbox
-        .home()
-        .canonicalize()
-        .unwrap()
-        .join("worktrees/signal/feat-x");
-    let worker: i32 = support::wait_for_file(&worktree.join("worker.pid"))
-        .trim()
-        .parse()
-        .unwrap();
+    support::assert_signal_stops_serve_and_its_sessions(Signal::SIGTERM);
+}
 
-    let status = serve.stop();
-
-    assert!(status.success(), "{status}\n{}", serve.log());
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while support::process_exists(worker) {
-        assert!(Instant::now() < deadline, "the worker outlived serve");
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert!(stderr(&sandbox.dailies(&["session", "list"])).contains("run `dailies serve` first"));
-    let _restarted = sandbox.serve();
+#[test]
+fn closing_the_terminal_stops_serve_and_every_session_process() {
+    support::assert_signal_stops_serve_and_its_sessions(Signal::SIGHUP);
 }
 
 #[test]
