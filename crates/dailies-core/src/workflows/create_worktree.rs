@@ -246,8 +246,11 @@ async fn route(
         return Ok(());
     };
     let host = SessionHost::new(&session.project.name, &session.slug);
-    core.routes.insert(&host, web.port());
+    // Recorded before it goes live, unlike the branch and worktree: a route is only an
+    // entry in Dailies' own table, so cutting one that never went live removes nothing,
+    // while a live route without a record could never be cut.
     record_owned(core, session.id, ResourceKind::Route, host.to_string()).await?;
+    core.routes.insert(&host, web.port());
     wait_until_serving(core, web).await
 }
 
