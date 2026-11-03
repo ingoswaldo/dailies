@@ -239,3 +239,25 @@ pub fn status(repo: &Path) -> String {
 pub fn process_exists(pid: i32) -> bool {
     nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_ok()
 }
+
+/// Creates `project/feat-x` with one `worker` process while something else listens on the
+/// worker's preferred port at `occupied`, and returns the port the worker got.
+pub async fn worker_port_while_listening_on(
+    project: &str,
+    occupied: std::net::IpAddr,
+) -> (u16, u16) {
+    let host = TestHost::start().await;
+    let repo = host.repo(project);
+    commit_config(&repo, "[processes]\nworker = \"exec sleep 60\"\n");
+    host.core().add_project(&repo).await.unwrap();
+    let preferred = dailies_domain::environment::preferred_port(
+        &project.parse().unwrap(),
+        &"feat-x".parse().unwrap(),
+        &"worker".parse().unwrap(),
+    );
+    let _listener = std::net::TcpListener::bind((occupied, preferred)).unwrap();
+
+    let session = host.core().create_session(project, "feat-x").await.unwrap();
+
+    (preferred, session.processes[0].port)
+}

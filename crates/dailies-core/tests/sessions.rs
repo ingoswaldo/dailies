@@ -411,3 +411,25 @@ async fn cutting_a_session_whose_worktree_folder_is_gone_leaves_other_worktrees_
     assert_eq!(worktrees(&repo), [repo.clone(), theirs]);
     assert_eq!(branches(&repo), ["main", "theirs"]);
 }
+
+#[tokio::test]
+async fn a_port_something_listens_on_at_every_ipv4_address_is_skipped() {
+    let (preferred, port) =
+        support::worker_port_while_listening_on("ports-v4", std::net::Ipv4Addr::UNSPECIFIED.into())
+            .await;
+
+    assert_ne!(port, preferred);
+}
+
+#[tokio::test]
+async fn a_port_something_listens_on_at_ipv6_loopback_is_skipped() {
+    if std::net::TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, 0)).is_err() {
+        eprintln!("no IPv6 loopback here; skipped");
+        return;
+    }
+    let (preferred, port) =
+        support::worker_port_while_listening_on("ports-v6", std::net::Ipv6Addr::LOCALHOST.into())
+            .await;
+
+    assert_ne!(port, preferred);
+}
