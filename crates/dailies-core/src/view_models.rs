@@ -177,7 +177,8 @@ pub enum TrustOutcome {
     AlreadyTrusted,
     /// The OS no longer trusts it.
     Removed,
-    /// The OS didn't trust it, so there was nothing to remove.
+    /// The OS didn't trust it and it wasn't in the login keychain, so there was nothing to
+    /// remove.
     NotTrusted,
     /// Dailies can't do it on this system; these are the steps to do by hand.
     Manual { steps: Vec<String> },

@@ -1,5 +1,6 @@
 //! `dailies trust` (EN-6): on macOS the local certificate authority becomes a trusted root in
-//! the login keychain, and `--remove` undoes it; elsewhere it prints the steps to do by hand.
+//! the login keychain, and `--remove` takes it out again; elsewhere it prints the steps to do
+//! by hand.
 
 mod support;
 
@@ -17,8 +18,9 @@ mod macos {
     use super::support::{Sandbox, assert_success, stderr, stdout};
 
     /// A stand-in for macOS's `security` tool, put first on the host's `PATH` so no test
-    /// touches the real keychain. It records each call, and `verify-cert` succeeds from
-    /// `add-trusted-cert` until `delete-certificate`, as with a real keychain.
+    /// touches the real keychain. It records each call and keeps two facts, as a real
+    /// keychain would: whether the certificate is in the login keychain, and whether it is
+    /// trusted.
     struct FakeSecurity {
         bin: PathBuf,
         calls: PathBuf,
@@ -26,44 +28,55 @@ mod macos {
 
     impl FakeSecurity {
         fn new(sandbox: &Sandbox) -> Self {
-            Self::with_add_trusted_cert(sandbox, "touch \"$state\"")
+            Self::with_trust_step(sandbox, "touch \"$dir/trusted\"")
         }
 
-        /// One whose `add-trusted-cert` fails as when the user cancels macOS's password
-        /// dialog.
+        /// One whose `add-trusted-cert` adds the certificate to the keychain but then fails
+        /// to trust it, as when the user cancels macOS's password dialog.
         fn refusing(sandbox: &Sandbox) -> Self {
-            Self::with_add_trusted_cert(
+            Self::with_trust_step(
                 sandbox,
                 "echo 'SecTrustSettingsSetTrustSettings: The authorization was canceled by \
                  the user.' >&2; exit 1",
             )
         }
 
-        fn with_add_trusted_cert(sandbox: &Sandbox, add_trusted_cert: &str) -> Self {
+        fn with_trust_step(sandbox: &Sandbox, trust_step: &str) -> Self {
             let dir = sandbox.path().join("fake-security");
             let bin = dir.join("bin");
             fs::create_dir_all(&bin).unwrap();
-            let calls = dir.join("calls.log");
             let script = bin.join("security");
             fs::write(
                 &script,
                 format!(
                     "#!/bin/sh\n\
-                     state='{state}'\n\
-                     echo \"$*\" >> '{calls}'\n\
+                     dir='{dir}'\n\
+                     echo \"$*\" >> \"$dir/calls.log\"\n\
                      case \"$1\" in\n\
-                       verify-cert) [ -e \"$state\" ] ;;\n\
-                       add-trusted-cert) {add_trusted_cert} ;;\n\
-                       delete-certificate) rm -f \"$state\" ;;\n\
+                       verify-cert) [ -e \"$dir/trusted\" ] ;;\n\
+                       add-trusted-cert)\n\
+                         for certificate; do :; done\n\
+                         cp \"$certificate\" \"$dir/in-keychain.crt\"\n\
+                         {trust_step} ;;\n\
+                       remove-trusted-cert) rm -f \"$dir/trusted\" ;;\n\
+                       find-certificate)\n\
+                         if [ -e \"$dir/in-keychain.crt\" ]; then\n\
+                           openssl x509 -noout -fingerprint -sha256 -in \"$dir/in-keychain.crt\" \\\n\
+                             | sed 's/://g; s/.*=/SHA-256 hash: /'\n\
+                           echo 'SHA-1 hash: 0000000000000000000000000000000000000000'\n\
+                         fi ;;\n\
+                       delete-certificate) rm -f \"$dir/in-keychain.crt\" ;;\n\
                        *) echo \"unexpected: security $*\" >&2; exit 64 ;;\n\
                      esac\n",
-                    state = dir.join("trusted").display(),
-                    calls = calls.display(),
+                    dir = dir.display(),
                 ),
             )
             .unwrap();
             fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-            Self { bin, calls }
+            Self {
+                bin,
+                calls: dir.join("calls.log"),
+            }
         }
 
         /// Puts this `security` first on `command`'s `PATH`.
@@ -153,10 +166,41 @@ mod macos {
             "{}",
             stdout(&again)
         );
+        let ca = sandbox.ca_certificate();
+        assert_eq!(
+            security.calls_to("remove-trusted-cert"),
+            [format!("remove-trusted-cert {}", ca.display())]
+        );
         assert_eq!(
             security.calls_to("delete-certificate"),
             [format!(
-                "delete-certificate -Z {} -t {}",
+                "delete-certificate -Z {} {}",
+                fingerprint(&ca),
+                login_keychain().display()
+            )]
+        );
+    }
+
+    #[test]
+    fn trust_remove_deletes_a_certificate_authority_left_in_the_keychain_untrusted() {
+        let sandbox = Sandbox::new();
+        let security = FakeSecurity::refusing(&sandbox);
+        let _serve = sandbox.serve_with(|command| security.install(command));
+        // macOS added the certificate before the user cancelled the password dialog.
+        assert!(!sandbox.dailies(&["trust"]).status.success());
+
+        let removed = sandbox.dailies(&["trust", "--remove"]);
+
+        assert_success(&removed);
+        assert!(stdout(&removed).contains("Removed"), "{}", stdout(&removed));
+        assert_eq!(
+            security.calls_to("remove-trusted-cert"),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            security.calls_to("delete-certificate"),
+            [format!(
+                "delete-certificate -Z {} {}",
                 fingerprint(&sandbox.ca_certificate()),
                 login_keychain().display()
             )]

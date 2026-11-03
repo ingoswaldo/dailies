@@ -21,7 +21,7 @@ pub(crate) enum Trust {
     AlreadyTrusted,
     /// It is no longer trusted, nor in the login keychain.
     Removed,
-    /// It wasn't trusted, so there was nothing to remove.
+    /// It wasn't trusted or in the login keychain, so there was nothing to remove.
     NotTrusted,
     /// Dailies can't do it on this system; these are the steps to do by hand.
     Manual(Vec<String>),
@@ -50,27 +50,54 @@ pub(crate) async fn trust(authority: &Authority) -> Result<Trust, TrustError> {
     Ok(Trust::Trusted)
 }
 
-/// Undoes [`trust`]: deletes `authority` and its trust settings from the login keychain.
+/// Undoes [`trust`]: removes the trust settings `authority` has, then deletes it from the
+/// login keychain if it is there. Each step runs only when needed, so a certificate left in
+/// the keychain untrusted, as when the user cancelled the password dialog, is still removed.
 pub(crate) async fn untrust(authority: &Authority) -> Result<Trust, TrustError> {
     let certificate = authority.certificate_file();
     if !cfg!(target_os = "macos") {
         return Ok(Trust::Manual(untrust_steps(certificate)));
     }
-    if !is_trusted(certificate).await? {
-        return Ok(Trust::NotTrusted);
+    let trusted = is_trusted(certificate).await?;
+    if trusted {
+        security(&["remove-trusted-cert".as_ref(), certificate.as_os_str()]).await?;
     }
     let keychain = login_keychain()?;
     let fingerprint = authority.fingerprint();
-    security(&[
-        "delete-certificate".as_ref(),
+    let in_keychain = is_in_keychain(&keychain, fingerprint).await?;
+    if in_keychain {
+        security(&[
+            "delete-certificate".as_ref(),
+            "-Z".as_ref(),
+            fingerprint.as_ref(),
+            keychain.as_os_str(),
+        ])
+        .await?;
+    }
+    if !trusted && !in_keychain {
+        return Ok(Trust::NotTrusted);
+    }
+    info!(certificate = %certificate.display(), "removed the Dailies certificate authority from the login keychain");
+    Ok(Trust::Removed)
+}
+
+/// Whether `keychain` holds the certificate whose SHA-256 is `fingerprint`.
+async fn is_in_keychain(keychain: &Path, fingerprint: &str) -> Result<bool, TrustError> {
+    // Every certificate with the CA's name, each with a `SHA-256 hash: <hex>` line. None
+    // prints nothing.
+    let found = security(&[
+        "find-certificate".as_ref(),
+        "-a".as_ref(),
         "-Z".as_ref(),
-        fingerprint.as_ref(),
-        "-t".as_ref(),
+        "-c".as_ref(),
+        COMMON_NAME.as_ref(),
         keychain.as_os_str(),
     ])
     .await?;
-    info!(certificate = %certificate.display(), "removed the Dailies certificate authority from the login keychain");
-    Ok(Trust::Removed)
+    Ok(found.lines().any(|line| {
+        line.strip_prefix("SHA-256 hash:")
+            .is_some_and(|hash| hash.trim().eq_ignore_ascii_case(fingerprint))
+    }))
 }
 
 /// Whether macOS trusts `certificate` as a root, by the user's or an admin's trust settings.
@@ -88,8 +115,8 @@ async fn is_trusted(certificate: &Path) -> Result<bool, TrustError> {
     Ok(status.success())
 }
 
-/// Runs `security <args>`, failing with what it said when it fails.
-async fn security(args: &[&OsStr]) -> Result<(), TrustError> {
+/// Runs `security <args>` and returns what it printed, or fails with what it said.
+async fn security(args: &[&OsStr]) -> Result<String, TrustError> {
     let output = Command::new("security")
         .args(args)
         .stdin(Stdio::null())
@@ -97,7 +124,7 @@ async fn security(args: &[&OsStr]) -> Result<(), TrustError> {
         .await
         .map_err(TrustError::Run)?;
     if output.status.success() {
-        return Ok(());
+        return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
     }
     Err(TrustError::Failed {
         command: args.first().map_or_else(String::new, |command| {

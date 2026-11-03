@@ -30,8 +30,8 @@ fn message(view: &TrustView, remove: bool) -> String {
             "Removed the Dailies certificate authority from your login keychain ({certificate})"
         ),
         TrustOutcome::NotTrusted => format!(
-            "The Dailies certificate authority isn't trusted, so there is nothing to remove \
-             ({certificate})"
+            "The Dailies certificate authority isn't trusted or in your login keychain, so \
+             there is nothing to remove ({certificate})"
         ),
         TrustOutcome::Manual { steps } => {
             let mut text = if remove {
