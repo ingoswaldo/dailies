@@ -73,3 +73,18 @@ fn sigterm_stops_serve_and_every_session_process_and_frees_the_host_lock() {
     assert!(stderr(&sandbox.dailies(&["session", "list"])).contains("run `dailies serve` first"));
     let _restarted = sandbox.serve();
 }
+
+#[test]
+fn serve_logs_without_colour_codes_when_stderr_is_not_a_terminal() {
+    let sandbox = Sandbox::new();
+    let mut serve = sandbox.serve();
+
+    serve.stop();
+
+    let log = serve.log();
+    assert!(log.contains("the Dailies host is running"), "{log}");
+    assert!(
+        !log.contains('\u{1b}'),
+        "colour codes in a log file: {log:?}"
+    );
+}
