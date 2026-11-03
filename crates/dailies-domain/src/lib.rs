@@ -6,6 +6,7 @@
 //! runtime.
 
 pub mod config;
+pub mod database;
 pub mod environment;
 mod hash;
 pub mod naming;

@@ -299,6 +299,119 @@ async fn the_session_url_serves_the_web_process_of_the_worktree_through_the_prox
 }
 
 #[tokio::test]
+async fn the_local_file_of_the_main_checkout_adds_to_the_processes_of_a_session() {
+    let host = TestHost::start().await;
+    let repo = host.repo("local-file");
+    support::commit_config(&repo, "[processes]\nworker = \"exec sleep 60\"\n");
+    std::fs::write(
+        repo.join(".dailies.local.toml"),
+        "[processes]\nmine = \"exec sleep 60\"\n",
+    )
+    .unwrap();
+    host.core().add_project(&repo).await.unwrap();
+
+    let session = host
+        .core()
+        .create_session("local-file", "feat-x")
+        .await
+        .unwrap();
+
+    let names: Vec<&str> = session.processes.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["mine", "worker"]);
+    assert!(
+        !session.worktree.join(".dailies.local.toml").exists(),
+        "the local file stays in the main checkout"
+    );
+}
+
+#[tokio::test]
+async fn the_process_the_proxy_table_names_receives_the_session_url() {
+    let host = TestHost::start().await;
+    let repo = host.repo("proxy-process");
+    support::require_php();
+    std::fs::create_dir_all(repo.join("public")).unwrap();
+    std::fs::write(
+        repo.join("public/index.php"),
+        "<?php echo 'served by app';\n",
+    )
+    .unwrap();
+    support::commit_config(
+        &repo,
+        r#"
+        [processes]
+        app = "php -S 127.0.0.1:{{ports.app}} -t public"
+        web = "exec sleep 60"
+
+        [proxy]
+        process = "app"
+        "#,
+    );
+    host.core().add_project(&repo).await.unwrap();
+
+    host.core()
+        .create_session("proxy-process", "feat-x")
+        .await
+        .unwrap();
+
+    let response = support::get(host.host.proxy_addr(), "feat-x.proxy-process.localhost").await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(response.contains("served by app"), "{response}");
+}
+
+#[tokio::test]
+async fn process_commands_can_use_the_session_placeholders() {
+    let host = TestHost::start().await;
+    let repo = host.repo("placeholders");
+    support::commit_config(
+        &repo,
+        r#"
+        [processes]
+        worker = "echo '{{session}} {{domain}} {{url}} {{proxy_port}}' > values.txt; exec sleep 60"
+        "#,
+    );
+    host.core().add_project(&repo).await.unwrap();
+
+    let session = host
+        .core()
+        .create_session("placeholders", "Feat/X")
+        .await
+        .unwrap();
+
+    let values = support::wait_for_file(&session.worktree.join("values.txt")).await;
+    let port = host.host.proxy_addr().port();
+    assert_eq!(
+        values.trim(),
+        format!(
+            "feat-x feat-x.placeholders.localhost http://feat-x.placeholders.localhost:{port} {port}"
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_session_whose_processes_come_from_artisan_dev_fails_until_that_source_is_supported() {
+    let host = TestHost::start().await;
+    let repo = host.repo("laravel");
+    support::commit_config(&repo, "stack = \"laravel\"\n");
+    host.core().add_project(&repo).await.unwrap();
+
+    let error = host
+        .core()
+        .create_session("laravel", "feat-x")
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.kind, ErrorKind::Failed);
+    assert!(
+        error.message.contains(
+            "the process source `artisan-dev` (from the laravel preset) is not supported yet"
+        ),
+        "{error}"
+    );
+    let [session] = host.core().sessions().await.unwrap().try_into().unwrap();
+    assert_eq!(session.status, SessionStatus::Failed);
+}
+
+#[tokio::test]
 async fn cutting_a_session_removes_its_route_worktree_branch_and_processes_and_nothing_else() {
     let host = TestHost::start().await;
     let repo = host.repo("cut");

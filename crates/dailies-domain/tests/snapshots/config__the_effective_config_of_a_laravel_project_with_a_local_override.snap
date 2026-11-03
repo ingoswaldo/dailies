@@ -1,0 +1,53 @@
+---
+source: crates/dailies-domain/tests/config.rs
+expression: "merged(LARAVEL_FILE, LOCAL_OVERRIDE).to_string()"
+---
+stack = "laravel"                                  # .dailies.toml
+default_mode = "worktree"                          # .dailies.toml
+# base_branch: the main checkout's current branch  # laravel preset
+
+[copy]
+files = [".env"]               # .dailies.toml
+link = ["storage/app/public"]  # .dailies.toml
+
+[env]
+file = ".env"  # laravel preset
+
+[env.set]
+APP_URL = "{{url}}"                                     # laravel preset
+DB_DATABASE = "{{database}}"                            # laravel preset
+SANCTUM_STATEFUL_DOMAINS = "{{domain}}:{{proxy_port}}"  # laravel preset
+SERVER_PORT = "{{ports.server}}"                        # laravel preset
+SESSION_DOMAIN = "{{domain}}"                           # laravel preset
+
+[database]
+mode = "empty"                         # .dailies.local.toml
+after = "php artisan migrate --force"  # .dailies.toml
+
+[database.connection]
+keys = "DB_*"  # laravel preset
+
+[database.admin]
+user = "root"                      # laravel preset
+password_env = "DB_ROOT_PASSWORD"  # .dailies.local.toml
+
+[hooks]
+after_create = ["php artisan storage:link"]  # .dailies.toml
+before_delete = ["php artisan queue:clear"]  # .dailies.toml
+
+[[install]]  # laravel preset
+lockfile = "composer.lock"
+dir = "vendor"
+command = "composer install"
+
+[[install]]  # laravel preset
+lockfile = "package-lock.json"
+dir = "node_modules"
+command = "npm ci"
+
+[processes]
+from = "artisan-dev"                                         # laravel preset
+reverb = "php artisan reverb:start --port={{ports.reverb}}"  # .dailies.local.toml
+
+[proxy]
+process = "server"  # laravel preset

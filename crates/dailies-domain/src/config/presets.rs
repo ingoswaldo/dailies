@@ -1,0 +1,164 @@
+//! Stack presets (PR-5, ADR-0008): Dailies' built-in defaults for one kind of project. A
+//! project's config names its preset with `stack` and states only what differs.
+
+use std::error::Error;
+use std::fmt;
+use std::str::FromStr;
+
+use serde::Deserialize;
+
+use super::schema::{BaseBranch, DependencyPair, Layer};
+
+/// The laravel preset as requirements §9 lists it, except for what depends on the project:
+/// the base branch, and the JavaScript dependency pair, which follows the lockfile the
+/// project has. It never runs `php artisan key:generate`: a new `APP_KEY` makes encrypted
+/// columns and stored sessions in a cloned database unreadable.
+const LARAVEL: &str = r#"
+[env]
+file = ".env"
+
+[env.set]
+APP_URL = "{{url}}"
+DB_DATABASE = "{{database}}"
+SESSION_DOMAIN = "{{domain}}"
+SANCTUM_STATEFUL_DOMAINS = "{{domain}}:{{proxy_port}}"
+SERVER_PORT = "{{ports.server}}"
+
+[database.connection]
+keys = "DB_*"
+
+# Sail's admin login (ADR-0007); its app user can't create databases.
+[database.admin]
+user = "root"
+password_env = "DB_PASSWORD"
+
+[[install]]
+lockfile = "composer.lock"
+dir = "vendor"
+command = "composer install"
+
+[processes]
+from = "artisan-dev"
+
+[proxy]
+process = "server"
+"#;
+
+/// A kind of project Dailies has a stack preset for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[serde(try_from = "String")]
+pub enum Stack {
+    Laravel,
+}
+
+impl Stack {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Laravel => "laravel",
+        }
+    }
+
+    /// The preset's values for a checkout. `has_file` says whether the checkout has a file
+    /// with this name at its top.
+    pub fn preset(self, has_file: impl Fn(&str) -> bool) -> Layer {
+        match self {
+            Self::Laravel => {
+                let mut layer = Layer::parse(LARAVEL).expect("the laravel preset is valid");
+                layer.base_branch = Some(BaseBranch::MainCheckout);
+                layer
+                    .install
+                    .get_or_insert_default()
+                    .push(JsPackageManager::detect(has_file).dependency_pair());
+                layer
+            }
+        }
+    }
+}
+
+impl FromStr for Stack {
+    type Err = UnknownStack;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        match name {
+            "laravel" => Ok(Self::Laravel),
+            _ => Err(UnknownStack(name.to_owned())),
+        }
+    }
+}
+
+impl TryFrom<String> for Stack {
+    type Error = UnknownStack;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        name.parse()
+    }
+}
+
+impl fmt::Display for Stack {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// A `stack` that names no preset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownStack(String);
+
+impl fmt::Display for UnknownStack {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "there is no stack preset `{}`; the stack presets are: laravel",
+            self.0
+        )
+    }
+}
+
+impl Error for UnknownStack {}
+
+/// The JavaScript package managers a preset tells apart by their lockfiles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JsPackageManager {
+    Npm,
+    Pnpm,
+    Yarn,
+}
+
+impl JsPackageManager {
+    /// The package manager whose lockfile the checkout has: npm, pnpm or yarn, in that
+    /// order. npm when it has none of them, as Laravel's own scripts use npm.
+    fn detect(has_file: impl Fn(&str) -> bool) -> Self {
+        [Self::Npm, Self::Pnpm, Self::Yarn]
+            .into_iter()
+            .find(|manager| has_file(manager.lockfile()))
+            .unwrap_or(Self::Npm)
+    }
+
+    fn lockfile(self) -> &'static str {
+        match self {
+            Self::Npm => "package-lock.json",
+            Self::Pnpm => "pnpm-lock.yaml",
+            Self::Yarn => "yarn.lock",
+        }
+    }
+
+    /// Installs exactly what the lockfile lists, without changing it.
+    fn install_command(self) -> &'static str {
+        match self {
+            Self::Npm => "npm ci",
+            Self::Pnpm => "pnpm install --frozen-lockfile",
+            Self::Yarn => "yarn install --frozen-lockfile",
+        }
+    }
+
+    fn dependency_pair(self) -> DependencyPair {
+        DependencyPair {
+            lockfile: self.lockfile().to_owned(),
+            dir: "node_modules".to_owned(),
+            command: self
+                .install_command()
+                .parse()
+                .expect("install commands have no placeholders"),
+        }
+    }
+}
