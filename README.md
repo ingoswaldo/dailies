@@ -21,4 +21,31 @@ The binary is `target/debug/dailies`. Before opening a pull request, run the che
 scripts/check
 ```
 
-`scripts/check clippy test` runs only the checks you name. CI also builds on Rust 1.96; that check runs only in CI.
+`scripts/check clippy test` runs only the checks you name. CI also builds on Rust 1.96; that check runs only in CI. Some tests serve a page with PHP's built-in server, so they need `php` on your `PATH`.
+
+## Try it
+
+`dailies serve` is the host: it runs in the foreground until Ctrl-C, which also stops every session's processes. Every other command talks to it, so start it in its own terminal.
+
+```bash
+dailies serve
+```
+
+In another terminal, add a git repository as a project and create a worktree session on a new branch:
+
+```bash
+dailies project add ~/code/shop
+dailies session create shop feat-x
+dailies session list
+```
+
+The session gets its own branch, from the main checkout's current branch, in a worktree at `~/.dailies/worktrees/shop/feat-x`. For now its processes come from the `[processes]` table of the repository's `.dailies.toml`, where `{{ports.<name>}}` is the port Dailies gave that process. The process named `web` is served at the session URL, such as `http://feat-x.shop.localhost:7080`, which Chrome and Firefox open without any setup:
+
+```toml
+[processes]
+web = "php -S 127.0.0.1:{{ports.web}} -t public"
+```
+
+`dailies session cut shop/feat-x` stops the processes and removes the route, the worktree and the branch, without merging. It removes only what Dailies created, and asks first unless you pass `--yes`.
+
+Everything Dailies writes lives in `~/.dailies`; set `DAILIES_HOME` to use another folder.
