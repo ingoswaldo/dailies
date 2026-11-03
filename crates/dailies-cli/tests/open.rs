@@ -74,7 +74,7 @@ fn open_refuses_a_session_that_is_not_running() {
 
     assert!(!output.status.success());
     assert!(
-        stderr(&output).contains("halfway/feat-x isn't running (failed)"),
+        stderr(&output).contains("halfway/feat-x isn't running"),
         "{}",
         stderr(&output)
     );

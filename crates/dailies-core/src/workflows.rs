@@ -4,4 +4,5 @@
 pub(crate) mod add_project;
 pub(crate) mod create_worktree;
 pub(crate) mod cut;
+pub(crate) mod open_session;
 pub(crate) mod show_config;

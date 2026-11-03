@@ -49,7 +49,7 @@ impl Core {
         Ok(self.view(&record))
     }
 
-    fn view(&self, record: &SessionRecord) -> SessionView {
+    pub(super) fn view(&self, record: &SessionRecord) -> SessionView {
         let environments = self.environments();
         SessionView::new(record, environments.get(&record.row.id), self.proxy_port)
     }

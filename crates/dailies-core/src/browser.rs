@@ -38,7 +38,7 @@ pub(crate) async fn open(url: &str) -> Result<(), BrowserError> {
         .map_err(BrowserError::Start)?;
     match tokio::time::timeout(FAILS_WITHIN, browser.wait()).await {
         Ok(Ok(status)) if !status.success() => Err(BrowserError::Failed(status)),
-        Ok(Err(error)) => Err(BrowserError::Start(error)),
+        Ok(Err(error)) => Err(BrowserError::Wait(error)),
         // Tokio reaps a child that is still running when it is dropped.
         Ok(Ok(_)) | Err(_) => Ok(()),
     }
@@ -49,6 +49,8 @@ pub(crate) async fn open(url: &str) -> Result<(), BrowserError> {
 pub(crate) enum BrowserError {
     #[error("could not start the browser")]
     Start(#[source] io::Error),
+    #[error("could not wait for the browser command")]
+    Wait(#[source] io::Error),
     #[error("the browser command failed ({0})")]
     Failed(ExitStatus),
 }
