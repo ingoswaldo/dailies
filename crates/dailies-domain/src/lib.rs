@@ -4,3 +4,9 @@
 //! This crate is pure. It does no I/O and runs no async code, and it depends on no other
 //! Dailies crate, so every rule here can be tested without a file system, a network or a
 //! runtime.
+
+mod hash;
+pub mod naming;
+pub mod project;
+pub mod session;
+pub mod session_url;
