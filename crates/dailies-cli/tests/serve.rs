@@ -85,3 +85,41 @@ fn serve_keeps_process_commands_out_of_its_log() {
         "a process command reached the log:\n{log}"
     );
 }
+
+#[test]
+fn serve_keeps_private_keys_out_of_its_log_even_at_trace_level() {
+    let sandbox = Sandbox::new();
+    let repo = support::php_fixture(&sandbox);
+    let mut serve = sandbox.serve_with(|command| {
+        command.env("RUST_LOG", "trace");
+    });
+    support::assert_success(&sandbox.dailies(&["project", "add", repo.to_str().unwrap()]));
+    let created = sandbox.dailies(&["session", "create", "fixture", "feat-x"]);
+    support::assert_success(&created);
+    let url = support::stdout(&created)
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("url"))
+        .map(|url| url.trim().to_owned())
+        .unwrap();
+    support::assert_success(&sandbox.curl(&url));
+
+    serve.stop();
+
+    let log = serve.log();
+    assert!(log.contains("TRACE"), "nothing was logged at trace level");
+    let home = sandbox.home().canonicalize().unwrap();
+    for key in [
+        home.join("ca/ca.key"),
+        home.join("certs/feat-x.fixture.localhost.key"),
+    ] {
+        let pem = std::fs::read_to_string(&key).unwrap();
+        // Each base64 line of the key; any of them in the log would be part of the key.
+        for line in pem.lines().filter(|line| !line.starts_with("-----")) {
+            assert!(
+                !log.contains(line),
+                "part of {} reached the log",
+                key.display()
+            );
+        }
+    }
+}
