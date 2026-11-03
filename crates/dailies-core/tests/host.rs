@@ -2,7 +2,10 @@
 
 mod support;
 
+use std::time::{Duration, Instant};
+
 use dailies_core::DailiesHome;
+use dailies_core::client::ControlClient;
 use dailies_core::host::{Host, HostError, HostOptions};
 use support::TestHost;
 
@@ -72,5 +75,45 @@ async fn stopping_the_host_stops_every_session_process() {
     assert!(
         !support::process_exists(worker),
         "the worker outlived the host"
+    );
+}
+
+#[tokio::test]
+async fn stopping_the_host_during_a_setup_stops_the_processes_it_started() {
+    let host = TestHost::start().await;
+    let repo = host.repo("stop-during-setup");
+    support::commit_config(
+        &repo,
+        "[processes]\nweb = \"exec sleep 60\"\nworker = \"echo $$ > worker.pid; exec sleep 60\"\n",
+    );
+    host.core().add_project(&repo).await.unwrap();
+    let home = DailiesHome::new(host.home());
+    // As `dailies session create` would: the setup waits for web, which never listens.
+    let create = tokio::task::spawn_blocking(move || {
+        ControlClient::connect(&home)
+            .unwrap()
+            .create_session("stop-during-setup", "feat-x")
+    });
+    let worktree = host.home().join("worktrees/stop-during-setup/feat-x");
+    let worker: i32 = support::wait_for_file(&worktree.join("worker.pid"))
+        .await
+        .trim()
+        .parse()
+        .unwrap();
+    let started = Instant::now();
+
+    host.host.shutdown().await;
+
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "shutdown waited out the setup"
+    );
+    assert!(
+        !support::process_exists(worker),
+        "the worker outlived the host"
+    );
+    assert!(
+        create.await.unwrap().is_err(),
+        "the interrupted setup reported success"
     );
 }

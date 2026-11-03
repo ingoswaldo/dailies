@@ -13,7 +13,7 @@ impl Core {
     /// Adds the git repository at `path` as a project, named after its folder (PR-1).
     /// `path` must be the top of the repository's work tree.
     pub async fn add_project(&self, path: &Path) -> Result<ProjectView, ApiError> {
-        let _workflow = self.workflows.lock().await;
+        let _workflow = self.begin_workflow().await?;
         let shown = path.display();
         let path = tokio::fs::canonicalize(path)
             .await

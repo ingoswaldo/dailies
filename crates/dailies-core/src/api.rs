@@ -7,11 +7,11 @@ pub(crate) mod sessions;
 use std::collections::HashMap;
 use std::error::Error;
 use std::fmt::{self, Display};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, PoisonError};
 
 use dailies_domain::session::SessionId;
-
 use serde::{Deserialize, Serialize};
+use tokio::sync::{MutexGuard, watch};
 
 use crate::DailiesHome;
 use crate::procs::ProcessGroup;
@@ -28,11 +28,14 @@ pub struct Core {
     /// The port the proxy listens on, for session URLs.
     pub(crate) proxy_port: u16,
     /// Held by every operation that creates or removes things, one at a time, so two of
-    /// them never pick the same name or remove what the other just made.
-    pub(crate) workflows: tokio::sync::Mutex<()>,
+    /// them never pick the same name or remove what the other just made. Taken through
+    /// [`begin_workflow`](Self::begin_workflow).
+    workflows: tokio::sync::Mutex<()>,
     /// The running processes of each session whose environment is up. Never held across
     /// an `.await`.
     environments: Mutex<HashMap<SessionId, ProcessGroup>>,
+    /// True once the host has started to stop.
+    stopping: watch::Sender<bool>,
 }
 
 impl Core {
@@ -49,17 +52,43 @@ impl Core {
             proxy_port,
             workflows: tokio::sync::Mutex::new(()),
             environments: Mutex::new(HashMap::new()),
+            stopping: watch::Sender::new(false),
         }
     }
 
-    pub(crate) fn environments(&self) -> MutexGuard<'_, HashMap<SessionId, ProcessGroup>> {
+    /// Waits for any other workflow to finish, then lets this one run. Refuses once the host
+    /// is stopping, so nothing new starts behind the shutdown.
+    pub(crate) async fn begin_workflow(&self) -> Result<MutexGuard<'_, ()>, ApiError> {
+        let workflow = self.workflows.lock().await;
+        if *self.stopping.borrow() {
+            return Err(ApiError::new(
+                ErrorKind::Failed,
+                "the Dailies host is stopping",
+            ));
+        }
+        Ok(workflow)
+    }
+
+    /// Resolves once the host has started to stop. Setup steps that wait race this.
+    pub(crate) async fn stopped(&self) {
+        let mut stopping = self.stopping.subscribe();
+        // Fails only once the sender, which `self` owns, is gone.
+        let _ = stopping.wait_for(|stopping| *stopping).await;
+    }
+
+    pub(crate) fn environments(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<SessionId, ProcessGroup>> {
         self.environments
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Stops every session's processes at once, for when the host stops.
-    pub(crate) async fn stop_environments(&self) {
+    /// Stops the core for the host's shutdown: a setup in progress gives up and stops what
+    /// it started, then every session's processes stop at once.
+    pub(crate) async fn stop(&self) {
+        self.stopping.send_replace(true);
+        let _workflow = self.workflows.lock().await;
         let environments: Vec<ProcessGroup> = self
             .environments()
             .drain()

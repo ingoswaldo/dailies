@@ -15,7 +15,7 @@ use crate::view_models::{CutView, OwnedView};
 
 pub(crate) async fn run(core: &Core, reference: &str) -> Result<CutView, ApiError> {
     let reference = parse_reference(reference)?;
-    let _workflow = core.workflows.lock().await;
+    let _workflow = core.begin_workflow().await?;
     let record = core.find_session(&reference).await?;
     let session = &record.row;
 

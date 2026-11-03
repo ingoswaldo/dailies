@@ -123,7 +123,7 @@ impl Host {
         for task in &self.tasks {
             task.abort();
         }
-        self.core.stop_environments().await;
+        self.core.stop().await;
         info!("the Dailies host stopped");
     }
 }

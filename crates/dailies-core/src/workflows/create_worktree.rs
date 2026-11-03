@@ -33,7 +33,7 @@ const START_TIMEOUT: Duration = Duration::from_secs(30);
 const OUTPUT_SHOWN: usize = 10;
 
 pub(crate) async fn run(core: &Core, project: &str, branch: &str) -> Result<SessionView, ApiError> {
-    let _workflow = core.workflows.lock().await;
+    let _workflow = core.begin_workflow().await?;
 
     let name: ProjectName = project
         .parse()
@@ -248,12 +248,12 @@ async fn route(
     let host = SessionHost::new(&session.project.name, &session.slug);
     core.routes.insert(&host, web.port());
     record_owned(core, session.id, ResourceKind::Route, host.to_string()).await?;
-    wait_until_serving(web).await
+    wait_until_serving(core, web).await
 }
 
-/// Waits until `process` accepts connections on its port. Fails if it exits first or
-/// takes longer than [`START_TIMEOUT`].
-async fn wait_until_serving(process: &Process) -> Result<(), SetupError> {
+/// Waits until `process` accepts connections on its port. Fails if it exits first, takes
+/// longer than [`START_TIMEOUT`], or the host starts to stop.
+async fn wait_until_serving(core: &Core, process: &Process) -> Result<(), SetupError> {
     let port = process.port();
     let serving = async {
         while TcpStream::connect((Ipv4Addr::LOCALHOST, port))
@@ -274,6 +274,7 @@ async fn wait_until_serving(process: &Process) -> Result<(), SetupError> {
             process: process.name().clone(),
             port,
         }),
+        () = core.stopped() => Err(SetupError::HostStopping),
     }
 }
 
@@ -373,6 +374,8 @@ enum SetupError {
         START_TIMEOUT.as_secs()
     )]
     NotServing { process: ProcessName, port: u16 },
+    #[error("the Dailies host started to stop")]
+    HostStopping,
     #[error("could not create the branch")]
     Branch(#[source] GitError),
     #[error("could not create {}", path.display())]
