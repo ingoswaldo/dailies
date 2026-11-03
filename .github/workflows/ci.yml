@@ -32,6 +32,13 @@ jobs:
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
+      # Some tests serve a page with PHP's built-in server; install it rather than rely on
+      # what the runner image happens to include.
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.4"
+          coverage: none
+          tools: none
       # scripts/check holds the commands, so CI and local runs can't drift apart.
       - name: Format
         run: scripts/check fmt
