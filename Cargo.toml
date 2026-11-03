@@ -18,9 +18,23 @@ dailies-core = { path = "crates/dailies-core" }
 dailies-domain = { path = "crates/dailies-domain" }
 
 anyhow = "1.0.104"
+bytes = "1.12.1"
 clap = { version = "4.6.7", features = ["derive"] }
+getrandom = { version = "0.4.3", features = ["std"] }
+http-body-util = "0.1.5"
+hyper = { version = "1.12.0", features = ["client", "http1", "server"] }
+hyper-util = { version = "0.1.21", features = ["tokio"] }
+# Process groups and signals, so stopping a process also stops what it started.
+nix = { version = "0.31.3", features = ["process", "signal"] }
+# bundled: the store doesn't depend on the system's SQLite version.
+rusqlite = { version = "0.41.1", features = ["bundled"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
 syn = { version = "3.0.9", default-features = false, features = ["full", "parsing", "visit"] }
+tempfile = "3.27.0"
 thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+toml = "1.1.8"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 

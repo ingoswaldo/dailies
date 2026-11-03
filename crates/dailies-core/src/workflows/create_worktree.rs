@@ -1,0 +1,400 @@
+//! Create a worktree session (SE-2, architecture §7): branch → worktree → processes →
+//! route. Each step that creates something records it as owned before the next step runs
+//! (principle 10), so a setup that fails halfway can still be cut cleanly.
+
+use std::collections::{BTreeMap, HashSet};
+use std::io;
+use std::net::Ipv4Addr;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use dailies_domain::config::placeholders::{self, Placeholder, PlaceholderError};
+use dailies_domain::environment::{ProcessName, ProcessSpec};
+use dailies_domain::naming::{ProjectName, SessionRef, SessionSlug};
+use dailies_domain::session::{OwnedResource, ResourceKind, SessionId, SetupState};
+use dailies_domain::session_url::SessionHost;
+use tokio::net::TcpStream;
+use tracing::{info, warn};
+
+use crate::api::{ApiError, Chain, ErrorKind};
+use crate::app::Core;
+use crate::config::{self, ConfigError};
+use crate::git::{self, GitError};
+use crate::procs::{Process, ProcessGroup, allocate_port};
+use crate::store::{NewSession, SessionRecord, SessionRow, StoreError};
+
+/// The process the session URL routes to (EN-5). The config can't change it yet.
+const ROUTED_PROCESS: &str = "web";
+
+/// How long the routed process gets to start accepting connections.
+const START_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Output lines shown when a process exits during setup.
+const OUTPUT_SHOWN: usize = 10;
+
+pub(crate) async fn run(
+    core: &Core,
+    name: &ProjectName,
+    branch: &str,
+) -> Result<SessionRecord, ApiError> {
+    let _workflow = core.begin_workflow().await?;
+
+    let project = {
+        let lookup = name.clone();
+        core.store
+            .run(move |store| store.project_by_name(&lookup))
+            .await?
+            .ok_or_else(|| ApiError::not_found(format!("there is no project {name}")))?
+    };
+    let repo = &project.path;
+    if !git::is_valid_branch_name(repo, branch)
+        .await
+        .map_err(|error| git_failed(&error))?
+    {
+        return Err(ApiError::invalid(format!(
+            "`{branch}` is not a valid branch name"
+        )));
+    }
+    if git::branch_exists(repo, branch)
+        .await
+        .map_err(|error| git_failed(&error))?
+    {
+        return Err(ApiError::conflict(format!(
+            "the branch {branch} already exists in {name}; Dailies starts sessions on new \
+             branches only, so it created and adopted nothing"
+        )));
+    }
+    let base = git::current_branch(repo)
+        .await
+        .map_err(|error| git_failed(&error))?
+        .ok_or_else(|| {
+            ApiError::invalid(format!(
+                "the main checkout of {name} is not on a branch, so there is no base branch"
+            ))
+        })?;
+
+    let slug = free_slug(core, &project.name, project.id, branch).await?;
+    let worktree = core.home.worktree(&project.name, &slug);
+    let session = {
+        let (project, slug, branch, base, worktree) = (
+            project.clone(),
+            slug.clone(),
+            branch.to_owned(),
+            base.clone(),
+            worktree.clone(),
+        );
+        core.store
+            .run(move |store| {
+                store.insert_session(&NewSession {
+                    project: &project,
+                    slug: &slug,
+                    branch: &branch,
+                    base_branch: &base,
+                    worktree: &worktree,
+                })
+            })
+            .await?
+    };
+
+    let reference = SessionRef {
+        project: name.clone(),
+        slug,
+    };
+    match set_up(core, &session).await {
+        Ok(processes) => {
+            core.environments().insert(session.id, processes);
+            set_setup(core, session.id, SetupState::Ready, None).await?;
+            info!(session = %reference, "created a worktree session");
+        }
+        Err(failure) => {
+            let message = Chain(&failure).to_string();
+            warn!(session = %reference, error = %message, "setting up a worktree session failed");
+            set_setup(core, session.id, SetupState::Failed, Some(message.clone())).await?;
+            return Err(ApiError::new(
+                ErrorKind::Failed,
+                format!(
+                    "setting up {reference} failed: {message}; cutting the session removes \
+                     what was created"
+                ),
+            ));
+        }
+    }
+    core.store
+        .run(move |store| store.session_record(&reference))
+        .await?
+        .ok_or_else(|| {
+            ApiError::new(
+                ErrorKind::Failed,
+                "the new session is missing from the store",
+            )
+        })
+}
+
+/// The steps after the session is in the store. Stops at the first failure, leaving what
+/// it created recorded as owned and no process running.
+async fn set_up(core: &Core, session: &SessionRow) -> Result<ProcessGroup, SetupError> {
+    let repo = &session.project.path;
+    git::create_branch(repo, &session.branch, &session.base_branch)
+        .await
+        .map_err(SetupError::Branch)?;
+    record_owned(
+        core,
+        session.id,
+        ResourceKind::Branch,
+        session.branch.clone(),
+    )
+    .await?;
+
+    if let Some(parent) = session.worktree.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|source| SetupError::Folder {
+                path: parent.to_owned(),
+                source,
+            })?;
+    }
+    git::add_worktree(repo, &session.worktree, &session.branch)
+        .await
+        .map_err(SetupError::Worktree)?;
+    record_owned(
+        core,
+        session.id,
+        ResourceKind::Worktree,
+        path_name(&session.worktree),
+    )
+    .await?;
+
+    let specs = config::read_processes(&session.worktree).await?;
+    let ports = allocate_ports(core, session, &specs).await?;
+    let processes = start_processes(session, &specs, &ports).await?;
+    match route(core, session, &processes).await {
+        Ok(()) => Ok(processes),
+        Err(failure) => {
+            processes.stop().await;
+            Err(failure)
+        }
+    }
+}
+
+/// Gives each process a port and records it, before any process starts, so commands can
+/// refer to each other's ports.
+async fn allocate_ports(
+    core: &Core,
+    session: &SessionRow,
+    specs: &[ProcessSpec],
+) -> Result<BTreeMap<ProcessName, u16>, SetupError> {
+    let names: Vec<ProcessName> = specs.iter().map(|spec| spec.name.clone()).collect();
+    let (id, project, slug) = (
+        session.id,
+        session.project.name.clone(),
+        session.slug.clone(),
+    );
+    core.store
+        .run(move |store| {
+            let mut allocated = store.allocated_ports()?;
+            let mut ports = BTreeMap::new();
+            for name in names {
+                let Some(port) = allocate_port(&project, &slug, &name, &allocated) else {
+                    return Ok(Err(SetupError::NoFreePort(name)));
+                };
+                store.record_port(id, &name, port)?;
+                allocated.insert(port);
+                ports.insert(name, port);
+            }
+            Ok(Ok(ports))
+        })
+        .await
+        .map_err(SetupError::Record)?
+}
+
+/// Starts every process in the worktree. If one can't start, stops the ones that did.
+async fn start_processes(
+    session: &SessionRow,
+    specs: &[ProcessSpec],
+    ports: &BTreeMap<ProcessName, u16>,
+) -> Result<ProcessGroup, SetupError> {
+    let mut commands = Vec::with_capacity(specs.len());
+    for spec in specs {
+        let command = placeholders::render(&spec.command, |placeholder| match placeholder {
+            Placeholder::Port(name) => ports.get(name).map(u16::to_string),
+        })
+        .map_err(|source| SetupError::Placeholder {
+            process: spec.name.clone(),
+            source,
+        })?;
+        commands.push((spec.name.clone(), command, ports[&spec.name]));
+    }
+
+    let mut processes = ProcessGroup::default();
+    for (name, command, port) in commands {
+        match Process::spawn(name.clone(), &command, &session.worktree, port) {
+            Ok(process) => processes.push(process),
+            Err(source) => {
+                processes.stop().await;
+                return Err(SetupError::Spawn {
+                    process: name,
+                    source,
+                });
+            }
+        }
+    }
+    Ok(processes)
+}
+
+/// Routes the session URL to the routed process, if the environment has one, and waits
+/// until it accepts connections.
+async fn route(
+    core: &Core,
+    session: &SessionRow,
+    processes: &ProcessGroup,
+) -> Result<(), SetupError> {
+    let Some(web) = processes.get(ROUTED_PROCESS) else {
+        return Ok(());
+    };
+    let host = SessionHost::new(&session.project.name, &session.slug);
+    // Recorded before it goes live, unlike the branch and worktree: a route is only an
+    // entry in Dailies' own table, so cutting one that never went live removes nothing,
+    // while a live route without a record could never be cut.
+    record_owned(core, session.id, ResourceKind::Route, host.to_string()).await?;
+    core.routes.insert(&host, web.port());
+    wait_until_serving(core, web).await
+}
+
+/// Waits until `process` accepts connections on its port. Fails if it exits first, takes
+/// longer than [`START_TIMEOUT`], or the host starts to stop.
+async fn wait_until_serving(core: &Core, process: &Process) -> Result<(), SetupError> {
+    let port = process.port();
+    let serving = async {
+        while TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+            .await
+            .is_err()
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::select! {
+        () = serving => Ok(()),
+        status = process.exited() => Err(SetupError::Exited {
+            process: process.name().clone(),
+            status,
+            output: process.output_tail(OUTPUT_SHOWN),
+        }),
+        () = tokio::time::sleep(START_TIMEOUT) => Err(SetupError::NotServing {
+            process: process.name().clone(),
+            port,
+        }),
+        () = core.stopped() => Err(SetupError::HostStopping),
+    }
+}
+
+/// A slug for `branch` that no other session of the project uses and whose worktree folder
+/// doesn't exist yet, so Dailies never takes over a folder it didn't create.
+async fn free_slug(
+    core: &Core,
+    project: &ProjectName,
+    project_id: dailies_domain::project::ProjectId,
+    branch: &str,
+) -> Result<SessionSlug, ApiError> {
+    let mut taken: HashSet<String> = core
+        .store
+        .run(move |store| store.session_slugs(project_id))
+        .await?
+        .into_iter()
+        .collect();
+    let folder = core.home.root().join("worktrees").join(project.as_str());
+    match tokio::fs::read_dir(&folder).await {
+        Ok(mut entries) => {
+            while let Some(entry) = entries
+                .next_entry()
+                .await
+                .map_err(|error| ApiError::failed("could not list the worktrees", &error))?
+            {
+                taken.insert(entry.file_name().to_string_lossy().into_owned());
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(ApiError::failed("could not list the worktrees", &error)),
+    }
+    Ok(SessionSlug::for_branch(branch, |slug| taken.contains(slug)))
+}
+
+async fn record_owned(
+    core: &Core,
+    session: SessionId,
+    kind: ResourceKind,
+    name: String,
+) -> Result<(), SetupError> {
+    let resource = OwnedResource { kind, name };
+    core.store
+        .run(move |store| store.record_owned(session, &resource))
+        .await
+        .map_err(SetupError::Record)
+}
+
+async fn set_setup(
+    core: &Core,
+    session: SessionId,
+    state: SetupState,
+    error: Option<String>,
+) -> Result<(), StoreError> {
+    core.store
+        .run(move |store| store.set_setup(session, state, error.as_deref()))
+        .await
+}
+
+fn path_name(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+fn git_failed(error: &GitError) -> ApiError {
+    ApiError::failed("git failed", error)
+}
+
+/// Why a setup step failed.
+#[derive(Debug, thiserror::Error)]
+enum SetupError {
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+    #[error("no session port is free for the process {0}")]
+    NoFreePort(ProcessName),
+    #[error("could not fill in the command of the process {process}")]
+    Placeholder {
+        process: ProcessName,
+        #[source]
+        source: PlaceholderError,
+    },
+    #[error("could not start the process {process}")]
+    Spawn {
+        process: ProcessName,
+        #[source]
+        source: io::Error,
+    },
+    #[error(
+        "{process} exited before it accepted connections ({status}); its last output:\n{}",
+        output.join("\n")
+    )]
+    Exited {
+        process: ProcessName,
+        status: String,
+        output: Vec<String>,
+    },
+    #[error(
+        "{process} did not accept connections on port {port} within {} seconds",
+        START_TIMEOUT.as_secs()
+    )]
+    NotServing { process: ProcessName, port: u16 },
+    #[error("the Dailies host started to stop")]
+    HostStopping,
+    #[error("could not create the branch")]
+    Branch(#[source] GitError),
+    #[error("could not create {}", path.display())]
+    Folder {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("could not create the worktree")]
+    Worktree(#[source] GitError),
+    #[error("could not record what was created")]
+    Record(#[source] StoreError),
+}

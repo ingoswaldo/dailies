@@ -1,0 +1,469 @@
+//! The reverse proxy for session URLs: plain HTTP on loopback for now (EN-6).
+//!
+//! Each request gets its own connection to the session's app; WebSocket and other upgrades
+//! are tunnelled byte for byte once the app agrees to them.
+
+use std::convert::Infallible;
+use std::fmt::Display;
+use std::io;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::time::Duration;
+
+use bytes::Bytes;
+use http_body_util::combinators::BoxBody;
+use http_body_util::{BodyExt, Full};
+use hyper::body::Incoming;
+use hyper::header::{self, HeaderMap, HeaderValue};
+use hyper::http::uri::PathAndQuery;
+use hyper::service::service_fn;
+use hyper::upgrade::OnUpgrade;
+use hyper::{Request, Response, StatusCode, Uri};
+use hyper_util::rt::TokioIo;
+use tokio::net::{TcpListener, TcpStream};
+use tracing::{debug, warn};
+
+use super::routes::{Routes, host_of};
+
+/// Headers that describe one connection rather than the request, so a proxy must not pass
+/// them on (RFC 9110 §7.6.1).
+const HOP_BY_HOP: &[&str] = &[
+    "connection",
+    "keep-alive",
+    "proxy-connection",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+];
+
+type ProxyBody = BoxBody<Bytes, hyper::Error>;
+
+/// The proxy, bound to its loopback port and ready to [`run`](Self::run).
+#[derive(Debug)]
+pub(crate) struct Proxy {
+    listener: TcpListener,
+    addr: SocketAddr,
+    routes: Routes,
+}
+
+impl Proxy {
+    /// Binds `127.0.0.1:<port>`; port 0 picks a free one. Never another address (NF-7).
+    pub(crate) async fn bind(port: u16, routes: Routes) -> io::Result<Self> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+        let addr = listener.local_addr()?;
+        Ok(Self {
+            listener,
+            addr,
+            routes,
+        })
+    }
+
+    pub(crate) fn local_addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    /// Serves connections until the task running it is aborted.
+    pub(crate) async fn run(self) {
+        loop {
+            let (stream, client) = match self.listener.accept().await {
+                Ok(accepted) => accepted,
+                Err(error) => {
+                    // Usually out of file descriptors; give connections time to close.
+                    warn!(%error, "the proxy could not accept a connection");
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    continue;
+                }
+            };
+            let routes = self.routes.clone();
+            tokio::spawn(async move {
+                let service = service_fn(move |request| {
+                    let routes = routes.clone();
+                    async move { Ok::<_, Infallible>(forward(request, client, &routes).await) }
+                });
+                let connection = hyper::server::conn::http1::Builder::new()
+                    .serve_connection(TokioIo::new(stream), service)
+                    .with_upgrades();
+                if let Err(error) = connection.await {
+                    debug!(%error, "a proxy connection ended with an error");
+                }
+            });
+        }
+    }
+}
+
+/// Sends `request` to the app of the session it names and returns the app's response.
+async fn forward(
+    mut request: Request<Incoming>,
+    client: SocketAddr,
+    routes: &Routes,
+) -> Response<ProxyBody> {
+    let Some(authority) = requested_authority(&request) else {
+        return text(
+            StatusCode::BAD_REQUEST,
+            "the request names no host\n".to_owned(),
+        );
+    };
+    let Some(port) = routes.port_for(&authority) else {
+        let host = host_of(&authority);
+        return text(
+            StatusCode::NOT_FOUND,
+            format!("no Dailies session at {host}\n"),
+        );
+    };
+
+    let upgrade = upgrade_protocol(request.headers());
+    let headers = request.headers_mut();
+    remove_hop_by_hop(headers);
+    if let Some(protocol) = &upgrade {
+        headers.insert(header::CONNECTION, HeaderValue::from_static("upgrade"));
+        headers.insert(header::UPGRADE, protocol.clone());
+    }
+    add_forwarded(headers, client, &authority);
+    if request.uri().authority().is_some() {
+        // An absolute-form target (`GET http://host/path`) names the host the request is
+        // for; the app gets the usual origin form and that host in `Host`.
+        if let Ok(host) = HeaderValue::from_str(&authority) {
+            request.headers_mut().insert(header::HOST, host);
+        }
+        let path = request
+            .uri()
+            .path_and_query()
+            .cloned()
+            .unwrap_or_else(|| PathAndQuery::from_static("/"));
+        *request.uri_mut() = Uri::from(path);
+    }
+    let client_upgrade = upgrade.is_some().then(|| hyper::upgrade::on(&mut request));
+
+    let upstream = match TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await {
+        Ok(stream) => stream,
+        Err(error) => return bad_gateway(&authority, port, &error),
+    };
+    let (mut sender, connection) =
+        match hyper::client::conn::http1::handshake(TokioIo::new(upstream)).await {
+            Ok(handshake) => handshake,
+            Err(error) => return bad_gateway(&authority, port, &error),
+        };
+    tokio::spawn(async move {
+        if let Err(error) = connection.with_upgrades().await {
+            debug!(%error, "a connection to a session app ended with an error");
+        }
+    });
+    let mut response = match sender.send_request(request).await {
+        Ok(response) => response,
+        Err(error) => return bad_gateway(&authority, port, &error),
+    };
+
+    if response.status() == StatusCode::SWITCHING_PROTOCOLS {
+        if let Some(client_upgrade) = client_upgrade {
+            tokio::spawn(tunnel(client_upgrade, hyper::upgrade::on(&mut response)));
+        }
+    } else {
+        remove_hop_by_hop(response.headers_mut());
+    }
+    response.map(BodyExt::boxed)
+}
+
+/// The host (and port) the request is for: the target's authority in absolute form,
+/// otherwise the `Host` header.
+fn requested_authority(request: &Request<Incoming>) -> Option<String> {
+    if let Some(authority) = request.uri().authority() {
+        return Some(authority.as_str().to_owned());
+    }
+    let host = request.headers().get(header::HOST)?.to_str().ok()?;
+    Some(host.to_owned())
+}
+
+/// The protocol the client asks to switch to, if it asks for an upgrade.
+fn upgrade_protocol(headers: &HeaderMap) -> Option<HeaderValue> {
+    connection_tokens(headers)
+        .any(|token| token.eq_ignore_ascii_case("upgrade"))
+        .then(|| headers.get(header::UPGRADE).cloned())
+        .flatten()
+}
+
+/// The comma-separated tokens of every `Connection` header.
+fn connection_tokens(headers: &HeaderMap) -> impl Iterator<Item = &str> {
+    headers
+        .get_all(header::CONNECTION)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .map(str::trim)
+}
+
+fn remove_hop_by_hop(headers: &mut HeaderMap) {
+    let listed: Vec<String> = connection_tokens(headers)
+        .map(str::to_ascii_lowercase)
+        .collect();
+    for name in listed
+        .iter()
+        .map(String::as_str)
+        .chain(HOP_BY_HOP.iter().copied())
+    {
+        headers.remove(name);
+    }
+}
+
+/// Tells the app who asked, for which host, over which scheme. Dailies is the first proxy
+/// a browser's request meets, so these replace whatever the client sent.
+fn add_forwarded(headers: &mut HeaderMap, client: SocketAddr, authority: &str) {
+    let client_ip = HeaderValue::from_str(&client.ip().to_string())
+        .expect("an IP address is a valid header value");
+    headers.insert("x-forwarded-for", client_ip);
+    headers.insert("x-forwarded-proto", HeaderValue::from_static("http"));
+    if let Ok(host) = HeaderValue::from_str(authority) {
+        headers.insert("x-forwarded-host", host);
+    }
+}
+
+/// Copies bytes both ways between the client and the app once both connections upgraded.
+async fn tunnel(client: OnUpgrade, app: OnUpgrade) {
+    match tokio::try_join!(client, app) {
+        Ok((client, app)) => {
+            let mut client = TokioIo::new(client);
+            let mut app = TokioIo::new(app);
+            if let Err(error) = tokio::io::copy_bidirectional(&mut client, &mut app).await {
+                debug!(%error, "an upgraded connection ended with an error");
+            }
+        }
+        Err(error) => debug!(%error, "a connection upgrade failed"),
+    }
+}
+
+fn bad_gateway(authority: &str, port: u16, error: &dyn Display) -> Response<ProxyBody> {
+    let host = host_of(authority);
+    debug!(host, port, %error, "a session app is unreachable");
+    text(
+        StatusCode::BAD_GATEWAY,
+        format!("the app of {host} isn't accepting connections on port {port}: {error}\n"),
+    )
+}
+
+fn text(status: StatusCode, body: String) -> Response<ProxyBody> {
+    let mut response = Response::new(
+        Full::new(Bytes::from(body))
+            .map_err(|never| match never {})
+            .boxed(),
+    );
+    *response.status_mut() = status;
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=utf-8"),
+    );
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::SocketAddr;
+
+    use dailies_domain::naming::{ProjectName, SessionSlug};
+    use dailies_domain::session_url::SessionHost;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio::sync::oneshot;
+
+    use super::*;
+    use crate::proxy::Routes;
+
+    fn feat_x() -> SessionHost {
+        let project: ProjectName = "fixture".parse().unwrap();
+        let slug: SessionSlug = "feat-x".parse().unwrap();
+        SessionHost::new(&project, &slug)
+    }
+
+    /// Starts a proxy on a free loopback port with `routes`, and returns its address.
+    async fn start_proxy(routes: &Routes) -> SocketAddr {
+        let proxy = Proxy::bind(0, routes.clone()).await.unwrap();
+        let addr = proxy.local_addr();
+        tokio::spawn(proxy.run());
+        addr
+    }
+
+    /// An upstream that answers one request with `ok` and hands back the request head it
+    /// received, lowercased.
+    async fn recording_upstream() -> (u16, oneshot::Receiver<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (head_tx, head_rx) = oneshot::channel();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let head = read_head(&mut stream).await;
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok")
+                .await
+                .unwrap();
+            head_tx.send(head.to_lowercase()).unwrap();
+        });
+        (port, head_rx)
+    }
+
+    /// Reads up to and including the blank line that ends an HTTP head.
+    async fn read_head(stream: &mut TcpStream) -> String {
+        let mut head = Vec::new();
+        let mut byte = [0_u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            assert_eq!(
+                stream.read(&mut byte).await.unwrap(),
+                1,
+                "connection closed early"
+            );
+            head.push(byte[0]);
+        }
+        String::from_utf8(head).unwrap()
+    }
+
+    /// Sends `request` to `addr` and returns the whole response, read until the server
+    /// closes the connection.
+    async fn send(addr: SocketAddr, request: &str) -> String {
+        let mut stream = TcpStream::connect(addr).await.unwrap();
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).await.unwrap();
+        response
+    }
+
+    fn get(host: &str, path: &str) -> String {
+        format!("GET {path} HTTP/1.1\r\nhost: {host}\r\nconnection: close\r\n\r\n")
+    }
+
+    #[tokio::test]
+    async fn a_request_for_a_session_host_reaches_its_port_with_the_host_header_kept() {
+        let routes = Routes::default();
+        let (port, head) = recording_upstream().await;
+        routes.insert(&feat_x(), port);
+        let proxy = start_proxy(&routes).await;
+
+        let response = send(proxy, &get("feat-x.fixture.localhost:7080", "/cart?page=2")).await;
+
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+        assert!(response.ends_with("ok"), "{response}");
+        let head = head.await.unwrap();
+        assert!(head.starts_with("get /cart?page=2 http/1.1\r\n"), "{head}");
+        assert!(
+            head.contains("\r\nhost: feat-x.fixture.localhost:7080\r\n"),
+            "{head}"
+        );
+    }
+
+    #[tokio::test]
+    async fn requests_reaching_the_app_say_who_asked_for_what_over_which_scheme() {
+        let routes = Routes::default();
+        let (port, head) = recording_upstream().await;
+        routes.insert(&feat_x(), port);
+        let proxy = start_proxy(&routes).await;
+
+        send(proxy, &get("feat-x.fixture.localhost:7080", "/")).await;
+
+        let head = head.await.unwrap();
+        assert!(
+            head.contains("\r\nx-forwarded-for: 127.0.0.1\r\n"),
+            "{head}"
+        );
+        assert!(head.contains("\r\nx-forwarded-proto: http\r\n"), "{head}");
+        assert!(
+            head.contains("\r\nx-forwarded-host: feat-x.fixture.localhost:7080\r\n"),
+            "{head}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_host_matches_without_a_port_and_in_any_case() {
+        let routes = Routes::default();
+        let (port, _head) = recording_upstream().await;
+        routes.insert(&feat_x(), port);
+        let proxy = start_proxy(&routes).await;
+
+        let response = send(proxy, &get("Feat-X.Fixture.Localhost", "/")).await;
+
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    }
+
+    #[tokio::test]
+    async fn a_host_without_a_session_gets_not_found() {
+        let routes = Routes::default();
+        let proxy = start_proxy(&routes).await;
+
+        let response = send(proxy, &get("nope.fixture.localhost:7080", "/")).await;
+
+        assert!(response.starts_with("HTTP/1.1 404"), "{response}");
+        assert!(response.contains("nope.fixture.localhost"), "{response}");
+    }
+
+    #[tokio::test]
+    async fn a_session_whose_app_is_not_listening_gets_bad_gateway() {
+        let routes = Routes::default();
+        let closed_port = {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        routes.insert(&feat_x(), closed_port);
+        let proxy = start_proxy(&routes).await;
+
+        let response = send(proxy, &get("feat-x.fixture.localhost", "/")).await;
+
+        assert!(response.starts_with("HTTP/1.1 502"), "{response}");
+    }
+
+    #[tokio::test]
+    async fn a_removed_route_is_no_longer_served() {
+        let routes = Routes::default();
+        let (port, _head) = recording_upstream().await;
+        routes.insert(&feat_x(), port);
+        let proxy = start_proxy(&routes).await;
+
+        routes.remove(feat_x().as_str());
+        let response = send(proxy, &get("feat-x.fixture.localhost", "/")).await;
+
+        assert!(response.starts_with("HTTP/1.1 404"), "{response}");
+    }
+
+    #[tokio::test]
+    async fn a_websocket_upgrade_passes_through_and_bytes_flow_both_ways() {
+        let routes = Routes::default();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        routes.insert(&feat_x(), listener.local_addr().unwrap().port());
+        let (head_tx, head_rx) = oneshot::channel();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let head = read_head(&mut stream).await;
+            head_tx.send(head.to_lowercase()).unwrap();
+            stream
+                .write_all(
+                    b"HTTP/1.1 101 Switching Protocols\r\n\
+                      upgrade: websocket\r\nconnection: upgrade\r\n\r\n",
+                )
+                .await
+                .unwrap();
+            // Echo whatever arrives after the upgrade.
+            let mut buf = [0_u8; 64];
+            let n = stream.read(&mut buf).await.unwrap();
+            stream.write_all(&buf[..n]).await.unwrap();
+        });
+        let proxy = start_proxy(&routes).await;
+        let mut client = TcpStream::connect(proxy).await.unwrap();
+
+        client
+            .write_all(
+                b"GET /socket HTTP/1.1\r\nhost: feat-x.fixture.localhost:7080\r\n\
+                  connection: upgrade\r\nupgrade: websocket\r\n\
+                  sec-websocket-version: 13\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        let response = read_head(&mut client).await;
+        client.write_all(b"ping").await.unwrap();
+        let mut echoed = [0_u8; 4];
+        client.read_exact(&mut echoed).await.unwrap();
+
+        assert!(response.starts_with("HTTP/1.1 101"), "{response}");
+        assert!(
+            response.to_lowercase().contains("upgrade: websocket"),
+            "{response}"
+        );
+        assert_eq!(&echoed, b"ping");
+        let head = head_rx.await.unwrap();
+        assert!(head.contains("\r\nupgrade: websocket\r\n"), "{head}");
+        assert!(head.contains("\r\nconnection: upgrade\r\n"), "{head}");
+    }
+}

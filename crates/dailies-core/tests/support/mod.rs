@@ -1,0 +1,262 @@
+//! Shared setup for the core's API tests: an in-process host on a temporary `DAILIES_HOME`,
+//! and small git repositories to add as projects.
+
+#![allow(
+    dead_code,
+    reason = "each test file uses a different part of the support module"
+)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::print_stderr,
+    reason = "test helpers panic and print like tests do; clippy counts only #[test] code"
+)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use dailies_core::DailiesHome;
+use dailies_core::host::{Host, HostOptions};
+use tempfile::TempDir;
+
+/// A running host whose `DAILIES_HOME` is a temporary directory, so no test touches
+/// `~/.dailies`. Repositories made with [`TestHost::repo`] live next to it.
+pub struct TestHost {
+    pub host: Host,
+    pub dir: TempDir,
+}
+
+impl TestHost {
+    pub async fn start() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let options = HostOptions {
+            home: DailiesHome::new(dir.path().join("home")),
+            proxy_port: 0,
+        };
+        let host = Host::start(options).await.unwrap();
+        Self { host, dir }
+    }
+
+    pub fn core(&self) -> &dailies_core::api::Core {
+        self.host.core()
+    }
+
+    /// The host's `DAILIES_HOME`, canonical.
+    pub fn home(&self) -> PathBuf {
+        self.dir.path().join("home").canonicalize().unwrap()
+    }
+
+    /// A new git repository in a folder named `folder`, on branch `main` with one commit.
+    pub fn repo(&self, folder: &str) -> PathBuf {
+        let path = self.dir.path().join("repos").join(folder);
+        fs::create_dir_all(&path).unwrap();
+        git(&path, &["init", "--quiet", "--initial-branch=main"]);
+        fs::write(path.join("README.md"), "# fixture\n").unwrap();
+        commit_all(&path, "initial commit");
+        path.canonicalize().unwrap()
+    }
+}
+
+/// Runs git in `repo` with the user's and system's git config left out, so a developer's
+/// hooks or settings can't change what the fixtures look like.
+pub fn git(repo: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .current_dir(repo)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args([
+            "-c",
+            "user.name=Dailies Tests",
+            "-c",
+            "user.email=tests@dailies.invalid",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+pub fn commit_all(repo: &Path, message: &str) {
+    git(repo, &["add", "--all"]);
+    git(repo, &["commit", "--quiet", "--message", message]);
+}
+
+/// Sends a raw HTTP/1.1 request to `addr` and returns the whole response, read until the
+/// server closes the connection.
+pub async fn send_raw(addr: std::net::SocketAddr, request: &str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).await.unwrap();
+    response
+}
+
+/// This machine's address on its default route, if it has one that isn't loopback.
+/// Connecting a UDP socket sends nothing; it only picks the address a packet would leave
+/// from.
+pub fn non_loopback_address() -> Option<std::net::IpAddr> {
+    use std::net::{Ipv4Addr, UdpSocket};
+
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    // 192.0.2.1 is TEST-NET-1 (RFC 5737): routable in form, never used.
+    socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
+    let ip = socket.local_addr().ok()?.ip();
+    (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
+}
+
+/// Asserts that `addr` is a loopback address and that nothing accepts connections on its
+/// port at this machine's non-loopback address. Machines without one (some sandboxes)
+/// can't check the second part, so it is skipped there.
+pub async fn assert_loopback_only(addr: std::net::SocketAddr) {
+    use std::time::Duration;
+
+    assert!(addr.ip().is_loopback(), "{addr} is not a loopback address");
+    let Some(ip) = non_loopback_address() else {
+        eprintln!("no non-loopback address; skipped the off-loopback check");
+        return;
+    };
+    let target = std::net::SocketAddr::new(ip, addr.port());
+    let attempt = tokio::time::timeout(
+        Duration::from_secs(2),
+        tokio::net::TcpStream::connect(target),
+    )
+    .await;
+    assert!(
+        !matches!(attempt, Ok(Ok(_))),
+        "{target} accepted a connection; only loopback should"
+    );
+}
+
+/// The branches of `repo`, sorted.
+pub fn branches(repo: &Path) -> Vec<String> {
+    let mut branches: Vec<String> = git(repo, &["branch", "--format=%(refname:short)"])
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    branches.sort();
+    branches
+}
+
+/// The worktree paths git knows for `repo`, the main checkout first.
+pub fn worktrees(repo: &Path) -> Vec<PathBuf> {
+    git(repo, &["worktree", "list", "--porcelain"])
+        .lines()
+        .filter_map(|line| line.strip_prefix("worktree "))
+        .map(PathBuf::from)
+        .collect()
+}
+
+/// Commits a `.dailies.toml` holding `config` to `repo`.
+pub fn commit_config(repo: &Path, config: &str) {
+    fs::write(repo.join(".dailies.toml"), config).unwrap();
+    commit_all(repo, "add .dailies.toml");
+}
+
+/// Waits up to ten seconds for `path` to exist with some content, and returns it.
+pub async fn wait_for_file(path: &Path) -> String {
+    for _ in 0..200 {
+        if let Ok(text) = fs::read_to_string(path)
+            && !text.is_empty()
+        {
+            return text;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("{} never appeared", path.display());
+}
+
+/// The owned resources of `session` as `(kind, name)` pairs.
+pub fn owned(session: &dailies_core::view_models::SessionView) -> Vec<(String, String)> {
+    session
+        .owned
+        .iter()
+        .map(|resource| (resource.kind.clone(), resource.name.clone()))
+        .collect()
+}
+
+/// Panics with a clear message when `php` isn't on `PATH`. The tests that serve a page use
+/// PHP's built-in server, as the acceptance criteria do.
+pub fn require_php() {
+    let found = Command::new("php")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success());
+    assert!(
+        found,
+        "this test needs `php` on PATH (PHP's built-in server serves the fixture)"
+    );
+}
+
+/// Adds `public/index.php`, which prints the folder it is served from, and a `web` process
+/// that serves it with PHP's built-in server, then commits them.
+pub fn add_php_app(repo: &Path, extra_processes: &str) {
+    require_php();
+    fs::create_dir_all(repo.join("public")).unwrap();
+    fs::write(
+        repo.join("public/index.php"),
+        "<?php echo 'served from ', __DIR__, \"\\n\";\n",
+    )
+    .unwrap();
+    commit_config(
+        repo,
+        &format!(
+            "[processes]\nweb = \"php -S 127.0.0.1:{{{{ports.web}}}} -t public\"\n{extra_processes}"
+        ),
+    );
+}
+
+/// `GET /` with the `Host` header `host`, sent to `addr`.
+pub async fn get(addr: std::net::SocketAddr, host: &str) -> String {
+    send_raw(
+        addr,
+        &format!("GET / HTTP/1.1\r\nhost: {host}\r\nconnection: close\r\n\r\n"),
+    )
+    .await
+}
+
+/// `git status` of `repo`, untracked files included.
+pub fn status(repo: &Path) -> String {
+    git(
+        repo,
+        &[
+            "status",
+            "--porcelain=v1",
+            "--untracked-files=all",
+            "--branch",
+        ],
+    )
+}
+
+/// Whether a process with this id exists.
+pub fn process_exists(pid: i32) -> bool {
+    nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_ok()
+}
+
+/// Creates `project/feat-x` with one `worker` process while something else listens on the
+/// worker's preferred port at `occupied`, and returns the port the worker got.
+pub async fn worker_port_while_listening_on(
+    project: &str,
+    occupied: std::net::IpAddr,
+) -> (u16, u16) {
+    let host = TestHost::start().await;
+    let repo = host.repo(project);
+    commit_config(&repo, "[processes]\nworker = \"exec sleep 60\"\n");
+    host.core().add_project(&repo).await.unwrap();
+    let preferred = dailies_domain::environment::preferred_port(
+        &project.parse().unwrap(),
+        &"feat-x".parse().unwrap(),
+        &"worker".parse().unwrap(),
+    );
+    let _listener = std::net::TcpListener::bind((occupied, preferred)).unwrap();
+
+    let session = host.core().create_session(project, "feat-x").await.unwrap();
+
+    (preferred, session.processes[0].port)
+}
