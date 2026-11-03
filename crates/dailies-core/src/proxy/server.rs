@@ -1,4 +1,6 @@
-//! The reverse proxy for session URLs: plain HTTP on loopback for now (EN-6).
+//! The reverse proxy for session URLs: HTTPS on loopback (EN-6). The TLS handshake picks
+//! the session host's certificate by the name the client asks for (SNI), and requests are
+//! HTTP/1.1.
 //!
 //! Each request gets its own connection to the session's app; WebSocket and other upgrades
 //! are tunnelled byte for byte once the app agrees to them.
@@ -7,6 +9,7 @@ use std::convert::Infallible;
 use std::fmt::Display;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -19,10 +22,16 @@ use hyper::service::service_fn;
 use hyper::upgrade::OnUpgrade;
 use hyper::{Request, Response, StatusCode, Uri};
 use hyper_util::rt::TokioIo;
+use rustls::ServerConfig;
 use tokio::net::{TcpListener, TcpStream};
+use tokio_rustls::TlsAcceptor;
 use tracing::{debug, warn};
 
+use super::ca::Certificates;
 use super::routes::{Routes, host_of};
+
+/// How long a client gets to finish the TLS handshake.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Headers that describe one connection rather than the request, so a proxy must not pass
 /// them on (RFC 9110 §7.6.1).
@@ -36,25 +45,41 @@ const HOP_BY_HOP: &[&str] = &[
     "upgrade",
 ];
 
-type ProxyBody = BoxBody<Bytes, hyper::Error>;
+pub(super) type ProxyBody = BoxBody<Bytes, hyper::Error>;
 
 /// The proxy, bound to its loopback port and ready to [`run`](Self::run).
-#[derive(Debug)]
 pub(crate) struct Proxy {
     listener: TcpListener,
     addr: SocketAddr,
     routes: Routes,
+    tls: TlsAcceptor,
+}
+
+impl std::fmt::Debug for Proxy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Proxy")
+            .field("addr", &self.addr)
+            .field("routes", &self.routes)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Proxy {
     /// Binds `127.0.0.1:<port>`; port 0 picks a free one. Never another address (NF-7).
-    pub(crate) async fn bind(port: u16, routes: Routes) -> io::Result<Self> {
+    /// Serves the certificates in `certificates`, as they are issued and removed.
+    pub(crate) async fn bind(
+        port: u16,
+        routes: Routes,
+        certificates: &Certificates,
+    ) -> io::Result<Self> {
+        let tls = TlsAcceptor::from(server_config(certificates)?);
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
         let addr = listener.local_addr()?;
         Ok(Self {
             listener,
             addr,
             routes,
+            tls,
         })
     }
 
@@ -75,7 +100,20 @@ impl Proxy {
                 }
             };
             let routes = self.routes.clone();
+            let tls = self.tls.clone();
             tokio::spawn(async move {
+                let stream = match tokio::time::timeout(HANDSHAKE_TIMEOUT, tls.accept(stream)).await
+                {
+                    Ok(Ok(stream)) => stream,
+                    Ok(Err(error)) => {
+                        debug!(%error, "a TLS handshake with the proxy failed");
+                        return;
+                    }
+                    Err(_) => {
+                        debug!("a client took too long to finish its TLS handshake");
+                        return;
+                    }
+                };
                 let service = service_fn(move |request| {
                     let routes = routes.clone();
                     async move { Ok::<_, Infallible>(forward(request, client, &routes).await) }
@@ -89,6 +127,18 @@ impl Proxy {
             });
         }
     }
+}
+
+/// TLS 1.2 and 1.3 with the session hosts' certificates, offering HTTP/1.1 only: hyper
+/// serves the proxy over HTTP/1.1, so a browser must not pick HTTP/2.
+fn server_config(certificates: &Certificates) -> io::Result<Arc<ServerConfig>> {
+    let mut config = ServerConfig::builder_with_provider(certificates.provider())
+        .with_safe_default_protocol_versions()
+        .map_err(io::Error::other)?
+        .with_no_client_auth()
+        .with_cert_resolver(Arc::new(certificates.clone()));
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Ok(Arc::new(config))
 }
 
 /// Sends `request` to the app of the session it names and returns the app's response.
@@ -165,7 +215,7 @@ async fn forward(
 
 /// The host (and port) the request is for: the target's authority in absolute form,
 /// otherwise the `Host` header.
-fn requested_authority(request: &Request<Incoming>) -> Option<String> {
+pub(super) fn requested_authority(request: &Request<Incoming>) -> Option<String> {
     if let Some(authority) = request.uri().authority() {
         return Some(authority.as_str().to_owned());
     }
@@ -204,13 +254,14 @@ fn remove_hop_by_hop(headers: &mut HeaderMap) {
     }
 }
 
-/// Tells the app who asked, for which host, over which scheme. Dailies is the first proxy
-/// a browser's request meets, so these replace whatever the client sent.
+/// Tells the app who asked, for which host, over which scheme: HTTPS, which the proxy ended.
+/// Dailies is the first proxy a browser's request meets, so these replace whatever the
+/// client sent.
 fn add_forwarded(headers: &mut HeaderMap, client: SocketAddr, authority: &str) {
     let client_ip = HeaderValue::from_str(&client.ip().to_string())
         .expect("an IP address is a valid header value");
     headers.insert("x-forwarded-for", client_ip);
-    headers.insert("x-forwarded-proto", HeaderValue::from_static("http"));
+    headers.insert("x-forwarded-proto", HeaderValue::from_static("https"));
     if let Ok(host) = HeaderValue::from_str(authority) {
         headers.insert("x-forwarded-host", host);
     }
@@ -239,7 +290,7 @@ fn bad_gateway(authority: &str, port: u16, error: &dyn Display) -> Response<Prox
     )
 }
 
-fn text(status: StatusCode, body: String) -> Response<ProxyBody> {
+pub(super) fn text(status: StatusCode, body: String) -> Response<ProxyBody> {
     let mut response = Response::new(
         Full::new(Bytes::from(body))
             .map_err(|never| match never {})
@@ -256,28 +307,102 @@ fn text(status: StatusCode, body: String) -> Response<ProxyBody> {
 #[cfg(test)]
 mod tests {
     use std::net::SocketAddr;
+    use std::sync::Arc;
 
     use dailies_domain::naming::{ProjectName, SessionSlug};
     use dailies_domain::session_url::SessionHost;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use rustls::pki_types::pem::PemObject;
+    use rustls::pki_types::{CertificateDer, ServerName};
+    use rustls::{ClientConfig, RootCertStore};
+    use tempfile::TempDir;
+    use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
     use tokio::sync::oneshot;
+    use tokio_rustls::TlsConnector;
+    use tokio_rustls::client::TlsStream;
 
     use super::*;
     use crate::proxy::Routes;
+    use crate::proxy::ca::{Authority, Certificates};
 
-    fn feat_x() -> SessionHost {
+    fn session_host(slug: &str) -> SessionHost {
         let project: ProjectName = "fixture".parse().unwrap();
-        let slug: SessionSlug = "feat-x".parse().unwrap();
+        let slug: SessionSlug = slug.parse().unwrap();
         SessionHost::new(&project, &slug)
     }
 
-    /// Starts a proxy on a free loopback port with `routes`, and returns its address.
-    async fn start_proxy(routes: &Routes) -> SocketAddr {
-        let proxy = Proxy::bind(0, routes.clone()).await.unwrap();
-        let addr = proxy.local_addr();
-        tokio::spawn(proxy.run());
-        addr
+    fn feat_x() -> SessionHost {
+        session_host("feat-x")
+    }
+
+    /// A proxy on a free loopback port, with its own certificate authority in a temporary
+    /// folder.
+    struct TestProxy {
+        addr: SocketAddr,
+        routes: Routes,
+        certificates: Certificates,
+        dir: TempDir,
+    }
+
+    impl TestProxy {
+        async fn start() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let authority = Authority::load_or_create(&dir.path().join("ca")).unwrap();
+            let certificates = Certificates::new(
+                authority,
+                dir.path().join("certs"),
+                Arc::new(rustls::crypto::ring::default_provider()),
+            );
+            let routes = Routes::default();
+            let proxy = Proxy::bind(0, routes.clone(), &certificates).await.unwrap();
+            let addr = proxy.local_addr();
+            tokio::spawn(proxy.run());
+            Self {
+                addr,
+                routes,
+                certificates,
+                dir,
+            }
+        }
+
+        /// Routes `host` to `port`, with a certificate for it.
+        fn route(&self, host: &SessionHost, port: u16) {
+            self.certificates.issue(host).unwrap();
+            self.routes.insert(host, port);
+        }
+
+        /// A client that trusts this proxy's CA and offers `alpn`.
+        fn client(&self, alpn: &[&[u8]]) -> TlsConnector {
+            let ca = CertificateDer::from_pem_file(self.dir.path().join("ca/ca.crt")).unwrap();
+            let mut roots = RootCertStore::empty();
+            roots.add(ca).unwrap();
+            let mut config = ClientConfig::builder_with_provider(Arc::new(
+                rustls::crypto::ring::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+            config.alpn_protocols = alpn.iter().map(|protocol| protocol.to_vec()).collect();
+            TlsConnector::from(Arc::new(config))
+        }
+
+        /// A TLS connection whose handshake names `server_name`.
+        async fn connect(&self, server_name: &str) -> io::Result<TlsStream<TcpStream>> {
+            let tcp = TcpStream::connect(self.addr).await?;
+            let name = ServerName::try_from(server_name.to_owned()).unwrap();
+            self.client(&[b"http/1.1"]).connect(name, tcp).await
+        }
+
+        /// Sends `request` over TLS to `server_name` and returns the whole response, read
+        /// until the proxy closes the connection.
+        async fn send(&self, server_name: &str, request: &str) -> String {
+            let mut stream = self.connect(server_name).await.unwrap();
+            stream.write_all(request.as_bytes()).await.unwrap();
+            let mut response = String::new();
+            stream.read_to_string(&mut response).await.unwrap();
+            response
+        }
     }
 
     /// An upstream that answers one request with `ok` and hands back the request head it
@@ -299,7 +424,7 @@ mod tests {
     }
 
     /// Reads up to and including the blank line that ends an HTTP head.
-    async fn read_head(stream: &mut TcpStream) -> String {
+    async fn read_head(stream: &mut (impl AsyncRead + Unpin)) -> String {
         let mut head = Vec::new();
         let mut byte = [0_u8; 1];
         while !head.ends_with(b"\r\n\r\n") {
@@ -313,78 +438,130 @@ mod tests {
         String::from_utf8(head).unwrap()
     }
 
-    /// Sends `request` to `addr` and returns the whole response, read until the server
-    /// closes the connection.
-    async fn send(addr: SocketAddr, request: &str) -> String {
-        let mut stream = TcpStream::connect(addr).await.unwrap();
-        stream.write_all(request.as_bytes()).await.unwrap();
-        let mut response = String::new();
-        stream.read_to_string(&mut response).await.unwrap();
-        response
-    }
-
     fn get(host: &str, path: &str) -> String {
         format!("GET {path} HTTP/1.1\r\nhost: {host}\r\nconnection: close\r\n\r\n")
     }
 
     #[tokio::test]
     async fn a_request_for_a_session_host_reaches_its_port_with_the_host_header_kept() {
-        let routes = Routes::default();
+        let proxy = TestProxy::start().await;
         let (port, head) = recording_upstream().await;
-        routes.insert(&feat_x(), port);
-        let proxy = start_proxy(&routes).await;
+        proxy.route(&feat_x(), port);
 
-        let response = send(proxy, &get("feat-x.fixture.localhost:7080", "/cart?page=2")).await;
+        let response = proxy
+            .send(
+                "feat-x.fixture.localhost",
+                &get("feat-x.fixture.localhost:7443", "/cart?page=2"),
+            )
+            .await;
 
         assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
         assert!(response.ends_with("ok"), "{response}");
         let head = head.await.unwrap();
         assert!(head.starts_with("get /cart?page=2 http/1.1\r\n"), "{head}");
         assert!(
-            head.contains("\r\nhost: feat-x.fixture.localhost:7080\r\n"),
+            head.contains("\r\nhost: feat-x.fixture.localhost:7443\r\n"),
             "{head}"
         );
     }
 
     #[tokio::test]
-    async fn requests_reaching_the_app_say_who_asked_for_what_over_which_scheme() {
-        let routes = Routes::default();
+    async fn requests_reaching_the_app_say_who_asked_for_what_over_https() {
+        let proxy = TestProxy::start().await;
         let (port, head) = recording_upstream().await;
-        routes.insert(&feat_x(), port);
-        let proxy = start_proxy(&routes).await;
+        proxy.route(&feat_x(), port);
 
-        send(proxy, &get("feat-x.fixture.localhost:7080", "/")).await;
+        proxy
+            .send(
+                "feat-x.fixture.localhost",
+                &get("feat-x.fixture.localhost:7443", "/"),
+            )
+            .await;
 
         let head = head.await.unwrap();
         assert!(
             head.contains("\r\nx-forwarded-for: 127.0.0.1\r\n"),
             "{head}"
         );
-        assert!(head.contains("\r\nx-forwarded-proto: http\r\n"), "{head}");
+        assert!(head.contains("\r\nx-forwarded-proto: https\r\n"), "{head}");
         assert!(
-            head.contains("\r\nx-forwarded-host: feat-x.fixture.localhost:7080\r\n"),
+            head.contains("\r\nx-forwarded-host: feat-x.fixture.localhost:7443\r\n"),
             "{head}"
         );
     }
 
     #[tokio::test]
-    async fn the_host_matches_without_a_port_and_in_any_case() {
-        let routes = Routes::default();
-        let (port, _head) = recording_upstream().await;
-        routes.insert(&feat_x(), port);
-        let proxy = start_proxy(&routes).await;
+    async fn each_session_host_is_served_its_own_certificate() {
+        let proxy = TestProxy::start().await;
+        let (x_port, _x) = recording_upstream().await;
+        let (y_port, _y) = recording_upstream().await;
+        proxy.route(&feat_x(), x_port);
+        proxy.route(&session_host("feat-y"), y_port);
 
-        let response = send(proxy, &get("Feat-X.Fixture.Localhost", "/")).await;
+        // The client checks that the certificate names the host it asked for.
+        for host in ["feat-x.fixture.localhost", "feat-y.fixture.localhost"] {
+            let response = proxy.send(host, &get(host, "/")).await;
+            assert!(
+                response.starts_with("HTTP/1.1 200 OK"),
+                "{host}: {response}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn the_handshake_fails_for_a_host_without_a_certificate() {
+        let proxy = TestProxy::start().await;
+
+        let handshake = proxy.connect("nope.fixture.localhost").await;
+
+        assert!(handshake.is_err(), "the handshake succeeded");
+    }
+
+    #[tokio::test]
+    async fn the_proxy_speaks_http_1_1_even_to_a_client_that_prefers_http_2() {
+        let proxy = TestProxy::start().await;
+        proxy.certificates.issue(&feat_x()).unwrap();
+        let tcp = TcpStream::connect(proxy.addr).await.unwrap();
+
+        let stream = proxy
+            .client(&[b"h2", b"http/1.1"])
+            .connect(
+                ServerName::try_from("feat-x.fixture.localhost").unwrap(),
+                tcp,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(stream.get_ref().1.alpn_protocol(), Some(&b"http/1.1"[..]));
+    }
+
+    #[tokio::test]
+    async fn the_host_matches_without_a_port_and_in_any_case() {
+        let proxy = TestProxy::start().await;
+        let (port, _head) = recording_upstream().await;
+        proxy.route(&feat_x(), port);
+
+        let response = proxy
+            .send(
+                "Feat-X.Fixture.Localhost",
+                &get("Feat-X.Fixture.Localhost", "/"),
+            )
+            .await;
 
         assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
     }
 
     #[tokio::test]
     async fn a_host_without_a_session_gets_not_found() {
-        let routes = Routes::default();
-        let proxy = start_proxy(&routes).await;
+        let proxy = TestProxy::start().await;
+        proxy.certificates.issue(&feat_x()).unwrap();
 
-        let response = send(proxy, &get("nope.fixture.localhost:7080", "/")).await;
+        let response = proxy
+            .send(
+                "feat-x.fixture.localhost",
+                &get("nope.fixture.localhost:7443", "/"),
+            )
+            .await;
 
         assert!(response.starts_with("HTTP/1.1 404"), "{response}");
         assert!(response.contains("nope.fixture.localhost"), "{response}");
@@ -392,37 +569,45 @@ mod tests {
 
     #[tokio::test]
     async fn a_session_whose_app_is_not_listening_gets_bad_gateway() {
-        let routes = Routes::default();
+        let proxy = TestProxy::start().await;
         let closed_port = {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             listener.local_addr().unwrap().port()
         };
-        routes.insert(&feat_x(), closed_port);
-        let proxy = start_proxy(&routes).await;
+        proxy.route(&feat_x(), closed_port);
 
-        let response = send(proxy, &get("feat-x.fixture.localhost", "/")).await;
+        let response = proxy
+            .send(
+                "feat-x.fixture.localhost",
+                &get("feat-x.fixture.localhost", "/"),
+            )
+            .await;
 
         assert!(response.starts_with("HTTP/1.1 502"), "{response}");
     }
 
     #[tokio::test]
     async fn a_removed_route_is_no_longer_served() {
-        let routes = Routes::default();
+        let proxy = TestProxy::start().await;
         let (port, _head) = recording_upstream().await;
-        routes.insert(&feat_x(), port);
-        let proxy = start_proxy(&routes).await;
+        proxy.route(&feat_x(), port);
 
-        routes.remove(feat_x().as_str());
-        let response = send(proxy, &get("feat-x.fixture.localhost", "/")).await;
+        proxy.routes.remove(feat_x().as_str());
+        let response = proxy
+            .send(
+                "feat-x.fixture.localhost",
+                &get("feat-x.fixture.localhost", "/"),
+            )
+            .await;
 
         assert!(response.starts_with("HTTP/1.1 404"), "{response}");
     }
 
     #[tokio::test]
-    async fn a_websocket_upgrade_passes_through_and_bytes_flow_both_ways() {
-        let routes = Routes::default();
+    async fn a_websocket_round_trips_a_message_over_tls() {
+        let proxy = TestProxy::start().await;
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        routes.insert(&feat_x(), listener.local_addr().unwrap().port());
+        proxy.route(&feat_x(), listener.local_addr().unwrap().port());
         let (head_tx, head_rx) = oneshot::channel();
         tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.unwrap();
@@ -440,12 +625,11 @@ mod tests {
             let n = stream.read(&mut buf).await.unwrap();
             stream.write_all(&buf[..n]).await.unwrap();
         });
-        let proxy = start_proxy(&routes).await;
-        let mut client = TcpStream::connect(proxy).await.unwrap();
+        let mut client = proxy.connect("feat-x.fixture.localhost").await.unwrap();
 
         client
             .write_all(
-                b"GET /socket HTTP/1.1\r\nhost: feat-x.fixture.localhost:7080\r\n\
+                b"GET /socket HTTP/1.1\r\nhost: feat-x.fixture.localhost:7443\r\n\
                   connection: upgrade\r\nupgrade: websocket\r\n\
                   sec-websocket-version: 13\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
             )
@@ -465,5 +649,6 @@ mod tests {
         let head = head_rx.await.unwrap();
         assert!(head.contains("\r\nupgrade: websocket\r\n"), "{head}");
         assert!(head.contains("\r\nconnection: upgrade\r\n"), "{head}");
+        assert!(head.contains("\r\nx-forwarded-proto: https\r\n"), "{head}");
     }
 }

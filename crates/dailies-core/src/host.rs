@@ -17,19 +17,26 @@ use self::lock::{HostInfo, HostLock, LockError};
 use crate::DailiesHome;
 use crate::app::Core;
 use crate::proxy::auth::Token;
+use crate::proxy::ca::{Authority, Certificates};
 use crate::proxy::control::ControlServer;
-use crate::proxy::{Proxy, Routes};
+use crate::proxy::{Proxy, Redirect, Routes};
 use crate::store::{SharedStore, Store, StoreError};
 
-/// The port the proxy listens on unless told otherwise (EN-6).
-pub const DEFAULT_PROXY_PORT: u16 = 7080;
+/// The port the proxy serves session URLs on over HTTPS, unless told otherwise (EN-6).
+pub const DEFAULT_PROXY_PORT: u16 = 7443;
+
+/// The port whose plain HTTP redirects to the proxy, unless told otherwise (EN-6).
+pub const DEFAULT_HTTP_PORT: u16 = 7080;
 
 /// How to run a host.
 #[derive(Debug, Clone)]
 pub struct HostOptions {
     pub home: DailiesHome,
-    /// The proxy's port on 127.0.0.1; 0 picks a free one.
+    /// The proxy's HTTPS port on 127.0.0.1, the port in every session URL; 0 picks a free
+    /// one.
     pub proxy_port: u16,
+    /// The port on 127.0.0.1 whose plain HTTP redirects to the proxy; 0 picks a free one.
+    pub http_port: u16,
 }
 
 /// A running host.
@@ -37,6 +44,7 @@ pub struct HostOptions {
 pub struct Host {
     core: Arc<Core>,
     proxy_addr: SocketAddr,
+    http_addr: SocketAddr,
     control_addr: SocketAddr,
     tasks: Vec<JoinHandle<()>>,
     /// Released last, once everything else has stopped.
@@ -44,21 +52,31 @@ pub struct Host {
 }
 
 impl Host {
-    /// Becomes the host: takes the lock, opens the store, and starts the proxy and the
-    /// control endpoint. Fails if another host is running.
+    /// Becomes the host: takes the lock, opens the store, and starts the proxy, its HTTP
+    /// redirect and the control endpoint. Fails if another host is running.
     pub async fn start(options: HostOptions) -> Result<Self, HostError> {
-        let HostOptions { home, proxy_port } = options;
+        let HostOptions {
+            home,
+            proxy_port,
+            http_port,
+        } = options;
         let Prepared {
             home,
             mut lock,
             token,
             store,
+            authority,
         } = tokio::task::spawn_blocking(move || prepare(&home))
             .await
             .map_err(|error| HostError::Prepare(io::Error::other(error)))??;
 
         let routes = Routes::default();
-        let proxy = Proxy::bind(proxy_port, routes.clone())
+        let certificates = Certificates::new(
+            authority,
+            home.certs_dir(),
+            Arc::new(rustls::crypto::ring::default_provider()),
+        );
+        let proxy = Proxy::bind(proxy_port, routes.clone(), &certificates)
             .await
             .map_err(|source| HostError::Bind {
                 what: "proxy",
@@ -66,10 +84,19 @@ impl Host {
                 source,
             })?;
         let proxy_addr = proxy.local_addr();
+        let redirect = Redirect::bind(http_port, routes.clone(), proxy_addr.port())
+            .await
+            .map_err(|source| HostError::Bind {
+                what: "HTTP redirect",
+                port: http_port,
+                source,
+            })?;
+        let http_addr = redirect.local_addr();
         let core = Arc::new(Core::new(
             home,
             SharedStore::new(store),
             routes,
+            certificates,
             proxy_addr.port(),
         ));
 
@@ -89,11 +116,16 @@ impl Host {
             proxy: proxy_addr,
         })
         .map_err(HostError::Prepare)?;
-        let tasks = vec![tokio::spawn(proxy.run()), tokio::spawn(control.run())];
-        info!(proxy = %proxy_addr, control = %control_addr, "the Dailies host is running");
+        let tasks = vec![
+            tokio::spawn(proxy.run()),
+            tokio::spawn(redirect.run()),
+            tokio::spawn(control.run()),
+        ];
+        info!(proxy = %proxy_addr, http = %http_addr, control = %control_addr, "the Dailies host is running");
         Ok(Self {
             core,
             proxy_addr,
+            http_addr,
             control_addr,
             tasks,
             _lock: lock,
@@ -104,9 +136,14 @@ impl Host {
         &self.core
     }
 
-    /// Where the proxy listens.
+    /// Where the proxy serves HTTPS.
     pub fn proxy_addr(&self) -> SocketAddr {
         self.proxy_addr
+    }
+
+    /// Where plain HTTP is redirected to the proxy.
+    pub fn http_addr(&self) -> SocketAddr {
+        self.http_addr
     }
 
     /// Where the control endpoint listens.
@@ -162,10 +199,12 @@ struct Prepared {
     lock: HostLock,
     token: Token,
     store: Store,
+    authority: Authority,
 }
 
 /// The blocking part of starting: creates `$DAILIES_HOME`, takes the lock, loads the
-/// control token and opens the store.
+/// control token and the certificate authority (making them the first time), and opens
+/// the store.
 fn prepare(home: &DailiesHome) -> Result<Prepared, HostError> {
     home.create().map_err(|source| HostError::Home {
         path: home.root().to_owned(),
@@ -190,6 +229,8 @@ fn prepare(home: &DailiesHome) -> Result<Prepared, HostError> {
         path: home.token_file(),
         source,
     })?;
+    let authority = Authority::load_or_create(&home.ca_dir())
+        .map_err(|error| HostError::CertificateAuthority(Box::new(error)))?;
     let mut store = Store::open(&home.store_file())?;
     let unfinished = store.fail_unfinished_setups(SETUP_INTERRUPTED)?;
     if unfinished > 0 {
@@ -203,6 +244,7 @@ fn prepare(home: &DailiesHome) -> Result<Prepared, HostError> {
         lock,
         token,
         store,
+        authority,
     })
 }
 
@@ -224,6 +266,10 @@ pub enum HostError {
     /// so it travels boxed, as the source.
     #[error("the store failed")]
     Store(#[source] Box<dyn Error + Send + Sync>),
+    /// The local certificate authority couldn't be loaded or made. Its error type is
+    /// internal too.
+    #[error("the certificate authority failed")]
+    CertificateAuthority(#[source] Box<dyn Error + Send + Sync>),
     #[error("could not start the host")]
     Prepare(#[source] io::Error),
     #[error("could not listen on 127.0.0.1:{port} for the {what}")]

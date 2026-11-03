@@ -1,9 +1,8 @@
 //! A worktree session through the real binary: `project add`, `session create`, the page
-//! through the proxy, `session list` and `session cut` (issue #3's acceptance criteria).
+//! through the proxy over HTTPS, `session list` and `session cut` (the acceptance criteria
+//! of issues #3 and #5).
 
 mod support;
-
-use std::net::SocketAddr;
 
 use support::{Sandbox, assert_success, git, stderr, stdout};
 
@@ -26,15 +25,19 @@ fn php_fixture(sandbox: &Sandbox) -> std::path::PathBuf {
     repo
 }
 
-/// The proxy's address, from the session URL `session create` printed.
-fn proxy_from(created: &str) -> SocketAddr {
-    let port: u16 = created
+/// The session URL `session create` printed, which names the proxy's port.
+fn url_from(created: &str) -> String {
+    let url = created
         .lines()
         .find_map(|line| line.trim().strip_prefix("url"))
-        .and_then(|url| url.trim().strip_prefix("http://feat-x.fixture.localhost:"))
-        .and_then(|port| port.parse().ok())
-        .unwrap_or_else(|| panic!("no session URL with a port in:\n{created}"));
-    SocketAddr::from(([127, 0, 0, 1], port))
+        .unwrap_or_else(|| panic!("no session URL in:\n{created}"))
+        .trim();
+    assert!(
+        url.strip_prefix("https://feat-x.fixture.localhost:")
+            .is_some_and(|port| port.parse::<u16>().is_ok()),
+        "not an HTTPS session URL with a port: {url}"
+    );
+    url.to_owned()
 }
 
 #[test]
@@ -59,15 +62,12 @@ fn a_session_serves_its_page_through_the_proxy_until_it_is_cut() {
 
     let created = sandbox.dailies(&["session", "create", "fixture", "feat-x"]);
     assert_success(&created);
-    let proxy = proxy_from(&stdout(&created));
+    let url = url_from(&stdout(&created));
 
-    // `curl -H 'Host: feat-x.fixture.localhost' http://127.0.0.1:<proxy>/`
-    let page = support::get(proxy, "feat-x.fixture.localhost");
-    assert_eq!(page.status, 200, "{page:?}");
-    assert_eq!(page.body, "Hello from feat-x");
-    // What Chrome sends for http://feat-x.fixture.localhost:<proxy>.
-    let page = support::get(proxy, &format!("feat-x.fixture.localhost:{}", proxy.port()));
-    assert_eq!(page.body, "Hello from feat-x");
+    // `curl --cacert <ca.crt> --resolve feat-x.fixture.localhost:<port>:127.0.0.1 <url>/`
+    let page = sandbox.curl(&format!("{url}/"));
+    assert_success(&page);
+    assert_eq!(stdout(&page), "Hello from feat-x");
 
     let listed = sandbox.dailies(&["session", "list"]);
     assert_success(&listed);
@@ -79,10 +79,7 @@ fn a_session_serves_its_page_through_the_proxy_until_it_is_cut() {
             str::to_owned,
         );
     assert!(row.contains("running"), "{row}");
-    assert!(
-        row.contains(&format!("http://feat-x.fixture.localhost:{}", proxy.port())),
-        "{row}"
-    );
+    assert!(row.contains(&url), "{row}");
 
     let worktree = sandbox
         .home()
@@ -105,8 +102,12 @@ fn a_session_serves_its_page_through_the_proxy_until_it_is_cut() {
             .count(),
         1
     );
-    let page = support::get(proxy, "feat-x.fixture.localhost");
-    assert_eq!(page.status, 404, "the route is still there: {page:?}");
+    let page = sandbox.curl(&format!("{url}/"));
+    assert!(
+        !page.status.success(),
+        "the session URL still answers: {}",
+        stdout(&page)
+    );
     let web_port: u16 = stdout(&created)
         .lines()
         .find_map(|line| line.trim().strip_prefix("web"))

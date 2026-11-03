@@ -2,6 +2,7 @@
 //! newest first, and nothing else. Each ownership record is dropped only once its resource
 //! is gone, so a cut that stops halfway can simply be run again.
 
+use std::io;
 use std::path::Path;
 
 use dailies_domain::naming::SessionRef;
@@ -56,22 +57,36 @@ pub(crate) async fn run(
     Ok(removed)
 }
 
-/// Removes one owned resource. Each kind is removed only through the main checkout's git
-/// or the proxy, never by deleting files directly.
+/// Removes one owned resource. A worktree or branch is removed only through the main
+/// checkout's git; a route through the proxy, which also deletes its host's certificate
+/// files in `$DAILIES_HOME/certs`.
 async fn remove(
     core: &Core,
     session: &SessionRow,
     resource: &OwnedResource,
-) -> Result<(), GitError> {
+) -> Result<(), RemoveError> {
     let repo = &session.project.path;
     match resource.kind {
         ResourceKind::Route => {
             core.routes.remove(&resource.name);
+            let (certificates, host) = (core.certificates.clone(), resource.name.clone());
+            tokio::task::spawn_blocking(move || certificates.remove(&host))
+                .await
+                .map_err(io::Error::other)??;
             Ok(())
         }
-        ResourceKind::Worktree => git::remove_worktree(repo, Path::new(&resource.name)).await,
-        ResourceKind::Branch => git::delete_branch(repo, &resource.name).await,
+        ResourceKind::Worktree => Ok(git::remove_worktree(repo, Path::new(&resource.name)).await?),
+        ResourceKind::Branch => Ok(git::delete_branch(repo, &resource.name).await?),
     }
+}
+
+/// Why an owned resource couldn't be removed.
+#[derive(Debug, thiserror::Error)]
+enum RemoveError {
+    #[error(transparent)]
+    Git(#[from] GitError),
+    #[error("could not delete the certificate files")]
+    Certificate(#[from] io::Error),
 }
 
 async fn forget(

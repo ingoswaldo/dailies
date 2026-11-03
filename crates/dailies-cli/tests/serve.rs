@@ -9,7 +9,7 @@ fn a_second_serve_refuses_to_start_while_the_first_runs() {
     let sandbox = Sandbox::new();
     let first = sandbox.serve();
 
-    let second = sandbox.dailies(&["serve", "--proxy-port", "0"]);
+    let second = sandbox.dailies(&["serve", "--proxy-port", "0", "--http-port", "0"]);
 
     assert!(!second.status.success());
     let message = stderr(&second);

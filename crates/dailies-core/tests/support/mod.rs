@@ -26,14 +26,21 @@ pub struct TestHost {
     pub dir: TempDir,
 }
 
+/// How to run a host on `home` with every port picked free, so tests can run side by side.
+pub fn options(home: &Path) -> HostOptions {
+    HostOptions {
+        home: DailiesHome::new(home),
+        proxy_port: 0,
+        http_port: 0,
+    }
+}
+
 impl TestHost {
     pub async fn start() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let options = HostOptions {
-            home: DailiesHome::new(dir.path().join("home")),
-            proxy_port: 0,
-        };
-        let host = Host::start(options).await.unwrap();
+        let host = Host::start(options(&dir.path().join("home")))
+            .await
+            .unwrap();
         Self { host, dir }
     }
 
@@ -44,6 +51,48 @@ impl TestHost {
     /// The host's `DAILIES_HOME`, canonical.
     pub fn home(&self) -> PathBuf {
         self.dir.path().join("home").canonicalize().unwrap()
+    }
+
+    /// `GET /` through the proxy with the `Host` header `host`, over TLS that trusts only
+    /// this host's certificate authority, as a browser that ran `dailies trust` would.
+    pub async fn get(&self, host: &str) -> String {
+        self.try_get(host)
+            .await
+            .unwrap_or_else(|error| panic!("GET https://{host}/ failed: {error}"))
+    }
+
+    /// [`get`](Self::get), but a failed connection or TLS handshake is returned.
+    pub async fn try_get(&self, host: &str) -> std::io::Result<String> {
+        use std::sync::Arc;
+
+        use rustls::pki_types::pem::PemObject;
+        use rustls::pki_types::{CertificateDer, ServerName};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let ca = CertificateDer::from_pem_file(self.home().join("ca/ca.crt")).unwrap();
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(ca).unwrap();
+        let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+        // The name in the handshake has no port, as a browser sends it.
+        let name = host.split(':').next().unwrap().to_owned();
+        let tcp = tokio::net::TcpStream::connect(self.host.proxy_addr()).await?;
+        let mut stream = tokio_rustls::TlsConnector::from(Arc::new(config))
+            .connect(ServerName::try_from(name).unwrap(), tcp)
+            .await?;
+        stream
+            .write_all(
+                format!("GET / HTTP/1.1\r\nhost: {host}\r\nconnection: close\r\n\r\n").as_bytes(),
+            )
+            .await?;
+        let mut response = String::new();
+        stream.read_to_string(&mut response).await?;
+        Ok(response)
     }
 
     /// A new git repository in a folder named `folder`, on branch `main` with one commit.
@@ -210,15 +259,6 @@ pub fn add_php_app(repo: &Path, extra_processes: &str) {
             "[processes]\nweb = \"php -S 127.0.0.1:{{{{ports.web}}}} -t public\"\n{extra_processes}"
         ),
     );
-}
-
-/// `GET /` with the `Host` header `host`, sent to `addr`.
-pub async fn get(addr: std::net::SocketAddr, host: &str) -> String {
-    send_raw(
-        addr,
-        &format!("GET / HTTP/1.1\r\nhost: {host}\r\nconnection: close\r\n\r\n"),
-    )
-    .await
 }
 
 /// `git status` of `repo`, untracked files included.
