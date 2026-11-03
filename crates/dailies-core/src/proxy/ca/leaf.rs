@@ -60,6 +60,11 @@ impl Certificates {
         }))
     }
 
+    /// The CA that signs the certificates.
+    pub(crate) fn authority(&self) -> &Authority {
+        &self.0.authority
+    }
+
     /// The crypto the certificates' keys are loaded with, for the TLS config serving them.
     pub(crate) fn provider(&self) -> Arc<CryptoProvider> {
         Arc::clone(&self.0.provider)

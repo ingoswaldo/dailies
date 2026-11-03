@@ -5,6 +5,7 @@
 
 mod projects;
 mod sessions;
+mod trust;
 
 use std::error::Error;
 use std::fmt::{self, Display};

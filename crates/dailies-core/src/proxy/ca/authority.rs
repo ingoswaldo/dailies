@@ -11,6 +11,9 @@ use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
     Issuer, KeyPair, KeyUsagePurpose,
 };
+use ring::digest::{SHA256, digest};
+use rustls::pki_types::CertificateDer;
+use rustls::pki_types::pem::PemObject;
 use time::{Duration, OffsetDateTime};
 use tracing::info;
 
@@ -18,7 +21,7 @@ use super::{CaError, write_private, write_whole};
 
 /// The CA's name. Each certificate it signs names it as the issuer, rebuilt from here
 /// rather than read back from `ca.crt`, so changing it would orphan every existing CA.
-const COMMON_NAME: &str = "Dailies Development CA";
+pub(super) const COMMON_NAME: &str = "Dailies Development CA";
 const ORGANIZATION: &str = "Dailies";
 
 /// How long a new CA stays valid.
@@ -31,6 +34,8 @@ const LEAF_VALID_FOR: Duration = Duration::days(800);
 /// The certificate authority, ready to sign.
 pub(crate) struct Authority {
     certificate_file: PathBuf,
+    /// The SHA-256 of the certificate, in uppercase hex.
+    fingerprint: String,
     issuer: Issuer<'static, KeyPair>,
 }
 
@@ -54,6 +59,12 @@ impl Authority {
     }
 
     fn load(certificate_file: PathBuf, key_file: &Path) -> Result<Self, CaError> {
+        let certificate = CertificateDer::from_pem_file(&certificate_file).map_err(|source| {
+            CaError::InvalidCertificate {
+                path: certificate_file.clone(),
+                source,
+            }
+        })?;
         let key_pem = match fs::read_to_string(key_file) {
             Ok(pem) => pem,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -68,6 +79,7 @@ impl Authority {
             source,
         })?;
         Ok(Self {
+            fingerprint: fingerprint(&certificate),
             certificate_file,
             issuer: Issuer::new(params(), key),
         })
@@ -85,13 +97,22 @@ impl Authority {
         write_whole(&certificate_file, &certificate.pem())?;
         info!(certificate = %certificate_file.display(), "created the Dailies certificate authority");
         Ok(Self {
+            fingerprint: fingerprint(certificate.der()),
             certificate_file,
             issuer: Issuer::new(params, key),
         })
     }
-}
 
-impl Authority {
+    /// `ca.crt`, the certificate the OS has to trust.
+    pub(crate) fn certificate_file(&self) -> &Path {
+        &self.certificate_file
+    }
+
+    /// The SHA-256 of the certificate in uppercase hex, how the macOS keychain names it.
+    pub(crate) fn fingerprint(&self) -> &str {
+        &self.fingerprint
+    }
+
     /// A new certificate and key for `host`, signed by this CA.
     pub(crate) fn issue(&self, host: &str) -> Result<Leaf, CaError> {
         let key = KeyPair::generate()?;
@@ -123,6 +144,21 @@ impl fmt::Debug for Authority {
             .field("certificate_file", &self.certificate_file)
             .finish_non_exhaustive()
     }
+}
+
+fn fingerprint(certificate: &[u8]) -> String {
+    const HEX_DIGITS: &[u8; 16] = b"0123456789ABCDEF";
+    digest(&SHA256, certificate)
+        .as_ref()
+        .iter()
+        .flat_map(|byte| {
+            [
+                HEX_DIGITS[usize::from(byte >> 4)],
+                HEX_DIGITS[usize::from(byte & 0xf)],
+            ]
+        })
+        .map(char::from)
+        .collect()
 }
 
 /// What every Dailies CA is: a root that signs leaf certificates directly, with no

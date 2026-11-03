@@ -6,6 +6,7 @@
 
 mod authority;
 mod leaf;
+pub(crate) mod trust;
 
 use std::fs::{self, OpenOptions, Permissions};
 use std::io::{self, Write};
@@ -34,6 +35,12 @@ pub(crate) enum CaError {
         key.parent().unwrap_or(key).display()
     )]
     MissingKey { key: PathBuf },
+    #[error("{} is not a certificate", path.display())]
+    InvalidCertificate {
+        path: PathBuf,
+        #[source]
+        source: rustls::pki_types::pem::Error,
+    },
     #[error("{} is not a private key", path.display())]
     InvalidKey {
         path: PathBuf,

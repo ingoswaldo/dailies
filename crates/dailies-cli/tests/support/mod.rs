@@ -36,6 +36,11 @@ impl Sandbox {
         }
     }
 
+    /// The sandbox's own folder, for test files outside `DAILIES_HOME`.
+    pub fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
     /// The `DAILIES_HOME` every command of this sandbox uses.
     pub fn home(&self) -> PathBuf {
         self.dir.path().join("home")
@@ -241,9 +246,10 @@ pub fn assert_success(output: &Output) {
 }
 
 impl Sandbox {
-    /// The certificate authority's certificate, which `dailies trust` gets the OS to trust.
+    /// The certificate authority's certificate, which `dailies trust` gets the OS to trust,
+    /// at the canonical path the host reports. The host has to have started once.
     pub fn ca_certificate(&self) -> PathBuf {
-        self.home().join("ca/ca.crt")
+        self.home().canonicalize().unwrap().join("ca/ca.crt")
     }
 
     /// `curl --cacert <ca.crt> --resolve <host>:<port>:127.0.0.1 <url>`, as the acceptance

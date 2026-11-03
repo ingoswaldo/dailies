@@ -34,6 +34,9 @@ pub(crate) const PROJECTS: &str = "/v1/projects";
 pub(crate) fn config_path(project: &str) -> String {
     format!("{PROJECTS}/{project}/config")
 }
+/// `POST /v1/trust` trusts the certificate authority; `DELETE` stops trusting it.
+pub(crate) const TRUST: &str = "/v1/trust";
+
 /// `GET /v1/sessions` lists sessions; `POST` creates one.
 pub(crate) const SESSIONS: &str = "/v1/sessions";
 
@@ -129,6 +132,8 @@ async fn handle(request: Request<Incoming>, token: &Token, core: &Core) -> Respo
         (&Method::GET, ["v1", "projects", project, "config"]) => {
             reply(StatusCode::OK, core.config(project).await)
         }
+        (&Method::POST, ["v1", "trust"]) => reply(StatusCode::OK, core.trust().await),
+        (&Method::DELETE, ["v1", "trust"]) => reply(StatusCode::OK, core.untrust().await),
         (&Method::GET, ["v1", "sessions"]) => reply(StatusCode::OK, core.sessions().await),
         (&Method::POST, ["v1", "sessions"]) => match read_json::<CreateSession>(body).await {
             Ok(create) => reply(

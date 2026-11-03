@@ -4,6 +4,7 @@ pub(crate) mod config;
 pub(crate) mod project;
 pub(crate) mod serve;
 pub(crate) mod session;
+pub(crate) mod trust;
 
 use dailies_core::DailiesHome;
 use dailies_core::client::ControlClient;
