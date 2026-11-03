@@ -66,24 +66,33 @@ pub(crate) async fn add_worktree(repo: &Path, path: &Path, branch: &str) -> Resu
     .map(drop)
 }
 
-/// Removes the worktree at `path`, uncommitted changes included. A worktree whose folder is
-/// already gone is only forgotten.
+/// Removes the worktree at `path`, uncommitted changes included. A worktree git no longer
+/// knows is already gone. Never `git worktree prune`: that forgets every worktree whose
+/// folder is missing, including ones Dailies didn't create.
 pub(crate) async fn remove_worktree(repo: &Path, path: &Path) -> Result<(), GitError> {
-    if tokio::fs::try_exists(path).await.unwrap_or(true) {
-        git(
-            repo,
-            [
-                OsStr::new("worktree"),
-                OsStr::new("remove"),
-                OsStr::new("--force"),
-                path.as_os_str(),
-            ],
-        )
-        .await
-        .map(drop)
-    } else {
-        git(repo, ["worktree", "prune"]).await.map(drop)
+    if !has_worktree(repo, path).await? {
+        return Ok(());
     }
+    git(
+        repo,
+        [
+            OsStr::new("worktree"),
+            OsStr::new("remove"),
+            OsStr::new("--force"),
+            path.as_os_str(),
+        ],
+    )
+    .await
+    .map(drop)
+}
+
+/// Whether git lists a worktree at `path` for `repo`, folder present or not.
+async fn has_worktree(repo: &Path, path: &Path) -> Result<bool, GitError> {
+    let list = git(repo, ["worktree", "list", "--porcelain"]).await?;
+    Ok(list
+        .lines()
+        .filter_map(|line| line.strip_prefix("worktree "))
+        .any(|listed| Path::new(listed) == path))
 }
 
 /// Deletes `branch`, merged or not. A branch that is already gone is left that way.

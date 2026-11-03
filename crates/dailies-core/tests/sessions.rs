@@ -384,3 +384,30 @@ async fn cutting_a_session_that_does_not_exist_is_refused() {
 
     assert_eq!(error.kind, ErrorKind::NotFound);
 }
+
+#[tokio::test]
+async fn cutting_a_session_whose_worktree_folder_is_gone_leaves_other_worktrees_registered() {
+    let host = TestHost::start().await;
+    let repo = host.repo("gone");
+    let theirs = repo.parent().unwrap().join("theirs");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "theirs",
+            theirs.to_str().unwrap(),
+        ],
+    );
+    std::fs::remove_dir_all(&theirs).unwrap();
+    host.core().add_project(&repo).await.unwrap();
+    let session = host.core().create_session("gone", "feat-x").await.unwrap();
+    std::fs::remove_dir_all(&session.worktree).unwrap();
+
+    host.core().cut_session("gone/feat-x").await.unwrap();
+
+    assert_eq!(worktrees(&repo), [repo.clone(), theirs]);
+    assert_eq!(branches(&repo), ["main", "theirs"]);
+}
