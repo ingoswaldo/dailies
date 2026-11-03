@@ -68,7 +68,9 @@ impl Process {
             .id()
             .and_then(|pid| i32::try_from(pid).ok())
             .map(Pid::from_raw);
-        info!(process = %name, port, command, "started a process");
+        // Commands can carry secrets (`API_KEY=… php …`), so only debug logs show them.
+        info!(process = %name, port, "started a process");
+        debug!(process = %name, command, "the process's command");
 
         let logs = Arc::new(Mutex::new(LogBuffer::new(LOG_LINES)));
         if let Some(stdout) = child.stdout.take() {

@@ -61,3 +61,27 @@ fn serve_logs_without_colour_codes_when_stderr_is_not_a_terminal() {
         "colour codes in a log file: {log:?}"
     );
 }
+
+#[test]
+fn serve_keeps_process_commands_out_of_its_log() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.repo("quiet");
+    support::write(
+        &repo,
+        ".dailies.toml",
+        "[processes]\nworker = \"API_KEY=hunter2 exec sleep 60\"\n",
+    );
+    support::commit_all(&repo);
+    let mut serve = sandbox.serve();
+    support::assert_success(&sandbox.dailies(&["project", "add", repo.to_str().unwrap()]));
+    support::assert_success(&sandbox.dailies(&["session", "create", "quiet", "feat-x"]));
+
+    serve.stop();
+
+    let log = serve.log();
+    assert!(log.contains("started a process"), "{log}");
+    assert!(
+        !log.contains("hunter2"),
+        "a process command reached the log:\n{log}"
+    );
+}
