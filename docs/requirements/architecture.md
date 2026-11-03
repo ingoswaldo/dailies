@@ -182,6 +182,7 @@ dailies-procs/src/
 ```
 dailies-proxy/src/
 ├── server          ⚙       # single app-wide HTTPS reverse proxy, loopback :7443, WebSockets  EN-6
+├── redirect        ⚙       # plain HTTP on loopback :7080, sends session hosts to HTTPS  EN-6
 ├── routes          ƒ       # host → port table
 ├── activity        ƒ       # last request time per route               EN-11
 ├── control         ⚙       # local control endpoint (CLI clients, agent hooks)  NF-7 NF-10
@@ -242,7 +243,8 @@ dailies-core/src/
 │   ├── end                 # single sessions                            SE-8
 │   ├── compare             # same prompt → many agents                  SE-6
 │   ├── move_to_worktree                                                 SE-9
-│   └── review_comments     # diff comments → follow-up prompt           RV-4
+│   ├── review_comments     # diff comments → follow-up prompt           RV-4
+│   └── open_session        # a running session's URL in the browser     EN-7
 ├── api/                    # public surface, one module per UI area
 │   ├── projects                                                         PR-*
 │   ├── agents                                                           AG-*
@@ -250,6 +252,7 @@ dailies-core/src/
 │   ├── environments        # start / stop / restart, logs               EN-9
 │   ├── review                                                           RV-*
 │   ├── terminals                                                        TN-1
+│   ├── trust               # trust the local certificate authority      EN-6
 │   └── launch              # open browser, side by side, open editor    EN-7 EN-14 RV-3
 └── view_models/            # ProjectView, SessionView, EnvironmentView, DiffView, LogLine…
 ```
@@ -426,8 +429,8 @@ Not needed for M0: `agents`, `herd`, `ffi`.
 | EN-3 | `db/service`, `db/connection`, `db/mysql`, `db/sqlite`, `db/postgres` |
 | EN-4 | `env/dotenv`, `domain/config/placeholders` |
 | EN-5 | `procs/source`, `procs/process`, `procs/ports`, `store/ports` |
-| EN-6 | `proxy/server`, `proxy/routes`, `proxy/ca`, `proxy/resolver`, `domain/session_url` |
-| EN-7, EN-14 | `core/api/launch` |
+| EN-6 | `proxy/server`, `proxy/redirect`, `proxy/routes`, `proxy/ca`, `proxy/resolver`, `domain/session_url`, `core/api/trust` |
+| EN-7, EN-14 | `core/api/launch`, `core/workflows/open_session` |
 | EN-8 | `env/hooks` |
 | EN-9 | `procs/group`, `procs/logs`, `core/api/environments` |
 | EN-10 | `db/redis` |
