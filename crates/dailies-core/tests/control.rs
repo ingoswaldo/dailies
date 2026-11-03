@@ -3,6 +3,8 @@
 mod support;
 
 use std::os::unix::fs::PermissionsExt;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use dailies_core::DailiesHome;
 use dailies_core::client::{ClientError, ControlClient};
@@ -99,4 +101,38 @@ async fn a_client_says_to_start_the_host_once_it_stopped() {
     let error = ControlClient::connect(&home).unwrap_err();
 
     assert!(matches!(error, ClientError::NoHost), "{error:?}");
+}
+
+#[tokio::test]
+async fn a_client_sends_nothing_to_the_port_a_crashed_host_left_in_its_lock_file() {
+    let dir = tempfile::tempdir().unwrap();
+    // Something else now listens on the port the crashed host used.
+    let impostor = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = impostor.local_addr().unwrap();
+    let reached = Arc::new(AtomicBool::new(false));
+    tokio::spawn({
+        let reached = Arc::clone(&reached);
+        async move {
+            let _connection = impostor.accept().await;
+            reached.store(true, Ordering::SeqCst);
+        }
+    });
+    // What a crashed host leaves behind: a lock file nobody holds, and the token.
+    let lock = format!(r#"{{"pid":1,"control":"{addr}","proxy":"{addr}"}}"#);
+    std::fs::write(dir.path().join("host.lock"), lock).unwrap();
+    std::fs::write(dir.path().join("token"), "a".repeat(64)).unwrap();
+    let home = DailiesHome::new(dir.path());
+
+    let result = tokio::task::spawn_blocking(move || {
+        ControlClient::connect(&home).and_then(|client| client.sessions().map(drop))
+    })
+    .await
+    .unwrap();
+
+    assert!(matches!(result, Err(ClientError::NoHost)), "{result:?}");
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(
+        !reached.load(Ordering::SeqCst),
+        "the client connected to the old port"
+    );
 }

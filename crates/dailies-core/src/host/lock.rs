@@ -1,10 +1,16 @@
 //! The host lock (ADR-0001, NF-10): `$DAILIES_HOME/host.lock`, locked by the one running
 //! host. While locked it also holds where the host listens, for clients to read.
+//!
+//! Clients trust what the file says only while a host holds the lock: a host that crashed
+//! leaves its addresses behind, and the port may belong to another process by now, which
+//! must never receive the control token (NF-7).
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::net::SocketAddr;
 use std::path::Path;
+use std::thread;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tracing::warn;
@@ -17,15 +23,35 @@ pub(crate) struct HostInfo {
     pub(crate) proxy: SocketAddr,
 }
 
+/// How often, and how long apart, a starting host tries to take a lock it finds held. A
+/// client holds it shared for a moment while it checks for a host.
+const LOCK_ATTEMPTS: u32 = 20;
+const LOCK_RETRY: Duration = Duration::from_millis(25);
+
 impl HostInfo {
-    /// What the lock file at `path` says, if a host has published anything there.
+    /// What the running host published in the lock file at `path`. `None` when no host
+    /// holds the lock, or one does but hasn't published yet because it is still starting.
     pub(crate) fn read(path: &Path) -> io::Result<Option<Self>> {
         let mut file = match File::open(path) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
-        Ok(read_info(&mut file))
+        match file.try_lock_shared() {
+            // Nobody holds it, so nobody is listening where it says. Closing the file
+            // releases the shared lock.
+            Ok(()) => return Ok(None),
+            Err(TryLockError::WouldBlock) => {}
+            Err(TryLockError::Error(error)) => return Err(error),
+        }
+        let mut text = String::new();
+        file.read_to_string(&mut text)?;
+        if text.is_empty() {
+            return Ok(None);
+        }
+        serde_json::from_str(&text)
+            .map(Some)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
     }
 }
 
@@ -56,10 +82,18 @@ impl HostLock {
             .truncate(false)
             .open(path)
             .map_err(LockError::Io)?;
+        for _ in 1..LOCK_ATTEMPTS {
+            match file.try_lock() {
+                Ok(()) => return Ok(Self { file }),
+                // Maybe only a client checking for a host; it lets go at once.
+                Err(TryLockError::WouldBlock) => thread::sleep(LOCK_RETRY),
+                Err(TryLockError::Error(error)) => return Err(LockError::Io(error)),
+            }
+        }
         match file.try_lock() {
             Ok(()) => Ok(Self { file }),
             Err(TryLockError::WouldBlock) => Err(LockError::Held {
-                pid: read_info(&mut file).map(|info| info.pid),
+                pid: published_pid(&mut file),
             }),
             Err(TryLockError::Error(error)) => Err(LockError::Io(error)),
         }
@@ -84,8 +118,12 @@ impl Drop for HostLock {
     }
 }
 
-fn read_info(file: &mut File) -> Option<HostInfo> {
+/// The pid the running host published, for telling a second host who holds the lock. Only
+/// a hint, so a file that can't be read just leaves it out.
+fn published_pid(file: &mut File) -> Option<u32> {
     let mut text = String::new();
     file.read_to_string(&mut text).ok()?;
-    serde_json::from_str(&text).ok()
+    serde_json::from_str::<HostInfo>(&text)
+        .ok()
+        .map(|info| info.pid)
 }
