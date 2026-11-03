@@ -23,7 +23,7 @@ use crate::api::ApiError;
 use crate::host::lock::HostInfo;
 use crate::proxy::auth::Token;
 use crate::proxy::control::{self, AddProject, CreateSession};
-use crate::view_models::{ConfigView, CutView, ProjectView, SessionView};
+use crate::view_models::{ConfigView, CutView, ProjectView, SessionView, TrustView};
 
 /// A connection to the host that runs on a `DAILIES_HOME`.
 #[derive(Debug)]
@@ -70,6 +70,16 @@ impl ControlClient {
         )
     }
 
+    /// Makes the OS trust the certificate authority, or says how to (EN-6).
+    pub fn trust(&self) -> Result<TrustView, ClientError> {
+        self.call(Method::POST, control::TRUST, None::<&()>)
+    }
+
+    /// Stops the OS trusting the certificate authority, or says how to.
+    pub fn untrust(&self) -> Result<TrustView, ClientError> {
+        self.call(Method::DELETE, control::TRUST, None::<&()>)
+    }
+
     /// Creates a worktree session of `project` on the new branch `branch`.
     pub fn create_session(&self, project: &str, branch: &str) -> Result<SessionView, ClientError> {
         let body = CreateSession {
@@ -92,6 +102,13 @@ impl ControlClient {
     /// Cuts the session `reference` (`<project>/<slug>`) names (SE-8).
     pub fn cut_session(&self, reference: &str) -> Result<CutView, ClientError> {
         let path = format!("{}/cut", session_path(reference)?);
+        self.call(Method::POST, &path, None::<&()>)
+    }
+
+    /// Opens the session URL of the session `reference` (`<project>/<slug>`) names in the
+    /// browser (EN-7).
+    pub fn open_session(&self, reference: &str) -> Result<SessionView, ClientError> {
+        let path = format!("{}/open", session_path(reference)?);
         self.call(Method::POST, &path, None::<&()>)
     }
 

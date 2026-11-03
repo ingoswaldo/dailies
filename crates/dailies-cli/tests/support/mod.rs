@@ -12,8 +12,8 @@
 )]
 
 use std::fs::{self, File};
-use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -35,6 +35,11 @@ impl Sandbox {
         Self {
             dir: tempfile::tempdir().unwrap(),
         }
+    }
+
+    /// The sandbox's own folder, for test files outside `DAILIES_HOME`.
+    pub fn path(&self) -> &Path {
+        self.dir.path()
     }
 
     /// The `DAILIES_HOME` every command of this sandbox uses.
@@ -78,16 +83,22 @@ impl Sandbox {
         command
     }
 
-    /// Starts `dailies serve` with the proxy on a free port, and waits until it answers.
+    /// Starts `dailies serve` with its ports picked free, and waits until it answers.
     pub fn serve(&self) -> Serve {
+        self.serve_with(|_| {})
+    }
+
+    /// [`serve`](Self::serve), with `configure` adding to the command first, such as
+    /// environment variables for the host.
+    pub fn serve_with(&self, configure: impl FnOnce(&mut Command)) -> Serve {
         let started = SERVES_STARTED.fetch_add(1, Ordering::Relaxed);
         let log = self.dir.path().join(format!("serve-{started}.log"));
-        let child = self
-            .command(&["serve", "--proxy-port", "0"])
+        let mut command = self.command(&["serve", "--proxy-port", "0", "--http-port", "0"]);
+        command
             .stdout(Stdio::null())
-            .stderr(File::create(&log).unwrap())
-            .spawn()
-            .unwrap();
+            .stderr(File::create(&log).unwrap());
+        configure(&mut command);
+        let child = command.spawn().unwrap();
         let serve = Serve { child, log };
         let deadline = Instant::now() + Duration::from_secs(10);
         while !self.dailies(&["session", "list"]).status.success() {
@@ -235,53 +246,31 @@ pub fn assert_success(output: &Output) {
     );
 }
 
-/// An HTTP response, its body decoded.
-#[derive(Debug)]
-pub struct Response {
-    pub status: u16,
-    pub body: String,
-}
+impl Sandbox {
+    /// The certificate authority's certificate, which `dailies trust` gets the OS to trust,
+    /// at the canonical path the host reports. The host has to have started once.
+    pub fn ca_certificate(&self) -> PathBuf {
+        self.home().canonicalize().unwrap().join("ca/ca.crt")
+    }
 
-/// `GET /` to `addr` with the `Host` header `host`, as `curl -H 'Host: …'` sends it.
-pub fn get(addr: SocketAddr, host: &str) -> Response {
-    let mut stream = TcpStream::connect(addr).unwrap();
-    write!(
-        stream,
-        "GET / HTTP/1.1\r\nhost: {host}\r\nconnection: close\r\n\r\n"
-    )
-    .unwrap();
-    let mut raw = String::new();
-    stream.read_to_string(&mut raw).unwrap();
-    let (head, body) = raw
-        .split_once("\r\n\r\n")
-        .unwrap_or_else(|| panic!("not an HTTP response: {raw:?}"));
-    let status = head
-        .split(' ')
-        .nth(1)
-        .and_then(|code| code.parse().ok())
-        .unwrap_or_else(|| panic!("no status in {head:?}"));
-    let chunked = head
-        .lines()
-        .any(|line| line.eq_ignore_ascii_case("transfer-encoding: chunked"));
-    let body = if chunked {
-        dechunk(body)
-    } else {
-        body.to_owned()
-    };
-    Response { status, body }
-}
-
-/// Decodes a `transfer-encoding: chunked` body.
-fn dechunk(mut body: &str) -> String {
-    let mut decoded = String::new();
-    loop {
-        let (size, rest) = body.split_once("\r\n").unwrap();
-        let size = usize::from_str_radix(size.trim(), 16).unwrap();
-        if size == 0 {
-            return decoded;
-        }
-        decoded.push_str(&rest[..size]);
-        body = &rest[size + 2..];
+    /// `curl --cacert <ca.crt> --resolve <host>:<port>:127.0.0.1 <url>`, as the acceptance
+    /// criteria run it: trusting only this sandbox's CA, with the session host resolved to
+    /// loopback, since macOS doesn't resolve `*.localhost` itself (ADR-0003).
+    pub fn curl(&self, url: &str) -> Output {
+        let authority = url
+            .strip_prefix("https://")
+            .and_then(|rest| rest.split('/').next())
+            .unwrap_or_else(|| panic!("not an https URL: {url}"));
+        let (host, port) = authority.split_once(':').unwrap_or((authority, "443"));
+        Command::new("curl")
+            .args(["--silent", "--show-error", "--max-time", "10"])
+            .arg("--cacert")
+            .arg(self.ca_certificate())
+            .arg("--resolve")
+            .arg(format!("{host}:{port}:127.0.0.1"))
+            .arg(url)
+            .output()
+            .unwrap()
     }
 }
 
@@ -295,6 +284,39 @@ pub fn require_php() {
         found,
         "this test needs `php` on PATH (PHP's built-in server serves the fixture)"
     );
+}
+
+/// The fixture from the acceptance criteria: a repository in a folder named `fixture` with
+/// `public/index.php` and a `web` process that serves it with PHP's built-in server.
+pub fn php_fixture(sandbox: &Sandbox) -> PathBuf {
+    require_php();
+    let repo = sandbox.repo("fixture");
+    write(
+        &repo,
+        "public/index.php",
+        "<?php echo 'Hello from feat-x';\n",
+    );
+    write(
+        &repo,
+        ".dailies.toml",
+        "[processes]\nweb = \"php -S 127.0.0.1:{{ports.web}} -t public\"\n",
+    );
+    commit_all(&repo);
+    repo
+}
+
+/// A stand-in browser for the host's `$BROWSER`, as `(script, opened)`: the script writes
+/// the URL it is given to `opened`.
+pub fn recording_browser(sandbox: &Sandbox) -> (PathBuf, PathBuf) {
+    let script = sandbox.path().join("browser");
+    let opened = sandbox.path().join("opened.txt");
+    fs::write(
+        &script,
+        format!("#!/bin/sh\nprintf '%s' \"$1\" > '{}'\n", opened.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    (script, opened)
 }
 
 /// Waits up to ten seconds for `path` to exist with some content, and returns it.

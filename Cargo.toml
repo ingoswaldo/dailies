@@ -28,14 +28,24 @@ hyper-util = { version = "0.1.21", features = ["tokio"] }
 insta = "1.49.0"
 # Process groups and signals, so stopping a process also stops what it started.
 nix = { version = "0.31.3", features = ["process", "signal"] }
+# The local certificate authority and session certificates (EN-6). rcgen, rustls and
+# tokio-rustls all use ring rather than rustls's default aws-lc-rs, so only one crypto
+# library is built.
+rcgen = "0.14.10"
+# The SHA-256 fingerprint that names the CA in the macOS keychain. Already built for rustls.
+ring = "0.17.14"
 # bundled: the store doesn't depend on the system's SQLite version.
 rusqlite = { version = "0.41.1", features = ["bundled"] }
+rustls = { version = "0.23.46", default-features = false, features = ["logging", "ring", "std", "tls12"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 syn = { version = "3.0.9", default-features = false, features = ["full", "parsing", "visit"] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+# Certificate validity dates, the type rcgen takes them in.
+time = { version = "0.3.55", default-features = false, features = ["std"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
 toml = "1.1.8"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }

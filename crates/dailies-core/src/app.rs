@@ -1,5 +1,5 @@
 //! Wiring (architecture §4.10): the [`Core`] the host builds at startup, holding the store,
-//! the proxy's routes and the running environments. Its public methods live in `api/`;
+//! the proxy's routes and certificates, and the running environments. Its public methods live in `api/`;
 //! `workflows/` use its parts.
 
 use std::collections::HashMap;
@@ -12,6 +12,7 @@ use crate::DailiesHome;
 use crate::api::{ApiError, ErrorKind};
 use crate::procs::ProcessGroup;
 use crate::proxy::Routes;
+use crate::proxy::ca::Certificates;
 use crate::store::SharedStore;
 
 /// What shells and the CLI (through the control endpoint) call to act on projects and
@@ -21,6 +22,8 @@ pub struct Core {
     pub(crate) home: DailiesHome,
     pub(crate) store: SharedStore,
     pub(crate) routes: Routes,
+    /// The certificates the proxy serves, one per session host.
+    pub(crate) certificates: Certificates,
     /// The port the proxy listens on, for session URLs.
     pub(crate) proxy_port: u16,
     /// Held by every operation that creates or removes things, one at a time, so two of
@@ -39,12 +42,14 @@ impl Core {
         home: DailiesHome,
         store: SharedStore,
         routes: Routes,
+        certificates: Certificates,
         proxy_port: u16,
     ) -> Self {
         Self {
             home,
             store,
             routes,
+            certificates,
             proxy_port,
             workflows: tokio::sync::Mutex::new(()),
             environments: Mutex::new(HashMap::new()),

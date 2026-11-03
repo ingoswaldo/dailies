@@ -158,3 +158,28 @@ impl From<&ProjectRow> for ProjectView {
         }
     }
 }
+
+/// The local certificate authority, and what a trust step did with it (EN-6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrustView {
+    /// The certificate authority's certificate, the one the OS trusts.
+    pub certificate: PathBuf,
+    pub outcome: TrustOutcome,
+}
+
+/// What a trust step did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TrustOutcome {
+    /// The OS trusts it now.
+    Trusted,
+    /// The OS trusted it already, so nothing changed.
+    AlreadyTrusted,
+    /// The OS no longer trusts it.
+    Removed,
+    /// The OS didn't trust it and it wasn't in the login keychain, so there was nothing to
+    /// remove.
+    NotTrusted,
+    /// Dailies can't do it on this system; these are the steps to do by hand.
+    Manual { steps: Vec<String> },
+}

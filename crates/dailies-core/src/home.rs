@@ -8,7 +8,8 @@ use std::{env, io};
 
 use dailies_domain::naming::{ProjectName, SessionSlug};
 
-/// Where the store, the host lock, the control token and the worktrees live.
+/// Where the store, the host lock, the control token, the certificate authority and the
+/// worktrees live.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DailiesHome {
     root: PathBuf,
@@ -43,6 +44,16 @@ impl DailiesHome {
     /// The per-install token clients send to the control endpoint (NF-7).
     pub(crate) fn token_file(&self) -> PathBuf {
         self.root.join("token")
+    }
+
+    /// The local certificate authority's certificate and private key (EN-6).
+    pub(crate) fn ca_dir(&self) -> PathBuf {
+        self.root.join("ca")
+    }
+
+    /// Session hosts' certificates and private keys, for dev servers (EN-6).
+    pub(crate) fn certs_dir(&self) -> PathBuf {
+        self.root.join("certs")
     }
 
     pub(crate) fn store_file(&self) -> PathBuf {

@@ -6,18 +6,14 @@ use std::time::{Duration, Instant};
 
 use dailies_core::DailiesHome;
 use dailies_core::client::ControlClient;
-use dailies_core::host::{Host, HostError, HostOptions};
+use dailies_core::host::{Host, HostError};
 use support::TestHost;
 
 #[tokio::test]
 async fn a_second_host_on_the_same_home_refuses_to_start_and_names_the_first() {
     let first = TestHost::start().await;
 
-    let second = Host::start(HostOptions {
-        home: DailiesHome::new(first.home()),
-        proxy_port: 0,
-    })
-    .await;
+    let second = Host::start(support::options(&first.home())).await;
 
     let Err(HostError::AlreadyRunning { pid }) = second else {
         panic!("the second host started: {second:?}");
@@ -31,20 +27,17 @@ async fn a_new_host_can_start_once_the_previous_one_stopped() {
     let home = first.home();
     first.host.shutdown().await;
 
-    let second = Host::start(HostOptions {
-        home: DailiesHome::new(home),
-        proxy_port: 0,
-    })
-    .await;
+    let second = Host::start(support::options(&home)).await;
 
     assert!(second.is_ok(), "{second:?}");
 }
 
 #[tokio::test]
-async fn the_proxy_and_the_control_endpoint_listen_on_loopback_only() {
+async fn the_proxy_its_http_redirect_and_the_control_endpoint_listen_on_loopback_only() {
     let host = TestHost::start().await;
 
     support::assert_loopback_only(host.host.proxy_addr()).await;
+    support::assert_loopback_only(host.host.http_addr()).await;
     support::assert_loopback_only(host.host.control_addr()).await;
 }
 

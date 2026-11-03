@@ -3,8 +3,10 @@
 //! serves it to clients over the control endpoint; nothing outside the core reaches the
 //! feature modules directly.
 
+mod launch;
 mod projects;
 mod sessions;
+mod trust;
 
 use std::error::Error;
 use std::fmt::{self, Display};

@@ -18,14 +18,19 @@ impl SessionHost {
         &self.0
     }
 
-    /// The session URL when the proxy listens on `port`. Plain HTTP for now; HTTPS comes
-    /// with the local certificate authority.
+    /// The session URL when the proxy serves HTTPS on `port`.
     pub fn url(&self, port: u16) -> String {
-        if port == 80 {
-            format!("http://{}", self.0)
-        } else {
-            format!("http://{}:{port}", self.0)
-        }
+        https_url(&self.0, port)
+    }
+}
+
+/// `https://<host>`, with `:<port>` unless it is 443, HTTPS's own: the one rule every
+/// session URL is built with (ADR-0003).
+pub fn https_url(host: &str, port: u16) -> String {
+    if port == 443 {
+        format!("https://{host}")
+    } else {
+        format!("https://{host}:{port}")
     }
 }
 
@@ -52,12 +57,12 @@ mod tests {
     }
 
     #[test]
-    fn a_session_url_names_the_proxy_port() {
-        assert_eq!(host().url(7080), "http://feat-x.fixture.localhost:7080");
+    fn a_session_url_is_https_and_names_the_proxy_port() {
+        assert_eq!(host().url(7443), "https://feat-x.fixture.localhost:7443");
     }
 
     #[test]
-    fn a_session_url_on_the_default_http_port_leaves_the_port_out() {
-        assert_eq!(host().url(80), "http://feat-x.fixture.localhost");
+    fn a_session_url_on_the_default_https_port_leaves_the_port_out() {
+        assert_eq!(host().url(443), "https://feat-x.fixture.localhost");
     }
 }

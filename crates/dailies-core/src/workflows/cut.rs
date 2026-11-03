@@ -11,6 +11,7 @@ use tracing::info;
 use crate::api::ApiError;
 use crate::app::Core;
 use crate::git::{self, GitError};
+use crate::proxy::ca::CaError;
 use crate::store::{SessionRow, StoreError};
 
 /// Cuts the session `reference` names and returns what it removed, in the order it did.
@@ -56,22 +57,32 @@ pub(crate) async fn run(
     Ok(removed)
 }
 
-/// Removes one owned resource. Each kind is removed only through the main checkout's git
-/// or the proxy, never by deleting files directly.
+/// Removes one owned resource. A worktree or branch is removed only through the main
+/// checkout's git; a route through the proxy, which also deletes its host's certificate
+/// files in `$DAILIES_HOME/certs`.
 async fn remove(
     core: &Core,
     session: &SessionRow,
     resource: &OwnedResource,
-) -> Result<(), GitError> {
+) -> Result<(), RemoveError> {
     let repo = &session.project.path;
     match resource.kind {
         ResourceKind::Route => {
             core.routes.remove(&resource.name);
-            Ok(())
+            Ok(core.certificates.remove(&resource.name).await?)
         }
-        ResourceKind::Worktree => git::remove_worktree(repo, Path::new(&resource.name)).await,
-        ResourceKind::Branch => git::delete_branch(repo, &resource.name).await,
+        ResourceKind::Worktree => Ok(git::remove_worktree(repo, Path::new(&resource.name)).await?),
+        ResourceKind::Branch => Ok(git::delete_branch(repo, &resource.name).await?),
     }
+}
+
+/// Why an owned resource couldn't be removed.
+#[derive(Debug, thiserror::Error)]
+enum RemoveError {
+    #[error(transparent)]
+    Git(#[from] GitError),
+    #[error(transparent)]
+    Certificate(#[from] CaError),
 }
 
 async fn forget(

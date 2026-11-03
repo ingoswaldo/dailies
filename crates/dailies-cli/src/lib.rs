@@ -9,7 +9,7 @@ mod output;
 use std::path::PathBuf;
 
 use clap::{CommandFactory, Parser, Subcommand};
-use dailies_core::host::DEFAULT_PROXY_PORT;
+use dailies_core::host::{DEFAULT_HTTP_PORT, DEFAULT_PROXY_PORT};
 
 /// The parsed `dailies` command line.
 #[derive(Debug, Parser)]
@@ -25,9 +25,13 @@ enum Command {
     /// every other command talks to. Ctrl-C, or closing the terminal, stops it and every
     /// session's processes.
     Serve {
-        /// The port the session proxy listens on, on 127.0.0.1.
+        /// The port the session proxy serves HTTPS on, on 127.0.0.1: the port in every
+        /// session URL.
         #[arg(long, default_value_t = DEFAULT_PROXY_PORT)]
         proxy_port: u16,
+        /// The port on 127.0.0.1 whose plain HTTP redirects to the session proxy.
+        #[arg(long, default_value_t = DEFAULT_HTTP_PORT)]
+        http_port: u16,
     },
     /// Manage projects: the git repositories Dailies knows.
     #[command(subcommand)]
@@ -38,6 +42,20 @@ enum Command {
     /// Manage worktree sessions.
     #[command(subcommand)]
     Session(SessionCommand),
+    /// Open a session's URL in your default browser, or in `$BROWSER` when `dailies serve`
+    /// runs with it set.
+    Open {
+        /// The session, as <project>/<slug>.
+        session: String,
+    },
+    /// Trust the local certificate authority, so browsers accept session URLs. On macOS it
+    /// becomes a trusted root in your login keychain, which asks for your password; elsewhere
+    /// this prints the steps. Running it again changes nothing.
+    Trust {
+        /// Stop trusting it: on macOS, delete it from your login keychain.
+        #[arg(long)]
+        remove: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -90,7 +108,10 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
         return Ok(());
     };
     match command {
-        Command::Serve { proxy_port } => commands::serve::run(proxy_port),
+        Command::Serve {
+            proxy_port,
+            http_port,
+        } => commands::serve::run(proxy_port, http_port),
         Command::Project(ProjectCommand::Add { path }) => commands::project::add(&path),
         Command::Config(ConfigCommand::Show { project }) => commands::config::show(&project),
         Command::Session(SessionCommand::Create { project, branch }) => {
@@ -100,5 +121,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Session(SessionCommand::Cut { session, yes }) => {
             commands::session::cut(&session, yes)
         }
+        Command::Open { session } => commands::open::run(&session),
+        Command::Trust { remove } => commands::trust::run(remove),
     }
 }

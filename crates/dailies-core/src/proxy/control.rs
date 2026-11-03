@@ -34,10 +34,14 @@ pub(crate) const PROJECTS: &str = "/v1/projects";
 pub(crate) fn config_path(project: &str) -> String {
     format!("{PROJECTS}/{project}/config")
 }
+/// `POST /v1/trust` trusts the certificate authority; `DELETE` stops trusting it.
+pub(crate) const TRUST: &str = "/v1/trust";
+
 /// `GET /v1/sessions` lists sessions; `POST` creates one.
 pub(crate) const SESSIONS: &str = "/v1/sessions";
 
-/// `GET` shows one session; `POST …/cut` cuts it.
+/// `GET` shows one session; `POST …/cut` cuts it; `POST …/open` opens its URL in the
+/// browser.
 pub(crate) fn session_path(project: &str, slug: &str) -> String {
     format!("{SESSIONS}/{project}/{slug}")
 }
@@ -129,6 +133,8 @@ async fn handle(request: Request<Incoming>, token: &Token, core: &Core) -> Respo
         (&Method::GET, ["v1", "projects", project, "config"]) => {
             reply(StatusCode::OK, core.config(project).await)
         }
+        (&Method::POST, ["v1", "trust"]) => reply(StatusCode::OK, core.trust().await),
+        (&Method::DELETE, ["v1", "trust"]) => reply(StatusCode::OK, core.untrust().await),
         (&Method::GET, ["v1", "sessions"]) => reply(StatusCode::OK, core.sessions().await),
         (&Method::POST, ["v1", "sessions"]) => match read_json::<CreateSession>(body).await {
             Ok(create) => reply(
@@ -144,6 +150,10 @@ async fn handle(request: Request<Incoming>, token: &Token, core: &Core) -> Respo
         (&Method::POST, ["v1", "sessions", project, slug, "cut"]) => reply(
             StatusCode::OK,
             core.cut_session(&format!("{project}/{slug}")).await,
+        ),
+        (&Method::POST, ["v1", "sessions", project, slug, "open"]) => reply(
+            StatusCode::OK,
+            core.open_session(&format!("{project}/{slug}")).await,
         ),
         _ => error(&ApiError::not_found(format!(
             "the control endpoint has no {} {path}",

@@ -282,14 +282,14 @@ async fn the_session_url_serves_the_web_process_of_the_worktree_through_the_prox
     let proxy = host.host.proxy_addr();
     assert_eq!(
         session.url.as_deref(),
-        Some(format!("http://feat-x.routed.localhost:{}", proxy.port()).as_str())
+        Some(format!("https://feat-x.routed.localhost:{}", proxy.port()).as_str())
     );
     let served_from = format!("served from {}", session.worktree.join("public").display());
     for host_header in [
         "feat-x.routed.localhost",
         &format!("feat-x.routed.localhost:{}", proxy.port()),
     ] {
-        let response = support::get(proxy, host_header).await;
+        let response = host.get(host_header).await;
         assert!(
             response.starts_with("HTTP/1.1 200"),
             "{host_header}: {response}"
@@ -353,7 +353,7 @@ async fn the_process_the_proxy_table_names_receives_the_session_url() {
         .await
         .unwrap();
 
-    let response = support::get(host.host.proxy_addr(), "feat-x.proxy-process.localhost").await;
+    let response = host.get("feat-x.proxy-process.localhost").await;
     assert!(response.starts_with("HTTP/1.1 200"), "{response}");
     assert!(response.contains("served by app"), "{response}");
 }
@@ -382,7 +382,7 @@ async fn process_commands_can_use_the_session_placeholders() {
     assert_eq!(
         values.trim(),
         format!(
-            "feat-x feat-x.placeholders.localhost http://feat-x.placeholders.localhost:{port} {port}"
+            "feat-x feat-x.placeholders.localhost https://feat-x.placeholders.localhost:{port} {port}"
         )
     );
 }
@@ -441,8 +441,10 @@ async fn cutting_a_session_removes_its_route_worktree_branch_and_processes_and_n
     assert_eq!(worktrees(&repo), std::slice::from_ref(&repo));
     assert_eq!(branches(&repo), ["keep-me", "main"]);
     assert_eq!(support::status(&repo), status_before);
-    let response = support::get(host.host.proxy_addr(), "feat-x.cut.localhost").await;
-    assert!(response.starts_with("HTTP/1.1 404"), "{response}");
+    assert!(
+        host.try_get("feat-x.cut.localhost").await.is_err(),
+        "the session URL still answers"
+    );
     assert!(
         !support::process_exists(worker),
         "the worker is still running"

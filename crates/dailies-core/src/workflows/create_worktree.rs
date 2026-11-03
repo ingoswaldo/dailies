@@ -1,5 +1,5 @@
-//! Create a worktree session (SE-2, architecture §7): branch → worktree → processes →
-//! route. Each step that creates something records it as owned before the next step runs
+//! Create a worktree session (SE-2, architecture §7): branch → worktree → certificate →
+//! processes → route. Each step that creates something records it as owned before the next step runs
 //! (principle 10), so a setup that fails halfway can still be cut cleanly.
 
 use std::collections::{BTreeMap, HashSet};
@@ -22,6 +22,7 @@ use crate::app::Core;
 use crate::config::{self, ConfigError};
 use crate::git::{self, GitError};
 use crate::procs::{Process, ProcessGroup, allocate_port};
+use crate::proxy::ca::{CaError, TlsFiles};
 use crate::store::{NewSession, SessionRecord, SessionRow, StoreError};
 
 /// The process the session URL routes to when the config's `[proxy] process` names none
@@ -189,8 +190,19 @@ async fn set_up(core: &Core, session: &SessionRow) -> Result<ProcessGroup, Setup
         .process
         .map_or_else(default_routed_process, |process| process.value);
     let ports = allocate_ports(core, session, &specs).await?;
-    let processes = start_processes(core, session, &specs, &ports).await?;
-    match route(core, session, &processes, &routed).await {
+    let host = SessionHost::new(&session.project.name, &session.slug);
+    let tls = if specs.iter().any(|spec| spec.name == routed) {
+        Some(prepare_route(core, session.id, &host).await?)
+    } else {
+        None
+    };
+    let processes = start_processes(core, session, &host, &specs, &ports, tls.as_ref()).await?;
+    // The routed process is among the processes exactly when the route was prepared.
+    let live = match processes.get(routed.as_str()) {
+        Some(process) => go_live(core, &host, process).await,
+        None => Ok(()),
+    };
+    match live {
         Ok(()) => Ok(processes),
         Err(failure) => {
             processes.stop().await;
@@ -231,13 +243,15 @@ async fn allocate_ports(
 }
 
 /// Starts every process in the worktree. If one can't start, stops the ones that did.
+/// `tls` is the session host's certificate, when the session has a route.
 async fn start_processes(
     core: &Core,
     session: &SessionRow,
+    host: &SessionHost,
     specs: &[ProcessSpec],
     ports: &BTreeMap<ProcessName, u16>,
+    tls: Option<&TlsFiles>,
 ) -> Result<ProcessGroup, SetupError> {
-    let host = SessionHost::new(&session.project.name, &session.slug);
     // The values known before the processes start. `{{branch}}` is left out on purpose:
     // a branch name may hold shell syntax, and commands run through a shell.
     let value = |placeholder: &Placeholder| match placeholder {
@@ -246,11 +260,9 @@ async fn start_processes(
         Placeholder::Domain => Some(host.to_string()),
         Placeholder::Session => Some(session.slug.to_string()),
         Placeholder::ProxyPort => Some(core.proxy_port.to_string()),
-        Placeholder::Branch
-        | Placeholder::Database
-        | Placeholder::DatabaseUrl
-        | Placeholder::TlsCert
-        | Placeholder::TlsKey => None,
+        Placeholder::TlsCert => tls.map(|files| path_name(&files.certificate)),
+        Placeholder::TlsKey => tls.map(|files| path_name(&files.key)),
+        Placeholder::Branch | Placeholder::Database | Placeholder::DatabaseUrl => None,
     };
     let mut commands = Vec::with_capacity(specs.len());
     for spec in specs {
@@ -280,23 +292,26 @@ async fn start_processes(
     Ok(processes)
 }
 
-/// Routes the session URL to the process named `routed`, if the environment has one, and
-/// waits until it accepts connections.
-async fn route(
+/// Records the session URL's route and issues its host's certificate, before the processes
+/// start, so they can serve TLS with it themselves.
+async fn prepare_route(
     core: &Core,
-    session: &SessionRow,
-    processes: &ProcessGroup,
-    routed: &ProcessName,
-) -> Result<(), SetupError> {
-    let Some(routed) = processes.get(routed.as_str()) else {
-        return Ok(());
-    };
-    let host = SessionHost::new(&session.project.name, &session.slug);
-    // Recorded before it goes live, unlike the branch and worktree: a route is only an
-    // entry in Dailies' own table, so cutting one that never went live removes nothing,
-    // while a live route without a record could never be cut.
-    record_owned(core, session.id, ResourceKind::Route, host.to_string()).await?;
-    core.routes.insert(&host, routed.port());
+    session: SessionId,
+    host: &SessionHost,
+) -> Result<TlsFiles, SetupError> {
+    // Recorded before anything is made for it, unlike the branch and worktree: cutting a
+    // route that was never made removes nothing, while a certificate or live route without
+    // a record could never be cut.
+    record_owned(core, session, ResourceKind::Route, host.to_string()).await?;
+    core.certificates
+        .issue(host)
+        .await
+        .map_err(SetupError::Certificate)
+}
+
+/// Routes the session URL to the `routed` process and waits until it accepts connections.
+async fn go_live(core: &Core, host: &SessionHost, routed: &Process) -> Result<(), SetupError> {
+    core.routes.insert(host, routed.port());
     wait_until_serving(core, routed).await
 }
 
@@ -442,4 +457,6 @@ enum SetupError {
     Worktree(#[source] GitError),
     #[error("could not record what was created")]
     Record(#[source] StoreError),
+    #[error("could not issue the session URL's certificate")]
+    Certificate(#[source] CaError),
 }
