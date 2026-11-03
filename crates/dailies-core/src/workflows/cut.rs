@@ -2,7 +2,6 @@
 //! newest first, and nothing else. Each ownership record is dropped only once its resource
 //! is gone, so a cut that stops halfway can simply be run again.
 
-use std::io;
 use std::path::Path;
 
 use dailies_domain::naming::SessionRef;
@@ -12,6 +11,7 @@ use tracing::info;
 use crate::api::ApiError;
 use crate::app::Core;
 use crate::git::{self, GitError};
+use crate::proxy::ca::CaError;
 use crate::store::{SessionRow, StoreError};
 
 /// Cuts the session `reference` names and returns what it removed, in the order it did.
@@ -69,11 +69,7 @@ async fn remove(
     match resource.kind {
         ResourceKind::Route => {
             core.routes.remove(&resource.name);
-            let (certificates, host) = (core.certificates.clone(), resource.name.clone());
-            tokio::task::spawn_blocking(move || certificates.remove(&host))
-                .await
-                .map_err(io::Error::other)??;
-            Ok(())
+            Ok(core.certificates.remove(&resource.name).await?)
         }
         ResourceKind::Worktree => Ok(git::remove_worktree(repo, Path::new(&resource.name)).await?),
         ResourceKind::Branch => Ok(git::delete_branch(repo, &resource.name).await?),
@@ -85,8 +81,8 @@ async fn remove(
 enum RemoveError {
     #[error(transparent)]
     Git(#[from] GitError),
-    #[error("could not delete the certificate files")]
-    Certificate(#[from] io::Error),
+    #[error(transparent)]
+    Certificate(#[from] CaError),
 }
 
 async fn forget(

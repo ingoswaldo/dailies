@@ -9,7 +9,6 @@ use std::convert::Infallible;
 use std::fmt::Display;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
-use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -22,7 +21,6 @@ use hyper::service::service_fn;
 use hyper::upgrade::OnUpgrade;
 use hyper::{Request, Response, StatusCode, Uri};
 use hyper_util::rt::TokioIo;
-use rustls::ServerConfig;
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsAcceptor;
 use tracing::{debug, warn};
@@ -72,7 +70,7 @@ impl Proxy {
         routes: Routes,
         certificates: &Certificates,
     ) -> io::Result<Self> {
-        let tls = TlsAcceptor::from(server_config(certificates)?);
+        let tls = TlsAcceptor::from(certificates.server_config().map_err(io::Error::other)?);
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
         let addr = listener.local_addr()?;
         Ok(Self {
@@ -127,18 +125,6 @@ impl Proxy {
             });
         }
     }
-}
-
-/// TLS 1.2 and 1.3 with the session hosts' certificates, offering HTTP/1.1 only: hyper
-/// serves the proxy over HTTP/1.1, so a browser must not pick HTTP/2.
-fn server_config(certificates: &Certificates) -> io::Result<Arc<ServerConfig>> {
-    let mut config = ServerConfig::builder_with_provider(certificates.provider())
-        .with_safe_default_protocol_versions()
-        .map_err(io::Error::other)?
-        .with_no_client_auth()
-        .with_cert_resolver(Arc::new(certificates.clone()));
-    config.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Ok(Arc::new(config))
 }
 
 /// Sends `request` to the app of the session it names and returns the app's response.
@@ -348,11 +334,7 @@ mod tests {
         async fn start() -> Self {
             let dir = tempfile::tempdir().unwrap();
             let authority = Authority::load_or_create(&dir.path().join("ca")).unwrap();
-            let certificates = Certificates::new(
-                authority,
-                dir.path().join("certs"),
-                Arc::new(rustls::crypto::ring::default_provider()),
-            );
+            let certificates = Certificates::new(authority, dir.path().join("certs"));
             let routes = Routes::default();
             let proxy = Proxy::bind(0, routes.clone(), &certificates).await.unwrap();
             let addr = proxy.local_addr();
@@ -366,8 +348,8 @@ mod tests {
         }
 
         /// Routes `host` to `port`, with a certificate for it.
-        fn route(&self, host: &SessionHost, port: u16) {
-            self.certificates.issue(host).unwrap();
+        async fn route(&self, host: &SessionHost, port: u16) {
+            self.certificates.issue(host).await.unwrap();
             self.routes.insert(host, port);
         }
 
@@ -446,7 +428,7 @@ mod tests {
     async fn a_request_for_a_session_host_reaches_its_port_with_the_host_header_kept() {
         let proxy = TestProxy::start().await;
         let (port, head) = recording_upstream().await;
-        proxy.route(&feat_x(), port);
+        proxy.route(&feat_x(), port).await;
 
         let response = proxy
             .send(
@@ -469,7 +451,7 @@ mod tests {
     async fn requests_reaching_the_app_say_who_asked_for_what_over_https() {
         let proxy = TestProxy::start().await;
         let (port, head) = recording_upstream().await;
-        proxy.route(&feat_x(), port);
+        proxy.route(&feat_x(), port).await;
 
         proxy
             .send(
@@ -495,8 +477,8 @@ mod tests {
         let proxy = TestProxy::start().await;
         let (x_port, _x) = recording_upstream().await;
         let (y_port, _y) = recording_upstream().await;
-        proxy.route(&feat_x(), x_port);
-        proxy.route(&session_host("feat-y"), y_port);
+        proxy.route(&feat_x(), x_port).await;
+        proxy.route(&session_host("feat-y"), y_port).await;
 
         // The client checks that the certificate names the host it asked for.
         for host in ["feat-x.fixture.localhost", "feat-y.fixture.localhost"] {
@@ -520,7 +502,7 @@ mod tests {
     #[tokio::test]
     async fn the_proxy_speaks_http_1_1_even_to_a_client_that_prefers_http_2() {
         let proxy = TestProxy::start().await;
-        proxy.certificates.issue(&feat_x()).unwrap();
+        proxy.certificates.issue(&feat_x()).await.unwrap();
         let tcp = TcpStream::connect(proxy.addr).await.unwrap();
 
         let stream = proxy
@@ -539,7 +521,7 @@ mod tests {
     async fn the_host_matches_without_a_port_and_in_any_case() {
         let proxy = TestProxy::start().await;
         let (port, _head) = recording_upstream().await;
-        proxy.route(&feat_x(), port);
+        proxy.route(&feat_x(), port).await;
 
         let response = proxy
             .send(
@@ -554,7 +536,7 @@ mod tests {
     #[tokio::test]
     async fn a_host_without_a_session_gets_not_found() {
         let proxy = TestProxy::start().await;
-        proxy.certificates.issue(&feat_x()).unwrap();
+        proxy.certificates.issue(&feat_x()).await.unwrap();
 
         let response = proxy
             .send(
@@ -574,7 +556,7 @@ mod tests {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             listener.local_addr().unwrap().port()
         };
-        proxy.route(&feat_x(), closed_port);
+        proxy.route(&feat_x(), closed_port).await;
 
         let response = proxy
             .send(
@@ -590,7 +572,7 @@ mod tests {
     async fn a_removed_route_is_no_longer_served() {
         let proxy = TestProxy::start().await;
         let (port, _head) = recording_upstream().await;
-        proxy.route(&feat_x(), port);
+        proxy.route(&feat_x(), port).await;
 
         proxy.routes.remove(feat_x().as_str());
         let response = proxy
@@ -607,7 +589,9 @@ mod tests {
     async fn a_websocket_round_trips_a_message_over_tls() {
         let proxy = TestProxy::start().await;
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        proxy.route(&feat_x(), listener.local_addr().unwrap().port());
+        proxy
+            .route(&feat_x(), listener.local_addr().unwrap().port())
+            .await;
         let (head_tx, head_rx) = oneshot::channel();
         tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.unwrap();

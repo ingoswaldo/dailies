@@ -22,7 +22,7 @@ use crate::app::Core;
 use crate::config::{self, ConfigError};
 use crate::git::{self, GitError};
 use crate::procs::{Process, ProcessGroup, allocate_port};
-use crate::proxy::ca::TlsFiles;
+use crate::proxy::ca::{CaError, TlsFiles};
 use crate::store::{NewSession, SessionRecord, SessionRow, StoreError};
 
 /// The process the session URL routes to when the config's `[proxy] process` names none
@@ -190,13 +190,19 @@ async fn set_up(core: &Core, session: &SessionRow) -> Result<ProcessGroup, Setup
         .process
         .map_or_else(default_routed_process, |process| process.value);
     let ports = allocate_ports(core, session, &specs).await?;
+    let host = SessionHost::new(&session.project.name, &session.slug);
     let tls = if specs.iter().any(|spec| spec.name == routed) {
-        Some(prepare_route(core, session).await?)
+        Some(prepare_route(core, session.id, &host).await?)
     } else {
         None
     };
-    let processes = start_processes(core, session, &specs, &ports, tls.as_ref()).await?;
-    match go_live(core, session, &processes, &routed).await {
+    let processes = start_processes(core, session, &host, &specs, &ports, tls.as_ref()).await?;
+    // The routed process is among the processes exactly when the route was prepared.
+    let live = match processes.get(routed.as_str()) {
+        Some(process) => go_live(core, &host, process).await,
+        None => Ok(()),
+    };
+    match live {
         Ok(()) => Ok(processes),
         Err(failure) => {
             processes.stop().await;
@@ -241,11 +247,11 @@ async fn allocate_ports(
 async fn start_processes(
     core: &Core,
     session: &SessionRow,
+    host: &SessionHost,
     specs: &[ProcessSpec],
     ports: &BTreeMap<ProcessName, u16>,
     tls: Option<&TlsFiles>,
 ) -> Result<ProcessGroup, SetupError> {
-    let host = SessionHost::new(&session.project.name, &session.slug);
     // The values known before the processes start. `{{branch}}` is left out on purpose:
     // a branch name may hold shell syntax, and commands run through a shell.
     let value = |placeholder: &Placeholder| match placeholder {
@@ -288,32 +294,24 @@ async fn start_processes(
 
 /// Records the session URL's route and issues its host's certificate, before the processes
 /// start, so they can serve TLS with it themselves.
-async fn prepare_route(core: &Core, session: &SessionRow) -> Result<TlsFiles, SetupError> {
-    let host = SessionHost::new(&session.project.name, &session.slug);
+async fn prepare_route(
+    core: &Core,
+    session: SessionId,
+    host: &SessionHost,
+) -> Result<TlsFiles, SetupError> {
     // Recorded before anything is made for it, unlike the branch and worktree: cutting a
     // route that was never made removes nothing, while a certificate or live route without
     // a record could never be cut.
-    record_owned(core, session.id, ResourceKind::Route, host.to_string()).await?;
-    let certificates = core.certificates.clone();
-    tokio::task::spawn_blocking(move || certificates.issue(&host))
+    record_owned(core, session, ResourceKind::Route, host.to_string()).await?;
+    core.certificates
+        .issue(host)
         .await
-        .map_err(|error| SetupError::Certificate(Box::new(error)))?
-        .map_err(|error| SetupError::Certificate(Box::new(error)))
+        .map_err(SetupError::Certificate)
 }
 
-/// Routes the session URL to the process named `routed`, if the environment has one, and
-/// waits until it accepts connections.
-async fn go_live(
-    core: &Core,
-    session: &SessionRow,
-    processes: &ProcessGroup,
-    routed: &ProcessName,
-) -> Result<(), SetupError> {
-    let Some(routed) = processes.get(routed.as_str()) else {
-        return Ok(());
-    };
-    let host = SessionHost::new(&session.project.name, &session.slug);
-    core.routes.insert(&host, routed.port());
+/// Routes the session URL to the `routed` process and waits until it accepts connections.
+async fn go_live(core: &Core, host: &SessionHost, routed: &Process) -> Result<(), SetupError> {
+    core.routes.insert(host, routed.port());
     wait_until_serving(core, routed).await
 }
 
@@ -459,7 +457,6 @@ enum SetupError {
     Worktree(#[source] GitError),
     #[error("could not record what was created")]
     Record(#[source] StoreError),
-    /// The certificate authority's error type stays inside the proxy module.
     #[error("could not issue the session URL's certificate")]
-    Certificate(#[source] Box<dyn std::error::Error + Send + Sync>),
+    Certificate(#[source] CaError),
 }

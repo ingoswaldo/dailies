@@ -2,9 +2,8 @@
 //! first time a host starts and kept after that, so the OS has to trust it only once.
 
 use std::fmt;
-use std::fs::{self, DirBuilder};
+use std::fs;
 use std::io;
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 use rcgen::{
@@ -17,7 +16,7 @@ use rustls::pki_types::pem::PemObject;
 use time::{Duration, OffsetDateTime};
 use tracing::info;
 
-use super::{CaError, write_private, write_whole};
+use super::{CaError, create_private_dir, write_private, write_whole};
 
 /// The CA's name. Each certificate it signs names it as the issuer, rebuilt from here
 /// rather than read back from `ca.crt`, so changing it would orphan every existing CA.
@@ -44,11 +43,7 @@ impl Authority {
     /// says whether a CA exists: a key without it is left from a creation that didn't
     /// finish, and is replaced.
     pub(crate) fn load_or_create(dir: &Path) -> Result<Self, CaError> {
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)
-            .map_err(CaError::io(dir))?;
+        create_private_dir(dir)?;
         let certificate_file = dir.join("ca.crt");
         let key_file = dir.join("ca.key");
         if certificate_file.exists() {

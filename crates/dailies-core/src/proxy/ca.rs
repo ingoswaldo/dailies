@@ -8,9 +8,9 @@ mod authority;
 mod leaf;
 pub(crate) mod trust;
 
-use std::fs::{self, OpenOptions, Permissions};
+use std::fs::{self, DirBuilder, OpenOptions, Permissions};
 use std::io::{self, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 pub(crate) use authority::Authority;
@@ -18,6 +18,9 @@ pub(crate) use leaf::{Certificates, TlsFiles};
 
 /// Owner read and write, nothing for anyone else.
 const OWNER_ONLY: u32 = 0o600;
+
+/// A folder only its owner can list or enter.
+const OWNER_ONLY_DIR: u32 = 0o700;
 
 /// Why the certificate authority couldn't be loaded, made, or sign a certificate.
 #[derive(Debug, thiserror::Error)]
@@ -51,6 +54,8 @@ pub(crate) enum CaError {
     Certificate(#[from] rcgen::Error),
     #[error("could not use a certificate for TLS")]
     Tls(#[from] rustls::Error),
+    #[error("the certificate work stopped unexpectedly")]
+    Panicked,
 }
 
 impl CaError {
@@ -60,6 +65,15 @@ impl CaError {
             source,
         }
     }
+}
+
+/// Creates `dir` and its parents, if missing, for its owner only.
+fn create_private_dir(dir: &Path) -> Result<(), CaError> {
+    DirBuilder::new()
+        .recursive(true)
+        .mode(OWNER_ONLY_DIR)
+        .create(dir)
+        .map_err(CaError::io(dir))
 }
 
 /// Writes `contents` to `path`, readable by its owner only, for a private key.

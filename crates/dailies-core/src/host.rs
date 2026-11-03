@@ -71,11 +71,7 @@ impl Host {
             .map_err(|error| HostError::Prepare(io::Error::other(error)))??;
 
         let routes = Routes::default();
-        let certificates = Certificates::new(
-            authority,
-            home.certs_dir(),
-            Arc::new(rustls::crypto::ring::default_provider()),
-        );
+        let certificates = Certificates::new(authority, home.certs_dir());
         let proxy = Proxy::bind(proxy_port, routes.clone(), &certificates)
             .await
             .map_err(|source| HostError::Bind {
