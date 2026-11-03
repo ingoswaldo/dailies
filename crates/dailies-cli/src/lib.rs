@@ -1,18 +1,95 @@
 //! The `dailies` command line (architecture §4.12).
 //!
-//! `dailies serve` will host the core and every other command will be a client of the host's
-//! control endpoint (ADR-0001). For now `dailies` only answers `--help` and `--version`.
+//! `dailies serve` hosts the core in the foreground; every other command is a client of the
+//! running host's control endpoint (ADR-0001).
 
-use clap::Parser;
+mod commands;
+mod output;
+
+use std::path::PathBuf;
+
+use clap::{CommandFactory, Parser, Subcommand};
+use dailies_core::host::DEFAULT_PROXY_PORT;
 
 /// The parsed `dailies` command line.
 #[derive(Debug, Parser)]
 #[command(name = "dailies", version, about, long_about = None)]
-pub struct Cli {}
+pub struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Run the Dailies host in the foreground: the session proxy and the control endpoint
+    /// every other command talks to. Ctrl-C stops it and every session's processes.
+    Serve {
+        /// The port the session proxy listens on, on 127.0.0.1.
+        #[arg(long, default_value_t = DEFAULT_PROXY_PORT)]
+        proxy_port: u16,
+        /// The port the control endpoint listens on, on 127.0.0.1. 0 picks a free one;
+        /// commands find it either way.
+        #[arg(long, default_value_t = 0)]
+        control_port: u16,
+    },
+    /// Manage projects: the git repositories Dailies knows.
+    #[command(subcommand)]
+    Project(ProjectCommand),
+    /// Manage worktree sessions.
+    #[command(subcommand)]
+    Session(SessionCommand),
+}
+
+#[derive(Debug, Subcommand)]
+enum ProjectCommand {
+    /// Add a git repository as a project, named after its folder.
+    Add {
+        /// The top folder of the repository.
+        path: PathBuf,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum SessionCommand {
+    /// Create a worktree session on a new branch, from the main checkout's current branch,
+    /// and start its processes.
+    Create {
+        /// The project's name.
+        project: String,
+        /// The new branch. It must not exist yet.
+        branch: String,
+    },
+    /// List every session.
+    List,
+    /// Stop a session's processes and remove its route, worktree and branch, without
+    /// merging. Only what Dailies created is removed.
+    Cut {
+        /// The session, as <project>/<slug>.
+        session: String,
+        /// Don't ask for confirmation.
+        #[arg(long)]
+        yes: bool,
+    },
+}
 
 /// Runs the command `cli` asks for.
-pub fn run(cli: &Cli) -> anyhow::Result<()> {
-    // No commands yet: clap answers `--help` and `--version` before `run` is called.
-    let Cli {} = cli;
-    Ok(())
+pub fn run(cli: Cli) -> anyhow::Result<()> {
+    let Some(command) = cli.command else {
+        Cli::command().print_help()?;
+        return Ok(());
+    };
+    match command {
+        Command::Serve {
+            proxy_port,
+            control_port,
+        } => commands::serve::run(proxy_port, control_port),
+        Command::Project(ProjectCommand::Add { path }) => commands::project::add(&path),
+        Command::Session(SessionCommand::Create { project, branch }) => {
+            commands::session::create(&project, &branch)
+        }
+        Command::Session(SessionCommand::List) => commands::session::list(),
+        Command::Session(SessionCommand::Cut { session, yes }) => {
+            commands::session::cut(&session, yes)
+        }
+    }
 }

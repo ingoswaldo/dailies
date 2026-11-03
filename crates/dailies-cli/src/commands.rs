@@ -1,0 +1,14 @@
+//! One module per command group (architecture §4.12).
+
+pub(crate) mod project;
+pub(crate) mod serve;
+pub(crate) mod session;
+
+use dailies_core::DailiesHome;
+use dailies_core::client::ControlClient;
+
+/// The running host on `$DAILIES_HOME`.
+fn client() -> anyhow::Result<ControlClient> {
+    let home = DailiesHome::from_env()?;
+    Ok(ControlClient::connect(&home)?)
+}

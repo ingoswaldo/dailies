@@ -9,7 +9,7 @@ use tracing_subscriber::filter::LevelFilter;
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     init_tracing();
-    dailies_cli::run(&cli)
+    dailies_cli::run(cli)
 }
 
 /// Sends logs to stderr, so stdout carries only command output. `RUST_LOG` sets the filter
