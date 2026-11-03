@@ -2,8 +2,8 @@
 //!
 //! Each process runs through `sh -c` in a process group of its own, so stopping it also
 //! stops whatever it started (`php -S` workers, `npm run dev` children). The group is
-//! signalled only while its leader hasn't been reaped, so a recycled process id is never
-//! signalled by mistake.
+//! signalled while its leader runs, and once more right after the leader exits, to kill
+//! what the leader left behind; never later, when its id could belong to another process.
 
 use std::io;
 use std::path::Path;
