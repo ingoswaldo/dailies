@@ -133,6 +133,15 @@ pub struct CutView {
     pub removed: Vec<OwnedView>,
 }
 
+/// A project's effective config (PR-5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigView {
+    pub project: String,
+    /// The effective config as TOML, each value followed by a comment naming where it came
+    /// from: the stack preset, `.dailies.toml` or `.dailies.local.toml`.
+    pub text: String,
+}
+
 /// A project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectView {

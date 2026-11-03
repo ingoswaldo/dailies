@@ -1,10 +1,12 @@
-//! Projects (PR-1).
+//! Projects (PR-1) and their config (PR-2, PR-5).
 
 use std::path::Path;
 
-use super::{ApiError, Core};
-use crate::view_models::ProjectView;
-use crate::workflows::add_project;
+use dailies_domain::naming::ProjectName;
+
+use super::{ApiError, Core, parse};
+use crate::view_models::{ConfigView, ProjectView};
+use crate::workflows::{add_project, show_config};
 
 impl Core {
     /// Adds the git repository at `path` as a project, named after its folder (PR-1).
@@ -12,5 +14,16 @@ impl Core {
     pub async fn add_project(&self, path: &Path) -> Result<ProjectView, ApiError> {
         let project = add_project::run(self, path).await?;
         Ok(ProjectView::from(&project))
+    }
+
+    /// The effective config of `project`'s main checkout (PR-5): its stack preset, then
+    /// `.dailies.toml`, then `.dailies.local.toml`, with where each value came from.
+    pub async fn config(&self, project: &str) -> Result<ConfigView, ApiError> {
+        let name: ProjectName = parse(project)?;
+        let config = show_config::run(self, &name).await?;
+        Ok(ConfigView {
+            project: name.to_string(),
+            text: config.to_string(),
+        })
     }
 }
