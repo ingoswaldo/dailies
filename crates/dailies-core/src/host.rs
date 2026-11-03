@@ -30,9 +30,6 @@ pub struct HostOptions {
     pub home: DailiesHome,
     /// The proxy's port on 127.0.0.1; 0 picks a free one.
     pub proxy_port: u16,
-    /// The control endpoint's port on 127.0.0.1; 0 picks a free one. Clients find it in
-    /// the host lock file.
-    pub control_port: u16,
 }
 
 /// A running host.
@@ -50,11 +47,7 @@ impl Host {
     /// Becomes the host: takes the lock, opens the store, and starts the proxy and the
     /// control endpoint. Fails if another host is running.
     pub async fn start(options: HostOptions) -> Result<Self, HostError> {
-        let HostOptions {
-            home,
-            proxy_port,
-            control_port,
-        } = options;
+        let HostOptions { home, proxy_port } = options;
         let Prepared {
             home,
             mut lock,
@@ -80,11 +73,12 @@ impl Host {
             proxy_addr.port(),
         ));
 
-        let control = ControlServer::bind(control_port, token, Arc::clone(&core))
+        // On a free port; clients find it in the lock file.
+        let control = ControlServer::bind(token, Arc::clone(&core))
             .await
             .map_err(|source| HostError::Bind {
                 what: "control endpoint",
-                port: control_port,
+                port: 0,
                 source,
             })?;
         let control_addr = control.local_addr();

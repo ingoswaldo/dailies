@@ -32,7 +32,6 @@ impl TestHost {
         let options = HostOptions {
             home: DailiesHome::new(dir.path().join("home")),
             proxy_port: 0,
-            control_port: 0,
         };
         let host = Host::start(options).await.unwrap();
         Self { host, dir }

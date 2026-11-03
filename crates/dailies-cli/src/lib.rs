@@ -28,10 +28,6 @@ enum Command {
         /// The port the session proxy listens on, on 127.0.0.1.
         #[arg(long, default_value_t = DEFAULT_PROXY_PORT)]
         proxy_port: u16,
-        /// The port the control endpoint listens on, on 127.0.0.1. 0 picks a free one;
-        /// commands find it either way.
-        #[arg(long, default_value_t = 0)]
-        control_port: u16,
     },
     /// Manage projects: the git repositories Dailies knows.
     #[command(subcommand)]
@@ -80,10 +76,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
         return Ok(());
     };
     match command {
-        Command::Serve {
-            proxy_port,
-            control_port,
-        } => commands::serve::run(proxy_port, control_port),
+        Command::Serve { proxy_port } => commands::serve::run(proxy_port),
         Command::Project(ProjectCommand::Add { path }) => commands::project::add(&path),
         Command::Session(SessionCommand::Create { project, branch }) => {
             commands::session::create(&project, &branch)

@@ -60,9 +60,9 @@ pub(crate) struct ControlServer {
 }
 
 impl ControlServer {
-    /// Binds `127.0.0.1:<port>`; port 0 picks a free one. Never another address (NF-7).
-    pub(crate) async fn bind(port: u16, token: Token, core: Arc<Core>) -> io::Result<Self> {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+    /// Binds a free port on 127.0.0.1, never another address (NF-7).
+    pub(crate) async fn bind(token: Token, core: Arc<Core>) -> io::Result<Self> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let addr = listener.local_addr()?;
         Ok(Self {
             listener,

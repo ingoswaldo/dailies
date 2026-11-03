@@ -16,7 +16,6 @@ async fn a_second_host_on_the_same_home_refuses_to_start_and_names_the_first() {
     let second = Host::start(HostOptions {
         home: DailiesHome::new(first.home()),
         proxy_port: 0,
-        control_port: 0,
     })
     .await;
 
@@ -35,7 +34,6 @@ async fn a_new_host_can_start_once_the_previous_one_stopped() {
     let second = Host::start(HostOptions {
         home: DailiesHome::new(home),
         proxy_port: 0,
-        control_port: 0,
     })
     .await;
 
