@@ -7,6 +7,8 @@ mod support;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use dailies_core::api::ErrorKind;
+use dailies_core::view_models::SessionStatus;
 use support::{TestHost, is_symlink, project, write};
 
 const COMPOSER_LOCK: &str = "{\"packages\": [{\"name\": \"laravel/framework\"}]}\n";
@@ -82,4 +84,165 @@ async fn with_matching_lockfiles_the_folders_are_cloned_from_the_main_checkout_w
         "<?php // main\n"
     );
     assert_eq!(support::status(&session.worktree), "## feat-x\n");
+}
+
+#[tokio::test]
+async fn with_a_lockfile_that_differs_from_the_main_checkouts_the_install_command_makes_the_folder()
+{
+    let host = TestHost::start().await;
+    let repo = dependency_project(
+        &host,
+        "differs",
+        &pair(
+            "composer.lock",
+            "vendor",
+            "mkdir vendor && echo installed > vendor/autoload.php",
+        ),
+    )
+    .await;
+    write(&repo.join("vendor/autoload.php"), "<?php // main\n");
+    // Not committed, so the session's branch has the lockfile from before.
+    write(&repo.join("composer.lock"), "{\"packages\": []}\n");
+
+    let session = host
+        .core()
+        .create_session("differs", "feat-x")
+        .await
+        .unwrap();
+
+    assert_eq!(
+        fs::read_to_string(session.worktree.join("vendor/autoload.php")).unwrap(),
+        "installed\n"
+    );
+    assert_eq!(
+        fs::read_to_string(repo.join("vendor/autoload.php")).unwrap(),
+        "<?php // main\n"
+    );
+}
+
+#[tokio::test]
+async fn when_the_main_checkout_has_no_folder_the_install_command_makes_it() {
+    let host = TestHost::start().await;
+    dependency_project(
+        &host,
+        "no-folder",
+        &pair(
+            "package-lock.json",
+            "node_modules",
+            "mkdir node_modules && echo installed > node_modules/.installed",
+        ),
+    )
+    .await;
+
+    let session = host
+        .core()
+        .create_session("no-folder", "feat-x")
+        .await
+        .unwrap();
+
+    assert_eq!(
+        fs::read_to_string(session.worktree.join("node_modules/.installed")).unwrap(),
+        "installed\n"
+    );
+}
+
+#[tokio::test]
+async fn a_failing_install_command_fails_setup_and_shows_its_last_output_lines() {
+    let host = TestHost::start().await;
+    dependency_project(
+        &host,
+        "install-fails",
+        &pair(
+            "composer.lock",
+            "vendor",
+            "for n in $(seq 1 50); do echo line $n; done; sleep 0.2; \
+             echo \"Your lock file is out of date\" >&2; exit 3",
+        ),
+    )
+    .await;
+
+    let error = host
+        .core()
+        .create_session("install-fails", "feat-x")
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.kind, ErrorKind::Failed);
+    assert!(
+        error.message.contains("could not install vendor"),
+        "{error}"
+    );
+    assert!(error.message.contains("exit status: 3"), "{error}");
+    assert!(
+        error.message.contains("Your lock file is out of date"),
+        "{error}"
+    );
+    assert!(error.message.contains("line 50"), "{error}");
+    assert!(
+        !error.message.contains("line 1\n"),
+        "only the last lines: {error}"
+    );
+    let [session] = host.core().sessions().await.unwrap().try_into().unwrap();
+    assert_eq!(session.status, SessionStatus::Failed);
+    let kinds: Vec<String> = support::owned(&session)
+        .into_iter()
+        .map(|(kind, _)| kind)
+        .collect();
+    assert_eq!(kinds, ["branch", "worktree"]);
+}
+
+#[tokio::test]
+async fn an_install_command_with_a_placeholder_fails_setup_as_it_runs_before_they_have_values() {
+    let host = TestHost::start().await;
+    let spawned = host.dir.path().join("spawned.log");
+    dependency_project(
+        &host,
+        "placeholder",
+        &pair(
+            "composer.lock",
+            "vendor",
+            &format!("{} {{{{session}}}}", record(&spawned, "composer")),
+        ),
+    )
+    .await;
+
+    let error = host
+        .core()
+        .create_session("placeholder", "feat-x")
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.kind, ErrorKind::Failed);
+    assert!(
+        error.message.contains("the install command of vendor"),
+        "{error}"
+    );
+    assert!(error.message.contains("{{session}}"), "{error}");
+    assert!(!spawned.exists(), "the install command ran");
+}
+
+#[tokio::test]
+async fn a_pair_whose_lockfile_the_worktree_lacks_is_left_out_and_setup_goes_on() {
+    let host = TestHost::start().await;
+    let spawned = host.dir.path().join("spawned.log");
+    let repo = project(
+        &host,
+        "no-lockfile",
+        &["/node_modules"],
+        &pair("yarn.lock", "node_modules", &record(&spawned, "yarn")),
+    )
+    .await;
+    // Only the main checkout has one, and it is ignored, so the branch doesn't.
+    write(&repo.join("yarn.lock"), "# yarn lockfile v1\n");
+    write(&repo.join("node_modules/vite/package.json"), "{}\n");
+
+    let session = host
+        .core()
+        .create_session("no-lockfile", "feat-x")
+        .await
+        .unwrap();
+
+    assert_eq!(session.status, SessionStatus::Running);
+    assert!(!spawned.exists(), "the install command ran");
+    assert!(fs::symlink_metadata(session.worktree.join("node_modules")).is_err());
 }

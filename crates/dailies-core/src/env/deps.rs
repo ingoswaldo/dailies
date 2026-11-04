@@ -17,7 +17,44 @@ pub(crate) enum Reuse {
     /// Cloned from the main checkout.
     Cloned,
     /// Not cloned, so the pair's install command has to make it.
-    Install,
+    Install(NotCloned),
+    /// Neither cloned nor to be installed. Not a failure: setup goes on without it.
+    LeftOut(LeftOut),
+}
+
+/// Why a dependency pair was left out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LeftOut {
+    /// The worktree has no lockfile to compare or install from, as when a preset lists a
+    /// package manager the project doesn't use.
+    NoLockfile,
+}
+
+impl LeftOut {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::NoLockfile => "the worktree has no such lockfile",
+        }
+    }
+}
+
+/// Why a dependency folder wasn't cloned from the main checkout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NotCloned {
+    /// The worktree's lockfile isn't the main checkout's byte for byte, or the main
+    /// checkout has none.
+    LockfileDiffers,
+    /// The main checkout has no folder to clone.
+    NoFolder,
+}
+
+impl NotCloned {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::LockfileDiffers => "the lockfile differs from the main checkout's",
+            Self::NoFolder => "the main checkout has no such folder",
+        }
+    }
 }
 
 /// Clones `pair`'s folder from `main_checkout` into `worktree` when their lockfiles match
@@ -44,11 +81,14 @@ fn reuse_now(
         lockfile: lockfile.clone(),
         source,
     };
-    let ours = read_if_exists(&worktree.join(lockfile.as_path())).map_err(lockfile_failed)?;
+    let Some(ours) = read_if_exists(&worktree.join(lockfile.as_path())).map_err(lockfile_failed)?
+    else {
+        return Ok(Reuse::LeftOut(LeftOut::NoLockfile));
+    };
     let theirs =
         read_if_exists(&main_checkout.join(lockfile.as_path())).map_err(lockfile_failed)?;
-    if ours.is_none() || ours != theirs {
-        return Ok(Reuse::Install);
+    if theirs.as_ref() != Some(&ours) {
+        return Ok(Reuse::Install(NotCloned::LockfileDiffers));
     }
 
     let clone_failed = |source| DepsError::Clone {
@@ -56,7 +96,7 @@ fn reuse_now(
         source,
     };
     let Some(from) = folder(&main_checkout.join(dir.as_path())).map_err(clone_failed)? else {
-        return Ok(Reuse::Install);
+        return Ok(Reuse::Install(NotCloned::NoFolder));
     };
     let to = worktree.join(dir.as_path());
     super::copy::create_parent(&to).map_err(clone_failed)?;
