@@ -246,3 +246,42 @@ async fn a_pair_whose_lockfile_the_worktree_lacks_is_left_out_and_setup_goes_on(
     assert!(!spawned.exists(), "the install command ran");
     assert!(fs::symlink_metadata(session.worktree.join("node_modules")).is_err());
 }
+
+#[tokio::test]
+async fn symlinks_in_node_modules_bin_still_work_after_cloning() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let host = TestHost::start().await;
+    let repo = dependency_project(
+        &host,
+        "bin-links",
+        &pair("package-lock.json", "node_modules", "exit 1"),
+    )
+    .await;
+    let script = repo.join("node_modules/vite/bin/vite.js");
+    write(&script, "#!/bin/sh\necho vite 6.0.0\n");
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::create_dir_all(repo.join("node_modules/.bin")).unwrap();
+    std::os::unix::fs::symlink("../vite/bin/vite.js", repo.join("node_modules/.bin/vite")).unwrap();
+
+    let session = host
+        .core()
+        .create_session("bin-links", "feat-x")
+        .await
+        .unwrap();
+
+    let link = session.worktree.join("node_modules/.bin/vite");
+    assert!(is_symlink(&link), "{} is not a symlink", link.display());
+    assert_eq!(
+        fs::canonicalize(&link).unwrap(),
+        session
+            .worktree
+            .join("node_modules/vite/bin/vite.js")
+            .canonicalize()
+            .unwrap(),
+        "the link leads out of the worktree"
+    );
+    let output = std::process::Command::new(&link).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "vite 6.0.0\n");
+}
