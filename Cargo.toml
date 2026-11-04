@@ -41,6 +41,10 @@ ring = "0.17.14"
 # databases are cloned with SQLite's backup API (EN-3).
 rusqlite = { version = "0.41.1", features = ["backup", "bundled"] }
 rustls = { version = "0.23.46", default-features = false, features = ["logging", "ring", "std", "tls12"] }
+# MySQL session databases (EN-3, ADR-0007): created and cloned with SQL, so no MySQL client
+# tools are needed. TLS through rustls on ring, like the rest of the workspace: MySQL 8's
+# default login sends the password only over TLS (or with RSA, which `rsa` would add).
+sqlx = { version = "0.9.0", default-features = false, features = ["mysql", "runtime-tokio", "tls-rustls-ring-webpki"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 syn = { version = "3.0.9", default-features = false, features = ["full", "parsing", "visit"] }
