@@ -78,10 +78,10 @@ impl Process {
 
         let logs = Arc::new(Mutex::new(LogBuffer::new(LOG_LINES)));
         if let Some(stdout) = child.stdout.take() {
-            tokio::spawn(capture(stdout, Arc::clone(&logs)));
+            tokio::spawn(read_lines(stdout, keep_in(Arc::clone(&logs))));
         }
         if let Some(stderr) = child.stderr.take() {
-            tokio::spawn(capture(stderr, Arc::clone(&logs)));
+            tokio::spawn(read_lines(stderr, keep_in(Arc::clone(&logs))));
         }
         let (exit_sender, exit) = watch::channel(None);
         let (stop, stop_requested) = oneshot::channel();
@@ -184,7 +184,7 @@ async fn terminate(child: &mut Child, group: Option<Pid>) -> io::Result<ExitStat
     child.wait().await
 }
 
-fn signal_group(group: Pid, signal: Signal) {
+pub(super) fn signal_group(group: Pid, signal: Signal) {
     match killpg(group, signal) {
         // The group has no processes left.
         Ok(()) | Err(Errno::ESRCH) => {}
@@ -194,8 +194,18 @@ fn signal_group(group: Pid, signal: Signal) {
     }
 }
 
-/// Copies `stream` into `logs` line by line until it closes.
-async fn capture(stream: impl AsyncRead + Unpin, logs: Arc<Mutex<LogBuffer>>) {
+/// Adds each line it is given to `logs`.
+fn keep_in(logs: Arc<Mutex<LogBuffer>>) -> impl FnMut(String) {
+    move |line| {
+        logs.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(line);
+    }
+}
+
+/// Reads `stream` line by line until it closes, and hands each line, without its line
+/// ending, to `push`.
+pub(super) async fn read_lines(stream: impl AsyncRead + Unpin, mut push: impl FnMut(String)) {
     let mut reader = BufReader::new(stream);
     let mut line = Vec::new();
     loop {
@@ -204,10 +214,7 @@ async fn capture(stream: impl AsyncRead + Unpin, logs: Arc<Mutex<LogBuffer>>) {
             Ok(0) => break,
             Ok(_) => {
                 let text = String::from_utf8_lossy(&line);
-                let text = text.trim_end_matches(['\n', '\r']).to_owned();
-                logs.lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push(text);
+                push(text.trim_end_matches(['\n', '\r']).to_owned());
             }
             Err(error) => {
                 debug!(%error, "stopped reading a process's output");
