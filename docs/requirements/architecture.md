@@ -159,7 +159,7 @@ dailies-db/src/
 ├── service                 # create / clone / drop entry point          EN-3
 ├── connection              # read from env via preset; Sail host → 127.0.0.1 + published port; admin login
 ├── mysql                   # server-side clone with SQL (no mysqldump)   ADR-0007
-├── sqlite                  # file copy
+├── sqlite                  # copy with SQLite's backup API
 ├── postgres                # template cloning                            M2
 └── redis                   # logical DB / key prefix                     EN-10 (M2)
 ```
