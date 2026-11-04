@@ -21,7 +21,13 @@ The binary is `target/debug/dailies`. Before opening a pull request, run the che
 scripts/check
 ```
 
-`scripts/check clippy test` runs only the checks you name. CI also builds on Rust 1.96; that check runs only in CI. Some tests serve a page with PHP's built-in server, so they need `php` on your `PATH`.
+`scripts/check clippy test` runs only the checks you name. CI also builds on Rust 1.96; that check runs only in CI. Some tests serve a page with PHP's built-in server, so they need `php` on your `PATH`. The MySQL session database tests run only when `DAILIES_TEST_MYSQL_URL` names an admin login on a MySQL server, as CI's MySQL 8.4 container does:
+
+```bash
+docker run --detach --name dailies-mysql --env MYSQL_ROOT_PASSWORD=password \
+  --publish 127.0.0.1:33306:3306 mysql:8.4
+DAILIES_TEST_MYSQL_URL=mysql://root:password@127.0.0.1:33306 scripts/check test
+```
 
 ## Try it
 
@@ -62,7 +68,11 @@ dir = "vendor"
 command = "composer install"
 ```
 
-When `[database] mode` is set, the session then gets its session database, from the connection the worktree's copied env file names through `[database.connection] keys` (`DB_*` reads `DB_CONNECTION` and `DB_DATABASE`). SQLite is built so far; MySQL isn't yet. The database file is `DB_DATABASE`, a path relative to the repository's top folder or an absolute one inside the main checkout, or Laravel's `database/database.sqlite` when it names none. `clone` copies the main checkout's file to the same place in the worktree with SQLite's backup API, so a main app that is writing to it can't leave a torn copy; `empty` makes an empty file there; `shared` uses the main checkout's own file, with a warning in the log that migrations then change the main checkout's data. Dailies makes the session's file itself, so setup fails when the worktree already has something at its path, such as a `[copy] link` to the main checkout's file. With `clone` or `empty`, setup also fails when no `[env.set]` value uses `{{database}}`, since the env file would still name the main checkout's database. `{{database}}` is the database file's full path, and every process also gets it as `DAILIES_DATABASE`. Once the env file is rewritten, `[database] after` runs in the worktree against the session's file, its output going to the `dailies serve` log; it doesn't run with `shared`.
+When `[database] mode` is set, the session then gets its session database, from the connection the worktree's copied env file names through `[database.connection] keys` (`DB_*` reads `DB_CONNECTION`, then `DB_DATABASE` and, for MySQL, `DB_HOST`, `DB_PORT`, `DB_USERNAME` and `DB_PASSWORD`). The connection can be SQLite or MySQL. With `clone` or `empty`, setup fails when no `[env.set]` value uses `{{database}}`, since the env file would still name the main checkout's database. `shared` uses the main checkout's own database, with a warning in the log that migrations then change the main checkout's data. Every process gets `{{database}}` as `DAILIES_DATABASE`. Once the env file is rewritten, `[database] after` runs in the worktree against the session database, its output going to the `dailies serve` log; it doesn't run with `shared`.
+
+With SQLite, the database file is `DB_DATABASE`, a path relative to the repository's top folder or an absolute one inside the main checkout, or Laravel's `database/database.sqlite` when it names none. `clone` copies the main checkout's file to the same place in the worktree with SQLite's backup API, so a main app that is writing to it can't leave a torn copy; `empty` makes an empty file there. Dailies makes the session's file itself, so setup fails when the worktree already has something at its path, such as a `[copy] link` to the main checkout's file. `{{database}}` is the file's full path.
+
+With MySQL, the session database is `<project>_<slug>`, each `-` as `_`, on the main checkout's own server, one of the project's shared services. When `DB_HOST` is a Sail container (`mysql` or `mariadb`), which only other containers reach by name, Dailies uses `127.0.0.1` and `FORWARD_DB_PORT` (3306 when unset) instead, and sets `DB_HOST` and `DB_PORT` to them in the session's env file. Sail's app user can't create databases, so Dailies logs in as `[database.admin] user`, with the password the env file gives `password_env`: the `laravel` preset's is `root` with `DB_PASSWORD`, as Sail sets them up, and with no admin user it uses the app's own login. It creates the database with the main database's character set and collation and gives the app user (`DB_USERNAME`) every privilege on it. `clone` then copies the main database on the server with SQL: each table as `SHOW CREATE TABLE` defines it, so its indexes, foreign keys and auto-increment counter come along, then its rows, then the views, triggers and routines. So no MySQL client tools are needed, and no row leaves the server. If the server doesn't answer, setup stops and says the project's shared services aren't running; Dailies never starts them. Setup also stops, leaving it alone, when the server already has a database by the session's name. `{{database}}` is the database's name.
 
 ```toml
 [database]
@@ -71,6 +81,10 @@ after = "php artisan migrate --force"
 
 [database.connection]
 keys = "DB_*"
+
+[database.admin]                        # usually in .dailies.local.toml
+user = "root"
+password_env = "DB_PASSWORD"
 ```
 
 The session's env file, `.env` unless `[env] file` names another, is then rewritten with the values in `[env.set]`, so every command run in the worktree, by you or an agent, uses the session's URL and not the main checkout's. A key the file has gets its new value where it is, a missing one is added at the end, and every other line stays as it was; values with blanks, `#`, `$` or quotes are quoted. Values can use `{{url}}`, `{{domain}}` (the session host, without the port), `{{session}}`, `{{branch}}`, `{{ports.<name>}}`, `{{proxy_port}}`, `{{tls.cert}}`, `{{tls.key}}` and `{{database}}`; `{{database}}` has a value only when `[database] mode` is set, so without one a value that uses it fails setup. The main checkout's env file is never written: when `[copy] link` made the worktree's a symlink to it, a rewritten copy takes the symlink's place.
@@ -98,6 +112,6 @@ The app sees `X-Forwarded-Proto: https` and the original `Host`, port included. 
 
 `.dailies.local.toml`, next to `.dailies.toml` in the main checkout and gitignored, holds your personal overrides. With `stack = "laravel"`, the Laravel stack preset supplies the defaults listed in the [requirements](docs/requirements/requirements.md#9-per-repository-config-dailiestoml); sessions of such projects need the `artisan dev` process source, which isn't built yet. `dailies config show shop` prints the effective config, with a comment after each value naming where it came from: the preset, `.dailies.toml` or `.dailies.local.toml`.
 
-`dailies session cut shop/feat-x` stops the processes and removes the route with its certificate, the session's SQLite file, the worktree and the branch, without merging. It never deletes the main checkout's database: a session database path that leads out of the worktree by then is left alone. It removes only what Dailies created, and asks first unless you pass `--yes`.
+`dailies session cut shop/feat-x` stops the processes and removes the route with its certificate, the session database (its SQLite file, or its MySQL database, dropped), the worktree and the branch, without merging. It never deletes the main checkout's database: a session database path that leads out of the worktree by then is left alone, and a MySQL database whose name is the one the main checkout's env file names is never dropped, whatever the record says. Dropping a MySQL database uses the admin login of the main checkout's config and env file. It removes only what Dailies created, and asks first unless you pass `--yes`.
 
 Everything Dailies writes lives in `~/.dailies`; set `DAILIES_HOME` to use another folder.

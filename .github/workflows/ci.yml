@@ -39,6 +39,25 @@ jobs:
           php-version: "8.4"
           coverage: none
           tools: none
+      # The MySQL session database tests (crates/dailies-core/tests/mysql.rs) run against
+      # this server. GitHub runs containers on Linux runners only, so on macOS they skip.
+      # The ping goes over TCP, which the image's first-start setup server doesn't open.
+      - name: Start MySQL 8.4
+        if: runner.os == 'Linux'
+        run: |
+          docker run --detach --name mysql --env MYSQL_ROOT_PASSWORD=password \
+            --publish 127.0.0.1:33306:3306 mysql:8.4
+          tries=0
+          until docker exec mysql mysqladmin ping --host=127.0.0.1 --user=root \
+              --password=password --silent; do
+            tries=$((tries + 1))
+            if [ "$tries" -ge 60 ]; then
+              docker logs mysql
+              exit 1
+            fi
+            sleep 2
+          done
+          echo "DAILIES_TEST_MYSQL_URL=mysql://root:password@127.0.0.1:33306" >> "$GITHUB_ENV"
       # scripts/check holds the commands, so CI and local runs can't drift apart.
       - name: Format
         run: scripts/check fmt

@@ -14,12 +14,12 @@ use dailies_domain::checkout_path::CheckoutPath;
 use dailies_domain::config::merge::{DatabaseConfig, EnvConfig, Origin, Sourced};
 use dailies_domain::config::placeholders::{MissingValue, Placeholder, Template};
 use dailies_domain::config::schema::DependencyPair;
-use dailies_domain::database::{Connection, ConnectionError, DatabaseMode, connection};
+use dailies_domain::database::{Connection, DatabaseMode, DbRef, Login, Mysql, Server};
 use dailies_domain::env_file::EnvKey;
 use dailies_domain::environment::{
     PortVariableClash, ProcessName, ProcessSourceKind, ProcessSpec, dailies_variables,
 };
-use dailies_domain::naming::{ProjectName, SessionRef, SessionSlug};
+use dailies_domain::naming::{ProjectName, SessionDatabaseName, SessionRef, SessionSlug};
 use dailies_domain::session::{OwnedResource, ResourceKind, SessionId, SetupState};
 use dailies_domain::session_url::SessionHost;
 use tokio::net::TcpStream;
@@ -28,7 +28,7 @@ use tracing::{info, warn};
 use crate::api::{ApiError, Chain, ErrorKind};
 use crate::app::Core;
 use crate::config::{self, ConfigError};
-use crate::db::{self, SqliteError};
+use crate::db::{self, MysqlAdmin, MysqlError, SqliteError};
 use crate::env::{
     self, CopyError, CopyList, DepsError, DotenvError, Replaced, Reuse, SkipReason, Skipped,
 };
@@ -36,16 +36,12 @@ use crate::git::{self, GitError};
 use crate::procs::{self, CommandError, Process, ProcessGroup, allocate_port};
 use crate::proxy::ca::{CaError, TlsFiles};
 use crate::store::{NewSession, SessionRecord, SessionRow, StoreError};
+use crate::workflows::database::{self, ReadConnectionError};
 
 /// The process the session URL routes to when the config's `[proxy] process` names none
 /// (EN-5).
 fn default_routed_process() -> ProcessName {
     "web".parse().expect("`web` is a valid process name")
-}
-
-/// The env file Dailies rewrites when the config's `[env] file` names none (EN-4).
-fn default_env_file() -> CheckoutPath {
-    ".env".parse().expect("`.env` is a valid checkout path")
 }
 
 /// How long the routed process gets to start accepting connections.
@@ -199,7 +195,7 @@ async fn set_up(
         file: env_file,
         set: env_values,
     } = config.env;
-    let env_file = env_file.map_or_else(default_env_file, |file| file.value);
+    let env_file = env_file.map_or_else(env::default_env_file, |file| file.value);
     let database = set_up_database(
         core,
         session,
@@ -242,9 +238,9 @@ async fn set_up(
         proxy_port: core.proxy_port,
         ports: &ports,
         tls: tls.as_ref(),
-        database: database.as_ref().map(DatabaseFile::path),
+        database: database.as_ref().map(|setup| setup.database.value()),
     };
-    rewrite_env_file(reference, env_file, env_values, &values).await?;
+    rewrite_env_file(reference, env_file, database.as_ref(), env_values, &values).await?;
     if let Some(after) = &config.database.after {
         run_after(core, reference, &after.value, database.as_ref(), &values).await?;
     }
@@ -348,22 +344,38 @@ async fn install(
     .await
 }
 
-/// The SQLite file the session's env file names once setup has rewritten it, as an
-/// absolute path.
-enum DatabaseFile {
-    /// The session database, which setup made in the worktree.
+/// The database the session's env file names once setup has rewritten it.
+enum Database {
+    /// The session database, which setup made.
     Session(String),
-    /// The main checkout's own file, which a `shared` session uses.
+    /// The main checkout's own database, which a `shared` session uses.
     Shared(String),
 }
 
-impl DatabaseFile {
-    /// What `{{database}}` stands for.
-    fn path(&self) -> &str {
+impl Database {
+    /// What `{{database}}` stands for: a SQLite file's absolute path, or a database's name
+    /// on its server.
+    fn value(&self) -> &str {
         match self {
-            Self::Session(path) | Self::Shared(path) => path,
+            Self::Session(value) | Self::Shared(value) => value,
         }
     }
+}
+
+/// What the session's env file needs for its database.
+struct DatabaseSetup {
+    database: Database,
+    /// Values set in the env file besides `[env.set]`'s, which can override them: the
+    /// server's address, when the env file names a Sail container the host can't reach by
+    /// name.
+    env_values: BTreeMap<EnvKey, String>,
+}
+
+/// How a session database starts: a clone of the main checkout's, or empty.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Start {
+    CloneOfMain,
+    Empty,
 }
 
 /// Gives the session its database (EN-3) as `[database] mode` says, from the connection
@@ -376,35 +388,17 @@ async fn set_up_database(
     config: &DatabaseConfig,
     env_file: &CheckoutPath,
     env_values: &BTreeMap<EnvKey, Sourced<Template>>,
-) -> Result<Option<DatabaseFile>, SetupError> {
+) -> Result<Option<DatabaseSetup>, SetupError> {
     let Some(mode) = &config.mode else {
         return Ok(None);
     };
-    let keys = config
-        .connection
-        .keys
-        .as_ref()
-        .ok_or(SetupError::NoConnectionKeys)?;
-    let env = read_env_file(&session.worktree, env_file).await?;
-    let main_checkout = &session.project.path;
-    let Connection::Sqlite(file) =
-        connection(&keys.value, &env, main_checkout).map_err(|source| SetupError::Connection {
-            file: env_file.clone(),
-            source,
-        })?;
-    let main_file = main_checkout.join(file.as_path());
-    let clone_from = match mode.value {
-        DatabaseMode::Shared => {
-            warn!(
-                session = %reference,
-                %file,
-                "the session shares the main checkout's SQLite database, so its migrations \
-                 change the main checkout's data; [database] after doesn't run"
-            );
-            return Ok(Some(DatabaseFile::Shared(path_name(&main_file))));
-        }
-        DatabaseMode::Clone => Some(main_file),
-        DatabaseMode::Empty => None,
+    let (connection, env) =
+        database::read_connection(config, &session.worktree, env_file, &session.project.path)
+            .await?;
+    let start = match mode.value {
+        DatabaseMode::Shared => return Ok(Some(share_main(session, reference, connection))),
+        DatabaseMode::Clone => Start::CloneOfMain,
+        DatabaseMode::Empty => Start::Empty,
     };
     // Otherwise the env file keeps naming the main checkout's database, and `after` would
     // migrate it (NF-6).
@@ -419,8 +413,58 @@ async fn set_up_database(
             file: env_file.clone(),
         });
     }
+    let setup = match connection {
+        Connection::Sqlite(file) => DatabaseSetup {
+            database: set_up_sqlite(core, session, reference, start, &file).await?,
+            env_values: BTreeMap::new(),
+        },
+        Connection::Mysql(mysql) => {
+            let admin = database::admin(&config.admin, &env, &mysql.app);
+            DatabaseSetup {
+                database: set_up_mysql(core, session, reference, start, &mysql, &admin).await?,
+                env_values: mysql.env_values,
+            }
+        }
+    };
+    Ok(Some(setup))
+}
 
-    let session_file = db::create_sqlite(&session.worktree, &file).await?;
+/// The main checkout's own database, for a `shared` session: its SQLite file's absolute
+/// path, or its MySQL database's name.
+fn share_main(
+    session: &SessionRow,
+    reference: &SessionRef,
+    connection: Connection,
+) -> DatabaseSetup {
+    let (main, env_values) = match connection {
+        Connection::Sqlite(file) => (
+            path_name(&session.project.path.join(file.as_path())),
+            BTreeMap::new(),
+        ),
+        Connection::Mysql(mysql) => (mysql.database, mysql.env_values),
+    };
+    warn!(
+        session = %reference,
+        database = %main,
+        "the session shares the main checkout's database, so its migrations change the main \
+         checkout's data; [database] after doesn't run"
+    );
+    DatabaseSetup {
+        database: Database::Shared(main),
+        env_values,
+    }
+}
+
+/// A SQLite session database: the file at `file` in the worktree, as the main checkout has
+/// it at `file`.
+async fn set_up_sqlite(
+    core: &Core,
+    session: &SessionRow,
+    reference: &SessionRef,
+    start: Start,
+    file: &CheckoutPath,
+) -> Result<Database, SetupError> {
+    let session_file = db::create_sqlite(&session.worktree, file).await?;
     record_owned(
         core,
         session.id,
@@ -428,25 +472,86 @@ async fn set_up_database(
         path_name(&session_file),
     )
     .await?;
-    if let Some(main_file) = clone_from {
-        db::clone_sqlite(&main_file, &session_file, &file).await?;
-        info!(session = %reference, %file, "cloned the main checkout's SQLite database");
-    } else {
-        info!(session = %reference, %file, "made an empty SQLite database");
+    match start {
+        Start::CloneOfMain => {
+            let main_file = session.project.path.join(file.as_path());
+            db::clone_sqlite(&main_file, &session_file, file).await?;
+            info!(session = %reference, %file, "cloned the main checkout's SQLite database");
+        }
+        Start::Empty => info!(session = %reference, %file, "made an empty SQLite database"),
     }
-    Ok(Some(DatabaseFile::Session(path_name(&session_file))))
+    Ok(Database::Session(path_name(&session_file)))
 }
 
-/// The text of the env file at `file` in `worktree`; empty when there is none.
-async fn read_env_file(worktree: &Path, file: &CheckoutPath) -> Result<String, SetupError> {
-    match tokio::fs::read_to_string(worktree.join(file.as_path())).await {
-        Ok(text) => Ok(text),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
-        Err(source) => Err(SetupError::ReadEnv {
-            file: file.clone(),
-            source,
-        }),
+/// A MySQL session database (ADR-0007): `<project>_<slug>` on the server of the main
+/// checkout's database, made with the `admin` login.
+async fn set_up_mysql(
+    core: &Core,
+    session: &SessionRow,
+    reference: &SessionRef,
+    start: Start,
+    mysql: &Mysql,
+    admin: &Login,
+) -> Result<Database, SetupError> {
+    let name = SessionDatabaseName::new(&session.project.name, &session.slug);
+    let mut server = MysqlAdmin::connect(&session.project.name, &mysql.server, admin).await?;
+    let outcome = make_mysql(core, session, start, mysql, admin, &name, &mut server).await;
+    server.close().await;
+    outcome?;
+    match start {
+        Start::CloneOfMain => info!(
+            session = %reference,
+            database = %name,
+            server = %mysql.server,
+            "cloned the main checkout's MySQL database"
+        ),
+        Start::Empty => info!(
+            session = %reference,
+            database = %name,
+            server = %mysql.server,
+            "made an empty MySQL database"
+        ),
     }
+    Ok(Database::Session(name.to_string()))
+}
+
+/// Creates the database `name` with the main checkout's character set and collation,
+/// records it as owned, gives the app user access to it, and for a clone copies the main
+/// checkout's database into it.
+async fn make_mysql(
+    core: &Core,
+    session: &SessionRow,
+    start: Start,
+    mysql: &Mysql,
+    admin: &Login,
+    name: &SessionDatabaseName,
+    server: &mut MysqlAdmin,
+) -> Result<(), SetupError> {
+    let charset = server.charset(&mysql.database).await?;
+    if start == Start::CloneOfMain && charset.is_none() {
+        return Err(SetupError::NoMainMysqlDatabase {
+            name: mysql.database.clone(),
+            server: mysql.server.clone(),
+        });
+    }
+    server.create(name.as_str(), charset.as_ref()).await?;
+    // Recorded once made, not before like a route: had the server already had a database
+    // by this name, it isn't Dailies' to drop.
+    let owned = DbRef::Mysql {
+        server: mysql.server.clone(),
+        name: name.to_string(),
+    };
+    record_owned(core, session.id, ResourceKind::Database, owned.to_string()).await?;
+    if mysql.app.user != admin.user {
+        server.grant(name.as_str(), &mysql.app.user).await?;
+    }
+    if start == Start::CloneOfMain {
+        tokio::select! {
+            copied = server.copy_database(&mysql.database, name.as_str()) => copied?,
+            () = core.stopped() => return Err(SetupError::HostStopping),
+        }
+    }
+    Ok(())
 }
 
 /// Runs `[database] after`, such as `php artisan migrate --force`, in the worktree once its
@@ -457,13 +562,13 @@ async fn run_after(
     core: &Core,
     reference: &SessionRef,
     after: &Template,
-    database: Option<&DatabaseFile>,
+    database: Option<&DatabaseSetup>,
     values: &SessionValues<'_>,
 ) -> Result<(), SetupError> {
-    match database {
-        Some(DatabaseFile::Session(_)) => {}
+    match database.map(|setup| &setup.database) {
+        Some(Database::Session(_)) => {}
         // Its warning already said why after doesn't run.
-        Some(DatabaseFile::Shared(_)) => return Ok(()),
+        Some(Database::Shared(_)) => return Ok(()),
         None => {
             warn!(
                 session = %reference,
@@ -555,18 +660,20 @@ impl SessionValues<'_> {
 }
 
 /// Sets the `[env.set]` values in the worktree's env file (EN-4, ADR-0005), so that every
-/// command run in the worktree, by anyone, uses the session's URL and database. Renders
-/// every value before it writes, so a value it can't fill in leaves the file as it was.
+/// command run in the worktree, by anyone, uses the session's URL and database, along with
+/// the values `database` needs, which `[env.set]` can override. Renders every value before
+/// it writes, so a value it can't fill in leaves the file as it was.
 async fn rewrite_env_file(
     reference: &SessionRef,
     file: CheckoutPath,
+    database: Option<&DatabaseSetup>,
     set: BTreeMap<EnvKey, Sourced<Template>>,
     values: &SessionValues<'_>,
 ) -> Result<(), SetupError> {
-    if set.is_empty() {
+    let mut rendered = database.map_or_else(BTreeMap::new, |setup| setup.env_values.clone());
+    if rendered.is_empty() && set.is_empty() {
         return Ok(());
     }
-    let mut rendered = BTreeMap::new();
     for (key, template) in set {
         let value = template
             .value
@@ -803,29 +910,21 @@ enum SetupError {
     #[error(transparent)]
     Dotenv(#[from] DotenvError),
     #[error(
-        "[database] mode is set, but [database.connection] keys doesn't say which env file \
-         keys hold the connection"
-    )]
-    NoConnectionKeys,
-    #[error(
         "no [env.set] value uses {{{{database}}}}, so the env file {file} would still name \
          the main checkout's database; set one, such as DB_DATABASE = \"{{{{database}}}}\""
     )]
     DatabaseUnnamed { file: CheckoutPath },
-    #[error("could not read the env file {file}")]
-    ReadEnv {
-        file: CheckoutPath,
-        #[source]
-        source: io::Error,
-    },
-    #[error("could not read the database connection from the env file {file}")]
-    Connection {
-        file: CheckoutPath,
-        #[source]
-        source: ConnectionError,
-    },
+    #[error(transparent)]
+    ReadConnection(#[from] ReadConnectionError),
     #[error(transparent)]
     Database(#[from] SqliteError),
+    #[error(transparent)]
+    Mysql(#[from] MysqlError),
+    #[error(
+        "the main checkout's database {name} isn't on the MySQL server at {server}, so there \
+         is nothing to clone"
+    )]
+    NoMainMysqlDatabase { name: String, server: Server },
     #[error("could not fill in the [database] after command")]
     AfterCommand(#[source] MissingValue),
     #[error("[database] after failed")]

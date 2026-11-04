@@ -76,6 +76,38 @@ impl fmt::Display for SessionSlug {
     }
 }
 
+/// The longest database name MySQL takes, in characters.
+pub const MAX_DATABASE_NAME_LEN: usize = 64;
+
+/// The name of a session's database on a database server (SE-11): `<project>_<slug>`, with
+/// each `-` as `_`, so it needs no quoting. One longer than [`MAX_DATABASE_NAME_LEN`] is cut
+/// and ends in a `_xxxx` suffix derived from the whole name, so it stays unique.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SessionDatabaseName(String);
+
+impl SessionDatabaseName {
+    pub fn new(project: &ProjectName, slug: &SessionSlug) -> Self {
+        let name = format!("{project}_{slug}").replace('-', "_");
+        if name.len() <= MAX_DATABASE_NAME_LEN {
+            return Self(name);
+        }
+        // Names are ASCII, so cutting at a byte index can't split a character.
+        let stem = name[..MAX_DATABASE_NAME_LEN - SUFFIX_LEN].trim_end_matches('_');
+        let suffix = format!("{:04x}", stable_hash(&[&name]) & 0xffff);
+        Self(format!("{stem}_{suffix}"))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for SessionDatabaseName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// How the CLI names one session: `<project>/<slug>`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SessionRef {
@@ -331,6 +363,32 @@ mod tests {
         for text in ["fixture", "fixture/", "/feat-x", "fixture/feat-x/more"] {
             assert!(text.parse::<SessionRef>().is_err(), "{text:?} parsed");
         }
+    }
+
+    #[test]
+    fn a_session_database_is_named_project_underscore_slug_with_dashes_as_underscores() {
+        let name = SessionDatabaseName::new(
+            &"my-shop".parse().unwrap(),
+            &"feat-add-cart".parse().unwrap(),
+        );
+
+        assert_eq!(name.as_str(), "my_shop_feat_add_cart");
+    }
+
+    #[test]
+    fn a_long_session_database_name_is_cut_to_mysqls_limit_and_stays_unique() {
+        let project: ProjectName = "a-very-long-project-name-for-the-company".parse().unwrap();
+        let slug = |text: &str| -> SessionSlug { text.parse().unwrap() };
+        let guests = slug("feature-rewrite-the-whole-checkout-guest");
+        let members = slug("feature-rewrite-the-whole-checkout-users");
+
+        let name = SessionDatabaseName::new(&project, &guests);
+
+        assert_eq!(name.as_str().len(), MAX_DATABASE_NAME_LEN, "{name}");
+        assert!(name.as_str().starts_with("a_very_long_project"), "{name}");
+        assert!(!name.as_str().contains('-'), "{name}");
+        assert_eq!(name, SessionDatabaseName::new(&project, &guests));
+        assert_ne!(name, SessionDatabaseName::new(&project, &members));
     }
 
     #[test]

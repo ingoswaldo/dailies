@@ -12,6 +12,7 @@ pub mod env_file;
 pub mod environment;
 mod hash;
 pub mod naming;
+pub mod policies;
 pub mod project;
 pub mod session;
 pub mod session_url;
