@@ -15,7 +15,8 @@ use serde::Deserialize;
 pub struct CheckoutPath(String);
 
 impl CheckoutPath {
-    /// The path as the config file wrote it.
+    /// The path's names joined by `/`, without the `.` parts or repeated and trailing
+    /// slashes the config file may have written: `./storage//app/` is `storage/app`.
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -33,19 +34,19 @@ impl FromStr for CheckoutPath {
             path: text.to_owned(),
             reason,
         };
-        let mut names_something = false;
+        let mut names = Vec::new();
         for component in Path::new(text).components() {
             match component {
-                Component::Normal(_) => names_something = true,
+                Component::Normal(name) => names.push(name.to_string_lossy()),
                 Component::CurDir => {}
                 Component::ParentDir => return Err(error(Reason::GoesUp)),
                 Component::RootDir | Component::Prefix(_) => return Err(error(Reason::Absolute)),
             }
         }
-        if names_something {
-            Ok(Self(text.to_owned()))
-        } else {
+        if names.is_empty() {
             Err(error(Reason::NamesNothing))
+        } else {
+            Ok(Self(names.join("/")))
         }
     }
 }

@@ -251,3 +251,30 @@ async fn a_copied_read_only_folder_stays_private_and_its_session_can_still_be_cu
     cut.unwrap();
     assert!(fs::symlink_metadata(&session.worktree).is_err());
 }
+
+#[tokio::test]
+async fn a_path_written_with_a_trailing_slash_is_brought_in_too() {
+    let host = TestHost::start().await;
+    let repo = project(
+        &host,
+        "trailing-slash",
+        &["/storage/app/public", "/config/app.key"],
+        "[copy]\nfiles = [\"./config/app.key/\"]\nlink = [\"storage/app/public/\"]\n",
+    )
+    .await;
+    write(&repo.join("storage/app/public/avatar.png"), "png\n");
+    write(&repo.join("config/app.key"), "key\n");
+
+    let session = host
+        .core()
+        .create_session("trailing-slash", "feat-x")
+        .await
+        .unwrap();
+
+    let link = session.worktree.join("storage/app/public");
+    assert!(is_symlink(&link), "{} is not a symlink", link.display());
+    assert_eq!(
+        fs::read_to_string(session.worktree.join("config/app.key")).unwrap(),
+        "key\n"
+    );
+}
