@@ -10,6 +10,7 @@ pub mod config;
 pub mod database;
 pub mod env_file;
 pub mod environment;
+pub mod events;
 mod hash;
 pub mod naming;
 pub mod policies;

@@ -94,6 +94,16 @@ enum Part {
 }
 
 impl Template {
+    /// `text` exactly as it is, with no placeholders even where it holds `{{`: for a command
+    /// that doesn't come from config, such as one `artisan dev` lists.
+    pub fn literal(text: impl Into<String>) -> Self {
+        let text = text.into();
+        Self {
+            parts: vec![Part::Text(text.clone())],
+            text,
+        }
+    }
+
     /// The text as it was written.
     pub fn as_str(&self) -> &str {
         &self.text
@@ -269,6 +279,17 @@ mod tests {
         let text = "echo '{a}' }} done";
 
         assert_eq!(template(text).render(values).unwrap(), text);
+    }
+
+    #[test]
+    fn a_literal_template_has_no_placeholders_even_where_it_holds_braces() {
+        let text = "php artisan dev --label={{url}}";
+
+        let literal = Template::literal(text);
+
+        assert_eq!(literal.placeholders().count(), 0);
+        assert_eq!(literal.render(values).unwrap(), text);
+        assert_eq!(literal.as_str(), text);
     }
 
     #[test]
