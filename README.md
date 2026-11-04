@@ -53,7 +53,15 @@ files = [".env"]
 link = ["storage/app/public"]
 ```
 
-For now its processes come from the `[processes]` table of the repository's `.dailies.toml`, where `{{ports.<name>}}` is the port Dailies gave that process. The process that `[proxy] process` names, `web` unless it names another, is served at the session URL, such as `https://feat-x.shop.localhost:7443`:
+The session's env file, `.env` unless `[env] file` names another, is then rewritten with the values in `[env.set]`, so every command run in the worktree, by you or an agent, uses the session's URL and not the main checkout's. A key the file has gets its new value where it is, a missing one is added at the end, and every other line stays as it was; values with blanks, `#`, `$` or quotes are quoted. Values can use `{{url}}`, `{{domain}}` (the session host, without the port), `{{session}}`, `{{branch}}`, `{{ports.<name>}}`, `{{proxy_port}}`, `{{tls.cert}}` and `{{tls.key}}`; `{{database}}` has no value until session databases are built, so a value that uses it fails setup. The main checkout's env file is never written: when `[copy] link` made the worktree's a symlink to it, a rewritten copy takes the symlink's place.
+
+```toml
+[env.set]
+APP_URL = "{{url}}"
+SESSION_DOMAIN = "{{domain}}"
+```
+
+For now its processes come from the `[processes]` table of the repository's `.dailies.toml`, where `{{ports.<name>}}` is the port Dailies gave that process. Each process also gets `DAILIES_URL`, `DAILIES_SESSION` and a `DAILIES_PORT_<NAME>` for every process of the session, such as `DAILIES_PORT_QUEUE_HIGH` for `queue-high`. The process that `[proxy] process` names, `web` unless it names another, is served at the session URL, such as `https://feat-x.shop.localhost:7443`:
 
 ```toml
 [processes]
@@ -68,7 +76,7 @@ curl --cacert ~/.dailies/ca/ca.crt --resolve feat-x.shop.localhost:7443:127.0.0.
 
 The app sees `X-Forwarded-Proto: https` and the original `Host`, port included. Plain HTTP on port 7080 redirects to the session URL. A process that serves TLS itself can use the session host's certificate and key through `{{tls.cert}}` and `{{tls.key}}`. `dailies serve --proxy-port` and `--http-port` change the two ports.
 
-`.dailies.local.toml`, next to `.dailies.toml` in the main checkout and gitignored, holds your personal overrides. With `stack = "laravel"`, the Laravel stack preset supplies the defaults listed in the [requirements](docs/requirements/requirements.md#9-per-repository-config-dailiestoml); sessions of such projects need the `artisan dev` process source, which isn't built yet. `dailies config show shop` prints the effective config, with a comment after each value naming where it came from: the preset, `.dailies.toml` or `.dailies.local.toml`.
+`.dailies.local.toml`, next to `.dailies.toml` in the main checkout and gitignored, holds your personal overrides. With `stack = "laravel"`, the Laravel stack preset supplies the defaults listed in the [requirements](docs/requirements/requirements.md#9-per-repository-config-dailiestoml); sessions of such projects need the `artisan dev` process source and session databases, which aren't built yet. `dailies config show shop` prints the effective config, with a comment after each value naming where it came from: the preset, `.dailies.toml` or `.dailies.local.toml`.
 
 `dailies session cut shop/feat-x` stops the processes and removes the route with its certificate, the worktree and the branch, without merging. It removes only what Dailies created, and asks first unless you pass `--yes`.
 

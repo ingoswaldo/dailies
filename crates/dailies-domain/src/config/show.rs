@@ -90,7 +90,7 @@ impl Config {
 
         let mut env_set = Section::new(Some("[env.set]"));
         for (name, value) in set {
-            env_set.value(name, Some(value));
+            env_set.value(name.as_str(), Some(value));
         }
 
         let mut database = Section::new(Some("[database]"));

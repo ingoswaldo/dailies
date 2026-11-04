@@ -35,12 +35,13 @@ git switch -c feature/<issue>-<slug>
 
 ```bash
 git push -u origin HEAD
-gh pr create --base develop --title "<type>(<scope>): <subject>" --body-file <file>
+gh pr create --base develop --title "<type>(<scope>): <subject>" --body-file <file> --assignee @me
 ```
 
 - **Base**: `develop` for `feature/` and `bugfix/`; `main` for `release/` and `hotfix/`.
 - **Title**: one conventional-commit line for the whole branch, with the same types as `commit-atomic`.
 - **Body**: written with the `mattpocock-skills:pr` skill, plus `Closes #<issue>` when there is an issue.
+- **Assignee**: the PR's creator, through `--assignee @me`: `gh` puts the account it is logged in as, the one opening the PR, in place of `@me`.
 - **Attribution**: the title and body read as the author's own, with no AI co-author lines, "Generated with Claude Code" footers, or similar text.
 
 PRs merge as merge commits, so each atomic commit survives. Squash and rebase merging are off on GitHub, and merged branches are deleted automatically.

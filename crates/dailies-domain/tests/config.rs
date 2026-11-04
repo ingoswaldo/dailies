@@ -295,6 +295,32 @@ fn a_copy_path_that_names_no_file_is_an_error() {
 }
 
 #[test]
+fn an_env_key_that_is_not_a_variable_name_is_an_error_naming_its_line() {
+    for key in [
+        "\"APP URL\"",
+        "\"1APP\"",
+        "\"APP-URL\"",
+        "\"APP=URL\"",
+        "\"\"",
+    ] {
+        let (line, message) = parse_error(&format!("[env.set]\nAPP_NAME = \"x\"\n{key} = \"y\"\n"));
+
+        assert_eq!(line, Some(3), "{key}: {message}");
+        assert!(message.contains("env variable name"), "{key}: {message}");
+    }
+}
+
+#[test]
+fn an_env_file_that_leaves_the_checkout_is_an_error_naming_its_line() {
+    for path in ["../main/.env", "/etc/hosts", ""] {
+        let (line, message) = parse_error(&format!("[env]\nfile = \"{path}\"\n"));
+
+        assert_eq!(line, Some(2), "{path}: {message}");
+        assert!(message.contains("inside the checkout"), "{path}: {message}");
+    }
+}
+
+#[test]
 fn text_that_is_not_toml_is_an_error_naming_its_line() {
     let (line, _) = parse_error("[processes\nweb = 1\n");
 
@@ -497,7 +523,7 @@ fn the_shown_config_is_toml_that_reads_back_as_the_same_values() {
         base_branch = "release/2.0"
 
         [env.set]
-        "APP NAME" = 'say "hi" \ {{session}}'
+        APP_NAME = 'say "hi" \ {{session}}'
 
         [processes]
         web = "printf '%s\n' \"{{url}}\""

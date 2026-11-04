@@ -43,6 +43,8 @@ rustls = { version = "0.23.46", default-features = false, features = ["logging",
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 syn = { version = "3.0.9", default-features = false, features = ["full", "parsing", "visit"] }
+# A new file next to one to replace, renamed over it: the session's env file (EN-4) is
+# replaced this way, so the rewrite never writes through a symlink.
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }

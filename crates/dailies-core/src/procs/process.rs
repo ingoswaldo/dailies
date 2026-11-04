@@ -5,6 +5,7 @@
 //! signalled while its leader runs, and once more right after the leader exits, to kill
 //! what the leader left behind; never later, when its id could belong to another process.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 use std::process::{ExitStatus, Stdio};
@@ -46,17 +47,20 @@ pub(crate) struct Process {
 }
 
 impl Process {
-    /// Runs `command` with `sh -c` in `dir`.
+    /// Runs `command` with `sh -c` in `dir`, with `variables` added to the environment it
+    /// inherits.
     pub(crate) fn spawn(
         name: ProcessName,
         command: &str,
         dir: &Path,
         port: u16,
+        variables: &BTreeMap<String, String>,
     ) -> io::Result<Self> {
         let mut child = Command::new("/bin/sh")
             .arg("-c")
             .arg(command)
             .current_dir(dir)
+            .envs(variables)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

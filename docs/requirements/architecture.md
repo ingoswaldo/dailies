@@ -92,7 +92,8 @@ dailies-domain/src/
 ├── session                 # SessionId, Mode (single|worktree), Status, Outcome (stop|keep|cut|end)  SE-*
 ├── naming                  # slugs, session URL host, database names, collisions  SE-11
 ├── agent                   # AgentDefinition (command, args, prompt arg, context arg), AgentState  AG-3 AG-5
-├── environment             # EnvStatus, ProcessSpec, ProcessStatus, ProcessSourceKind  EN-5 EN-9
+├── environment             # EnvStatus, ProcessSpec, ProcessStatus, ProcessSourceKind, DAILIES_* variables  EN-4 EN-5 EN-9
+├── env_file                # env variable names; rewriting an env file's values, every other byte kept  EN-4
 ├── database                # Engine, Mode (shared|clone|empty), Connection, DbRef  EN-3
 ├── session_url             # https://<slug>.<project>.localhost[:port]  EN-6
 ├── config/
@@ -353,11 +354,12 @@ workflows::create_worktree
  │   ├─ env::copy ......................... copy + link files           EN-1
  │   ├─ env::deps ......................... clone or install            EN-2
  │   ├─ db::service ....................... create / clone (connection read from the copied env file)  EN-3 → owned
+ │   ├─ procs::source ..................... artisan dev:list / table    EN-5
+ │   ├─ procs::ports ...................... a port per process, before env values name them ({{ports.server}})
  │   ├─ env::dotenv ....................... rewrite the session's env file  EN-4
  │   ├─ db::service ....................... run the `after` command      EN-3
  │   ├─ env::hooks ........................ after_create, before_start  EN-8
- │   ├─ procs::source ..................... artisan dev:list / table    EN-5
- │   ├─ procs ............................. start processes on allocated ports
+ │   ├─ procs ............................. start processes with the DAILIES_* variables  EN-4 EN-5
  │   └─ proxy::routes ..................... session URL + certificate   EN-6  → owned
  ├─ events ................................ EnvironmentReady { url } → shells
  └─ agents ................................ start agent, if any         SE-10 AG-2
@@ -427,7 +429,7 @@ Not needed for M0: `agents`, `herd`, `ffi`.
 | EN-1 | `env/copy` |
 | EN-2 | `env/deps` |
 | EN-3 | `db/service`, `db/connection`, `db/mysql`, `db/sqlite`, `db/postgres` |
-| EN-4 | `env/dotenv`, `domain/config/placeholders` |
+| EN-4 | `env/dotenv`, `domain/env_file`, `domain/environment`, `domain/config/placeholders` |
 | EN-5 | `procs/source`, `procs/process`, `procs/ports`, `store/ports` |
 | EN-6 | `proxy/server`, `proxy/redirect`, `proxy/routes`, `proxy/ca`, `proxy/resolver`, `domain/session_url`, `core/api/trust` |
 | EN-7, EN-14 | `core/api/launch`, `core/workflows/open_session` |

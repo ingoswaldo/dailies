@@ -83,7 +83,7 @@ fn bring_in_now(
         let failed = |source| CopyError::new(way, path, source);
         let skip = if !exists(&from).map_err(failed)? {
             Some(SkipReason::Missing)
-        } else if !stays_inside(worktree, &to).map_err(failed)? {
+        } else if !super::stays_inside(worktree, &to).map_err(failed)? {
             return Err(CopyError::LeavesWorktree { path: path.clone() });
         } else if is_taken(&to).map_err(failed)? {
             Some(SkipReason::Exists)
@@ -121,26 +121,6 @@ fn exists(path: &Path) -> io::Result<bool> {
         }
         Err(error) => Err(error),
     }
-}
-
-/// Whether `path` stays inside `worktree` once the symlinks in its folders are followed. A
-/// symlink the branch has could otherwise send a copy outside the worktree, where cutting
-/// the session would never remove it. Only the folders that exist are followed: the rest are
-/// made inside the last one that does.
-fn stays_inside(worktree: &Path, path: &Path) -> io::Result<bool> {
-    let worktree = fs::canonicalize(worktree)?;
-    for folder in path.ancestors().skip(1) {
-        match fs::canonicalize(folder) {
-            Ok(real) => return Ok(real.starts_with(&worktree)),
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                ) => {}
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(false)
 }
 
 /// Whether the worktree has something at `path`, a symlink included, or a file where one of

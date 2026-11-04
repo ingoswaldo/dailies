@@ -1,5 +1,5 @@
 //! Create a worktree session (SE-2, architecture §7): branch → worktree → copied files →
-//! certificate → processes → route. Each step that creates something records it as owned
+//! certificate → env file → processes → route. Each step that creates something records it as owned
 //! before the next step runs (principle 10), so a setup that fails halfway can still be cut
 //! cleanly.
 
@@ -9,9 +9,13 @@ use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use dailies_domain::config::merge::Origin;
+use dailies_domain::checkout_path::CheckoutPath;
+use dailies_domain::config::merge::{EnvConfig, Origin};
 use dailies_domain::config::placeholders::{MissingValue, Placeholder};
-use dailies_domain::environment::{ProcessName, ProcessSourceKind, ProcessSpec};
+use dailies_domain::env_file::EnvKey;
+use dailies_domain::environment::{
+    PortVariableClash, ProcessName, ProcessSourceKind, ProcessSpec, dailies_variables,
+};
 use dailies_domain::naming::{ProjectName, SessionRef, SessionSlug};
 use dailies_domain::session::{OwnedResource, ResourceKind, SessionId, SetupState};
 use dailies_domain::session_url::SessionHost;
@@ -21,7 +25,7 @@ use tracing::{info, warn};
 use crate::api::{ApiError, Chain, ErrorKind};
 use crate::app::Core;
 use crate::config::{self, ConfigError};
-use crate::env::{self, CopyError, CopyList, SkipReason, Skipped};
+use crate::env::{self, CopyError, CopyList, DotenvError, Replaced, SkipReason, Skipped};
 use crate::git::{self, GitError};
 use crate::procs::{Process, ProcessGroup, allocate_port};
 use crate::proxy::ca::{CaError, TlsFiles};
@@ -31,6 +35,11 @@ use crate::store::{NewSession, SessionRecord, SessionRow, StoreError};
 /// (EN-5).
 fn default_routed_process() -> ProcessName {
     "web".parse().expect("`web` is a valid process name")
+}
+
+/// The env file Dailies rewrites when the config's `[env] file` names none (EN-4).
+fn default_env_file() -> CheckoutPath {
+    ".env".parse().expect("`.env` is a valid checkout path")
 }
 
 /// How long the routed process gets to start accepting connections.
@@ -205,7 +214,15 @@ async fn set_up(
     } else {
         None
     };
-    let processes = start_processes(core, session, &host, &specs, &ports, tls.as_ref()).await?;
+    let values = SessionValues {
+        session,
+        host: &host,
+        proxy_port: core.proxy_port,
+        ports: &ports,
+        tls: tls.as_ref(),
+    };
+    rewrite_env_file(reference, config.env, &values).await?;
+    let processes = start_processes(&specs, &values).await?;
     // The routed process is among the processes exactly when the route was prepared.
     let live = match processes.get(routed.as_str()) {
         Some(process) => go_live(core, &host, process).await,
@@ -236,6 +253,93 @@ fn warn_skipped(reference: &SessionRef, skipped: &[Skipped]) {
             ),
         }
     }
+}
+
+/// What a session's placeholders stand for, once its ports are allocated and its route
+/// prepared.
+struct SessionValues<'a> {
+    session: &'a SessionRow,
+    host: &'a SessionHost,
+    proxy_port: u16,
+    ports: &'a BTreeMap<ProcessName, u16>,
+    /// The session host's certificate, when the session has a route.
+    tls: Option<&'a TlsFiles>,
+}
+
+impl SessionValues<'_> {
+    /// The value of `placeholder` in the env file. The session database's placeholders have
+    /// none until the session has a database (EN-3).
+    fn env_value(&self, placeholder: &Placeholder) -> Option<String> {
+        match placeholder {
+            Placeholder::Url => Some(self.host.url(self.proxy_port)),
+            Placeholder::Domain => Some(self.host.to_string()),
+            Placeholder::Session => Some(self.session.slug.to_string()),
+            Placeholder::Branch => Some(self.session.branch.clone()),
+            Placeholder::Port(name) => self.ports.get(name).map(u16::to_string),
+            Placeholder::ProxyPort => Some(self.proxy_port.to_string()),
+            Placeholder::TlsCert => self.tls.map(|files| path_name(&files.certificate)),
+            Placeholder::TlsKey => self.tls.map(|files| path_name(&files.key)),
+            Placeholder::Database | Placeholder::DatabaseUrl => None,
+        }
+    }
+
+    /// The value of `placeholder` in a command. `{{branch}}` has none on purpose: a branch
+    /// name may hold shell syntax, and commands run through a shell.
+    fn command_value(&self, placeholder: &Placeholder) -> Option<String> {
+        match placeholder {
+            Placeholder::Branch => None,
+            other => self.env_value(other),
+        }
+    }
+
+    /// The `DAILIES_*` variables every process of the session gets (ADR-0005).
+    fn variables(&self) -> Result<BTreeMap<String, String>, PortVariableClash> {
+        dailies_variables(
+            &self.host.url(self.proxy_port),
+            &self.session.slug,
+            self.env_value(&Placeholder::Database).as_deref(),
+            self.ports,
+        )
+    }
+}
+
+/// Sets the `[env.set]` values in the worktree's env file (EN-4, ADR-0005), so that every
+/// command run in the worktree, by anyone, uses the session's URL and database. Renders
+/// every value before it writes, so a value it can't fill in leaves the file as it was.
+async fn rewrite_env_file(
+    reference: &SessionRef,
+    EnvConfig { file, set }: EnvConfig,
+    values: &SessionValues<'_>,
+) -> Result<(), SetupError> {
+    if set.is_empty() {
+        return Ok(());
+    }
+    let mut rendered = BTreeMap::new();
+    for (key, template) in set {
+        let value = template
+            .value
+            .render(|placeholder| values.env_value(placeholder))
+            .map_err(|source| SetupError::EnvValue {
+                key: key.clone(),
+                origin: template.origin,
+                source,
+            })?;
+        rendered.insert(key, value);
+    }
+    let file = file.map_or_else(default_env_file, |file| file.value);
+    let shown = file.to_string();
+    match env::rewrite(&values.session.worktree, file, rendered).await? {
+        Replaced::Nothing | Replaced::File => {
+            info!(session = %reference, file = %shown, "rewrote the session's env file");
+        }
+        Replaced::Symlink => warn!(
+            session = %reference,
+            file = %shown,
+            "the env file was a symlink; a rewritten copy took its place, so the file it \
+             led to stays as it was"
+        ),
+    }
+    Ok(())
 }
 
 /// Gives each process a port and records it, before any process starts, so commands can
@@ -270,42 +374,27 @@ async fn allocate_ports(
 }
 
 /// Starts every process in the worktree. If one can't start, stops the ones that did.
-/// `tls` is the session host's certificate, when the session has a route.
 async fn start_processes(
-    core: &Core,
-    session: &SessionRow,
-    host: &SessionHost,
     specs: &[ProcessSpec],
-    ports: &BTreeMap<ProcessName, u16>,
-    tls: Option<&TlsFiles>,
+    values: &SessionValues<'_>,
 ) -> Result<ProcessGroup, SetupError> {
-    // The values known before the processes start. `{{branch}}` is left out on purpose:
-    // a branch name may hold shell syntax, and commands run through a shell.
-    let value = |placeholder: &Placeholder| match placeholder {
-        Placeholder::Port(name) => ports.get(name).map(u16::to_string),
-        Placeholder::Url => Some(host.url(core.proxy_port)),
-        Placeholder::Domain => Some(host.to_string()),
-        Placeholder::Session => Some(session.slug.to_string()),
-        Placeholder::ProxyPort => Some(core.proxy_port.to_string()),
-        Placeholder::TlsCert => tls.map(|files| path_name(&files.certificate)),
-        Placeholder::TlsKey => tls.map(|files| path_name(&files.key)),
-        Placeholder::Branch | Placeholder::Database | Placeholder::DatabaseUrl => None,
-    };
+    let variables = values.variables()?;
     let mut commands = Vec::with_capacity(specs.len());
     for spec in specs {
         let command = spec
             .command
-            .render(value)
+            .render(|placeholder| values.command_value(placeholder))
             .map_err(|source| SetupError::Placeholder {
                 process: spec.name.clone(),
                 source,
             })?;
-        commands.push((spec.name.clone(), command, ports[&spec.name]));
+        commands.push((spec.name.clone(), command, values.ports[&spec.name]));
     }
 
     let mut processes = ProcessGroup::default();
     for (name, command, port) in commands {
-        match Process::spawn(name.clone(), &command, &session.worktree, port) {
+        let worktree = &values.session.worktree;
+        match Process::spawn(name.clone(), &command, worktree, port, &variables) {
             Ok(process) => processes.push(process),
             Err(source) => {
                 processes.stop().await;
@@ -439,6 +528,15 @@ enum SetupError {
     Config(#[from] ConfigError),
     #[error(transparent)]
     Copy(#[from] CopyError),
+    #[error("could not fill in the env value {key} (from the {origin})")]
+    EnvValue {
+        key: EnvKey,
+        origin: Origin,
+        #[source]
+        source: MissingValue,
+    },
+    #[error(transparent)]
+    Dotenv(#[from] DotenvError),
     #[error("the process source `{}` (from the {origin}) is not supported yet", kind.as_str())]
     UnsupportedProcessSource {
         kind: ProcessSourceKind,
@@ -446,6 +544,8 @@ enum SetupError {
     },
     #[error("no session port is free for the process {0}")]
     NoFreePort(ProcessName),
+    #[error(transparent)]
+    PortVariables(#[from] PortVariableClash),
     #[error("could not fill in the command of the process {process}")]
     Placeholder {
         process: ProcessName,

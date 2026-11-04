@@ -1,5 +1,7 @@
-//! A worktree session's environment: its processes and the ports they get (EN-5).
+//! A worktree session's environment: its processes, the ports they get (EN-5) and the
+//! `DAILIES_*` variables they see (EN-4).
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 use std::ops::RangeInclusive;
@@ -106,6 +108,63 @@ pub struct ProcessSpec {
     pub command: Template,
 }
 
+/// The `DAILIES_*` variables Dailies gives every process it starts for a session (EN-4,
+/// AG-6), so a process can find the session without reading its env file: `DAILIES_URL`,
+/// `DAILIES_SESSION` (its slug), `DAILIES_DATABASE` once the session has a database, and
+/// `DAILIES_PORT_<PROCESS>` for each of its processes, such as `DAILIES_PORT_QUEUE_HIGH`
+/// for `queue-high`.
+pub fn dailies_variables(
+    url: &str,
+    session: &SessionSlug,
+    database: Option<&str>,
+    ports: &BTreeMap<ProcessName, u16>,
+) -> Result<BTreeMap<String, String>, PortVariableClash> {
+    let mut variables = BTreeMap::from([
+        ("DAILIES_URL".to_owned(), url.to_owned()),
+        ("DAILIES_SESSION".to_owned(), session.to_string()),
+    ]);
+    if let Some(database) = database {
+        variables.insert("DAILIES_DATABASE".to_owned(), database.to_owned());
+    }
+    let mut named_by: BTreeMap<String, &ProcessName> = BTreeMap::new();
+    for (process, port) in ports {
+        let variable = format!(
+            "DAILIES_PORT_{}",
+            process.as_str().to_ascii_uppercase().replace('-', "_")
+        );
+        if let Some(first) = named_by.insert(variable.clone(), process) {
+            return Err(PortVariableClash {
+                variable,
+                first: first.clone(),
+                second: process.clone(),
+            });
+        }
+        variables.insert(variable, port.to_string());
+    }
+    Ok(variables)
+}
+
+/// Two processes whose names give the same `DAILIES_PORT_<PROCESS>` variable, such as
+/// `queue-high` and `queue_high`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PortVariableClash {
+    pub variable: String,
+    pub first: ProcessName,
+    pub second: ProcessName,
+}
+
+impl fmt::Display for PortVariableClash {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the processes {} and {} would both get their port as {}; rename one of them",
+            self.first, self.second, self.variable
+        )
+    }
+}
+
+impl Error for PortVariableClash {}
+
 /// The port a process of a session asks for first: derived from the project, the session
 /// and the process name, so it is the same every time the session is created.
 pub fn preferred_port(project: &ProjectName, slug: &SessionSlug, process: &ProcessName) -> u16 {
@@ -149,6 +208,64 @@ mod tests {
 
     fn fixture() -> (ProjectName, SessionSlug) {
         ("fixture".parse().unwrap(), "feat-x".parse().unwrap())
+    }
+
+    fn ports(entries: &[(&str, u16)]) -> BTreeMap<ProcessName, u16> {
+        entries
+            .iter()
+            .map(|(name, port)| (name.parse().unwrap(), *port))
+            .collect()
+    }
+
+    #[test]
+    fn a_session_gives_its_processes_its_url_slug_and_every_processs_port() {
+        let (_, slug) = fixture();
+        let ports = ports(&[("web", 20_001), ("queue-high", 20_002), ("vite_2", 20_003)]);
+
+        let variables =
+            dailies_variables("https://feat-x.fixture.localhost:7443", &slug, None, &ports);
+
+        let expected: BTreeMap<String, String> = [
+            ("DAILIES_PORT_QUEUE_HIGH", "20002"),
+            ("DAILIES_PORT_VITE_2", "20003"),
+            ("DAILIES_PORT_WEB", "20001"),
+            ("DAILIES_SESSION", "feat-x"),
+            ("DAILIES_URL", "https://feat-x.fixture.localhost:7443"),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect();
+        assert_eq!(variables.unwrap(), expected);
+    }
+
+    #[test]
+    fn a_session_with_a_database_names_it_too() {
+        let (_, slug) = fixture();
+
+        let variables =
+            dailies_variables("https://x", &slug, Some("fixture_feat_x"), &BTreeMap::new());
+
+        assert_eq!(
+            variables
+                .unwrap()
+                .get("DAILIES_DATABASE")
+                .map(String::as_str),
+            Some("fixture_feat_x")
+        );
+    }
+
+    #[test]
+    fn two_processes_whose_names_give_the_same_port_variable_are_an_error_naming_both() {
+        let (_, slug) = fixture();
+        let ports = ports(&[("queue-high", 20_001), ("queue_high", 20_002)]);
+
+        let error = dailies_variables("https://x", &slug, None, &ports).unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            "the processes queue-high and queue_high would both get their port as \
+             DAILIES_PORT_QUEUE_HIGH; rename one of them"
+        );
     }
 
     #[test]
