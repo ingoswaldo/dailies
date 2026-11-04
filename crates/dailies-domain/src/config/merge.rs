@@ -14,6 +14,7 @@ use super::schema::{
     AdminTable, BaseBranch, ConnectionTable, CopyTable, DatabaseTable, DependencyPair, EnvTable,
     HooksTable, Layer, ProcessesTable, ProxyTable,
 };
+use crate::checkout_path::CheckoutPath;
 use crate::database::DatabaseMode;
 use crate::environment::{ProcessName, ProcessSourceKind};
 use crate::session::SessionMode;
@@ -65,8 +66,8 @@ pub struct Config {
 /// `[copy]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CopyConfig {
-    pub files: Option<Sourced<Vec<String>>>,
-    pub link: Option<Sourced<Vec<String>>>,
+    pub files: Option<Sourced<Vec<CheckoutPath>>>,
+    pub link: Option<Sourced<Vec<CheckoutPath>>>,
 }
 
 /// `[env]`.

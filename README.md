@@ -45,7 +45,15 @@ dailies session create shop feat-x
 dailies session list
 ```
 
-The session gets its own branch, from the main checkout's current branch, in a worktree at `~/.dailies/worktrees/shop/feat-x`. For now its processes come from the `[processes]` table of the repository's `.dailies.toml`, where `{{ports.<name>}}` is the port Dailies gave that process. The process that `[proxy] process` names, `web` unless it names another, is served at the session URL, such as `https://feat-x.shop.localhost:7443`:
+The session gets its own branch, from the main checkout's current branch, in a worktree at `~/.dailies/worktrees/shop/feat-x`. Gitignored files the app needs come from the main checkout through the `[copy]` table of `.dailies.toml`: `files` are copied into the worktree (as a copy-on-write clone on APFS), and `link` entries become symlinks to the main checkout's path. Paths are relative to the repository's top folder and can't leave it. A path the main checkout doesn't have, or that the session's branch already has, is left out, with a warning in the `dailies serve` log.
+
+```toml
+[copy]
+files = [".env"]
+link = ["storage/app/public"]
+```
+
+For now its processes come from the `[processes]` table of the repository's `.dailies.toml`, where `{{ports.<name>}}` is the port Dailies gave that process. The process that `[proxy] process` names, `web` unless it names another, is served at the session URL, such as `https://feat-x.shop.localhost:7443`:
 
 ```toml
 [processes]

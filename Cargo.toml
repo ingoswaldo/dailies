@@ -32,6 +32,9 @@ nix = { version = "0.31.3", features = ["process", "signal"] }
 # tokio-rustls all use ring rather than rustls's default aws-lc-rs, so only one crypto
 # library is built.
 rcgen = "0.14.10"
+# Copies `[copy] files` into worktrees (EN-1): a copy-on-write clone where the file system
+# has one (APFS clonefile, Linux FICLONE), a plain copy otherwise.
+reflink-copy = "0.1.32"
 # The SHA-256 fingerprint that names the CA in the macOS keychain. Already built for rustls.
 ring = "0.17.14"
 # bundled: the store doesn't depend on the system's SQLite version.

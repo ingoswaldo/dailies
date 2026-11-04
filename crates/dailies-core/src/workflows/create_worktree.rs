@@ -1,6 +1,7 @@
-//! Create a worktree session (SE-2, architecture §7): branch → worktree → certificate →
-//! processes → route. Each step that creates something records it as owned before the next step runs
-//! (principle 10), so a setup that fails halfway can still be cut cleanly.
+//! Create a worktree session (SE-2, architecture §7): branch → worktree → copied files →
+//! certificate → processes → route. Each step that creates something records it as owned
+//! before the next step runs (principle 10), so a setup that fails halfway can still be cut
+//! cleanly.
 
 use std::collections::{BTreeMap, HashSet};
 use std::io;
@@ -20,6 +21,7 @@ use tracing::{info, warn};
 use crate::api::{ApiError, Chain, ErrorKind};
 use crate::app::Core;
 use crate::config::{self, ConfigError};
+use crate::env::{self, CopyError, CopyList, SkipReason, Skipped};
 use crate::git::{self, GitError};
 use crate::procs::{Process, ProcessGroup, allocate_port};
 use crate::proxy::ca::{CaError, TlsFiles};
@@ -105,7 +107,7 @@ pub(crate) async fn run(
         project: name.clone(),
         slug,
     };
-    match set_up(core, &session).await {
+    match set_up(core, &session, &reference).await {
         Ok(processes) => {
             core.environments().insert(session.id, processes);
             set_setup(core, session.id, SetupState::Ready, None).await?;
@@ -137,7 +139,11 @@ pub(crate) async fn run(
 
 /// The steps after the session is in the store. Stops at the first failure, leaving what
 /// it created recorded as owned and no process running.
-async fn set_up(core: &Core, session: &SessionRow) -> Result<ProcessGroup, SetupError> {
+async fn set_up(
+    core: &Core,
+    session: &SessionRow,
+    reference: &SessionRef,
+) -> Result<ProcessGroup, SetupError> {
     let repo = &session.project.path;
     git::create_branch(repo, &session.branch, &session.base_branch)
         .await
@@ -170,6 +176,9 @@ async fn set_up(core: &Core, session: &SessionRow) -> Result<ProcessGroup, Setup
     .await?;
 
     let config = config::load(&session.worktree, repo).await?;
+    let skipped = env::bring_in(repo, &session.worktree, CopyList::from(config.copy)).await?;
+    warn_skipped(reference, &skipped);
+
     if let Some(source) = config.processes.from {
         return Err(SetupError::UnsupportedProcessSource {
             kind: source.value,
@@ -207,6 +216,24 @@ async fn set_up(core: &Core, session: &SessionRow) -> Result<ProcessGroup, Setup
         Err(failure) => {
             processes.stop().await;
             Err(failure)
+        }
+    }
+}
+
+/// Logs each `[copy]` entry the copy step left out.
+fn warn_skipped(reference: &SessionRef, skipped: &[Skipped]) {
+    for Skipped { path, reason } in skipped {
+        match reason {
+            SkipReason::Missing => warn!(
+                session = %reference,
+                %path,
+                "left out a [copy] path the main checkout doesn't have"
+            ),
+            SkipReason::Exists => warn!(
+                session = %reference,
+                %path,
+                "left a [copy] path as the worktree has it, instead of replacing it"
+            ),
         }
     }
 }
@@ -410,6 +437,8 @@ fn git_failed(error: &GitError) -> ApiError {
 enum SetupError {
     #[error(transparent)]
     Config(#[from] ConfigError),
+    #[error(transparent)]
+    Copy(#[from] CopyError),
     #[error("the process source `{}` (from the {origin}) is not supported yet", kind.as_str())]
     UnsupportedProcessSource {
         kind: ProcessSourceKind,
