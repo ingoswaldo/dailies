@@ -98,6 +98,11 @@ fn reuse_now(
     if super::copy::is_taken(&to).map_err(clone_failed)? {
         return Ok(Reuse::LeftOut(LeftOut::Exists));
     }
+    // Before cloning or installing: either would write through such a symlink, possibly
+    // into the main checkout when `[copy] link` made it.
+    if !super::stays_inside(worktree, &to).map_err(clone_failed)? {
+        return Err(DepsError::LeavesWorktree { dir: dir.clone() });
+    }
     let theirs =
         read_if_exists(&main_checkout.join(lockfile.as_path())).map_err(lockfile_failed)?;
     if theirs.as_ref() != Some(&ours) {
@@ -107,9 +112,6 @@ fn reuse_now(
     let Some(from) = folder(&main_checkout.join(dir.as_path())).map_err(clone_failed)? else {
         return Ok(Reuse::Install(NotCloned::NoFolder));
     };
-    if !super::stays_inside(worktree, &to).map_err(clone_failed)? {
-        return Err(DepsError::LeavesWorktree { dir: dir.clone() });
-    }
     super::copy::create_parent(&to).map_err(clone_failed)?;
     clone_folder(&from, &to).map_err(clone_failed)?;
     Ok(Reuse::Cloned)
@@ -177,8 +179,8 @@ pub(crate) enum DepsError {
         source: io::Error,
     },
     #[error(
-        "{dir} leads out of the worktree through a symlink in its folders, so it was not \
-         cloned"
+        "{dir} leads out of the worktree through a symlink in its folders, so it was \
+         neither cloned nor installed"
     )]
     LeavesWorktree { dir: CheckoutPath },
     #[error("cloning a dependency folder panicked")]

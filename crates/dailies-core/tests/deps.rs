@@ -352,3 +352,35 @@ async fn a_folder_that_leads_out_of_the_worktree_through_a_symlink_on_the_branch
     assert!(error.message.contains("out of the worktree"), "{error}");
     assert!(fs::symlink_metadata(outside.join("node_modules")).is_err());
 }
+
+#[tokio::test]
+async fn a_folder_inside_a_linked_folder_is_neither_cloned_nor_installed_into_the_main_checkout() {
+    let host = TestHost::start().await;
+    let repo = project(
+        &host,
+        "linked-parent",
+        &["/frontend"],
+        &format!(
+            "[copy]\nlink = [\"frontend\"]\n\n{}",
+            pair(
+                "frontend/package-lock.json",
+                "frontend/node_modules",
+                "cd frontend && mkdir node_modules"
+            )
+        ),
+    )
+    .await;
+    // Through the link, the worktree's lockfile is the main checkout's own file.
+    write(&repo.join("frontend/package-lock.json"), PACKAGE_LOCK);
+
+    let error = host
+        .core()
+        .create_session("linked-parent", "feat-x")
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.kind, ErrorKind::Failed);
+    assert!(error.message.contains("frontend/node_modules"), "{error}");
+    assert!(error.message.contains("out of the worktree"), "{error}");
+    assert!(fs::symlink_metadata(repo.join("frontend/node_modules")).is_err());
+}
