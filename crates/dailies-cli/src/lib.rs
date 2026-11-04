@@ -42,6 +42,18 @@ enum Command {
     /// Manage worktree sessions.
     #[command(subcommand)]
     Session(SessionCommand),
+    /// Print the output of a session's processes, each line after its process's name. Dailies
+    /// keeps the last 2,000 lines of each process while its session runs; its own notes about
+    /// a process (it crashed, started again or stopped) start with [dailies].
+    Logs {
+        /// The session, as <project>/<slug>.
+        session: String,
+        /// Only this process's output, without its name before each line.
+        process: Option<String>,
+        /// Keep printing new lines as they are written, until interrupted.
+        #[arg(long, short)]
+        follow: bool,
+    },
     /// Open a session's URL in your default browser, or in `$BROWSER` when `dailies serve`
     /// runs with it set.
     Open {
@@ -90,6 +102,13 @@ enum SessionCommand {
     },
     /// List every session.
     List,
+    /// Restart a session's processes on the same ports: one, or all of them.
+    Restart {
+        /// The session, as <project>/<slug>.
+        session: String,
+        /// Only this process.
+        process: Option<String>,
+    },
     /// Stop a session's processes and remove its route, worktree and branch, without
     /// merging. Only what Dailies created is removed.
     Cut {
@@ -118,6 +137,14 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             commands::session::create(&project, &branch)
         }
         Command::Session(SessionCommand::List) => commands::session::list(),
+        Command::Session(SessionCommand::Restart { session, process }) => {
+            commands::session::restart(&session, process.as_deref())
+        }
+        Command::Logs {
+            session,
+            process,
+            follow,
+        } => commands::logs::run(&session, process.as_deref(), follow),
         Command::Session(SessionCommand::Cut { session, yes }) => {
             commands::session::cut(&session, yes)
         }

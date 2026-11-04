@@ -41,7 +41,7 @@ pub(crate) const TRUST: &str = "/v1/trust";
 pub(crate) const SESSIONS: &str = "/v1/sessions";
 
 /// `GET` shows one session; `POST …/cut` cuts it; `POST …/open` opens its URL in the
-/// browser.
+/// browser; `POST …/restart` restarts its processes; `GET …/logs` reads their logs.
 pub(crate) fn session_path(project: &str, slug: &str) -> String {
     format!("{SESSIONS}/{project}/{slug}")
 }
@@ -57,6 +57,58 @@ pub(crate) struct AddProject {
 pub(crate) struct CreateSession {
     pub(crate) project: String,
     pub(crate) branch: String,
+}
+
+/// The body of `POST …/restart`.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct Restart {
+    /// The process to restart; every process when `None`.
+    pub(crate) process: Option<String>,
+}
+
+/// The query of `GET …/logs`: `?process=<name>&after=<number>`, both optional. Process names
+/// and numbers hold nothing a URL has to escape.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct LogsQuery {
+    pub(crate) process: Option<String>,
+    pub(crate) after: Option<u64>,
+}
+
+impl LogsQuery {
+    pub(crate) fn to_query(&self) -> String {
+        let mut pairs = Vec::new();
+        if let Some(process) = &self.process {
+            pairs.push(format!("process={process}"));
+        }
+        if let Some(after) = self.after {
+            pairs.push(format!("after={after}"));
+        }
+        if pairs.is_empty() {
+            String::new()
+        } else {
+            format!("?{}", pairs.join("&"))
+        }
+    }
+
+    fn parse(query: Option<&str>) -> Result<Self, ApiError> {
+        let mut parsed = Self::default();
+        for pair in query
+            .unwrap_or_default()
+            .split('&')
+            .filter(|pair| !pair.is_empty())
+        {
+            match pair.split_once('=') {
+                Some(("process", process)) => parsed.process = Some(process.to_owned()),
+                Some(("after", after)) => {
+                    parsed.after = Some(after.parse().map_err(|_| {
+                        ApiError::invalid(format!("`{after}` is not a log line number"))
+                    })?);
+                }
+                _ => return Err(ApiError::invalid(format!("unknown query `{pair}`"))),
+            }
+        }
+        Ok(parsed)
+    }
 }
 
 /// The control endpoint, bound to its loopback port and ready to [`run`](Self::run).
@@ -155,6 +207,30 @@ async fn handle(request: Request<Incoming>, token: &Token, core: &Core) -> Respo
             StatusCode::OK,
             core.open_session(&format!("{project}/{slug}")).await,
         ),
+        (&Method::POST, ["v1", "sessions", project, slug, "restart"]) => {
+            match read_json::<Restart>(body).await {
+                Ok(restart) => reply(
+                    StatusCode::OK,
+                    core.restart(&format!("{project}/{slug}"), restart.process.as_deref())
+                        .await,
+                ),
+                Err(failure) => error(&failure),
+            }
+        }
+        (&Method::GET, ["v1", "sessions", project, slug, "logs"]) => {
+            match LogsQuery::parse(parts.uri.query()) {
+                Ok(query) => reply(
+                    StatusCode::OK,
+                    core.logs(
+                        &format!("{project}/{slug}"),
+                        query.process.as_deref(),
+                        query.after,
+                    )
+                    .await,
+                ),
+                Err(failure) => error(&failure),
+            }
+        }
         _ => error(&ApiError::not_found(format!(
             "the control endpoint has no {} {path}",
             parts.method
@@ -205,4 +281,36 @@ fn json_response(status: StatusCode, json: Vec<u8>) -> Response<Full<Bytes>> {
         HeaderValue::from_static("application/json"),
     );
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_logs_query_reads_back_as_itself() {
+        for query in [
+            LogsQuery::default(),
+            LogsQuery {
+                process: Some("queue-high".to_owned()),
+                after: Some(42),
+            },
+            LogsQuery {
+                process: None,
+                after: Some(0),
+            },
+        ] {
+            let text = query.to_query();
+            let parsed = LogsQuery::parse(text.strip_prefix('?')).unwrap();
+            assert_eq!(parsed, query, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_logs_query_with_a_bad_number_or_key_is_invalid() {
+        for query in ["after=x", "lines=10"] {
+            let error = LogsQuery::parse(Some(query)).unwrap_err();
+            assert_eq!(error.kind, ErrorKind::Invalid, "{query}");
+        }
+    }
 }

@@ -7,6 +7,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 
 use bytes::Bytes;
+use dailies_domain::environment::ProcessName;
 use dailies_domain::naming::{NameError, ProjectName, SessionRef};
 use http_body_util::{BodyExt, Full};
 use hyper::header::{self, HeaderValue};
@@ -22,8 +23,8 @@ use crate::DailiesHome;
 use crate::api::ApiError;
 use crate::host::lock::HostInfo;
 use crate::proxy::auth::Token;
-use crate::proxy::control::{self, AddProject, CreateSession};
-use crate::view_models::{ConfigView, CutView, ProjectView, SessionView, TrustView};
+use crate::proxy::control::{self, AddProject, CreateSession, LogsQuery, Restart};
+use crate::view_models::{ConfigView, CutView, LogsView, ProjectView, SessionView, TrustView};
 
 /// A connection to the host that runs on a `DAILIES_HOME`.
 #[derive(Debug)]
@@ -112,6 +113,34 @@ impl ControlClient {
         self.call(Method::POST, &path, None::<&()>)
     }
 
+    /// Restarts `process` of the session `reference` (`<project>/<slug>`) names, or every
+    /// process of it when `process` is `None` (EN-9).
+    pub fn restart(
+        &self,
+        reference: &str,
+        process: Option<&str>,
+    ) -> Result<SessionView, ClientError> {
+        let path = format!("{}/restart", session_path(reference)?);
+        let body = Restart {
+            process: process.map(process_name).transpose()?,
+        };
+        self.call(Method::POST, &path, Some(&body))
+    }
+
+    /// The logs of `process` of the session `reference` names, or of every process of it
+    /// when `process` is `None`, numbered after `after` (EN-9).
+    pub fn logs(
+        &self,
+        reference: &str,
+        process: Option<&str>,
+        after: Option<u64>,
+    ) -> Result<LogsView, ClientError> {
+        let process = process.map(process_name).transpose()?;
+        let query = LogsQuery { process, after };
+        let path = format!("{}/logs{}", session_path(reference)?, query.to_query());
+        self.call(Method::GET, &path, None::<&()>)
+    }
+
     fn call<T, B>(&self, method: Method, path: &str, body: Option<&B>) -> Result<T, ClientError>
     where
         T: DeserializeOwned,
@@ -180,6 +209,14 @@ fn session_path(reference: &str) -> Result<String, ClientError> {
         reference.project.as_str(),
         reference.slug.as_str(),
     ))
+}
+
+/// A process name the caller typed, refused before it is sent when Dailies could not have
+/// given it, so it never needs escaping in a URL.
+fn process_name(name: &str) -> Result<String, ClientError> {
+    name.parse::<ProcessName>()
+        .map(|name| name.to_string())
+        .map_err(|error| ClientError::Api(ApiError::invalid(error.to_string())))
 }
 
 /// A name the caller typed that Dailies could not have given, refused before it is sent.
