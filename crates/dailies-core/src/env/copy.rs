@@ -30,8 +30,9 @@ pub(crate) struct Skipped {
 pub(crate) enum SkipReason {
     /// The main checkout has nothing at the path.
     Missing,
-    /// The worktree already has something at the path, which came from its branch. It is
-    /// left as it is: replacing it would change files the branch tracks.
+    /// The worktree already has something at the path, or a file where one of its folders
+    /// would be: from its branch, or from an earlier `[copy]` entry. It is left as it is, as
+    /// replacing it could change files the branch tracks.
     Exists,
 }
 
@@ -72,7 +73,7 @@ fn bring_in_now(
         let failed = |source| CopyError::new(way, path, source);
         let skip = if !exists(&from).map_err(failed)? {
             Some(SkipReason::Missing)
-        } else if fs::symlink_metadata(&to).is_ok() {
+        } else if is_taken(&to).map_err(failed)? {
             Some(SkipReason::Exists)
         } else {
             None
@@ -106,6 +107,17 @@ fn exists(path: &Path) -> io::Result<bool> {
         {
             Ok(false)
         }
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether the worktree has something at `path`, a symlink included, or a file where one of
+/// its folders would be.
+fn is_taken(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::NotADirectory => Ok(true),
         Err(error) => Err(error),
     }
 }

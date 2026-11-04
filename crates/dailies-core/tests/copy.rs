@@ -278,3 +278,26 @@ async fn a_path_written_with_a_trailing_slash_is_brought_in_too() {
         "key\n"
     );
 }
+
+#[tokio::test]
+async fn a_path_whose_folder_the_branch_has_as_a_file_is_left_as_the_branch_has_it() {
+    let host = TestHost::start().await;
+    let repo = host.repo("file-in-the-way");
+    write(&repo.join("config"), "a file on the branch\n");
+    support::commit_config(&repo, "[copy]\nfiles = [\"config/app.key\"]\n");
+    host.core().add_project(&repo).await.unwrap();
+    fs::remove_file(repo.join("config")).unwrap();
+    write(&repo.join("config/app.key"), "key\n");
+
+    let session = host
+        .core()
+        .create_session("file-in-the-way", "feat-x")
+        .await
+        .unwrap();
+
+    assert_eq!(session.status, SessionStatus::Running);
+    assert_eq!(
+        fs::read_to_string(session.worktree.join("config")).unwrap(),
+        "a file on the branch\n"
+    );
+}

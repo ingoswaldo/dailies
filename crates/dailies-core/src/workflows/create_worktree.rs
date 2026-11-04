@@ -240,7 +240,7 @@ fn warn_skipped(session: &SessionRow, skipped: &[Skipped]) {
             SkipReason::Exists => warn!(
                 session = %reference,
                 %path,
-                "left a [copy] path as the session's branch has it, instead of replacing it"
+                "left a [copy] path as the worktree has it, instead of replacing it"
             ),
         }
     }
