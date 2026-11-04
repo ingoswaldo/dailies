@@ -14,7 +14,7 @@ pub(crate) use copy::{
     CopyError, CopyList, SkipReason, Skipped, bring_in, create_parent, is_taken,
 };
 pub(crate) use deps::{DepsError, Reuse, reuse};
-pub(crate) use dotenv::{DotenvError, Replaced, rewrite};
+pub(crate) use dotenv::{DotenvError, Replaced, default_env_file, read_env_file, rewrite};
 
 /// Whether `path` stays inside `worktree` once the symlinks in its folders are followed. A
 /// symlink the branch has could otherwise send a write outside the worktree, where cutting

@@ -13,6 +13,19 @@ use std::path::Path;
 use dailies_domain::checkout_path::CheckoutPath;
 use dailies_domain::env_file::{self, EnvKey};
 
+/// The env file Dailies rewrites when the config's `[env] file` names none (EN-4).
+pub(crate) fn default_env_file() -> CheckoutPath {
+    ".env".parse().expect("`.env` is a valid checkout path")
+}
+
+/// The text of the env file at `file` in `checkout`; empty when there is none.
+pub(crate) async fn read_env_file(checkout: &Path, file: &CheckoutPath) -> io::Result<String> {
+    match tokio::fs::read_to_string(checkout.join(file.as_path())).await {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        read => read,
+    }
+}
+
 /// What the rewritten env file took the place of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Replaced {

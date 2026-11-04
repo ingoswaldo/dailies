@@ -4,16 +4,21 @@
 
 use std::path::Path;
 
+use dailies_domain::database::{Connection, DbRef, DbRefError, Server};
 use dailies_domain::naming::SessionRef;
+use dailies_domain::policies::destructive::{DropRefused, may_drop_database};
 use dailies_domain::session::{OwnedResource, ResourceKind, SessionId};
 use tracing::info;
 
 use crate::api::ApiError;
 use crate::app::Core;
-use crate::db::{self, SqliteError};
+use crate::config::{self, ConfigError};
+use crate::db::{self, MysqlAdmin, MysqlError, SqliteError};
+use crate::env;
 use crate::git::{self, GitError};
 use crate::proxy::ca::CaError;
 use crate::store::{SessionRow, StoreError};
+use crate::workflows::database::{self, ReadConnectionError};
 
 /// Cuts the session `reference` names and returns what it removed, in the order it did.
 pub(crate) async fn run(
@@ -60,7 +65,8 @@ pub(crate) async fn run(
 
 /// Removes one owned resource. A worktree or branch is removed only through the main
 /// checkout's git; a route through the proxy, which also deletes its host's certificate
-/// files in `$DAILIES_HOME/certs`; a SQLite session database by deleting its file.
+/// files in `$DAILIES_HOME/certs`; a SQLite session database by deleting its file; a MySQL
+/// one by dropping it.
 async fn remove(
     core: &Core,
     session: &SessionRow,
@@ -74,10 +80,36 @@ async fn remove(
         }
         ResourceKind::Worktree => Ok(git::remove_worktree(repo, Path::new(&resource.name)).await?),
         ResourceKind::Branch => Ok(git::delete_branch(repo, &resource.name).await?),
-        ResourceKind::Database => {
-            Ok(db::remove_sqlite(&session.worktree, Path::new(&resource.name)).await?)
-        }
+        ResourceKind::Database => match resource.name.parse::<DbRef>()? {
+            DbRef::SqliteFile(file) => Ok(db::remove_sqlite(&session.worktree, &file).await?),
+            DbRef::Mysql { server, name } => drop_mysql(session, &server, &name).await,
+        },
     }
+}
+
+/// Drops the MySQL session database `name` on `server`, as its ownership record names it,
+/// with the admin login of the main checkout's config and env file. That env file also
+/// names the main checkout's database, which is never dropped, whatever the record says
+/// (NF-6).
+async fn drop_mysql(session: &SessionRow, server: &Server, name: &str) -> Result<(), RemoveError> {
+    let main_checkout = &session.project.path;
+    let config = config::load(main_checkout, main_checkout).await?;
+    let env_file = config
+        .env
+        .file
+        .map_or_else(env::default_env_file, |file| file.value);
+    let (connection, env) =
+        database::read_connection(&config.database, main_checkout, &env_file, main_checkout)
+            .await?;
+    let Connection::Mysql(main) = connection else {
+        return Err(RemoveError::MainNotMysql);
+    };
+    may_drop_database(name, &main.database)?;
+    let admin = database::admin(&config.database.admin, &env, &main.app);
+    let mut connection = MysqlAdmin::connect(&session.project.name, server, &admin).await?;
+    let dropped = connection.drop_database(name).await;
+    connection.close().await;
+    Ok(dropped?)
 }
 
 /// Why an owned resource couldn't be removed.
@@ -89,6 +121,21 @@ enum RemoveError {
     Certificate(#[from] CaError),
     #[error(transparent)]
     Database(#[from] SqliteError),
+    #[error(transparent)]
+    Record(#[from] DbRefError),
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+    #[error("could not read the main checkout's database connection")]
+    MainConnection(#[from] ReadConnectionError),
+    #[error(
+        "the main checkout's env file doesn't name a MySQL database any more, so Dailies \
+         can't check that it isn't the one to drop"
+    )]
+    MainNotMysql,
+    #[error(transparent)]
+    Refused(#[from] DropRefused),
+    #[error(transparent)]
+    Mysql(#[from] MysqlError),
 }
 
 async fn forget(
