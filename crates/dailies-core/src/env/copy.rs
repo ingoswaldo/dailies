@@ -118,7 +118,7 @@ fn exists(path: &Path) -> io::Result<bool> {
 
 /// Whether the worktree has something at `path`, a symlink included, or a file where one of
 /// its folders would be.
-pub(super) fn is_taken(path: &Path) -> io::Result<bool> {
+pub(crate) fn is_taken(path: &Path) -> io::Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
@@ -176,7 +176,7 @@ fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
     reflink_copy::reflink_or_copy(from, to).map(drop)
 }
 
-pub(super) fn create_parent(path: &Path) -> io::Result<()> {
+pub(crate) fn create_parent(path: &Path) -> io::Result<()> {
     match path.parent() {
         Some(parent) => fs::create_dir_all(parent),
         None => Ok(()),

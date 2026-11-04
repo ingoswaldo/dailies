@@ -10,6 +10,7 @@ use tracing::info;
 
 use crate::api::ApiError;
 use crate::app::Core;
+use crate::db::{self, SqliteError};
 use crate::git::{self, GitError};
 use crate::proxy::ca::CaError;
 use crate::store::{SessionRow, StoreError};
@@ -59,7 +60,7 @@ pub(crate) async fn run(
 
 /// Removes one owned resource. A worktree or branch is removed only through the main
 /// checkout's git; a route through the proxy, which also deletes its host's certificate
-/// files in `$DAILIES_HOME/certs`.
+/// files in `$DAILIES_HOME/certs`; a SQLite session database by deleting its file.
 async fn remove(
     core: &Core,
     session: &SessionRow,
@@ -73,6 +74,9 @@ async fn remove(
         }
         ResourceKind::Worktree => Ok(git::remove_worktree(repo, Path::new(&resource.name)).await?),
         ResourceKind::Branch => Ok(git::delete_branch(repo, &resource.name).await?),
+        ResourceKind::Database => {
+            Ok(db::remove_sqlite(&session.worktree, Path::new(&resource.name)).await?)
+        }
     }
 }
 
@@ -83,6 +87,8 @@ enum RemoveError {
     Git(#[from] GitError),
     #[error(transparent)]
     Certificate(#[from] CaError),
+    #[error(transparent)]
+    Database(#[from] SqliteError),
 }
 
 async fn forget(

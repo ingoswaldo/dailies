@@ -10,6 +10,7 @@ mod app;
 mod browser;
 pub mod client;
 mod config;
+mod db;
 mod env;
 mod git;
 mod home;

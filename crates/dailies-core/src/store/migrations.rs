@@ -47,6 +47,22 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (session_id, process)
     );
     ",
+    // 2: session databases (EN-3) as owned resources. SQLite can't change a CHECK, so the
+    // table is made again with the new kind and its rows copied over.
+    "
+    CREATE TABLE owned_resources_new (
+        id         INTEGER PRIMARY KEY,
+        session_id INTEGER NOT NULL REFERENCES sessions (id),
+        kind       TEXT NOT NULL CHECK (kind IN ('branch', 'worktree', 'route', 'database')),
+        name       TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        UNIQUE (session_id, kind, name)
+    );
+    INSERT INTO owned_resources_new (id, session_id, kind, name, created_at)
+        SELECT id, session_id, kind, name, created_at FROM owned_resources;
+    DROP TABLE owned_resources;
+    ALTER TABLE owned_resources_new RENAME TO owned_resources;
+    ",
 ];
 
 /// Runs the migrations `connection` hasn't run yet, all in one transaction.
