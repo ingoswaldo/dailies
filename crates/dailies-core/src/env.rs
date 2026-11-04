@@ -1,7 +1,9 @@
 //! A worktree's files (architecture §4.4): copying and linking the gitignored files it
-//! needs from the main checkout, and rewriting its env file with the session's values.
+//! needs from the main checkout, reusing its dependency folders, and rewriting its env file
+//! with the session's values.
 
 mod copy;
+mod deps;
 mod dotenv;
 
 use std::fs;
@@ -9,6 +11,7 @@ use std::io;
 use std::path::Path;
 
 pub(crate) use copy::{CopyError, CopyList, SkipReason, Skipped, bring_in};
+pub(crate) use deps::{DepsError, Reuse, reuse};
 pub(crate) use dotenv::{DotenvError, Replaced, rewrite};
 
 /// Whether `path` stays inside `worktree` once the symlinks in its folders are followed. A
