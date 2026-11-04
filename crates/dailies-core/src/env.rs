@@ -23,13 +23,18 @@ fn stays_inside(worktree: &Path, path: &Path) -> io::Result<bool> {
     for folder in path.ancestors().skip(1) {
         match fs::canonicalize(folder) {
             Ok(real) => return Ok(real.starts_with(&worktree)),
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                ) => {}
+            Err(error) if is_missing(&error) => {}
             Err(error) => return Err(error),
         }
     }
     Ok(false)
+}
+
+/// Whether `error` says there is nothing at a path: no file, or a file where one of its
+/// folders would be.
+fn is_missing(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )
 }

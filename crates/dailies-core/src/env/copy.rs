@@ -111,14 +111,7 @@ fn bring_in_now(
 fn exists(path: &Path) -> io::Result<bool> {
     match fs::metadata(path) {
         Ok(_) => Ok(true),
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-            ) =>
-        {
-            Ok(false)
-        }
+        Err(error) if super::is_missing(&error) => Ok(false),
         Err(error) => Err(error),
     }
 }

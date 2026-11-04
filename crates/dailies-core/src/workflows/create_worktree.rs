@@ -21,7 +21,7 @@ use dailies_domain::naming::{ProjectName, SessionRef, SessionSlug};
 use dailies_domain::session::{OwnedResource, ResourceKind, SessionId, SetupState};
 use dailies_domain::session_url::SessionHost;
 use tokio::net::TcpStream;
-use tracing::{debug, info, warn};
+use tracing::{info, warn};
 
 use crate::api::{ApiError, Chain, ErrorKind};
 use crate::app::Core;
@@ -191,7 +191,7 @@ async fn set_up(
     let skipped = env::bring_in(repo, &session.worktree, CopyList::from(config.copy)).await?;
     warn_skipped(reference, &skipped);
     let pairs = config.install.map(|pairs| pairs.value).unwrap_or_default();
-    bring_in_dependencies(core, reference, session, &pairs).await?;
+    bring_in_dependencies(core, session, reference, &pairs).await?;
 
     if let Some(source) = config.processes.from {
         return Err(SetupError::UnsupportedProcessSource {
@@ -265,8 +265,8 @@ fn warn_skipped(reference: &SessionRef, skipped: &[Skipped]) {
 /// command otherwise.
 async fn bring_in_dependencies(
     core: &Core,
-    reference: &SessionRef,
     session: &SessionRow,
+    reference: &SessionRef,
     pairs: &[DependencyPair],
 ) -> Result<(), SetupError> {
     for pair in pairs {
@@ -280,17 +280,17 @@ async fn bring_in_dependencies(
                 info!(
                     session = %reference,
                     dir = %pair.dir,
-                    reason = reason.as_str(),
+                    reason = %reason,
                     "installing a dependency folder with its install command"
                 );
-                install(core, reference, session, pair).await?;
+                install(core, session, reference, pair).await?;
                 info!(session = %reference, dir = %pair.dir, "installed a dependency folder");
             }
             Reuse::LeftOut(reason) => warn!(
                 session = %reference,
                 dir = %pair.dir,
                 lockfile = %pair.lockfile,
-                reason = reason.as_str(),
+                reason = %reason,
                 "left out a dependency pair"
             ),
         }
@@ -303,8 +303,8 @@ async fn bring_in_dependencies(
 /// placeholder has a value in it yet.
 async fn install(
     core: &Core,
-    reference: &SessionRef,
     session: &SessionRow,
+    reference: &SessionRef,
     pair: &DependencyPair,
 ) -> Result<(), SetupError> {
     let command = pair
@@ -314,8 +314,6 @@ async fn install(
             dir: pair.dir.clone(),
             source,
         })?;
-    // Commands can carry secrets, so only debug logs show them.
-    debug!(session = %reference, dir = %pair.dir, command, "the install command");
     let (logged_session, logged_dir) = (reference.clone(), pair.dir.clone());
     let output = move |line: &str| {
         info!(session = %logged_session, dir = %logged_dir, line, "install output");

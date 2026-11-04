@@ -3,9 +3,10 @@
 //! main checkout's folder as a clone, which APFS makes near-instantly and without using
 //! space. Otherwise the folder needs the pair's install command, which the caller runs.
 
+use std::fmt;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use dailies_domain::checkout_path::CheckoutPath;
 use dailies_domain::config::schema::DependencyPair;
@@ -34,12 +35,12 @@ pub(crate) enum LeftOut {
     Exists,
 }
 
-impl LeftOut {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
+impl fmt::Display for LeftOut {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
             Self::NoLockfile => "the worktree has no such lockfile",
             Self::Exists => "the worktree already has the folder",
-        }
+        })
     }
 }
 
@@ -53,12 +54,12 @@ pub(crate) enum NotCloned {
     NoFolder,
 }
 
-impl NotCloned {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
+impl fmt::Display for NotCloned {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
             Self::LockfileDiffers => "the lockfile differs from the main checkout's",
             Self::NoFolder => "the main checkout has no such folder",
-        }
+        })
     }
 }
 
@@ -109,7 +110,7 @@ fn reuse_now(
         return Ok(Reuse::Install(NotCloned::LockfileDiffers));
     }
 
-    let Some(from) = folder(&main_checkout.join(dir.as_path())).map_err(clone_failed)? else {
+    let Some(from) = real_folder(&main_checkout.join(dir.as_path())).map_err(clone_failed)? else {
         return Ok(Reuse::Install(NotCloned::NoFolder));
     };
     super::copy::create_parent(&to).map_err(clone_failed)?;
@@ -121,27 +122,20 @@ fn reuse_now(
 fn read_if_exists(path: &Path) -> io::Result<Option<Vec<u8>>> {
     match fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
-        Err(error) if is_missing(&error) => Ok(None),
+        Err(error) if super::is_missing(&error) => Ok(None),
         Err(error) => Err(error),
     }
 }
 
 /// The real path of the folder at `path`, following symlinks, or `None` when there is no
 /// folder there.
-fn folder(path: &Path) -> io::Result<Option<std::path::PathBuf>> {
+fn real_folder(path: &Path) -> io::Result<Option<PathBuf>> {
     match fs::canonicalize(path) {
         Ok(real) if real.is_dir() => Ok(Some(real)),
         Ok(_) => Ok(None),
-        Err(error) if is_missing(&error) => Ok(None),
+        Err(error) if super::is_missing(&error) => Ok(None),
         Err(error) => Err(error),
     }
-}
-
-fn is_missing(error: &io::Error) -> bool {
-    matches!(
-        error.kind(),
-        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-    )
 }
 
 /// Clones the folder `from` to `to`: whole, in one call, where the file system can (APFS's
