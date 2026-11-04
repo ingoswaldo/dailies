@@ -321,6 +321,26 @@ fn an_env_file_that_leaves_the_checkout_is_an_error_naming_its_line() {
 }
 
 #[test]
+fn an_install_pair_whose_lockfile_or_dir_leaves_the_checkout_is_an_error_naming_its_line() {
+    for (lockfile, dir) in [
+        ("../main/composer.lock", "vendor"),
+        ("composer.lock", "/usr/local/vendor"),
+        ("composer.lock", "frontend/../../vendor"),
+        ("", "vendor"),
+    ] {
+        let text = format!(
+            "[[install]]\nlockfile = \"{lockfile}\"\ndir = \"{dir}\"\ncommand = \"composer install\"\n"
+        );
+
+        let (line, message) = parse_error(&text);
+
+        let expected = if lockfile == "composer.lock" { 3 } else { 2 };
+        assert_eq!(line, Some(expected), "{text}: {message}");
+        assert!(message.contains("inside the checkout"), "{text}: {message}");
+    }
+}
+
+#[test]
 fn text_that_is_not_toml_is_an_error_naming_its_line() {
     let (line, _) = parse_error("[processes\nweb = 1\n");
 
@@ -350,9 +370,9 @@ fn the_laravel_preset_installs_with_the_package_manager_whose_lockfile_the_proje
         let [composer, javascript] = pairs.as_slice() else {
             panic!("{lockfile}: expected two dependency pairs: {pairs:?}");
         };
-        assert_eq!(composer.lockfile, "composer.lock");
-        assert_eq!(javascript.lockfile, lockfile);
-        assert_eq!(javascript.dir, "node_modules");
+        assert_eq!(composer.lockfile.as_str(), "composer.lock");
+        assert_eq!(javascript.lockfile.as_str(), lockfile);
+        assert_eq!(javascript.dir.as_str(), "node_modules");
         assert_eq!(javascript.command.as_str(), command);
     }
 }
@@ -362,8 +382,11 @@ fn with_several_javascript_lockfiles_the_laravel_preset_prefers_npm_then_pnpm() 
     let both = Stack::Laravel.preset(files(&["yarn.lock", "pnpm-lock.yaml"]));
     let all = Stack::Laravel.preset(files(&["yarn.lock", "pnpm-lock.yaml", "package-lock.json"]));
 
-    assert_eq!(both.install.unwrap()[1].lockfile, "pnpm-lock.yaml");
-    assert_eq!(all.install.unwrap()[1].lockfile, "package-lock.json");
+    assert_eq!(both.install.unwrap()[1].lockfile.as_str(), "pnpm-lock.yaml");
+    assert_eq!(
+        all.install.unwrap()[1].lockfile.as_str(),
+        "package-lock.json"
+    );
 }
 
 #[test]
