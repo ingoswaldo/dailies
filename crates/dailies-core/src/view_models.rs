@@ -3,11 +3,12 @@
 
 use std::path::PathBuf;
 
+use dailies_domain::events::{ProcessChange, ProcessEvent};
 use dailies_domain::session::{OwnedResource, ResourceKind, SetupState};
 use dailies_domain::session_url::SessionHost;
 use serde::{Deserialize, Serialize};
 
-use crate::procs::ProcessGroup;
+use crate::procs::{LineSource, LogLine, ProcessGroup};
 use crate::store::{ProjectRow, SessionRecord};
 
 /// A worktree session.
@@ -63,6 +64,7 @@ impl SessionView {
                     name: name.to_string(),
                     port: *port,
                     running: environment.is_some_and(|group| group.is_running(name.as_str())),
+                    pid: environment.and_then(|group| group.pid(name.as_str())),
                 })
                 .collect(),
             owned: owned.iter().map(OwnedView::from).collect(),
@@ -106,6 +108,113 @@ pub struct ProcessView {
     pub name: String,
     pub port: u16,
     pub running: bool,
+    /// The process's id while it runs.
+    pub pid: Option<u32>,
+}
+
+/// Something that happened in the host (EN-9), as [`Core::subscribe`](crate::api::Core::subscribe)
+/// delivers it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum EventView {
+    /// A process of `session` (`<project>/<slug>`) started, or started again.
+    ProcessStarted {
+        session: String,
+        process: String,
+        pid: u32,
+    },
+    /// A process exited, or couldn't start, without Dailies asking it to stop. It starts
+    /// again in `restart_in_ms`; `crashes` counts its crashes in a row.
+    ProcessCrashed {
+        session: String,
+        process: String,
+        status: String,
+        crashes: u32,
+        restart_in_ms: u64,
+    },
+    /// Dailies stopped a process: to restart it, or because its environment stopped.
+    ProcessStopped {
+        session: String,
+        process: String,
+        status: String,
+    },
+}
+
+impl From<ProcessEvent> for EventView {
+    fn from(event: ProcessEvent) -> Self {
+        let ProcessEvent {
+            session,
+            process,
+            change,
+        } = event;
+        let (session, process) = (session.to_string(), process.to_string());
+        match change {
+            ProcessChange::Started { pid } => Self::ProcessStarted {
+                session,
+                process,
+                pid,
+            },
+            ProcessChange::Crashed {
+                status,
+                crashes,
+                restart_in,
+            } => Self::ProcessCrashed {
+                session,
+                process,
+                status,
+                crashes,
+                restart_in_ms: u64::try_from(restart_in.as_millis()).unwrap_or(u64::MAX),
+            },
+            ProcessChange::Stopped { status } => Self::ProcessStopped {
+                session,
+                process,
+                status,
+            },
+        }
+    }
+}
+
+/// Lines of a session's process logs (EN-9), oldest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogsView {
+    pub lines: Vec<LogLineView>,
+    /// What to ask for next to get only lines written after these: the number of the last
+    /// line written so far.
+    pub next: u64,
+}
+
+/// One line of a process's logs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogLineView {
+    /// Counts up across the session's processes, in the order lines came.
+    pub number: u64,
+    pub process: String,
+    pub source: LogSource,
+    pub text: String,
+}
+
+/// Who wrote a log line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogSource {
+    /// The process, on its stdout or stderr.
+    Process,
+    /// Dailies, about the process: that it crashed, started again or stopped.
+    Dailies,
+}
+
+impl From<LogLine> for LogLineView {
+    fn from(line: LogLine) -> Self {
+        Self {
+            number: line.number,
+            process: line.process.to_string(),
+            source: match line.source {
+                LineSource::Process => LogSource::Process,
+                LineSource::Dailies => LogSource::Dailies,
+            },
+            text: line.text,
+        }
+    }
 }
 
 /// Something Dailies created for a session.

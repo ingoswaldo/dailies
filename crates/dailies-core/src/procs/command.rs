@@ -36,7 +36,7 @@ pub(crate) async fn run_to_end(
     let mut group = Group(group_of(&child));
 
     let output = Arc::new(output);
-    let tail = Arc::new(Mutex::new(LogBuffer::new(kept)));
+    let tail = Arc::new(Mutex::new(LogBuffer::<String>::new(kept)));
     let pass_on = || {
         let output = Arc::clone(&output);
         let mut keep = keep_in(Arc::clone(&tail));
@@ -71,6 +71,29 @@ pub(crate) async fn run_to_end(
         .unwrap_or_else(PoisonError::into_inner)
         .tail(kept);
     Err(CommandError::Failed { status, output })
+}
+
+/// What a command run with [`capture`] wrote, and how it exited.
+#[derive(Debug)]
+pub(crate) struct Captured {
+    pub(crate) status: ExitStatus,
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
+}
+
+/// Runs `command` with `sh -c` in `dir` until it exits, and returns what it wrote: for a
+/// command whose output is its result, such as `php artisan dev:list --json`.
+pub(crate) async fn capture(command: &str, dir: &Path) -> io::Result<Captured> {
+    let child = shell(command, dir).spawn()?;
+    let mut group = Group(group_of(&child));
+    let output = child.wait_with_output().await;
+    group.end();
+    let output = output?;
+    Ok(Captured {
+        status: output.status,
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    })
 }
 
 /// The command's process group, ended when dropped, so a run dropped before the command

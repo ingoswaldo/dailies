@@ -40,13 +40,17 @@ impl Core {
     /// The session `reference` (`<project>/<slug>`) names.
     pub async fn session(&self, reference: &str) -> Result<SessionView, ApiError> {
         let reference: SessionRef = parse(reference)?;
+        let record = self.record(&reference).await?;
+        Ok(self.view(&record))
+    }
+
+    /// The session `reference` names, from the store.
+    pub(super) async fn record(&self, reference: &SessionRef) -> Result<SessionRecord, ApiError> {
         let lookup = reference.clone();
-        let record = self
-            .store
+        self.store
             .run(move |store| store.session_record(&lookup))
             .await?
-            .ok_or_else(|| ApiError::not_found(format!("there is no session {reference}")))?;
-        Ok(self.view(&record))
+            .ok_or_else(|| ApiError::not_found(format!("there is no session {reference}")))
     }
 
     pub(super) fn view(&self, record: &SessionRecord) -> SessionView {

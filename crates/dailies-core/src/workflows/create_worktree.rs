@@ -11,19 +11,20 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use dailies_domain::checkout_path::CheckoutPath;
-use dailies_domain::config::merge::{DatabaseConfig, EnvConfig, Origin, Sourced};
+use dailies_domain::config::merge::{DatabaseConfig, EnvConfig, Origin, ProcessesConfig, Sourced};
 use dailies_domain::config::placeholders::{MissingValue, Placeholder, Template};
 use dailies_domain::config::schema::DependencyPair;
 use dailies_domain::database::{Connection, DatabaseMode, DbRef, Login, Mysql, Server};
 use dailies_domain::env_file::EnvKey;
 use dailies_domain::environment::{
     PortVariableClash, ProcessName, ProcessSourceKind, ProcessSpec, dailies_variables,
+    merge_processes, own_port_variables,
 };
 use dailies_domain::naming::{ProjectName, SessionDatabaseName, SessionRef, SessionSlug};
 use dailies_domain::session::{OwnedResource, ResourceKind, SessionId, SetupState};
 use dailies_domain::session_url::SessionHost;
 use tokio::net::TcpStream;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use crate::api::{ApiError, Chain, ErrorKind};
 use crate::app::Core;
@@ -33,7 +34,7 @@ use crate::env::{
     self, CopyError, CopyList, DepsError, DotenvError, Replaced, Reuse, SkipReason, Skipped,
 };
 use crate::git::{self, GitError};
-use crate::procs::{self, CommandError, Process, ProcessGroup, allocate_port};
+use crate::procs::{self, CommandError, Listed, Process, ProcessGroup, SourceError, allocate_port};
 use crate::proxy::ca::{CaError, TlsFiles};
 use crate::store::{NewSession, SessionRecord, SessionRow, StoreError};
 use crate::workflows::database::{self, ReadConnectionError};
@@ -206,27 +207,18 @@ async fn set_up(
     )
     .await?;
 
-    if let Some(source) = config.processes.from {
-        return Err(SetupError::UnsupportedProcessSource {
-            kind: source.value,
-            origin: source.origin,
-        });
-    }
-    let specs: Vec<ProcessSpec> = config
-        .processes
-        .entries
-        .into_iter()
-        .map(|(name, command)| ProcessSpec {
-            name,
-            command: command.value,
-        })
-        .collect();
+    let host = SessionHost::new(&session.project.name, &session.slug);
+    let env = EnvFile {
+        file: env_file,
+        set: env_values,
+        database: database.as_ref(),
+    };
+    let specs = list_processes(core, session, reference, config.processes, &env, &host).await?;
     let routed = config
         .proxy
         .process
         .map_or_else(default_routed_process, |process| process.value);
     let ports = allocate_ports(core, session, &specs).await?;
-    let host = SessionHost::new(&session.project.name, &session.slug);
     let tls = if specs.iter().any(|spec| spec.name == routed) {
         Some(prepare_route(core, session.id, &host).await?)
     } else {
@@ -240,11 +232,11 @@ async fn set_up(
         tls: tls.as_ref(),
         database: database.as_ref().map(|setup| setup.database.value()),
     };
-    rewrite_env_file(reference, env_file, database.as_ref(), env_values, &values).await?;
+    rewrite_env_file(reference, &env, &values, Pass::Full).await?;
     if let Some(after) = &config.database.after {
         run_after(core, reference, &after.value, database.as_ref(), &values).await?;
     }
-    let processes = start_processes(&specs, &values).await?;
+    let processes = start_processes(core, reference, &specs, &routed, &values).await?;
     // The routed process is among the processes exactly when the route was prepared.
     let live = match processes.get(routed.as_str()) {
         Some(process) => go_live(core, &host, process).await,
@@ -257,6 +249,89 @@ async fn set_up(
             Err(failure)
         }
     }
+}
+
+/// The session's env file and what setup sets in it.
+struct EnvFile<'a> {
+    file: CheckoutPath,
+    /// `[env.set]`.
+    set: BTreeMap<EnvKey, Sourced<Template>>,
+    database: Option<&'a DatabaseSetup>,
+}
+
+/// Which of the env file's values a rewrite sets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pass {
+    /// Before the processes are listed: every value but those that name a process's port
+    /// or the session's certificate, which don't exist yet.
+    BeforeProcesses,
+    /// Every value.
+    Full,
+}
+
+/// The environment's processes (EN-5, ADR-0006): those the process source lists, or the
+/// stack preset's fallback when the checkout doesn't have the source, with the
+/// `[processes]` entries laid over them. The source lists them from the worktree once its
+/// env file names the session, as an app may choose its processes from its env (one served
+/// by Valet may leave out `server` when `APP_URL` is a `.test` domain).
+async fn list_processes(
+    core: &Core,
+    session: &SessionRow,
+    reference: &SessionRef,
+    config: ProcessesConfig,
+    env: &EnvFile<'_>,
+    host: &SessionHost,
+) -> Result<Vec<ProcessSpec>, SetupError> {
+    let ProcessesConfig {
+        from,
+        entries,
+        fallback,
+    } = config;
+    let entries = entries
+        .into_iter()
+        .map(|(name, command)| (name, command.value))
+        .collect();
+    let Some(source) = from else {
+        return Ok(merge_processes(Vec::new(), entries));
+    };
+    let kind = source.value;
+    let values = SessionValues {
+        session,
+        host,
+        proxy_port: core.proxy_port,
+        ports: &BTreeMap::new(),
+        tls: None,
+        database: env.database.map(|setup| setup.database.value()),
+    };
+    rewrite_env_file(reference, env, &values, Pass::BeforeProcesses).await?;
+    let listed = tokio::select! {
+        listed = procs::list(kind, &session.worktree) => {
+            listed.map_err(|error| SetupError::ListProcesses { kind, source: error })?
+        }
+        () = core.stopped() => return Err(SetupError::HostStopping),
+    };
+    let listed = match listed {
+        Listed::Processes(listed) => {
+            info!(session = %reference, source = kind.as_str(), count = listed.len(), "listed the processes");
+            listed
+        }
+        Listed::Missing if fallback.is_empty() => {
+            return Err(SetupError::NoProcessSource {
+                kind,
+                origin: source.origin,
+            });
+        }
+        Listed::Missing => {
+            info!(
+                session = %reference,
+                source = kind.as_str(),
+                "the checkout doesn't have the process source; running the stack preset's \
+                 fallback processes"
+            );
+            fallback
+        }
+    };
+    Ok(merge_processes(listed, entries))
 }
 
 /// Logs each `[copy]` entry the copy step left out.
@@ -661,20 +736,25 @@ impl SessionValues<'_> {
 
 /// Sets the `[env.set]` values in the worktree's env file (EN-4, ADR-0005), so that every
 /// command run in the worktree, by anyone, uses the session's URL and database, along with
-/// the values `database` needs, which `[env.set]` can override. Renders every value before
-/// it writes, so a value it can't fill in leaves the file as it was.
+/// the values its database needs, which `[env.set]` can override. Renders every value before
+/// it writes, so a value it can't fill in leaves the file as it was. `pass` says which
+/// values it sets.
 async fn rewrite_env_file(
     reference: &SessionRef,
-    file: CheckoutPath,
-    database: Option<&DatabaseSetup>,
-    set: BTreeMap<EnvKey, Sourced<Template>>,
+    env: &EnvFile<'_>,
     values: &SessionValues<'_>,
+    pass: Pass,
 ) -> Result<(), SetupError> {
-    let mut rendered = database.map_or_else(BTreeMap::new, |setup| setup.env_values.clone());
-    if rendered.is_empty() && set.is_empty() {
+    let mut rendered = env
+        .database
+        .map_or_else(BTreeMap::new, |setup| setup.env_values.clone());
+    if rendered.is_empty() && env.set.is_empty() {
         return Ok(());
     }
-    for (key, template) in set {
+    for (key, template) in &env.set {
+        if pass == Pass::BeforeProcesses && needs_ports_or_tls(&template.value) {
+            continue;
+        }
         let value = template
             .value
             .render(|placeholder| values.env_value(placeholder))
@@ -683,13 +763,20 @@ async fn rewrite_env_file(
                 origin: template.origin,
                 source,
             })?;
-        rendered.insert(key, value);
+        rendered.insert(key.clone(), value);
     }
-    let shown = file.to_string();
-    match env::rewrite(&values.session.worktree, file, rendered).await? {
-        Replaced::Nothing | Replaced::File => {
-            info!(session = %reference, file = %shown, "rewrote the session's env file");
-        }
+    let shown = env.file.to_string();
+    match env::rewrite(&values.session.worktree, env.file.clone(), rendered).await? {
+        Replaced::Nothing | Replaced::File => match pass {
+            Pass::BeforeProcesses => debug!(
+                session = %reference,
+                file = %shown,
+                "rewrote the session's env file before listing its processes"
+            ),
+            Pass::Full => {
+                info!(session = %reference, file = %shown, "rewrote the session's env file");
+            }
+        },
         Replaced::Symlink => warn!(
             session = %reference,
             file = %shown,
@@ -698,6 +785,17 @@ async fn rewrite_env_file(
         ),
     }
     Ok(())
+}
+
+/// Whether `template` names a process's port or the session's certificate, which only
+/// exist once the processes are listed.
+fn needs_ports_or_tls(template: &Template) -> bool {
+    template.placeholders().any(|placeholder| {
+        matches!(
+            placeholder,
+            Placeholder::Port(_) | Placeholder::TlsCert | Placeholder::TlsKey
+        )
+    })
 }
 
 /// Gives each process a port and records it, before any process starts, so commands can
@@ -731,9 +829,13 @@ async fn allocate_ports(
         .map_err(SetupError::Record)?
 }
 
-/// Starts every process in the worktree. If one can't start, stops the ones that did.
+/// Starts every process in the worktree, each with the session's `DAILIES_*` variables and
+/// its own port. If one can't start, stops the ones that did.
 async fn start_processes(
+    core: &Core,
+    reference: &SessionRef,
     specs: &[ProcessSpec],
+    routed: &ProcessName,
     values: &SessionValues<'_>,
 ) -> Result<ProcessGroup, SetupError> {
     let variables = values.variables()?;
@@ -749,18 +851,17 @@ async fn start_processes(
         commands.push((spec.name.clone(), command, values.ports[&spec.name]));
     }
 
-    let mut processes = ProcessGroup::default();
+    let mut processes = ProcessGroup::new(reference.clone(), core.events.clone());
     for (name, command, port) in commands {
         let worktree = &values.session.worktree;
-        match Process::spawn(name.clone(), &command, worktree, port, &variables) {
-            Ok(process) => processes.push(process),
-            Err(source) => {
-                processes.stop().await;
-                return Err(SetupError::Spawn {
-                    process: name,
-                    source,
-                });
-            }
+        let mut variables = variables.clone();
+        variables.extend(own_port_variables(port, name == *routed));
+        if let Err(source) = processes.spawn(name.clone(), &command, worktree, port, &variables) {
+            processes.stop().await;
+            return Err(SetupError::Spawn {
+                process: name,
+                source,
+            });
         }
     }
     Ok(processes)
@@ -929,8 +1030,18 @@ enum SetupError {
     AfterCommand(#[source] MissingValue),
     #[error("[database] after failed")]
     After(#[source] CommandError),
-    #[error("the process source `{}` (from the {origin}) is not supported yet", kind.as_str())]
-    UnsupportedProcessSource {
+    #[error("could not list the processes with `{}`", kind.list_command())]
+    ListProcesses {
+        kind: ProcessSourceKind,
+        #[source]
+        source: SourceError,
+    },
+    #[error(
+        "the checkout has no process source `{}` (from the {origin}), and no stack preset \
+         says what to run instead; list the processes in [processes]",
+        kind.as_str()
+    )]
+    NoProcessSource {
         kind: ProcessSourceKind,
         origin: Origin,
     },
