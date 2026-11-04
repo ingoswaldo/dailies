@@ -109,7 +109,7 @@ fn parse_error(text: &str) -> (Option<usize>, String) {
 fn the_typical_laravel_file_of_the_requirements_parses() {
     let layer = Layer::parse(LARAVEL_FILE).unwrap();
 
-    assert_eq!(layer.copy.files, Some(vec![".env".to_owned()]));
+    assert_eq!(layer.copy.files, Some(vec![".env".parse().unwrap()]));
     assert_eq!(
         layer.database.after.map(|after| after.to_string()),
         Some("php artisan migrate --force".to_owned())
@@ -265,6 +265,33 @@ fn a_value_of_the_wrong_type_is_an_error_naming_its_line() {
 
     assert_eq!(line, Some(2));
     assert!(message.contains("invalid type"), "{message}");
+}
+
+#[test]
+fn a_copy_path_that_leaves_the_checkout_is_an_error_naming_its_line() {
+    for (text, path) in [
+        ("[copy]\nfiles = [\".env\", \"../x\"]\n", "`../x`"),
+        (
+            "[copy]\nfiles = [\"storage/../../x\"]\n",
+            "`storage/../../x`",
+        ),
+        ("[copy]\nlink = [\"/etc/hosts\"]\n", "`/etc/hosts`"),
+    ] {
+        let (line, message) = parse_error(text);
+
+        assert_eq!(line, Some(2), "{text}: {message}");
+        assert!(message.contains(path), "{text}: {message}");
+        assert!(message.contains("inside the checkout"), "{text}: {message}");
+    }
+}
+
+#[test]
+fn a_copy_path_that_names_no_file_is_an_error() {
+    for text in ["[copy]\nfiles = [\"\"]\n", "[copy]\nlink = [\".\"]\n"] {
+        let (line, _) = parse_error(text);
+
+        assert_eq!(line, Some(2), "{text}");
+    }
 }
 
 #[test]

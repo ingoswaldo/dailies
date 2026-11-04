@@ -11,6 +11,7 @@ use serde::de::{self, Deserializer, MapAccess, Visitor};
 
 use super::placeholders::Template;
 use super::presets::Stack;
+use crate::checkout_path::CheckoutPath;
 use crate::database::DatabaseMode;
 use crate::environment::{ProcessName, ProcessSourceKind};
 use crate::session::SessionMode;
@@ -87,9 +88,9 @@ impl Error for EmptyBaseBranch {}
 #[serde(deny_unknown_fields)]
 pub struct CopyTable {
     /// Copied into each worktree.
-    pub files: Option<Vec<String>>,
+    pub files: Option<Vec<CheckoutPath>>,
     /// Symlinked to the main checkout.
-    pub link: Option<Vec<String>>,
+    pub link: Option<Vec<CheckoutPath>>,
 }
 
 /// `[env]`: the session's env file (EN-4).

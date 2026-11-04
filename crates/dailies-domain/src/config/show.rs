@@ -10,6 +10,7 @@ use super::merge::{
 use super::placeholders::Template;
 use super::presets::Stack;
 use super::schema::{BaseBranch, DependencyPair};
+use crate::checkout_path::CheckoutPath;
 use crate::database::DatabaseMode;
 use crate::environment::{ProcessName, ProcessSourceKind};
 use crate::session::SessionMode;
@@ -202,6 +203,12 @@ trait ToToml {
 impl ToToml for String {
     fn to_toml(&self) -> String {
         string(self)
+    }
+}
+
+impl ToToml for CheckoutPath {
+    fn to_toml(&self) -> String {
+        string(self.as_str())
     }
 }
 

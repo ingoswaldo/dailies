@@ -5,6 +5,7 @@
 //! Dailies crate, so every rule here can be tested without a file system, a network or a
 //! runtime.
 
+pub mod checkout_path;
 pub mod config;
 pub mod database;
 pub mod environment;
