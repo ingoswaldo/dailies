@@ -1,6 +1,7 @@
-//! Create a worktree session (SE-2, architecture §7): branch → worktree → certificate →
-//! processes → route. Each step that creates something records it as owned before the next step runs
-//! (principle 10), so a setup that fails halfway can still be cut cleanly.
+//! Create a worktree session (SE-2, architecture §7): branch → worktree → copied files →
+//! certificate → processes → route. Each step that creates something records it as owned
+//! before the next step runs (principle 10), so a setup that fails halfway can still be cut
+//! cleanly.
 
 use std::collections::{BTreeMap, HashSet};
 use std::io;
@@ -20,6 +21,7 @@ use tracing::{info, warn};
 use crate::api::{ApiError, Chain, ErrorKind};
 use crate::app::Core;
 use crate::config::{self, ConfigError};
+use crate::env::{self, CopyError, CopyList, SkipReason, Skipped};
 use crate::git::{self, GitError};
 use crate::procs::{Process, ProcessGroup, allocate_port};
 use crate::proxy::ca::{CaError, TlsFiles};
@@ -170,6 +172,17 @@ async fn set_up(core: &Core, session: &SessionRow) -> Result<ProcessGroup, Setup
     .await?;
 
     let config = config::load(&session.worktree, repo).await?;
+    let copy = CopyList {
+        files: config
+            .copy
+            .files
+            .map(|files| files.value)
+            .unwrap_or_default(),
+        link: config.copy.link.map(|link| link.value).unwrap_or_default(),
+    };
+    let skipped = env::bring_in(repo, &session.worktree, copy).await?;
+    warn_skipped(session, &skipped);
+
     if let Some(source) = config.processes.from {
         return Err(SetupError::UnsupportedProcessSource {
             kind: source.value,
@@ -207,6 +220,28 @@ async fn set_up(core: &Core, session: &SessionRow) -> Result<ProcessGroup, Setup
         Err(failure) => {
             processes.stop().await;
             Err(failure)
+        }
+    }
+}
+
+/// Logs each `[copy]` entry the copy step left out.
+fn warn_skipped(session: &SessionRow, skipped: &[Skipped]) {
+    let reference = SessionRef {
+        project: session.project.name.clone(),
+        slug: session.slug.clone(),
+    };
+    for Skipped { path, reason } in skipped {
+        match reason {
+            SkipReason::Missing => warn!(
+                session = %reference,
+                %path,
+                "left out a [copy] path the main checkout doesn't have"
+            ),
+            SkipReason::Exists => warn!(
+                session = %reference,
+                %path,
+                "left a [copy] path as the session's branch has it, instead of replacing it"
+            ),
         }
     }
 }
@@ -410,6 +445,8 @@ fn git_failed(error: &GitError) -> ApiError {
 enum SetupError {
     #[error(transparent)]
     Config(#[from] ConfigError),
+    #[error(transparent)]
+    Copy(#[from] CopyError),
     #[error("the process source `{}` (from the {origin}) is not supported yet", kind.as_str())]
     UnsupportedProcessSource {
         kind: ProcessSourceKind,
