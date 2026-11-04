@@ -16,7 +16,8 @@ use dailies_domain::env_file::{self, EnvKey};
 /// What the rewritten env file took the place of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Replaced {
-    /// The worktree had no env file: the new one holds only the values.
+    /// The worktree had no env file: the new one holds only the values, readable by its
+    /// owner only, as env files often come to hold secrets.
     Nothing,
     /// A file, rewritten.
     File,
