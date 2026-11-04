@@ -8,6 +8,7 @@
 pub mod checkout_path;
 pub mod config;
 pub mod database;
+pub mod env_file;
 pub mod environment;
 mod hash;
 pub mod naming;

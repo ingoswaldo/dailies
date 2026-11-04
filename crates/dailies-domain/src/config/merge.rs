@@ -16,6 +16,7 @@ use super::schema::{
 };
 use crate::checkout_path::CheckoutPath;
 use crate::database::DatabaseMode;
+use crate::env_file::EnvKey;
 use crate::environment::{ProcessName, ProcessSourceKind};
 use crate::session::SessionMode;
 
@@ -73,8 +74,8 @@ pub struct CopyConfig {
 /// `[env]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EnvConfig {
-    pub file: Option<Sourced<String>>,
-    pub set: BTreeMap<String, Sourced<Template>>,
+    pub file: Option<Sourced<CheckoutPath>>,
+    pub set: BTreeMap<EnvKey, Sourced<Template>>,
 }
 
 /// `[database]`.

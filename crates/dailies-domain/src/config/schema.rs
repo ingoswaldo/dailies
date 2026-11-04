@@ -13,6 +13,7 @@ use super::placeholders::Template;
 use super::presets::Stack;
 use crate::checkout_path::CheckoutPath;
 use crate::database::DatabaseMode;
+use crate::env_file::EnvKey;
 use crate::environment::{ProcessName, ProcessSourceKind};
 use crate::session::SessionMode;
 
@@ -98,10 +99,10 @@ pub struct CopyTable {
 #[serde(deny_unknown_fields)]
 pub struct EnvTable {
     /// The env file Dailies rewrites, relative to the worktree.
-    pub file: Option<String>,
+    pub file: Option<CheckoutPath>,
     /// `[env.set]`: the values rewritten in the session's env file, by key.
     #[serde(default)]
-    pub set: BTreeMap<String, Template>,
+    pub set: BTreeMap<EnvKey, Template>,
 }
 
 /// `[database]`: the session database (EN-3).
