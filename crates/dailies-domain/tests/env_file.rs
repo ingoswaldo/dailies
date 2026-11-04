@@ -22,7 +22,13 @@ fn session_value(placeholder: &Placeholder) -> Option<String> {
         Placeholder::ProxyPort => "7443",
         Placeholder::Database => "shop_feat_x",
         Placeholder::Port(process) if process.as_str() == "server" => "20417",
-        _ => return None,
+        // The laravel preset's [env.set] names none of these.
+        Placeholder::Session
+        | Placeholder::Branch
+        | Placeholder::DatabaseUrl
+        | Placeholder::Port(_)
+        | Placeholder::TlsCert
+        | Placeholder::TlsKey => return None,
     };
     Some(value.to_owned())
 }

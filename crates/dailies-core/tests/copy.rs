@@ -8,11 +8,7 @@ use std::path::Path;
 
 use dailies_core::api::ErrorKind;
 use dailies_core::view_models::SessionStatus;
-use support::{TestHost, project, write};
-
-fn is_symlink(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink())
-}
+use support::{TestHost, is_symlink, project, write};
 
 #[tokio::test]
 async fn a_copied_file_has_the_main_checkouts_content_and_editing_it_leaves_main_alone() {

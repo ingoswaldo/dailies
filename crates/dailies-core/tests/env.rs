@@ -11,7 +11,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use dailies_core::api::ErrorKind;
-use support::{TestHost, project, write};
+use support::{TestHost, is_symlink, project, write};
 
 /// The URL of the session `feat-x` of `project`.
 fn session_url(host: &TestHost, project: &str) -> String {
@@ -48,10 +48,6 @@ fn assert_untouched(path: &Path, text: &str, when: SystemTime) {
         when,
         "the main checkout's env file was written"
     );
-}
-
-fn is_symlink(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink())
 }
 
 #[tokio::test]

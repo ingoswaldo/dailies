@@ -218,6 +218,11 @@ pub async fn project(host: &TestHost, name: &str, ignored: &[&str], config: &str
     repo
 }
 
+/// Whether `path` is a symlink, without following it.
+pub fn is_symlink(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink())
+}
+
 /// Writes `text` to `path`, creating its folder.
 pub fn write(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
