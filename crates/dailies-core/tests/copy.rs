@@ -6,6 +6,7 @@ mod support;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use dailies_core::api::ErrorKind;
 use dailies_core::view_models::SessionStatus;
 use support::TestHost;
 
@@ -300,4 +301,29 @@ async fn a_path_whose_folder_the_branch_has_as_a_file_is_left_as_the_branch_has_
         fs::read_to_string(session.worktree.join("config")).unwrap(),
         "a file on the branch\n"
     );
+}
+
+#[tokio::test]
+async fn a_path_that_leads_out_of_the_worktree_through_a_symlink_on_the_branch_is_refused() {
+    let host = TestHost::start().await;
+    let outside = host.dir.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    let repo = host.repo("escape");
+    std::os::unix::fs::symlink(&outside, repo.join("shared")).unwrap();
+    support::commit_config(&repo, "[copy]\nfiles = [\"shared/x\"]\n");
+    host.core().add_project(&repo).await.unwrap();
+    // The main checkout has a real folder there instead, so the source exists.
+    fs::remove_file(repo.join("shared")).unwrap();
+    write(&repo.join("shared/x"), "x\n");
+
+    let error = host
+        .core()
+        .create_session("escape", "feat-x")
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.kind, ErrorKind::Failed);
+    assert!(error.message.contains("shared/x"), "{error}");
+    assert!(error.message.contains("out of the worktree"), "{error}");
+    assert!(fs::symlink_metadata(outside.join("x")).is_err());
 }

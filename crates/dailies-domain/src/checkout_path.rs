@@ -8,8 +8,9 @@ use std::str::FromStr;
 use serde::Deserialize;
 
 /// A file or folder inside a checkout, relative to its top folder, such as `.env` or
-/// `storage/app/public`. It can't leave the checkout: it is never absolute and never goes
-/// up with `..`, so joined to any checkout it names something inside that checkout.
+/// `storage/app/public`. Its text can't leave the checkout: it is never absolute and never
+/// goes up with `..`. A symlink in the checkout's folders can still lead out, so code that
+/// writes through the path checks that too.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
 #[serde(try_from = "String")]
 pub struct CheckoutPath(String);
