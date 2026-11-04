@@ -116,6 +116,51 @@ pub fn rewrite(text: &str, values: &BTreeMap<EnvKey, String>) -> String {
     rewritten
 }
 
+/// The value `text`, an env file, gives `key`: what the last line that sets it says, as
+/// phpdotenv reads it. `None` when no line sets it.
+pub fn value(text: &str, key: &str) -> Option<String> {
+    assignments(text)
+        .into_iter()
+        .rfind(|assignment| assignment.key == key)
+        .map(|Assignment { value, .. }| unquoted(&text[value]))
+}
+
+/// A value's text as phpdotenv reads it: in single quotes as written, in double quotes with
+/// its `\` escapes undone, and bare as it is. Text after a closing quote, which phpdotenv
+/// refuses, is left out.
+fn unquoted(text: &str) -> String {
+    let Some(quote) = text.chars().next().filter(|c| matches!(c, '\'' | '"')) else {
+        return text.to_owned();
+    };
+    let inside = &text[1..closing_quote(text, 1, quote).unwrap_or(text.len())];
+    if quote == '\'' {
+        return inside.to_owned();
+    }
+    let mut read = String::with_capacity(inside.len());
+    let mut chars = inside.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            read.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => read.push('\n'),
+            Some('r') => read.push('\r'),
+            Some('t') => read.push('\t'),
+            Some('f') => read.push('\u{c}'),
+            Some('v') => read.push('\u{b}'),
+            Some(escaped @ ('"' | '\\' | '$')) => read.push(escaped),
+            // phpdotenv refuses any other escape; keep it as written.
+            Some(other) => {
+                read.push('\\');
+                read.push(other);
+            }
+            None => read.push('\\'),
+        }
+    }
+    read
+}
+
 /// `value` as an env file writes it, so that phpdotenv reads back exactly `value`: bare when
 /// it can be; in single quotes, which it reads as written, when it holds blanks, `#`, `$`,
 /// `\`, `'` or a backtick; in double quotes with `\` escapes when it holds a single quote or
@@ -263,6 +308,29 @@ mod tests {
             .iter()
             .map(|(key, value)| (key.parse().unwrap(), (*value).to_owned()))
             .collect()
+    }
+
+    #[test]
+    fn a_value_is_read_as_the_last_line_that_sets_its_key_gives_it() {
+        let text = "DB_CONNECTION=mysql\n# DB_DATABASE=old\nexport DB_DATABASE = shop # main\n\
+                    DB_CONNECTION=sqlite\nDB_PASSWORD=\n";
+
+        assert_eq!(value(text, "DB_CONNECTION").as_deref(), Some("sqlite"));
+        assert_eq!(value(text, "DB_DATABASE").as_deref(), Some("shop"));
+        assert_eq!(value(text, "DB_PASSWORD").as_deref(), Some(""));
+        assert_eq!(value(text, "DB_HOST"), None);
+    }
+
+    #[test]
+    fn a_quoted_value_is_read_without_its_quotes_and_with_its_escapes_undone() {
+        let text = "A='Corner Shop' # name\nB=\"it's \\\"$5\\\" \\\\ off\"\nC='a\\nb'\n\
+                    D=\"line 1\\nline 2\"\nE=\"\"\n";
+
+        assert_eq!(value(text, "A").as_deref(), Some("Corner Shop"));
+        assert_eq!(value(text, "B").as_deref(), Some("it's \"$5\" \\ off"));
+        assert_eq!(value(text, "C").as_deref(), Some("a\\nb"));
+        assert_eq!(value(text, "D").as_deref(), Some("line 1\nline 2"));
+        assert_eq!(value(text, "E").as_deref(), Some(""));
     }
 
     #[test]
