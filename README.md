@@ -53,6 +53,15 @@ files = [".env"]
 link = ["storage/app/public"]
 ```
 
+Then each dependency pair of `[[install]]` gets its folder. When the worktree's lockfile is the main checkout's byte for byte and the main checkout has the folder, the folder is cloned from it, which on APFS is near-instant and uses no extra space; elsewhere it is copied. Otherwise the pair's command runs in the worktree, and its output goes to the `dailies serve` log; if it fails, setup fails and shows its last lines. A pair whose lockfile the worktree doesn't have, or whose folder the worktree already has (from its branch, or from `[copy]`), is left out with a warning. The commands run before the session has ports or a database, so they can't use placeholders. The `laravel` preset lists `composer install` for `vendor`, and `npm ci` (or pnpm or yarn, following the lockfile) for `node_modules`; listing `[[install]]` yourself replaces its pairs.
+
+```toml
+[[install]]
+lockfile = "composer.lock"
+dir = "vendor"
+command = "composer install"
+```
+
 The session's env file, `.env` unless `[env] file` names another, is then rewritten with the values in `[env.set]`, so every command run in the worktree, by you or an agent, uses the session's URL and not the main checkout's. A key the file has gets its new value where it is, a missing one is added at the end, and every other line stays as it was; values with blanks, `#`, `$` or quotes are quoted. Values can use `{{url}}`, `{{domain}}` (the session host, without the port), `{{session}}`, `{{branch}}`, `{{ports.<name>}}`, `{{proxy_port}}`, `{{tls.cert}}` and `{{tls.key}}`; `{{database}}` has no value until session databases are built, so a value that uses it fails setup. The main checkout's env file is never written: when `[copy] link` made the worktree's a symlink to it, a rewritten copy takes the symlink's place.
 
 ```toml
