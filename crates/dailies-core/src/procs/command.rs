@@ -7,17 +7,17 @@
 
 use std::io;
 use std::path::Path;
-use std::process::{ExitStatus, Stdio};
+use std::process::ExitStatus;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use nix::sys::signal::Signal;
 use nix::unistd::Pid;
-use tokio::process::Command;
 use tokio::task::JoinSet;
+use tracing::debug;
 
 use super::logs::LogBuffer;
-use super::process::{read_lines, signal_group};
+use super::process::{group_of, keep_in, read_lines, shell, signal_group};
 
 /// How long the output of a command that has exited gets to be read to its end. Ending its
 /// process group closes it, unless something the command started left the group.
@@ -32,33 +32,17 @@ pub(crate) async fn run_to_end(
     kept: usize,
     output: impl Fn(&str) + Send + Sync + 'static,
 ) -> Result<(), CommandError> {
-    let mut child = Command::new("/bin/sh")
-        .arg("-c")
-        .arg(command)
-        .current_dir(dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0)
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(CommandError::Spawn)?;
-    let mut group = Group(
-        child
-            .id()
-            .and_then(|pid| i32::try_from(pid).ok())
-            .map(Pid::from_raw),
-    );
+    let mut child = shell(command, dir).spawn().map_err(CommandError::Spawn)?;
+    let mut group = Group(group_of(&child));
 
     let output = Arc::new(output);
     let tail = Arc::new(Mutex::new(LogBuffer::new(kept)));
     let pass_on = || {
-        let (output, tail) = (Arc::clone(&output), Arc::clone(&tail));
+        let output = Arc::clone(&output);
+        let mut keep = keep_in(Arc::clone(&tail));
         move |line: String| {
             output(&line);
-            tail.lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(line);
+            keep(line);
         }
     };
     let mut readers = JoinSet::new();
@@ -71,9 +55,14 @@ pub(crate) async fn run_to_end(
 
     let status = child.wait().await.map_err(CommandError::Wait)?;
     group.end();
-    // Timing out only stops reading: everything the command wrote before it exited has
-    // been read by then.
-    let _ = tokio::time::timeout(OUTPUT_GRACE, readers.join_all()).await;
+    if tokio::time::timeout(OUTPUT_GRACE, readers.join_all())
+        .await
+        .is_err()
+    {
+        // What the command wrote before it exited has been read by now; only what a
+        // process that left its group writes later is missed.
+        debug!("stopped reading a command's output, which something outside its group holds");
+    }
     if status.success() {
         return Ok(());
     }
