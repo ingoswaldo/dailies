@@ -8,6 +8,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 
 use dailies_domain::checkout_path::CheckoutPath;
+use dailies_domain::config::merge::CopyConfig;
 
 /// What `[copy]` lists.
 #[derive(Debug)]
@@ -16,6 +17,15 @@ pub(crate) struct CopyList {
     pub(crate) files: Vec<CheckoutPath>,
     /// Symlinked to the main checkout.
     pub(crate) link: Vec<CheckoutPath>,
+}
+
+impl From<CopyConfig> for CopyList {
+    fn from(CopyConfig { files, link }: CopyConfig) -> Self {
+        Self {
+            files: files.map(|files| files.value).unwrap_or_default(),
+            link: link.map(|link| link.value).unwrap_or_default(),
+        }
+    }
 }
 
 /// A `[copy]` entry that was left out. Not a failure: setup goes on without it.

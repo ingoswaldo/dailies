@@ -107,7 +107,7 @@ pub(crate) async fn run(
         project: name.clone(),
         slug,
     };
-    match set_up(core, &session).await {
+    match set_up(core, &session, &reference).await {
         Ok(processes) => {
             core.environments().insert(session.id, processes);
             set_setup(core, session.id, SetupState::Ready, None).await?;
@@ -139,7 +139,11 @@ pub(crate) async fn run(
 
 /// The steps after the session is in the store. Stops at the first failure, leaving what
 /// it created recorded as owned and no process running.
-async fn set_up(core: &Core, session: &SessionRow) -> Result<ProcessGroup, SetupError> {
+async fn set_up(
+    core: &Core,
+    session: &SessionRow,
+    reference: &SessionRef,
+) -> Result<ProcessGroup, SetupError> {
     let repo = &session.project.path;
     git::create_branch(repo, &session.branch, &session.base_branch)
         .await
@@ -172,16 +176,8 @@ async fn set_up(core: &Core, session: &SessionRow) -> Result<ProcessGroup, Setup
     .await?;
 
     let config = config::load(&session.worktree, repo).await?;
-    let copy = CopyList {
-        files: config
-            .copy
-            .files
-            .map(|files| files.value)
-            .unwrap_or_default(),
-        link: config.copy.link.map(|link| link.value).unwrap_or_default(),
-    };
-    let skipped = env::bring_in(repo, &session.worktree, copy).await?;
-    warn_skipped(session, &skipped);
+    let skipped = env::bring_in(repo, &session.worktree, CopyList::from(config.copy)).await?;
+    warn_skipped(reference, &skipped);
 
     if let Some(source) = config.processes.from {
         return Err(SetupError::UnsupportedProcessSource {
@@ -225,11 +221,7 @@ async fn set_up(core: &Core, session: &SessionRow) -> Result<ProcessGroup, Setup
 }
 
 /// Logs each `[copy]` entry the copy step left out.
-fn warn_skipped(session: &SessionRow, skipped: &[Skipped]) {
-    let reference = SessionRef {
-        project: session.project.name.clone(),
-        slug: session.slug.clone(),
-    };
+fn warn_skipped(reference: &SessionRef, skipped: &[Skipped]) {
     for Skipped { path, reason } in skipped {
         match reason {
             SkipReason::Missing => warn!(
