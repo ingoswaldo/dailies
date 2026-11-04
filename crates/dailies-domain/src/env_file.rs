@@ -81,7 +81,7 @@ impl Error for EnvKeyError {}
 /// where it is, on every line that sets it, and the others are added at the end in order.
 /// Every other byte stays as it was (comments, order, blank lines, the comment after a
 /// value), so rewriting the result again gives the same text. Each value is written so that
-/// dotenv libraries read back exactly that value.
+/// phpdotenv, which Laravel reads `.env` with, reads back exactly that value.
 pub fn rewrite(text: &str, values: &BTreeMap<EnvKey, String>) -> String {
     let mut rewritten = String::with_capacity(text.len());
     let mut copied = 0;
@@ -116,10 +116,12 @@ pub fn rewrite(text: &str, values: &BTreeMap<EnvKey, String>) -> String {
     rewritten
 }
 
-/// `value` as an env file writes it, so that dotenv libraries read back exactly `value`:
-/// bare when it can be; in single quotes, which phpdotenv and the others read as written,
-/// when it holds blanks, a quote, `#`, `$` or `\`; in double quotes with `\` escapes when it
-/// also holds a single quote or a line break, which single quotes can't keep on one line.
+/// `value` as an env file writes it, so that phpdotenv reads back exactly `value`: bare when
+/// it can be; in single quotes, which it reads as written, when it holds blanks, `#`, `$`,
+/// `\`, `'` or a backtick; in double quotes with `\` escapes when it holds a single quote or
+/// a line break, which single quotes can't keep on one line, or a double quote, as
+/// phpdotenv takes a line with `="` and one unescaped `"` for the start of a value over
+/// several lines.
 fn quoted(value: &str) -> Cow<'_, str> {
     let is_bare = value
         .chars()
@@ -127,7 +129,7 @@ fn quoted(value: &str) -> Cow<'_, str> {
     if is_bare {
         return Cow::Borrowed(value);
     }
-    if !value.contains(['\'', '\n', '\r']) {
+    if !value.contains(['\'', '"', '\n', '\r']) {
         return Cow::Owned(format!("'{value}'"));
     }
     let mut quoted = String::with_capacity(value.len() + 2);
@@ -453,5 +455,14 @@ mod tests {
         let twice = rewrite(&once, &set);
 
         assert_eq!(twice, once);
+    }
+
+    #[test]
+    fn a_value_with_a_double_quote_is_double_quoted_so_phpdotenv_reads_it_on_one_line() {
+        // phpdotenv takes a line holding `="` and one unescaped `"` as the start of a
+        // value over several lines, so `A='x="y'` would make it refuse the whole file.
+        let set = values(&[("A", "x=\"y"), ("B", "say \"hi\"")]);
+
+        assert_eq!(rewrite("", &set), "A=\"x=\\\"y\"\nB=\"say \\\"hi\\\"\"\n");
     }
 }
