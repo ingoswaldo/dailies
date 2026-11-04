@@ -221,8 +221,8 @@ async fn set_up(
         ports: &ports,
         tls: tls.as_ref(),
     };
-    rewrite_env_file(reference, &session.worktree, config.env, &values).await?;
-    let processes = start_processes(session, &specs, &values).await?;
+    rewrite_env_file(reference, config.env, &values).await?;
+    let processes = start_processes(&specs, &values).await?;
     // The routed process is among the processes exactly when the route was prepared.
     let live = match processes.get(routed.as_str()) {
         Some(process) => go_live(core, &host, process).await,
@@ -269,7 +269,7 @@ struct SessionValues<'a> {
 impl SessionValues<'_> {
     /// The value of `placeholder` in the env file. The session database's placeholders have
     /// none until the session has a database (EN-3).
-    fn value(&self, placeholder: &Placeholder) -> Option<String> {
+    fn env_value(&self, placeholder: &Placeholder) -> Option<String> {
         match placeholder {
             Placeholder::Url => Some(self.host.url(self.proxy_port)),
             Placeholder::Domain => Some(self.host.to_string()),
@@ -288,7 +288,7 @@ impl SessionValues<'_> {
     fn command_value(&self, placeholder: &Placeholder) -> Option<String> {
         match placeholder {
             Placeholder::Branch => None,
-            other => self.value(other),
+            other => self.env_value(other),
         }
     }
 
@@ -297,7 +297,7 @@ impl SessionValues<'_> {
         dailies_variables(
             &self.host.url(self.proxy_port),
             &self.session.slug,
-            self.value(&Placeholder::Database).as_deref(),
+            self.env_value(&Placeholder::Database).as_deref(),
             self.ports,
         )
     }
@@ -308,7 +308,6 @@ impl SessionValues<'_> {
 /// every value before it writes, so a value it can't fill in leaves the file as it was.
 async fn rewrite_env_file(
     reference: &SessionRef,
-    worktree: &Path,
     EnvConfig { file, set }: EnvConfig,
     values: &SessionValues<'_>,
 ) -> Result<(), SetupError> {
@@ -319,7 +318,7 @@ async fn rewrite_env_file(
     for (key, template) in set {
         let value = template
             .value
-            .render(|placeholder| values.value(placeholder))
+            .render(|placeholder| values.env_value(placeholder))
             .map_err(|source| SetupError::EnvValue {
                 key: key.clone(),
                 origin: template.origin,
@@ -329,7 +328,7 @@ async fn rewrite_env_file(
     }
     let file = file.map_or_else(default_env_file, |file| file.value);
     let shown = file.to_string();
-    match env::rewrite(worktree, file, rendered).await? {
+    match env::rewrite(&values.session.worktree, file, rendered).await? {
         Replaced::Nothing | Replaced::File => {
             info!(session = %reference, file = %shown, "rewrote the session's env file");
         }
@@ -376,7 +375,6 @@ async fn allocate_ports(
 
 /// Starts every process in the worktree. If one can't start, stops the ones that did.
 async fn start_processes(
-    session: &SessionRow,
     specs: &[ProcessSpec],
     values: &SessionValues<'_>,
 ) -> Result<ProcessGroup, SetupError> {
@@ -395,7 +393,8 @@ async fn start_processes(
 
     let mut processes = ProcessGroup::default();
     for (name, command, port) in commands {
-        match Process::spawn(name.clone(), &command, &session.worktree, port, &variables) {
+        let worktree = &values.session.worktree;
+        match Process::spawn(name.clone(), &command, worktree, port, &variables) {
             Ok(process) => processes.push(process),
             Err(source) => {
                 processes.stop().await;
