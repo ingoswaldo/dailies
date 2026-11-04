@@ -94,7 +94,7 @@ dailies-domain/src/
 ├── agent                   # AgentDefinition (command, args, prompt arg, context arg), AgentState  AG-3 AG-5
 ├── environment             # EnvStatus, ProcessSpec, ProcessStatus, ProcessSourceKind, DAILIES_* variables  EN-4 EN-5 EN-9
 ├── env_file                # env variable names; rewriting an env file's values, every other byte kept  EN-4
-├── database                # Engine, Mode (shared|clone|empty), Connection, DbRef  EN-3
+├── database                # Mode (shared|clone|empty), Connection from env (Sail host → 127.0.0.1 + published port), admin login, DbRef  EN-3
 ├── session_url             # https://<slug>.<project>.localhost[:port]  EN-6
 ├── config/
 │   ├── schema              # .dailies.toml shape (deny unknown fields)  PR-2 §9
@@ -157,7 +157,6 @@ dailies-env/src/
 ```
 dailies-db/src/
 ├── service                 # create / clone / drop entry point          EN-3
-├── connection              # read from env via preset; Sail host → 127.0.0.1 + published port; admin login
 ├── mysql                   # server-side clone with SQL (no mysqldump)   ADR-0007
 ├── sqlite                  # copy with SQLite's backup API
 ├── postgres                # template cloning                            M2
@@ -429,7 +428,7 @@ Not needed for M0: `agents`, `herd`, `ffi`.
 | SE-11 | `domain/naming` |
 | EN-1 | `env/copy` |
 | EN-2 | `env/deps`, `procs/command` |
-| EN-3 | `db/service`, `db/connection`, `db/mysql`, `db/sqlite`, `db/postgres` |
+| EN-3 | `db/service`, `domain/database`, `db/mysql`, `db/sqlite`, `db/postgres` |
 | EN-4 | `env/dotenv`, `domain/env_file`, `domain/environment`, `domain/config/placeholders` |
 | EN-5 | `procs/source`, `procs/process`, `procs/ports`, `store/ports` |
 | EN-6 | `proxy/server`, `proxy/redirect`, `proxy/routes`, `proxy/ca`, `proxy/resolver`, `domain/session_url`, `core/api/trust` |
