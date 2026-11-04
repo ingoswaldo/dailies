@@ -37,8 +37,9 @@ rcgen = "0.14.10"
 reflink-copy = "0.1.32"
 # The SHA-256 fingerprint that names the CA in the macOS keychain. Already built for rustls.
 ring = "0.17.14"
-# bundled: the store doesn't depend on the system's SQLite version.
-rusqlite = { version = "0.41.1", features = ["bundled"] }
+# bundled: the store doesn't depend on the system's SQLite version. backup: SQLite session
+# databases are cloned with SQLite's backup API (EN-3).
+rusqlite = { version = "0.41.1", features = ["backup", "bundled"] }
 rustls = { version = "0.23.46", default-features = false, features = ["logging", "ring", "std", "tls12"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

@@ -1,5 +1,6 @@
 //! Create a worktree session (SE-2, architecture §7): branch → worktree → copied files →
-//! certificate → env file → processes → route. Each step that creates something records it as owned
+//! dependencies → session database → certificate → env file → `[database] after` →
+//! processes → route. Each step that creates something records it as owned
 //! before the next step runs (principle 10), so a setup that fails halfway can still be cut
 //! cleanly.
 
@@ -10,9 +11,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use dailies_domain::checkout_path::CheckoutPath;
-use dailies_domain::config::merge::{EnvConfig, Origin};
-use dailies_domain::config::placeholders::{MissingValue, Placeholder};
+use dailies_domain::config::merge::{DatabaseConfig, EnvConfig, Origin, Sourced};
+use dailies_domain::config::placeholders::{MissingValue, Placeholder, Template};
 use dailies_domain::config::schema::DependencyPair;
+use dailies_domain::database::{Connection, ConnectionError, DatabaseMode, connection};
 use dailies_domain::env_file::EnvKey;
 use dailies_domain::environment::{
     PortVariableClash, ProcessName, ProcessSourceKind, ProcessSpec, dailies_variables,
@@ -26,6 +28,7 @@ use tracing::{info, warn};
 use crate::api::{ApiError, Chain, ErrorKind};
 use crate::app::Core;
 use crate::config::{self, ConfigError};
+use crate::db::{self, SqliteError};
 use crate::env::{
     self, CopyError, CopyList, DepsError, DotenvError, Replaced, Reuse, SkipReason, Skipped,
 };
@@ -192,6 +195,20 @@ async fn set_up(
     warn_skipped(reference, &skipped);
     let pairs = config.install.map(|pairs| pairs.value).unwrap_or_default();
     bring_in_dependencies(core, session, reference, &pairs).await?;
+    let EnvConfig {
+        file: env_file,
+        set: env_values,
+    } = config.env;
+    let env_file = env_file.map_or_else(default_env_file, |file| file.value);
+    let database = set_up_database(
+        core,
+        session,
+        reference,
+        &config.database,
+        &env_file,
+        &env_values,
+    )
+    .await?;
 
     if let Some(source) = config.processes.from {
         return Err(SetupError::UnsupportedProcessSource {
@@ -225,8 +242,12 @@ async fn set_up(
         proxy_port: core.proxy_port,
         ports: &ports,
         tls: tls.as_ref(),
+        database: database.as_ref().map(DatabaseFile::path),
     };
-    rewrite_env_file(reference, config.env, &values).await?;
+    rewrite_env_file(reference, env_file, env_values, &values).await?;
+    if let Some(after) = &config.database.after {
+        run_after(core, reference, &after.value, database.as_ref(), &values).await?;
+    }
     let processes = start_processes(&specs, &values).await?;
     // The routed process is among the processes exactly when the route was prepared.
     let live = match processes.get(routed.as_str()) {
@@ -318,12 +339,164 @@ async fn install(
     let output = move |line: &str| {
         info!(session = %logged_session, dir = %logged_dir, line, "install output");
     };
+    run_in_worktree(core, session, &command, output, |source| {
+        SetupError::Install {
+            dir: pair.dir.clone(),
+            source,
+        }
+    })
+    .await
+}
+
+/// The SQLite file the session's env file names once setup has rewritten it, as an
+/// absolute path.
+enum DatabaseFile {
+    /// The session database, which setup made in the worktree.
+    Session(String),
+    /// The main checkout's own file, which a `shared` session uses.
+    Shared(String),
+}
+
+impl DatabaseFile {
+    /// What `{{database}}` stands for.
+    fn path(&self) -> &str {
+        match self {
+            Self::Session(path) | Self::Shared(path) => path,
+        }
+    }
+}
+
+/// Gives the session its database (EN-3) as `[database] mode` says, from the connection
+/// the worktree's copied env file names: a clone of the main checkout's, an empty one, or
+/// the main checkout's own. Nothing when no mode is set.
+async fn set_up_database(
+    core: &Core,
+    session: &SessionRow,
+    reference: &SessionRef,
+    config: &DatabaseConfig,
+    env_file: &CheckoutPath,
+    env_values: &BTreeMap<EnvKey, Sourced<Template>>,
+) -> Result<Option<DatabaseFile>, SetupError> {
+    let Some(mode) = &config.mode else {
+        return Ok(None);
+    };
+    let keys = config
+        .connection
+        .keys
+        .as_ref()
+        .ok_or(SetupError::NoConnectionKeys)?;
+    let env = read_env_file(&session.worktree, env_file).await?;
+    let main_checkout = &session.project.path;
+    let Connection::Sqlite(file) =
+        connection(&keys.value, &env, main_checkout).map_err(|source| SetupError::Connection {
+            file: env_file.clone(),
+            source,
+        })?;
+    let main_file = main_checkout.join(file.as_path());
+    let clone_from = match mode.value {
+        DatabaseMode::Shared => {
+            warn!(
+                session = %reference,
+                %file,
+                "the session shares the main checkout's SQLite database, so its migrations \
+                 change the main checkout's data; [database] after doesn't run"
+            );
+            return Ok(Some(DatabaseFile::Shared(path_name(&main_file))));
+        }
+        DatabaseMode::Clone => Some(main_file),
+        DatabaseMode::Empty => None,
+    };
+    // Otherwise the env file keeps naming the main checkout's database, and `after` would
+    // migrate it (NF-6).
+    let named = env_values.values().any(|template| {
+        template
+            .value
+            .placeholders()
+            .any(|placeholder| *placeholder == Placeholder::Database)
+    });
+    if !named {
+        return Err(SetupError::DatabaseUnnamed {
+            file: env_file.clone(),
+        });
+    }
+
+    let session_file = db::create_sqlite(&session.worktree, &file).await?;
+    record_owned(
+        core,
+        session.id,
+        ResourceKind::Database,
+        path_name(&session_file),
+    )
+    .await?;
+    if let Some(main_file) = clone_from {
+        db::clone_sqlite(&main_file, &session_file, &file).await?;
+        info!(session = %reference, %file, "cloned the main checkout's SQLite database");
+    } else {
+        info!(session = %reference, %file, "made an empty SQLite database");
+    }
+    Ok(Some(DatabaseFile::Session(path_name(&session_file))))
+}
+
+/// The text of the env file at `file` in `worktree`; empty when there is none.
+async fn read_env_file(worktree: &Path, file: &CheckoutPath) -> Result<String, SetupError> {
+    match tokio::fs::read_to_string(worktree.join(file.as_path())).await {
+        Ok(text) => Ok(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        Err(source) => Err(SetupError::ReadEnv {
+            file: file.clone(),
+            source,
+        }),
+    }
+}
+
+/// Runs `[database] after`, such as `php artisan migrate --force`, in the worktree once its
+/// env file names the session database, so the command works on that database. Only for a
+/// session database: not without one, nor against the main checkout's that a shared session
+/// uses.
+async fn run_after(
+    core: &Core,
+    reference: &SessionRef,
+    after: &Template,
+    database: Option<&DatabaseFile>,
+    values: &SessionValues<'_>,
+) -> Result<(), SetupError> {
+    match database {
+        Some(DatabaseFile::Session(_)) => {}
+        // Its warning already said why after doesn't run.
+        Some(DatabaseFile::Shared(_)) => return Ok(()),
+        None => {
+            warn!(
+                session = %reference,
+                "[database] after is set but [database] mode isn't, so it doesn't run"
+            );
+            return Ok(());
+        }
+    }
+    let session = values.session;
+    let command = after
+        .render(|placeholder| values.command_value(placeholder))
+        .map_err(SetupError::AfterCommand)?;
+    let logged_session = reference.clone();
+    let output = move |line: &str| {
+        info!(session = %logged_session, line, "[database] after output");
+    };
+    run_in_worktree(core, session, &command, output, SetupError::After).await?;
+    info!(session = %reference, "ran [database] after");
+    Ok(())
+}
+
+/// Runs `command` in the session's worktree to its end, unless the host starts to stop
+/// first. `failed` says why setup failed when the command does.
+async fn run_in_worktree(
+    core: &Core,
+    session: &SessionRow,
+    command: &str,
+    output: impl Fn(&str) + Send + Sync + 'static,
+    failed: impl FnOnce(CommandError) -> SetupError,
+) -> Result<(), SetupError> {
     tokio::select! {
-        installed = procs::run_to_end(&command, &session.worktree, OUTPUT_SHOWN, output) => {
-            installed.map_err(|source| SetupError::Install {
-                dir: pair.dir.clone(),
-                source,
-            })
+        ran = procs::run_to_end(command, &session.worktree, OUTPUT_SHOWN, output) => {
+            ran.map_err(failed)
         }
         () = core.stopped() => Err(SetupError::HostStopping),
     }
@@ -338,11 +511,14 @@ struct SessionValues<'a> {
     ports: &'a BTreeMap<ProcessName, u16>,
     /// The session host's certificate, when the session has a route.
     tls: Option<&'a TlsFiles>,
+    /// What `{{database}}` stands for, when the session has a database.
+    database: Option<&'a str>,
 }
 
 impl SessionValues<'_> {
-    /// The value of `placeholder` in the env file. The session database's placeholders have
-    /// none until the session has a database (EN-3).
+    /// The value of `placeholder` in the env file. `{{database}}` has none when the session
+    /// has no database, and `{{database_url}}` none yet, as SQLite databases have no URL
+    /// (EN-3).
     fn env_value(&self, placeholder: &Placeholder) -> Option<String> {
         match placeholder {
             Placeholder::Url => Some(self.host.url(self.proxy_port)),
@@ -353,7 +529,8 @@ impl SessionValues<'_> {
             Placeholder::ProxyPort => Some(self.proxy_port.to_string()),
             Placeholder::TlsCert => self.tls.map(|files| path_name(&files.certificate)),
             Placeholder::TlsKey => self.tls.map(|files| path_name(&files.key)),
-            Placeholder::Database | Placeholder::DatabaseUrl => None,
+            Placeholder::Database => self.database.map(str::to_owned),
+            Placeholder::DatabaseUrl => None,
         }
     }
 
@@ -382,7 +559,8 @@ impl SessionValues<'_> {
 /// every value before it writes, so a value it can't fill in leaves the file as it was.
 async fn rewrite_env_file(
     reference: &SessionRef,
-    EnvConfig { file, set }: EnvConfig,
+    file: CheckoutPath,
+    set: BTreeMap<EnvKey, Sourced<Template>>,
     values: &SessionValues<'_>,
 ) -> Result<(), SetupError> {
     if set.is_empty() {
@@ -400,7 +578,6 @@ async fn rewrite_env_file(
             })?;
         rendered.insert(key, value);
     }
-    let file = file.map_or_else(default_env_file, |file| file.value);
     let shown = file.to_string();
     match env::rewrite(&values.session.worktree, file, rendered).await? {
         Replaced::Nothing | Replaced::File => {
@@ -625,6 +802,34 @@ enum SetupError {
     },
     #[error(transparent)]
     Dotenv(#[from] DotenvError),
+    #[error(
+        "[database] mode is set, but [database.connection] keys doesn't say which env file \
+         keys hold the connection"
+    )]
+    NoConnectionKeys,
+    #[error(
+        "no [env.set] value uses {{{{database}}}}, so the env file {file} would still name \
+         the main checkout's database; set one, such as DB_DATABASE = \"{{{{database}}}}\""
+    )]
+    DatabaseUnnamed { file: CheckoutPath },
+    #[error("could not read the env file {file}")]
+    ReadEnv {
+        file: CheckoutPath,
+        #[source]
+        source: io::Error,
+    },
+    #[error("could not read the database connection from the env file {file}")]
+    Connection {
+        file: CheckoutPath,
+        #[source]
+        source: ConnectionError,
+    },
+    #[error(transparent)]
+    Database(#[from] SqliteError),
+    #[error("could not fill in the [database] after command")]
+    AfterCommand(#[source] MissingValue),
+    #[error("[database] after failed")]
+    After(#[source] CommandError),
     #[error("the process source `{}` (from the {origin}) is not supported yet", kind.as_str())]
     UnsupportedProcessSource {
         kind: ProcessSourceKind,

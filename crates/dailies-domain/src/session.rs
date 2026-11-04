@@ -50,6 +50,8 @@ pub enum ResourceKind {
     Worktree,
     /// A proxy route, by session host.
     Route,
+    /// A session database: a SQLite file, by absolute path (EN-3).
+    Database,
 }
 
 impl ResourceKind {
@@ -58,6 +60,7 @@ impl ResourceKind {
             Self::Branch => "branch",
             Self::Worktree => "worktree",
             Self::Route => "route",
+            Self::Database => "database",
         }
     }
 }
@@ -70,6 +73,7 @@ impl FromStr for ResourceKind {
             "branch" => Ok(Self::Branch),
             "worktree" => Ok(Self::Worktree),
             "route" => Ok(Self::Route),
+            "database" => Ok(Self::Database),
             _ => Err(UnknownResourceKind(text.to_owned())),
         }
     }
@@ -97,7 +101,7 @@ impl Error for UnknownResourceKind {}
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct OwnedResource {
     pub kind: ResourceKind,
-    /// The branch name, worktree path or session host.
+    /// The branch name, worktree path, session host or database file path.
     pub name: String,
 }
 
@@ -111,9 +115,10 @@ mod tests {
             ResourceKind::Branch,
             ResourceKind::Worktree,
             ResourceKind::Route,
+            ResourceKind::Database,
         ] {
             assert_eq!(kind.as_str().parse::<ResourceKind>(), Ok(kind));
         }
-        assert!("database".parse::<ResourceKind>().is_err());
+        assert!("volume".parse::<ResourceKind>().is_err());
     }
 }

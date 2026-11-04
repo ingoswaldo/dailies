@@ -10,7 +10,9 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-pub(crate) use copy::{CopyError, CopyList, SkipReason, Skipped, bring_in};
+pub(crate) use copy::{
+    CopyError, CopyList, SkipReason, Skipped, bring_in, create_parent, is_taken,
+};
 pub(crate) use deps::{DepsError, Reuse, reuse};
 pub(crate) use dotenv::{DotenvError, Replaced, rewrite};
 
@@ -18,7 +20,7 @@ pub(crate) use dotenv::{DotenvError, Replaced, rewrite};
 /// symlink the branch has could otherwise send a write outside the worktree, where cutting
 /// the session would never remove it, or into the main checkout. Only the folders that
 /// exist are followed: the rest are made inside the last one that does.
-fn stays_inside(worktree: &Path, path: &Path) -> io::Result<bool> {
+pub(crate) fn stays_inside(worktree: &Path, path: &Path) -> io::Result<bool> {
     let worktree = fs::canonicalize(worktree)?;
     for folder in path.ancestors().skip(1) {
         match fs::canonicalize(folder) {
