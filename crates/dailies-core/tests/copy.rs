@@ -220,3 +220,34 @@ async fn cutting_a_session_removes_its_link_and_leaves_the_main_checkouts_folder
         "png\n"
     );
 }
+
+#[tokio::test]
+async fn a_copied_read_only_folder_stays_private_and_its_session_can_still_be_cut() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let host = TestHost::start().await;
+    let repo = project(
+        &host,
+        "read-only",
+        &["/secrets"],
+        "[copy]\nfiles = [\"secrets\"]\n",
+    )
+    .await;
+    let secrets = repo.join("secrets");
+    write(&secrets.join("key.pem"), "key\n");
+    fs::set_permissions(&secrets, fs::Permissions::from_mode(0o500)).unwrap();
+    let session = host
+        .core()
+        .create_session("read-only", "feat-x")
+        .await
+        .unwrap();
+    let copy = session.worktree.join("secrets");
+    let mode = fs::metadata(&copy).unwrap().permissions().mode();
+
+    let cut = host.core().cut_session("read-only/feat-x").await;
+
+    fs::set_permissions(&secrets, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(mode & 0o077, 0, "the copy is open to others: {mode:o}");
+    cut.unwrap();
+    assert!(fs::symlink_metadata(&session.worktree).is_err());
+}

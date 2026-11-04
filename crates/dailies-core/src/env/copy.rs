@@ -4,7 +4,7 @@
 
 use std::fs;
 use std::io;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 
 use dailies_domain::checkout_path::CheckoutPath;
@@ -143,7 +143,14 @@ fn copy_folder(from: &Path, to: &Path) -> io::Result<()> {
         }
     }
     // Last, so a folder that only its owner may write to can still be filled.
-    fs::set_permissions(to, fs::metadata(from)?.permissions())
+    fs::set_permissions(to, folder_permissions(&fs::metadata(from)?))
+}
+
+/// The permissions of a copy of the folder `source`: its own for others, so a private
+/// folder stays private, but always readable, writable and searchable by its owner, so
+/// cutting the session can remove the worktree.
+fn folder_permissions(source: &fs::Metadata) -> fs::Permissions {
+    fs::Permissions::from_mode(source.permissions().mode() | 0o700)
 }
 
 /// Copies the file `from` to `to` as a copy-on-write clone where the file system has one,
