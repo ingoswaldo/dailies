@@ -208,6 +208,22 @@ pub fn commit_config(repo: &Path, config: &str) {
     commit_all(repo, "add .dailies.toml");
 }
 
+/// A project `name` whose `.gitignore` ignores `ignored` and whose `.dailies.toml` holds
+/// `config`, both committed, added to `host`. Returns its main checkout.
+pub async fn project(host: &TestHost, name: &str, ignored: &[&str], config: &str) -> PathBuf {
+    let repo = host.repo(name);
+    fs::write(repo.join(".gitignore"), ignored.join("\n") + "\n").unwrap();
+    commit_config(&repo, config);
+    host.core().add_project(&repo).await.unwrap();
+    repo
+}
+
+/// Writes `text` to `path`, creating its folder.
+pub fn write(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
 /// Waits up to ten seconds for `path` to exist with some content, and returns it.
 pub async fn wait_for_file(path: &Path) -> String {
     for _ in 0..200 {

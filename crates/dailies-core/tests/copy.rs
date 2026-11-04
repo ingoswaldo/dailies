@@ -4,31 +4,11 @@
 mod support;
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use dailies_core::api::ErrorKind;
 use dailies_core::view_models::SessionStatus;
-use support::TestHost;
-
-/// A project `name` whose `.gitignore` ignores `ignored` and whose `.dailies.toml` holds
-/// `config`, both committed, added to `host`. Returns its main checkout.
-async fn project(host: &TestHost, name: &str, ignored: &[&str], config: &str) -> PathBuf {
-    let repo = host.repo(name);
-    fs::write(repo.join(".gitignore"), ignored.join("\n") + "\n").expect("write .gitignore");
-    support::commit_config(&repo, config);
-    host.core()
-        .add_project(&repo)
-        .await
-        .expect("the project is added");
-    repo
-}
-
-/// Writes `text` to `path`, creating its folder.
-fn write(path: &Path, text: &str) {
-    let folder = path.parent().expect("the path has a folder");
-    fs::create_dir_all(folder).expect("create the folder");
-    fs::write(path, text).expect("write the file");
-}
+use support::{TestHost, project, write};
 
 fn is_symlink(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink())
