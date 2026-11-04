@@ -225,12 +225,14 @@ async fn without_env_values_no_env_file_is_made() {
 #[tokio::test]
 async fn every_process_gets_the_sessions_url_slug_and_every_processs_port() {
     let host = TestHost::start().await;
+    // The listing can take several writes (a CI runner has many variables), and the test
+    // reads the file as soon as it isn't empty, so it is renamed into place once whole.
     project(
         &host,
         "variables",
         &[],
-        "[processes]\nqueue-high = \"env > variables.txt; exec sleep 60\"\n\
-         worker = \"exec sleep 60\"\n",
+        "[processes]\nqueue-high = \"env > variables.tmp && mv variables.tmp variables.txt; \
+         exec sleep 60\"\nworker = \"exec sleep 60\"\n",
     )
     .await;
 
