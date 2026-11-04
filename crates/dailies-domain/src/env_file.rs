@@ -199,11 +199,12 @@ fn assignment(text: &str, start: usize) -> Option<Assignment<'_>> {
     })
 }
 
-/// Where the value that starts right after an `=` at `start` is. A quoted value ends at
-/// its closing quote, whatever line that is on; an unquoted one where a comment (`#`) or
-/// its line starts, without the blanks before it. Text after a closing quote, which
-/// dotenv libraries refuse, counts as part of the value, so a rewrite replaces it too. An
-/// empty value is right after the `=`.
+/// Where the value that starts right after an `=` at `start` is, read as phpdotenv reads
+/// it. A quoted value ends at its closing quote, which is on a later line only when the
+/// quote is a `"` right after the `=`. An unquoted one ends where a comment (`#`) or its
+/// line starts, without the blanks before it. Text after a closing quote, which phpdotenv
+/// refuses, counts as part of the value, so a rewrite replaces it too. An empty value is
+/// right after the `=`.
 fn value_at(text: &str, start: usize) -> Range<usize> {
     let end = line_end(text, start);
     let from = end - text[start..end].trim_start_matches(BLANKS).len();
@@ -213,9 +214,11 @@ fn value_at(text: &str, start: usize) -> Range<usize> {
         .next()
         .filter(|c| matches!(c, '\'' | '"'))
     {
-        match closing_quote(text, from + 1, quote) {
+        let spans_lines = quote == '"' && from == start;
+        let searched = if spans_lines { text.len() } else { end };
+        match closing_quote(&text[..searched], from + 1, quote) {
             Some(close) => unquoted_from = close + 1,
-            // Never closed: dotenv libraries refuse the file; take the rest of the line.
+            // Never closed: phpdotenv refuses the file; take the rest of the line.
             None => return from..from + text[from..end].trim_end().len(),
         }
     }
@@ -464,5 +467,17 @@ mod tests {
         let set = values(&[("A", "x=\"y"), ("B", "say \"hi\"")]);
 
         assert_eq!(rewrite("", &set), "A=\"x=\\\"y\"\nB=\"say \\\"hi\\\"\"\n");
+    }
+
+    #[test]
+    fn only_a_double_quote_right_after_the_equals_opens_a_value_over_several_lines() {
+        // phpdotenv refuses these files; the rewrite still mustn't swallow the lines after.
+        let text = "A='abc\nB=1\nC='x'\nD = \"def\nE=2\nF=\"y\"\n";
+        let set = values(&[("A", "a"), ("B", "b"), ("D", "d"), ("E", "e")]);
+
+        assert_eq!(
+            rewrite(text, &set),
+            "A=a\nB=b\nC='x'\nD = d\nE=e\nF=\"y\"\n"
+        );
     }
 }
