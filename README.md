@@ -95,12 +95,14 @@ APP_URL = "{{url}}"
 SESSION_DOMAIN = "{{domain}}"
 ```
 
-For now its processes come from the `[processes]` table of the repository's `.dailies.toml`, where `{{ports.<name>}}` is the port Dailies gave that process. Each process also gets `DAILIES_URL`, `DAILIES_SESSION` and a `DAILIES_PORT_<NAME>` for every process of the session, such as `DAILIES_PORT_QUEUE_HIGH` for `queue-high`. The process that `[proxy] process` names, `web` unless it names another, is served at the session URL, such as `https://feat-x.shop.localhost:7443`:
+Its processes come from the `[processes]` table of the repository's `.dailies.toml`, where `{{ports.<name>}}` is the port Dailies gave that process, and from the process source `[processes] from` names, if any. With `from = "artisan-dev"`, as the `laravel` preset sets, Dailies runs `php artisan dev:list --json` in the worktree once its env file names the session (values that need ports or the certificate are filled in right after), and runs each process it lists, so an app that leaves out `server` under Valet gets it back in a session. A Laravel without `artisan dev` (before 13) gets the preset's `server` (`php artisan serve`), `queue` (`php artisan queue:listen --tries=1`) and `vite` (`npm run dev`, or the pnpm or yarn equivalent). If `dev:list` fails for another reason, setup fails with its output. `[processes]` entries add to these or replace them by name. Each process gets its port as `PORT`, and the one the session URL routes to also as `SERVER_PORT`. Each process also gets `DAILIES_URL`, `DAILIES_SESSION` and a `DAILIES_PORT_<NAME>` for every process of the session, such as `DAILIES_PORT_QUEUE_HIGH` for `queue-high`. The process that `[proxy] process` names (`server` in the `laravel` preset, otherwise `web`) is served at the session URL, such as `https://feat-x.shop.localhost:7443`:
 
 ```toml
 [processes]
 web = "php -S 127.0.0.1:{{ports.web}} -t public"
 ```
+
+A process that exits without Dailies asking it to starts again on its own port after a quarter of a second, then twice as long after each crash in a row, up to 30 seconds; one that ran for 10 seconds before crashing starts again after the shortest wait. `dailies session restart shop/feat-x [process]` restarts one process, or all of them. `dailies logs shop/feat-x [process] [--follow]` prints the last 2,000 lines of each process, each after its process's name unless you name one; Dailies' own notes (a crash, a restart, a stop) start with `[dailies]`, and `--follow` keeps printing new lines until Ctrl-C.
 
 `dailies open shop/feat-x` opens it in your default browser, or in the command `$BROWSER` names when `dailies serve` runs with it set. Chrome resolves `*.localhost` by itself; macOS doesn't, so for curl pass the address and the CA:
 
@@ -110,7 +112,7 @@ curl --cacert ~/.dailies/ca/ca.crt --resolve feat-x.shop.localhost:7443:127.0.0.
 
 The app sees `X-Forwarded-Proto: https` and the original `Host`, port included. Plain HTTP on port 7080 redirects to the session URL. A process that serves TLS itself can use the session host's certificate and key through `{{tls.cert}}` and `{{tls.key}}`. `dailies serve --proxy-port` and `--http-port` change the two ports.
 
-`.dailies.local.toml`, next to `.dailies.toml` in the main checkout and gitignored, holds your personal overrides. With `stack = "laravel"`, the Laravel stack preset supplies the defaults listed in the [requirements](docs/requirements/requirements.md#9-per-repository-config-dailiestoml); sessions of such projects need the `artisan dev` process source, which isn't built yet. `dailies config show shop` prints the effective config, with a comment after each value naming where it came from: the preset, `.dailies.toml` or `.dailies.local.toml`.
+`.dailies.local.toml`, next to `.dailies.toml` in the main checkout and gitignored, holds your personal overrides. With `stack = "laravel"`, the Laravel stack preset supplies the defaults listed in the [requirements](docs/requirements/requirements.md#9-per-repository-config-dailiestoml). `dailies config show shop` prints the effective config, with a comment after each value naming where it came from: the preset, `.dailies.toml` or `.dailies.local.toml`.
 
 `dailies session cut shop/feat-x` stops the processes and removes the route with its certificate, the session database (its SQLite file, or its MySQL database, dropped), the worktree and the branch, without merging. It never deletes the main checkout's database: a session database path that leads out of the worktree by then is left alone, and a MySQL database whose name is the one the main checkout's env file names is never dropped, whatever the record says. Dropping a MySQL database uses the admin login of the main checkout's config and env file. It removes only what Dailies created, and asks first unless you pass `--yes`.
 
