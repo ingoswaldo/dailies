@@ -3,6 +3,7 @@
 //! serves it to clients over the control endpoint; nothing outside the core reaches the
 //! feature modules directly.
 
+mod environments;
 mod launch;
 mod projects;
 mod sessions;
@@ -13,6 +14,9 @@ use std::fmt::{self, Display};
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
+
+pub use environments::Events;
+pub(crate) use environments::{no_process, not_running};
 
 pub use crate::app::Core;
 use crate::store::StoreError;

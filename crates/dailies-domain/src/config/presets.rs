@@ -8,6 +8,7 @@ use std::str::FromStr;
 use serde::Deserialize;
 
 use super::schema::{BaseBranch, DependencyPair, Layer};
+use crate::environment::ProcessSpec;
 
 /// The laravel preset as requirements §9 lists it, except for what depends on the project:
 /// the base branch, and the JavaScript dependency pair, which follows the lockfile the
@@ -71,6 +72,29 @@ impl Stack {
                     .push(JsPackageManager::detect(has_file).dependency_pair());
                 layer
             }
+        }
+    }
+}
+
+impl Stack {
+    /// The processes an environment runs when the preset's process source isn't there:
+    /// for laravel, a Laravel without `artisan dev` (before 13). `has_file` says whether the
+    /// checkout has a file with this name at its top. `server` receives the session URL.
+    pub fn fallback_processes(self, has_file: impl Fn(&str) -> bool) -> Vec<ProcessSpec> {
+        match self {
+            Self::Laravel => [
+                ("server", "php artisan serve"),
+                ("queue", "php artisan queue:listen --tries=1"),
+                ("vite", JsPackageManager::detect(has_file).run_dev_command()),
+            ]
+            .into_iter()
+            .map(|(name, command)| ProcessSpec {
+                name: name.parse().expect("fallback process names are valid"),
+                command: command
+                    .parse()
+                    .expect("fallback commands have no placeholders"),
+            })
+            .collect(),
         }
     }
 }
@@ -148,6 +172,15 @@ impl JsPackageManager {
             Self::Npm => "npm ci",
             Self::Pnpm => "pnpm install --frozen-lockfile",
             Self::Yarn => "yarn install --frozen-lockfile",
+        }
+    }
+
+    /// Runs the `dev` script of `package.json`, as Laravel's own `artisan dev` does.
+    fn run_dev_command(self) -> &'static str {
+        match self {
+            Self::Npm => "npm run dev",
+            Self::Pnpm => "pnpm run dev",
+            Self::Yarn => "yarn run dev",
         }
     }
 

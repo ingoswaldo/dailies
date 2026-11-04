@@ -1,0 +1,96 @@
+//! A worktree session's environment while it runs (EN-9): restarting its processes, their
+//! logs, and the events they publish.
+
+use dailies_domain::environment::ProcessName;
+use dailies_domain::events::ProcessEvent;
+use dailies_domain::naming::SessionRef;
+use tokio::sync::broadcast;
+use tracing::warn;
+
+use super::{ApiError, Core, parse};
+use crate::view_models::{EventView, LogLineView, LogsView, SessionView};
+use crate::workflows::restart;
+
+impl Core {
+    /// Restarts `process` of the session `reference` (`<project>/<slug>`) names, or every
+    /// process of it when `process` is `None`, on the same ports. Returns once each has
+    /// started again.
+    pub async fn restart(
+        &self,
+        reference: &str,
+        process: Option<&str>,
+    ) -> Result<SessionView, ApiError> {
+        let reference: SessionRef = parse(reference)?;
+        let process: Option<ProcessName> = process.map(parse).transpose()?;
+        let record = self.record(&reference).await?;
+        restart::run(self, &reference, &record, process.as_ref()).await?;
+        Ok(self.view(&record))
+    }
+
+    /// The logs kept of `process` of the session `reference` names, or of every process of
+    /// it when `process` is `None`: the lines numbered after `after`, or every line kept
+    /// when it is `None`.
+    pub async fn logs(
+        &self,
+        reference: &str,
+        process: Option<&str>,
+        after: Option<u64>,
+    ) -> Result<LogsView, ApiError> {
+        let reference: SessionRef = parse(reference)?;
+        let process: Option<ProcessName> = process.map(parse).transpose()?;
+        let record = self.record(&reference).await?;
+        if let Some(name) = &process
+            && !record.ports.contains_key(name)
+        {
+            return Err(no_process(&reference, name));
+        }
+        let environments = self.environments();
+        let Some(environment) = environments.get(&record.row.id) else {
+            return Err(not_running(&reference));
+        };
+        let since = environment
+            .logs()
+            .since(process.as_ref(), after.unwrap_or(0));
+        Ok(LogsView {
+            lines: since.lines.into_iter().map(LogLineView::from).collect(),
+            // Never back past what the caller already has.
+            next: since.last.max(after.unwrap_or(0)),
+        })
+    }
+
+    /// Everything that happens in the host from now on, such as processes crashing and
+    /// starting again.
+    pub fn subscribe(&self) -> Events {
+        Events(self.events.subscribe())
+    }
+}
+
+/// The session has no process `name`.
+pub(crate) fn no_process(reference: &SessionRef, name: &ProcessName) -> ApiError {
+    ApiError::not_found(format!("{reference} has no process {name}"))
+}
+
+/// The session's environment isn't running, so it has no processes to act on.
+pub(crate) fn not_running(reference: &SessionRef) -> ApiError {
+    ApiError::conflict(format!("{reference} isn't running"))
+}
+
+/// The host's events, from when [`Core::subscribe`] was called.
+#[derive(Debug)]
+pub struct Events(broadcast::Receiver<ProcessEvent>);
+
+impl Events {
+    /// The next event. A subscriber that fell behind skips the events it missed. `None`
+    /// once the host has stopped.
+    pub async fn next(&mut self) -> Option<EventView> {
+        loop {
+            match self.0.recv().await {
+                Ok(event) => return Some(EventView::from(event)),
+                Err(broadcast::error::RecvError::Lagged(missed)) => {
+                    warn!(missed, "an event subscriber fell behind and missed events");
+                }
+                Err(broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    }
+}

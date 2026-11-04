@@ -6,6 +6,7 @@ use std::error::Error;
 use std::fmt;
 use std::ops::RangeInclusive;
 use std::str::FromStr;
+use std::time::Duration;
 
 use serde::Deserialize;
 
@@ -98,6 +99,26 @@ impl ProcessSourceKind {
             Self::ArtisanDev => "artisan-dev",
         }
     }
+
+    /// The command, run in the checkout, that prints the source's processes as JSON.
+    pub fn list_command(self) -> &'static str {
+        match self {
+            Self::ArtisanDev => "php artisan dev:list --json",
+        }
+    }
+
+    /// Whether `output`, what a failed [`list_command`](Self::list_command) wrote, says the
+    /// checkout doesn't have the source at all, rather than that the source failed: artisan
+    /// knows no `dev:list` command (Laravel before 13), so the stack preset's fallback
+    /// processes apply.
+    pub fn is_missing_from(self, output: &str) -> bool {
+        match self {
+            Self::ArtisanDev => {
+                output.contains("There are no commands defined in the \"dev\" namespace")
+                    || output.contains("Command \"dev:list\" is not defined")
+            }
+        }
+    }
 }
 
 /// One of an environment's processes: its name and the command that runs it, before
@@ -106,6 +127,31 @@ impl ProcessSourceKind {
 pub struct ProcessSpec {
     pub name: ProcessName,
     pub command: Template,
+}
+
+/// The processes a process source listed, with the `[processes]` table's `entries` laid
+/// over them (EN-5, ADR-0006): an entry replaces the listed process of its name where it
+/// stands, and the other entries follow the listed processes, by name.
+pub fn merge_processes(
+    listed: Vec<ProcessSpec>,
+    mut entries: BTreeMap<ProcessName, Template>,
+) -> Vec<ProcessSpec> {
+    let mut merged: Vec<ProcessSpec> = listed
+        .into_iter()
+        .map(|spec| match entries.remove(&spec.name) {
+            Some(command) => ProcessSpec {
+                name: spec.name,
+                command,
+            },
+            None => spec,
+        })
+        .collect();
+    merged.extend(
+        entries
+            .into_iter()
+            .map(|(name, command)| ProcessSpec { name, command }),
+    );
+    merged
 }
 
 /// The `DAILIES_*` variables Dailies gives every process it starts for a session (EN-4,
@@ -144,6 +190,16 @@ pub fn dailies_variables(
     Ok(variables)
 }
 
+/// The variables that give a process its own port (EN-5): `PORT`, and `SERVER_PORT` too
+/// for the process that receives the session URL, the port `php artisan serve` listens on.
+pub fn own_port_variables(port: u16, receives_url: bool) -> BTreeMap<String, String> {
+    let mut variables = BTreeMap::from([("PORT".to_owned(), port.to_string())]);
+    if receives_url {
+        variables.insert("SERVER_PORT".to_owned(), port.to_string());
+    }
+    variables
+}
+
 /// Two processes whose names give the same `DAILIES_PORT_<PROCESS>` variable, such as
 /// `queue-high` and `queue_high`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,6 +220,27 @@ impl fmt::Display for PortVariableClash {
 }
 
 impl Error for PortVariableClash {}
+
+/// The wait before the first restart of a process that crashed.
+const FIRST_RESTART_DELAY: Duration = Duration::from_millis(250);
+
+/// The longest wait before a crashed process starts again.
+const MAX_RESTART_DELAY: Duration = Duration::from_secs(30);
+
+/// How long a process has to run before a crash no longer counts as one in a row: it then
+/// starts again after the shortest wait.
+pub const STABLE_RUN: Duration = Duration::from_secs(10);
+
+/// How long a process waits to start again after its `crashes`-th crash in a row (EN-9):
+/// a quarter of a second after the first, twice as long after each one after it, and never
+/// more than 30 seconds. A process that keeps crashing at once so can't keep the machine
+/// busy.
+pub fn restart_delay(crashes: u32) -> Duration {
+    let doublings = crashes.saturating_sub(1).min(16);
+    FIRST_RESTART_DELAY
+        .saturating_mul(1 << doublings)
+        .min(MAX_RESTART_DELAY)
+}
 
 /// The port a process of a session asks for first: derived from the project, the session
 /// and the process name, so it is the same every time the session is created.
@@ -266,6 +343,79 @@ mod tests {
             "the processes queue-high and queue_high would both get their port as \
              DAILIES_PORT_QUEUE_HIGH; rename one of them"
         );
+    }
+
+    #[test]
+    fn artisan_dev_is_missing_when_artisan_knows_no_dev_list_command() {
+        let source = ProcessSourceKind::ArtisanDev;
+        // Laravel 11 and 12, after any deprecation notices PHP printed first.
+        let no_namespace = "\nDeprecated: ASCII::to_ascii(): Implicitly marking parameter \
+                            as nullable is deprecated\n\n   ERROR  There are no commands \
+                            defined in the \"dev\" namespace.  \n";
+        // An app with a `dev:` command of its own, but no `dev:list`.
+        let no_command = "\n   ERROR  Command \"dev:list\" is not defined. Did you mean \
+                          one of these?\n";
+        let broken = "\n   Error \n\n  Class \"pxlrbt\\FilamentExcel\\Exports\\ExcelExport\" \
+                      not found\n";
+
+        assert!(source.is_missing_from(no_namespace));
+        assert!(source.is_missing_from(no_command));
+        assert!(
+            !source.is_missing_from(broken),
+            "a broken app has artisan dev"
+        );
+    }
+
+    fn spec(name: &str, command: &str) -> ProcessSpec {
+        ProcessSpec {
+            name: name.parse().unwrap(),
+            command: command.parse().unwrap(),
+        }
+    }
+
+    #[test]
+    fn processes_table_entries_replace_listed_processes_by_name_and_add_the_others() {
+        let listed = vec![
+            spec("server", "php artisan serve"),
+            spec("queue", "php artisan queue:listen"),
+            spec("vite", "npm run dev"),
+        ];
+        let entries = [
+            ("vite", "exec sleep 60"),
+            ("mail", "mailpit"),
+            ("a", "true"),
+        ]
+        .into_iter()
+        .map(|(name, command)| (name.parse().unwrap(), command.parse().unwrap()))
+        .collect();
+
+        let merged = merge_processes(listed, entries);
+
+        assert_eq!(
+            merged,
+            [
+                spec("server", "php artisan serve"),
+                spec("queue", "php artisan queue:listen"),
+                spec("vite", "exec sleep 60"),
+                spec("a", "true"),
+                spec("mail", "mailpit"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_process_that_keeps_crashing_waits_twice_as_long_each_time_up_to_thirty_seconds() {
+        let delays: Vec<u128> = (1..=10)
+            .map(|crashes| restart_delay(crashes).as_millis())
+            .collect();
+
+        assert_eq!(
+            delays,
+            [
+                250, 500, 1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 30_000
+            ]
+        );
+        assert_eq!(restart_delay(u32::MAX), Duration::from_secs(30));
     }
 
     #[test]

@@ -6,8 +6,11 @@ mod group;
 mod logs;
 mod ports;
 mod process;
+mod source;
 
 pub(crate) use command::{CommandError, run_to_end};
 pub(crate) use group::ProcessGroup;
+pub(crate) use logs::{LineSource, LogLine};
 pub(crate) use ports::allocate_port;
-pub(crate) use process::Process;
+pub(crate) use process::{Process, RestartError};
+pub(crate) use source::{Listed, SourceError, list};

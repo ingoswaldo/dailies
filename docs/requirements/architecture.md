@@ -354,12 +354,13 @@ workflows::create_worktree
  │   ├─ env::copy ......................... copy + link files           EN-1
  │   ├─ env::deps ......................... clone, or procs::command installs  EN-2
  │   ├─ db::service ....................... create / clone (connection read from the copied env file)  EN-3 → owned
- │   ├─ procs::source ..................... artisan dev:list / table    EN-5
+ │   ├─ env::dotenv ....................... rewrite the env file, but for values naming ports or TLS  EN-4
+ │   ├─ procs::source ..................... artisan dev:list (or the preset's fallback) + table  EN-5 ADR-0006
  │   ├─ procs::ports ...................... a port per process, before env values name them ({{ports.server}})
- │   ├─ env::dotenv ....................... rewrite the session's env file  EN-4
+ │   ├─ env::dotenv ....................... rewrite the session's env file with every value  EN-4
  │   ├─ db::service ....................... run the `after` command      EN-3
  │   ├─ env::hooks ........................ after_create, before_start  EN-8
- │   ├─ procs ............................. start processes with the DAILIES_* variables  EN-4 EN-5
+ │   ├─ procs ............................. start processes with the DAILIES_* variables, PORT, SERVER_PORT  EN-4 EN-5
  │   └─ proxy::routes ..................... session URL + certificate   EN-6  → owned
  ├─ events ................................ EnvironmentReady { url } → shells
  └─ agents ................................ start agent, if any         SE-10 AG-2

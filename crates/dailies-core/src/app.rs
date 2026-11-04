@@ -10,6 +10,7 @@ use tokio::sync::{MutexGuard, watch};
 
 use crate::DailiesHome;
 use crate::api::{ApiError, ErrorKind};
+use crate::events::EventBus;
 use crate::procs::ProcessGroup;
 use crate::proxy::Routes;
 use crate::proxy::ca::Certificates;
@@ -26,6 +27,8 @@ pub struct Core {
     pub(crate) certificates: Certificates,
     /// The port the proxy listens on, for session URLs.
     pub(crate) proxy_port: u16,
+    /// Where actors publish what happens, for [`subscribe`](Self::subscribe).
+    pub(crate) events: EventBus,
     /// Held by every operation that creates or removes things, one at a time, so two of
     /// them never pick the same name or remove what the other just made. Taken through
     /// [`begin_workflow`](Self::begin_workflow).
@@ -51,6 +54,7 @@ impl Core {
             routes,
             certificates,
             proxy_port,
+            events: EventBus::new(),
             workflows: tokio::sync::Mutex::new(()),
             environments: Mutex::new(HashMap::new()),
             stopping: watch::Sender::new(false),

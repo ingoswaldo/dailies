@@ -388,30 +388,6 @@ async fn process_commands_can_use_the_session_placeholders() {
 }
 
 #[tokio::test]
-async fn a_session_whose_processes_come_from_artisan_dev_fails_until_that_source_is_supported() {
-    let host = TestHost::start().await;
-    let repo = host.repo("laravel");
-    support::commit_config(&repo, "stack = \"laravel\"\n");
-    host.core().add_project(&repo).await.unwrap();
-
-    let error = host
-        .core()
-        .create_session("laravel", "feat-x")
-        .await
-        .unwrap_err();
-
-    assert_eq!(error.kind, ErrorKind::Failed);
-    assert!(
-        error.message.contains(
-            "the process source `artisan-dev` (from the laravel preset) is not supported yet"
-        ),
-        "{error}"
-    );
-    let [session] = host.core().sessions().await.unwrap().try_into().unwrap();
-    assert_eq!(session.status, SessionStatus::Failed);
-}
-
-#[tokio::test]
 async fn cutting_a_session_removes_its_route_worktree_branch_and_processes_and_nothing_else() {
     let host = TestHost::start().await;
     let repo = host.repo("cut");

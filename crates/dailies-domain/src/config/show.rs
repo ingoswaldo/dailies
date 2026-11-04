@@ -64,7 +64,12 @@ impl Config {
                     before_delete,
                 },
             install,
-            processes: ProcessesConfig { from, entries },
+            processes:
+                ProcessesConfig {
+                    from,
+                    entries,
+                    fallback,
+                },
             proxy: ProxyConfig { process },
         } = self;
 
@@ -120,6 +125,27 @@ impl Config {
         processes.value("from", from.as_ref());
         for (name, command) in entries {
             processes.value(name.as_str(), Some(command));
+        }
+        // Comments, as no file can set them: what runs when the checkout lacks the source.
+        if let (Some(from), Some(stack), false) = (from, stack, fallback.is_empty()) {
+            processes.line(
+                format!(
+                    "# without `{}` in the checkout, the {} preset runs:",
+                    from.value.as_str(),
+                    stack.value
+                ),
+                None,
+            );
+            for spec in fallback {
+                processes.line(
+                    format!(
+                        "#   {} = {}",
+                        key_text(spec.name.as_str()),
+                        spec.command.to_toml()
+                    ),
+                    None,
+                );
+            }
         }
 
         let mut proxy = Section::new(Some("[proxy]"));

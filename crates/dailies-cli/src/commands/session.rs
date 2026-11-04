@@ -79,6 +79,19 @@ fn table_row(cells: &[String; 4], widths: &[usize]) -> String {
         .to_owned()
 }
 
+/// `dailies session restart <project>/<slug> [process]`.
+pub(crate) fn restart(reference: &str, process: Option<&str>) -> anyhow::Result<()> {
+    let session = super::client()?.restart(reference, process)?;
+    match process {
+        Some(process) => output::line(&format!("Restarted {process} of {}", session.reference())),
+        None => output::line(&format!(
+            "Restarted every process of {}",
+            session.reference()
+        )),
+    }?;
+    Ok(())
+}
+
 /// `dailies session cut <project>/<slug> [--yes]`.
 pub(crate) fn cut(reference: &str, yes: bool) -> anyhow::Result<()> {
     let client = super::client()?;

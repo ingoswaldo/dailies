@@ -12,6 +12,7 @@ pub mod client;
 mod config;
 mod db;
 mod env;
+mod events;
 mod git;
 mod home;
 pub mod host;

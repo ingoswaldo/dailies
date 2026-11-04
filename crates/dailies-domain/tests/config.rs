@@ -573,3 +573,56 @@ fn an_empty_base_branch_is_an_error_naming_its_line() {
     assert_eq!(line, Some(2));
     assert!(message.contains("base_branch can't be empty"), "{message}");
 }
+
+/// The fallback processes of `config`, as `(name, command)` pairs.
+fn fallback(config: &Config) -> Vec<(String, String)> {
+    config
+        .processes
+        .fallback
+        .iter()
+        .map(|spec| (spec.name.to_string(), spec.command.to_string()))
+        .collect()
+}
+
+#[test]
+fn without_artisan_dev_the_laravel_preset_falls_back_to_serve_queue_listen_and_vite() {
+    let config = merged("stack = \"laravel\"\n", "");
+
+    assert_eq!(
+        fallback(&config),
+        [
+            ("server", "php artisan serve"),
+            ("queue", "php artisan queue:listen --tries=1"),
+            ("vite", "npm run dev"),
+        ]
+        .map(|(name, command)| (name.to_owned(), command.to_owned()))
+    );
+}
+
+#[test]
+fn the_laravel_fallback_runs_vite_with_the_package_manager_whose_lockfile_the_project_has() {
+    for (lockfile, command) in [
+        ("package-lock.json", "npm run dev"),
+        ("pnpm-lock.yaml", "pnpm run dev"),
+        ("yarn.lock", "yarn run dev"),
+    ] {
+        let config = Config::merge(
+            Layer::parse("stack = \"laravel\"\n").unwrap(),
+            Layer::default(),
+            |name| name == lockfile,
+        );
+
+        let vite = fallback(&config).pop().unwrap();
+        assert_eq!(vite, ("vite".to_owned(), command.to_owned()), "{lockfile}");
+    }
+}
+
+#[test]
+fn without_a_stack_there_are_no_fallback_processes() {
+    let config = merged(
+        "[processes]\nweb = \"php -S 127.0.0.1:{{ports.web}}\"\n",
+        "",
+    );
+
+    assert_eq!(fallback(&config), Vec::new());
+}
