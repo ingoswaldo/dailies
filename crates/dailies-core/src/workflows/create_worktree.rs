@@ -13,7 +13,9 @@ use dailies_domain::checkout_path::CheckoutPath;
 use dailies_domain::config::merge::{EnvConfig, Origin};
 use dailies_domain::config::placeholders::{MissingValue, Placeholder};
 use dailies_domain::env_file::EnvKey;
-use dailies_domain::environment::{ProcessName, ProcessSourceKind, ProcessSpec};
+use dailies_domain::environment::{
+    PortVariableClash, ProcessName, ProcessSourceKind, ProcessSpec, dailies_variables,
+};
 use dailies_domain::naming::{ProjectName, SessionRef, SessionSlug};
 use dailies_domain::session::{OwnedResource, ResourceKind, SessionId, SetupState};
 use dailies_domain::session_url::SessionHost;
@@ -289,6 +291,16 @@ impl SessionValues<'_> {
             other => self.value(other),
         }
     }
+
+    /// The `DAILIES_*` variables every process of the session gets (ADR-0005).
+    fn variables(&self) -> Result<BTreeMap<String, String>, PortVariableClash> {
+        dailies_variables(
+            &self.host.url(self.proxy_port),
+            &self.session.slug,
+            self.value(&Placeholder::Database).as_deref(),
+            self.ports,
+        )
+    }
 }
 
 /// Sets the `[env.set]` values in the worktree's env file (EN-4, ADR-0005), so that every
@@ -368,6 +380,7 @@ async fn start_processes(
     specs: &[ProcessSpec],
     values: &SessionValues<'_>,
 ) -> Result<ProcessGroup, SetupError> {
+    let variables = values.variables()?;
     let mut commands = Vec::with_capacity(specs.len());
     for spec in specs {
         let command = spec
@@ -382,7 +395,7 @@ async fn start_processes(
 
     let mut processes = ProcessGroup::default();
     for (name, command, port) in commands {
-        match Process::spawn(name.clone(), &command, &session.worktree, port) {
+        match Process::spawn(name.clone(), &command, &session.worktree, port, &variables) {
             Ok(process) => processes.push(process),
             Err(source) => {
                 processes.stop().await;
@@ -532,6 +545,8 @@ enum SetupError {
     },
     #[error("no session port is free for the process {0}")]
     NoFreePort(ProcessName),
+    #[error(transparent)]
+    PortVariables(#[from] PortVariableClash),
     #[error("could not fill in the command of the process {process}")]
     Placeholder {
         process: ProcessName,

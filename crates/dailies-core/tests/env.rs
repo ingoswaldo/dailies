@@ -1,8 +1,10 @@
 //! A worktree session's env file (EN-4, ADR-0005): rewritten with the `[env.set]` values
-//! during setup, while the main checkout's env file is never written.
+//! during setup, while the main checkout's env file is never written. And the `DAILIES_*`
+//! variables every process of the session gets.
 
 mod support;
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -222,4 +224,50 @@ async fn without_env_values_no_env_file_is_made() {
         .unwrap();
 
     assert!(!session.worktree.join(".env").exists());
+}
+
+#[tokio::test]
+async fn every_process_gets_the_sessions_url_slug_and_every_processs_port() {
+    let host = TestHost::start().await;
+    project(
+        &host,
+        "variables",
+        &[],
+        "[processes]\nqueue-high = \"env > variables.txt; exec sleep 60\"\n\
+         worker = \"exec sleep 60\"\n",
+    )
+    .await;
+
+    let session = host
+        .core()
+        .create_session("variables", "feat-x")
+        .await
+        .unwrap();
+
+    let text = support::wait_for_file(&session.worktree.join("variables.txt")).await;
+    let variables: BTreeMap<&str, &str> = text
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .collect();
+    let port = |name: &str| {
+        let process = session
+            .processes
+            .iter()
+            .find(|process| process.name == name);
+        process.unwrap().port.to_string()
+    };
+    let url = session_url(&host, "variables");
+    for (key, value) in [
+        ("DAILIES_URL", url.as_str()),
+        ("DAILIES_SESSION", "feat-x"),
+        ("DAILIES_PORT_QUEUE_HIGH", &port("queue-high")),
+        ("DAILIES_PORT_WORKER", &port("worker")),
+    ] {
+        assert_eq!(variables.get(key), Some(&value), "{key} in:\n{text}");
+    }
+    assert_eq!(
+        variables.get("DAILIES_DATABASE"),
+        None,
+        "the session has no database yet"
+    );
 }
