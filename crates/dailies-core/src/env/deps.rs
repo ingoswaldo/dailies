@@ -107,6 +107,9 @@ fn reuse_now(
     let Some(from) = folder(&main_checkout.join(dir.as_path())).map_err(clone_failed)? else {
         return Ok(Reuse::Install(NotCloned::NoFolder));
     };
+    if !super::stays_inside(worktree, &to).map_err(clone_failed)? {
+        return Err(DepsError::LeavesWorktree { dir: dir.clone() });
+    }
     super::copy::create_parent(&to).map_err(clone_failed)?;
     clone_folder(&from, &to).map_err(clone_failed)?;
     Ok(Reuse::Cloned)
@@ -173,6 +176,11 @@ pub(crate) enum DepsError {
         #[source]
         source: io::Error,
     },
+    #[error(
+        "{dir} leads out of the worktree through a symlink in its folders, so it was not \
+         cloned"
+    )]
+    LeavesWorktree { dir: CheckoutPath },
     #[error("cloning a dependency folder panicked")]
     Panicked,
 }

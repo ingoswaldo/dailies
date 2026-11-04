@@ -320,3 +320,35 @@ async fn a_folder_the_worktree_already_has_is_kept_and_nothing_is_installed_into
     assert!(is_symlink(&session.worktree.join("node_modules")));
     assert!(!repo.join("node_modules/installed").exists());
 }
+
+#[tokio::test]
+async fn a_folder_that_leads_out_of_the_worktree_through_a_symlink_on_the_branch_is_refused() {
+    let host = TestHost::start().await;
+    let outside = host.dir.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    let repo = host.repo("escape");
+    write(&repo.join("package-lock.json"), PACKAGE_LOCK);
+    std::os::unix::fs::symlink(&outside, repo.join("frontend")).unwrap();
+    support::commit_config(
+        &repo,
+        &pair("package-lock.json", "frontend/node_modules", "exit 1"),
+    );
+    host.core().add_project(&repo).await.unwrap();
+    // The main checkout has a real folder there instead, so there is one to clone.
+    fs::remove_file(repo.join("frontend")).unwrap();
+    write(
+        &repo.join("frontend/node_modules/vite/package.json"),
+        "{}\n",
+    );
+
+    let error = host
+        .core()
+        .create_session("escape", "feat-x")
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.kind, ErrorKind::Failed);
+    assert!(error.message.contains("frontend/node_modules"), "{error}");
+    assert!(error.message.contains("out of the worktree"), "{error}");
+    assert!(fs::symlink_metadata(outside.join("node_modules")).is_err());
+}
