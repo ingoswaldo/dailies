@@ -285,3 +285,38 @@ async fn symlinks_in_node_modules_bin_still_work_after_cloning() {
     assert!(output.status.success(), "{output:?}");
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "vite 6.0.0\n");
 }
+
+#[tokio::test]
+async fn a_folder_the_worktree_already_has_is_kept_and_nothing_is_installed_into_it() {
+    let host = TestHost::start().await;
+    let spawned = host.dir.path().join("spawned.log");
+    let repo = dependency_project(
+        &host,
+        "linked",
+        &format!(
+            "[copy]\nlink = [\"node_modules\"]\n\n{}",
+            pair(
+                "package-lock.json",
+                "node_modules",
+                &format!("{}; touch node_modules/installed", record(&spawned, "npm"))
+            )
+        ),
+    )
+    .await;
+    write(&repo.join("node_modules/vite/package.json"), "{}\n");
+    // Not committed, so without the link an install would run.
+    write(
+        &repo.join("package-lock.json"),
+        "{\"lockfileVersion\": 3}\n",
+    );
+
+    let session = host
+        .core()
+        .create_session("linked", "feat-x")
+        .await
+        .unwrap();
+
+    assert!(!spawned.exists(), "the install command ran");
+    assert!(is_symlink(&session.worktree.join("node_modules")));
+    assert!(!repo.join("node_modules/installed").exists());
+}

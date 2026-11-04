@@ -28,12 +28,17 @@ pub(crate) enum LeftOut {
     /// The worktree has no lockfile to compare or install from, as when a preset lists a
     /// package manager the project doesn't use.
     NoLockfile,
+    /// The worktree already has something at the folder's path: from its branch, or from
+    /// `[copy]`. It is kept as it is, since a `[copy] link` there leads to the main
+    /// checkout's folder, which an install would change.
+    Exists,
 }
 
 impl LeftOut {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::NoLockfile => "the worktree has no such lockfile",
+            Self::Exists => "the worktree already has the folder",
         }
     }
 }
@@ -81,24 +86,27 @@ fn reuse_now(
         lockfile: lockfile.clone(),
         source,
     };
+    let clone_failed = |source| DepsError::Clone {
+        dir: dir.clone(),
+        source,
+    };
     let Some(ours) = read_if_exists(&worktree.join(lockfile.as_path())).map_err(lockfile_failed)?
     else {
         return Ok(Reuse::LeftOut(LeftOut::NoLockfile));
     };
+    let to = worktree.join(dir.as_path());
+    if super::copy::is_taken(&to).map_err(clone_failed)? {
+        return Ok(Reuse::LeftOut(LeftOut::Exists));
+    }
     let theirs =
         read_if_exists(&main_checkout.join(lockfile.as_path())).map_err(lockfile_failed)?;
     if theirs.as_ref() != Some(&ours) {
         return Ok(Reuse::Install(NotCloned::LockfileDiffers));
     }
 
-    let clone_failed = |source| DepsError::Clone {
-        dir: dir.clone(),
-        source,
-    };
     let Some(from) = folder(&main_checkout.join(dir.as_path())).map_err(clone_failed)? else {
         return Ok(Reuse::Install(NotCloned::NoFolder));
     };
-    let to = worktree.join(dir.as_path());
     super::copy::create_parent(&to).map_err(clone_failed)?;
     clone_folder(&from, &to).map_err(clone_failed)?;
     Ok(Reuse::Cloned)

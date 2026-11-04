@@ -125,7 +125,7 @@ fn exists(path: &Path) -> io::Result<bool> {
 
 /// Whether the worktree has something at `path`, a symlink included, or a file where one of
 /// its folders would be.
-fn is_taken(path: &Path) -> io::Result<bool> {
+pub(super) fn is_taken(path: &Path) -> io::Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
