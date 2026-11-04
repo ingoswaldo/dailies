@@ -146,7 +146,7 @@ dailies-agents/src/
 ```
 dailies-env/src/
 ├── copy                    # copy and link files, reflink where available     EN-1
-├── deps                    # dependency pairs: lockfile compare, clone or install  EN-2
+├── deps                    # dependency pairs: lockfile compare, clone, or say to install  EN-2
 ├── dotenv                  # rewrite the session's env file                   EN-4
 ├── hooks                   # after_create, before_start, before_delete        EN-8
 └── stack_detect            # artisan, package.json, Gemfile, manage.py → preset  PR-3
@@ -174,6 +174,7 @@ dailies-procs/src/
 │   ├── procfile            # Procfile.dev                               M2
 │   └── table               # [processes] entries (add / override by name)
 ├── process         ⚙       # one per process: run, restart, capture    EN-5
+├── command         ƒ       # a setup command run to its end: install commands  EN-2
 ├── group           ⚙       # all processes of one environment          EN-9
 └── logs            ƒ       # ring buffer per process                   EN-9
 ```
@@ -352,7 +353,7 @@ workflows::create_worktree
  ├─ git ................................... branch + worktree           → owned
  ├─ environment_up
  │   ├─ env::copy ......................... copy + link files           EN-1
- │   ├─ env::deps ......................... clone or install            EN-2
+ │   ├─ env::deps ......................... clone, or procs::command installs  EN-2
  │   ├─ db::service ....................... create / clone (connection read from the copied env file)  EN-3 → owned
  │   ├─ procs::source ..................... artisan dev:list / table    EN-5
  │   ├─ procs::ports ...................... a port per process, before env values name them ({{ports.server}})
@@ -427,7 +428,7 @@ Not needed for M0: `agents`, `herd`, `ffi`.
 | SE-9 | `core/workflows/move_to_worktree`, `git/carry` |
 | SE-11 | `domain/naming` |
 | EN-1 | `env/copy` |
-| EN-2 | `env/deps` |
+| EN-2 | `env/deps`, `procs/command` |
 | EN-3 | `db/service`, `db/connection`, `db/mysql`, `db/sqlite`, `db/postgres` |
 | EN-4 | `env/dotenv`, `domain/env_file`, `domain/environment`, `domain/config/placeholders` |
 | EN-5 | `procs/source`, `procs/process`, `procs/ports`, `store/ports` |

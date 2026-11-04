@@ -111,21 +111,14 @@ fn bring_in_now(
 fn exists(path: &Path) -> io::Result<bool> {
     match fs::metadata(path) {
         Ok(_) => Ok(true),
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-            ) =>
-        {
-            Ok(false)
-        }
+        Err(error) if super::is_missing(&error) => Ok(false),
         Err(error) => Err(error),
     }
 }
 
 /// Whether the worktree has something at `path`, a symlink included, or a file where one of
 /// its folders would be.
-fn is_taken(path: &Path) -> io::Result<bool> {
+pub(super) fn is_taken(path: &Path) -> io::Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
@@ -152,7 +145,7 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
 /// Copies the folder `from` to `to`, file by file, as `cp -R` does: symlinks inside it stay
 /// symlinks with the same target, and sockets and other special files, which hold no data,
 /// are left out. Walked here rather than cloned whole, because only macOS clones folders.
-fn copy_folder(from: &Path, to: &Path) -> io::Result<()> {
+pub(super) fn copy_folder(from: &Path, to: &Path) -> io::Result<()> {
     fs::create_dir(to)?;
     for entry in fs::read_dir(from)? {
         let entry = entry?;
@@ -183,7 +176,7 @@ fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
     reflink_copy::reflink_or_copy(from, to).map(drop)
 }
 
-fn create_parent(path: &Path) -> io::Result<()> {
+pub(super) fn create_parent(path: &Path) -> io::Result<()> {
     match path.parent() {
         Some(parent) => fs::create_dir_all(parent),
         None => Ok(()),

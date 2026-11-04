@@ -12,6 +12,7 @@ use std::time::Duration;
 use dailies_domain::checkout_path::CheckoutPath;
 use dailies_domain::config::merge::{EnvConfig, Origin};
 use dailies_domain::config::placeholders::{MissingValue, Placeholder};
+use dailies_domain::config::schema::DependencyPair;
 use dailies_domain::env_file::EnvKey;
 use dailies_domain::environment::{
     PortVariableClash, ProcessName, ProcessSourceKind, ProcessSpec, dailies_variables,
@@ -25,9 +26,11 @@ use tracing::{info, warn};
 use crate::api::{ApiError, Chain, ErrorKind};
 use crate::app::Core;
 use crate::config::{self, ConfigError};
-use crate::env::{self, CopyError, CopyList, DotenvError, Replaced, SkipReason, Skipped};
+use crate::env::{
+    self, CopyError, CopyList, DepsError, DotenvError, Replaced, Reuse, SkipReason, Skipped,
+};
 use crate::git::{self, GitError};
-use crate::procs::{Process, ProcessGroup, allocate_port};
+use crate::procs::{self, CommandError, Process, ProcessGroup, allocate_port};
 use crate::proxy::ca::{CaError, TlsFiles};
 use crate::store::{NewSession, SessionRecord, SessionRow, StoreError};
 
@@ -187,6 +190,8 @@ async fn set_up(
     let config = config::load(&session.worktree, repo).await?;
     let skipped = env::bring_in(repo, &session.worktree, CopyList::from(config.copy)).await?;
     warn_skipped(reference, &skipped);
+    let pairs = config.install.map(|pairs| pairs.value).unwrap_or_default();
+    bring_in_dependencies(core, session, reference, &pairs).await?;
 
     if let Some(source) = config.processes.from {
         return Err(SetupError::UnsupportedProcessSource {
@@ -252,6 +257,75 @@ fn warn_skipped(reference: &SessionRef, skipped: &[Skipped]) {
                 "left a [copy] path as the worktree has it, instead of replacing it"
             ),
         }
+    }
+}
+
+/// Gives the worktree the folder of each dependency pair (EN-2), in the order the config
+/// lists them: cloned from the main checkout when it can be, made by the pair's install
+/// command otherwise.
+async fn bring_in_dependencies(
+    core: &Core,
+    session: &SessionRow,
+    reference: &SessionRef,
+    pairs: &[DependencyPair],
+) -> Result<(), SetupError> {
+    for pair in pairs {
+        match env::reuse(&session.project.path, &session.worktree, pair).await? {
+            Reuse::Cloned => info!(
+                session = %reference,
+                dir = %pair.dir,
+                "cloned a dependency folder from the main checkout"
+            ),
+            Reuse::Install(reason) => {
+                info!(
+                    session = %reference,
+                    dir = %pair.dir,
+                    reason = %reason,
+                    "installing a dependency folder with its install command"
+                );
+                install(core, session, reference, pair).await?;
+                info!(session = %reference, dir = %pair.dir, "installed a dependency folder");
+            }
+            Reuse::LeftOut(reason) => warn!(
+                session = %reference,
+                dir = %pair.dir,
+                lockfile = %pair.lockfile,
+                reason = %reason,
+                "left out a dependency pair"
+            ),
+        }
+    }
+    Ok(())
+}
+
+/// Runs `pair`'s install command in the worktree, its output going to the setup log, the
+/// host's log for now. It runs before the session has ports or a database, so no
+/// placeholder has a value in it yet.
+async fn install(
+    core: &Core,
+    session: &SessionRow,
+    reference: &SessionRef,
+    pair: &DependencyPair,
+) -> Result<(), SetupError> {
+    let command = pair
+        .command
+        .render(|_| None)
+        .map_err(|source| SetupError::InstallCommand {
+            dir: pair.dir.clone(),
+            source,
+        })?;
+    let (logged_session, logged_dir) = (reference.clone(), pair.dir.clone());
+    let output = move |line: &str| {
+        info!(session = %logged_session, dir = %logged_dir, line, "install output");
+    };
+    tokio::select! {
+        installed = procs::run_to_end(&command, &session.worktree, OUTPUT_SHOWN, output) => {
+            installed.map_err(|source| SetupError::Install {
+                dir: pair.dir.clone(),
+                source,
+            })
+        }
+        () = core.stopped() => Err(SetupError::HostStopping),
     }
 }
 
@@ -528,6 +602,20 @@ enum SetupError {
     Config(#[from] ConfigError),
     #[error(transparent)]
     Copy(#[from] CopyError),
+    #[error(transparent)]
+    Deps(#[from] DepsError),
+    #[error("could not fill in the install command of {dir}")]
+    InstallCommand {
+        dir: CheckoutPath,
+        #[source]
+        source: MissingValue,
+    },
+    #[error("could not install {dir}")]
+    Install {
+        dir: CheckoutPath,
+        #[source]
+        source: CommandError,
+    },
     #[error("could not fill in the env value {key} (from the {origin})")]
     EnvValue {
         key: EnvKey,

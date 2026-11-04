@@ -145,12 +145,13 @@ pub struct HooksTable {
 }
 
 /// One `[[install]]` entry: a lockfile, the directory installed from it, and the command
-/// that installs it (EN-2).
+/// that installs it (EN-2). Both paths are relative to the checkout's top folder, where the
+/// command runs.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DependencyPair {
-    pub lockfile: String,
-    pub dir: String,
+    pub lockfile: CheckoutPath,
+    pub dir: CheckoutPath,
     pub command: Template,
 }
 

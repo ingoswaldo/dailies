@@ -137,8 +137,11 @@ impl Config {
 fn dependency_pair(pair: &DependencyPair, origin: Origin) -> Section {
     let mut section = Section::new(Some("[[install]]"));
     section.header_origin = Some(origin);
-    section.line(format!("lockfile = {}", string(&pair.lockfile)), None);
-    section.line(format!("dir = {}", string(&pair.dir)), None);
+    section.line(
+        format!("lockfile = {}", string(pair.lockfile.as_str())),
+        None,
+    );
+    section.line(format!("dir = {}", string(pair.dir.as_str())), None);
     section.line(format!("command = {}", pair.command.to_toml()), None);
     section
 }

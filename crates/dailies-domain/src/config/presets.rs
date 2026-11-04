@@ -153,8 +153,13 @@ impl JsPackageManager {
 
     fn dependency_pair(self) -> DependencyPair {
         DependencyPair {
-            lockfile: self.lockfile().to_owned(),
-            dir: "node_modules".to_owned(),
+            lockfile: self
+                .lockfile()
+                .parse()
+                .expect("lockfile names are checkout paths"),
+            dir: "node_modules"
+                .parse()
+                .expect("`node_modules` is a checkout path"),
             command: self
                 .install_command()
                 .parse()
