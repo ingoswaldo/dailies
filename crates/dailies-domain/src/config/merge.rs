@@ -17,7 +17,7 @@ use super::schema::{
 use crate::checkout_path::CheckoutPath;
 use crate::database::DatabaseMode;
 use crate::env_file::EnvKey;
-use crate::environment::{ProcessName, ProcessSourceKind};
+use crate::environment::{ProcessName, ProcessSourceKind, ProcessSpec};
 use crate::session::SessionMode;
 
 /// Where a config value came from.
@@ -113,6 +113,10 @@ pub struct HooksConfig {
 pub struct ProcessesConfig {
     pub from: Option<Sourced<ProcessSourceKind>>,
     pub entries: BTreeMap<ProcessName, Sourced<Template>>,
+    /// What the stack preset runs in place of the processes `from` lists, when the checkout
+    /// doesn't have that source (Laravel without `artisan dev`). Not part of any file, so
+    /// `entries` still add to or replace these.
+    pub fallback: Vec<ProcessSpec>,
 }
 
 /// `[proxy]`.
@@ -128,7 +132,8 @@ impl Config {
     pub fn merge(file: Layer, local: Layer, has_file: impl Fn(&str) -> bool) -> Self {
         let mut config = Self::default();
         if let Some(stack) = local.stack.or(file.stack) {
-            config.apply(stack.preset(has_file), Origin::Preset(stack));
+            config.apply(stack.preset(&has_file), Origin::Preset(stack));
+            config.processes.fallback = stack.fallback_processes(&has_file);
         }
         config.apply(file, Origin::File);
         config.apply(local, Origin::Local);
