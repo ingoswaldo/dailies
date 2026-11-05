@@ -59,9 +59,10 @@ user         = "root"
 password_env = "DB_PASSWORD"       # read from the session's env file
 
 [[install]]                        # dependency pairs; npm, yarn and pnpm lockfiles are detected
-lockfile = "composer.lock"
-dir      = "vendor"
-command  = "composer install"
+lockfile    = "composer.lock"
+dir         = "vendor"
+command     = "composer install"
+after_clone = "composer run-script post-autoload-dump"   # runs only when vendor was cloned
 
 [[install]]
 lockfile = "package-lock.json"
