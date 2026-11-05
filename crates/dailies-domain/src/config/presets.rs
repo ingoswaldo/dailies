@@ -211,6 +211,7 @@ impl JsPackageManager {
                 .install_command()
                 .parse()
                 .expect("install commands have no placeholders"),
+            after_clone: None,
         }
     }
 }

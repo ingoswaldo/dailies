@@ -19,6 +19,14 @@ fn pair(lockfile: &str, dir: &str, command: &str) -> String {
     format!("[[install]]\nlockfile = \"{lockfile}\"\ndir = \"{dir}\"\ncommand = '{command}'\n")
 }
 
+/// One `[[install]]` table with an `after_clone` command, both TOML literal strings.
+fn pair_with_after_clone(lockfile: &str, dir: &str, command: &str, after_clone: &str) -> String {
+    format!(
+        "{}after_clone = '{after_clone}'\n",
+        pair(lockfile, dir, command)
+    )
+}
+
 /// A command that adds `name` to the file `log`, outside the worktree, so a test can tell
 /// whether it ran.
 fn record(log: &Path, name: &str) -> String {
@@ -84,6 +92,161 @@ async fn with_matching_lockfiles_the_folders_are_cloned_from_the_main_checkout_w
         "<?php // main\n"
     );
     assert_eq!(support::status(&session.worktree), "## feat-x\n");
+}
+
+#[tokio::test]
+async fn after_a_clone_the_pairs_after_clone_command_runs_in_the_worktree() {
+    let host = TestHost::start().await;
+    let spawned = host.dir.path().join("spawned.log");
+    let repo = dependency_project(
+        &host,
+        "after-clone",
+        &pair_with_after_clone(
+            "composer.lock",
+            "vendor",
+            &record(&spawned, "install"),
+            "mkdir -p public/css && echo dumped > public/css/app.css",
+        ),
+    )
+    .await;
+    write(&repo.join("vendor/autoload.php"), "<?php // main\n");
+
+    let session = host
+        .core()
+        .create_session("after-clone", "feat-x")
+        .await
+        .unwrap();
+
+    assert!(!spawned.exists(), "the install command ran");
+    assert_eq!(
+        fs::read_to_string(session.worktree.join("public/css/app.css")).unwrap(),
+        "dumped\n"
+    );
+    assert!(!repo.join("public/css/app.css").exists());
+}
+
+#[tokio::test]
+async fn after_an_install_the_pairs_after_clone_command_does_not_run() {
+    let host = TestHost::start().await;
+    let spawned = host.dir.path().join("spawned.log");
+    let repo = dependency_project(
+        &host,
+        "installed",
+        &pair_with_after_clone(
+            "composer.lock",
+            "vendor",
+            "mkdir vendor",
+            &record(&spawned, "after_clone"),
+        ),
+    )
+    .await;
+    write(&repo.join("vendor/autoload.php"), "<?php // main\n");
+    // Not committed, so the session's branch has the lockfile from before.
+    write(&repo.join("composer.lock"), "{\"packages\": []}\n");
+
+    let session = host
+        .core()
+        .create_session("installed", "feat-x")
+        .await
+        .unwrap();
+
+    assert!(session.worktree.join("vendor").is_dir());
+    assert!(!spawned.exists(), "the after_clone command ran");
+}
+
+#[tokio::test]
+async fn a_left_out_pairs_after_clone_command_does_not_run() {
+    let host = TestHost::start().await;
+    let spawned = host.dir.path().join("spawned.log");
+    project(
+        &host,
+        "left-out",
+        &["/node_modules"],
+        &pair_with_after_clone(
+            "yarn.lock",
+            "node_modules",
+            "exit 1",
+            &record(&spawned, "after_clone"),
+        ),
+    )
+    .await;
+
+    let session = host
+        .core()
+        .create_session("left-out", "feat-x")
+        .await
+        .unwrap();
+
+    assert_eq!(session.status, SessionStatus::Running);
+    assert!(!spawned.exists(), "the after_clone command ran");
+}
+
+#[tokio::test]
+async fn a_failing_after_clone_command_fails_setup_naming_the_folder() {
+    let host = TestHost::start().await;
+    let repo = dependency_project(
+        &host,
+        "after-clone-fails",
+        &pair_with_after_clone(
+            "composer.lock",
+            "vendor",
+            "exit 1",
+            "echo \"Class Filament\\\\Upgrade not found\" >&2; exit 4",
+        ),
+    )
+    .await;
+    write(&repo.join("vendor/autoload.php"), "<?php // main\n");
+
+    let error = host
+        .core()
+        .create_session("after-clone-fails", "feat-x")
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.kind, ErrorKind::Failed);
+    assert!(
+        error
+            .message
+            .contains("the after_clone command of vendor failed"),
+        "{error}"
+    );
+    assert!(error.message.contains("exit status: 4"), "{error}");
+    assert!(error.message.contains("not found"), "{error}");
+    let [session] = host.core().sessions().await.unwrap().try_into().unwrap();
+    assert_eq!(session.status, SessionStatus::Failed);
+}
+
+#[tokio::test]
+async fn an_after_clone_command_with_a_placeholder_fails_setup_as_it_runs_before_they_have_values()
+{
+    let host = TestHost::start().await;
+    let spawned = host.dir.path().join("spawned.log");
+    let repo = dependency_project(
+        &host,
+        "after-clone-placeholder",
+        &pair_with_after_clone(
+            "composer.lock",
+            "vendor",
+            "exit 1",
+            &format!("{} {{{{session}}}}", record(&spawned, "after_clone")),
+        ),
+    )
+    .await;
+    write(&repo.join("vendor/autoload.php"), "<?php // main\n");
+
+    let error = host
+        .core()
+        .create_session("after-clone-placeholder", "feat-x")
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.kind, ErrorKind::Failed);
+    assert!(
+        error.message.contains("the after_clone command of vendor"),
+        "{error}"
+    );
+    assert!(error.message.contains("{{session}}"), "{error}");
+    assert!(!spawned.exists(), "the after_clone command ran");
 }
 
 #[tokio::test]
@@ -169,7 +332,9 @@ async fn a_failing_install_command_fails_setup_and_shows_its_last_output_lines()
 
     assert_eq!(error.kind, ErrorKind::Failed);
     assert!(
-        error.message.contains("could not install vendor"),
+        error
+            .message
+            .contains("the install command of vendor failed"),
         "{error}"
     );
     assert!(error.message.contains("exit status: 3"), "{error}");

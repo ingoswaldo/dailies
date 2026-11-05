@@ -146,13 +146,16 @@ pub struct HooksTable {
 
 /// One `[[install]]` entry: a lockfile, the directory installed from it, and the command
 /// that installs it (EN-2). Both paths are relative to the checkout's top folder, where the
-/// command runs.
+/// commands run.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DependencyPair {
     pub lockfile: CheckoutPath,
     pub dir: CheckoutPath,
     pub command: Template,
+    /// Runs only when the folder was cloned from the main checkout, for what the install
+    /// command would have done besides making the folder, such as Composer's scripts.
+    pub after_clone: Option<Template>,
 }
 
 /// `[processes]` (EN-5): `from` names the process source, and every other key is a process
