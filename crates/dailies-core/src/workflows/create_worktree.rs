@@ -1,13 +1,13 @@
 //! Create a worktree session (SE-2, architecture §7): branch → worktree → copied files →
 //! dependencies → session database → certificate → env file → `[database] after` →
-//! processes → route. Each step that creates something records it as owned
-//! before the next step runs (principle 10), so a setup that fails halfway can still be cut
-//! cleanly.
+//! `after_create` and `before_start` hooks → processes → route. Each step that creates
+//! something records it as owned before the next step runs (principle 10), so a setup that
+//! fails halfway can still be cut cleanly.
 
 use std::collections::{BTreeMap, HashSet};
 use std::io;
 use std::net::Ipv4Addr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use dailies_domain::checkout_path::CheckoutPath;
@@ -17,8 +17,8 @@ use dailies_domain::config::schema::DependencyPair;
 use dailies_domain::database::{Connection, DatabaseMode, DbRef, Login, Mysql, Server};
 use dailies_domain::env_file::EnvKey;
 use dailies_domain::environment::{
-    PortVariableClash, ProcessName, ProcessSourceKind, ProcessSpec, dailies_variables,
-    merge_processes, own_port_variables,
+    LifecycleHook, PortVariableClash, ProcessName, ProcessSourceKind, ProcessSpec, merge_processes,
+    own_port_variables,
 };
 use dailies_domain::naming::{ProjectName, SessionDatabaseName, SessionRef, SessionSlug};
 use dailies_domain::session::{OwnedResource, ResourceKind, SessionId, SetupState};
@@ -37,7 +37,10 @@ use crate::git::{self, GitError};
 use crate::procs::{self, CommandError, Listed, Process, ProcessGroup, SourceError, allocate_port};
 use crate::proxy::ca::{CaError, TlsFiles};
 use crate::store::{NewSession, SessionRecord, SessionRow, StoreError};
+use crate::workflows::OUTPUT_SHOWN;
 use crate::workflows::database::{self, ReadConnectionError};
+use crate::workflows::hooks::{self, HookError};
+use crate::workflows::values::{SessionValues, path_name};
 
 /// The process the session URL routes to when the config's `[proxy] process` names none
 /// (EN-5).
@@ -47,9 +50,6 @@ fn default_routed_process() -> ProcessName {
 
 /// How long the routed process gets to start accepting connections.
 const START_TIMEOUT: Duration = Duration::from_secs(30);
-
-/// Output lines shown when a process exits during setup.
-const OUTPUT_SHOWN: usize = 10;
 
 pub(crate) async fn run(
     core: &Core,
@@ -235,6 +235,9 @@ async fn set_up(
     rewrite_env_file(reference, &env, &values, Pass::Full).await?;
     if let Some(after) = &config.database.after {
         run_after(core, reference, &after.value, database.as_ref(), &values).await?;
+    }
+    for hook in [LifecycleHook::AfterCreate, LifecycleHook::BeforeStart] {
+        hooks::run(core, reference, hook, &config.hooks, &values).await?;
     }
     let processes = start_processes(core, reference, &specs, &routed, &values).await?;
     // The routed process is among the processes exactly when the route was prepared.
@@ -674,63 +677,13 @@ async fn run_in_worktree(
     output: impl Fn(&str) + Send + Sync + 'static,
     failed: impl FnOnce(CommandError) -> SetupError,
 ) -> Result<(), SetupError> {
+    let no_variables = BTreeMap::new();
+    let worktree = &session.worktree;
     tokio::select! {
-        ran = procs::run_to_end(command, &session.worktree, OUTPUT_SHOWN, output) => {
+        ran = procs::run_to_end(command, worktree, &no_variables, OUTPUT_SHOWN, output) => {
             ran.map_err(failed)
         }
         () = core.stopped() => Err(SetupError::HostStopping),
-    }
-}
-
-/// What a session's placeholders stand for, once its ports are allocated and its route
-/// prepared.
-struct SessionValues<'a> {
-    session: &'a SessionRow,
-    host: &'a SessionHost,
-    proxy_port: u16,
-    ports: &'a BTreeMap<ProcessName, u16>,
-    /// The session host's certificate, when the session has a route.
-    tls: Option<&'a TlsFiles>,
-    /// What `{{database}}` stands for, when the session has a database.
-    database: Option<&'a str>,
-}
-
-impl SessionValues<'_> {
-    /// The value of `placeholder` in the env file. `{{database}}` has none when the session
-    /// has no database, and `{{database_url}}` none yet, as SQLite databases have no URL
-    /// (EN-3).
-    fn env_value(&self, placeholder: &Placeholder) -> Option<String> {
-        match placeholder {
-            Placeholder::Url => Some(self.host.url(self.proxy_port)),
-            Placeholder::Domain => Some(self.host.to_string()),
-            Placeholder::Session => Some(self.session.slug.to_string()),
-            Placeholder::Branch => Some(self.session.branch.clone()),
-            Placeholder::Port(name) => self.ports.get(name).map(u16::to_string),
-            Placeholder::ProxyPort => Some(self.proxy_port.to_string()),
-            Placeholder::TlsCert => self.tls.map(|files| path_name(&files.certificate)),
-            Placeholder::TlsKey => self.tls.map(|files| path_name(&files.key)),
-            Placeholder::Database => self.database.map(str::to_owned),
-            Placeholder::DatabaseUrl => None,
-        }
-    }
-
-    /// The value of `placeholder` in a command. `{{branch}}` has none on purpose: a branch
-    /// name may hold shell syntax, and commands run through a shell.
-    fn command_value(&self, placeholder: &Placeholder) -> Option<String> {
-        match placeholder {
-            Placeholder::Branch => None,
-            other => self.env_value(other),
-        }
-    }
-
-    /// The `DAILIES_*` variables every process of the session gets (ADR-0005).
-    fn variables(&self) -> Result<BTreeMap<String, String>, PortVariableClash> {
-        dailies_variables(
-            &self.host.url(self.proxy_port),
-            &self.session.slug,
-            self.env_value(&Placeholder::Database).as_deref(),
-            self.ports,
-        )
     }
 }
 
@@ -972,10 +925,6 @@ async fn set_setup(
         .await
 }
 
-fn path_name(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
-}
-
 fn git_failed(error: &GitError) -> ApiError {
     ApiError::failed("git failed", error)
 }
@@ -1030,6 +979,8 @@ enum SetupError {
     AfterCommand(#[source] MissingValue),
     #[error("[database] after failed")]
     After(#[source] CommandError),
+    #[error(transparent)]
+    Hook(#[from] HookError),
     #[error("could not list the processes with `{}`", kind.list_command())]
     ListProcesses {
         kind: ProcessSourceKind,

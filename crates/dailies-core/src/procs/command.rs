@@ -5,6 +5,7 @@
 //! Like a process, it runs through `sh -c` in a process group of its own, so whatever it
 //! started stops with it: right after it exits, and when the run is dropped before then.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 use std::process::ExitStatus;
@@ -23,16 +24,20 @@ use super::process::{group_of, keep_in, read_lines, shell, signal_group};
 /// process group closes it, unless something the command started left the group.
 const OUTPUT_GRACE: Duration = Duration::from_secs(1);
 
-/// Runs `command` with `sh -c` in `dir` until it exits, handing each line it writes to
-/// stdout or stderr to `output` as it comes. Fails unless the command exits with status 0,
-/// with the last `kept` lines it wrote.
+/// Runs `command` with `sh -c` in `dir`, with `variables` added to its environment, until
+/// it exits, handing each line it writes to stdout or stderr to `output` as it comes. Fails
+/// unless the command exits with status 0, with the last `kept` lines it wrote.
 pub(crate) async fn run_to_end(
     command: &str,
     dir: &Path,
+    variables: &BTreeMap<String, String>,
     kept: usize,
     output: impl Fn(&str) + Send + Sync + 'static,
 ) -> Result<(), CommandError> {
-    let mut child = shell(command, dir).spawn().map_err(CommandError::Spawn)?;
+    let mut child = shell(command, dir)
+        .envs(variables)
+        .spawn()
+        .map_err(CommandError::Spawn)?;
     let mut group = Group(group_of(&child));
 
     let output = Arc::new(output);
