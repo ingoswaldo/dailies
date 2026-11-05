@@ -249,6 +249,9 @@ pub struct ConfigView {
     /// The effective config as TOML, each value followed by a comment naming where it came
     /// from: the stack preset, `.dailies.toml` or `.dailies.local.toml`.
     pub text: String,
+    /// Where new worktree sessions won't read the config shown, why, and how to fix it.
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 /// A project.

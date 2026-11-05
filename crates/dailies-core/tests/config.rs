@@ -124,6 +124,43 @@ async fn an_unknown_placeholder_in_the_local_file_is_refused_naming_that_file() 
 }
 
 #[tokio::test]
+async fn an_uncommitted_dailies_toml_is_shown_with_a_note_that_new_sessions_wont_read_it() {
+    let host = TestHost::start().await;
+    let repo = host.repo("shop");
+    std::fs::write(repo.join(".dailies.toml"), "stack = \"laravel\"\n").unwrap();
+    host.core().add_project(&repo).await.unwrap();
+
+    let config = host.core().config("shop").await.unwrap();
+
+    assert!(
+        line_setting(&config.text, "stack").ends_with("# .dailies.toml"),
+        "{}",
+        config.text
+    );
+    let note = config.note.unwrap_or_default();
+    for expected in [
+        ".dailies.toml",
+        "isn't committed",
+        "new worktree sessions",
+        ".dailies.local.toml",
+    ] {
+        assert!(note.contains(expected), "no {expected} in: {note}");
+    }
+}
+
+#[tokio::test]
+async fn a_committed_dailies_toml_is_shown_without_a_note() {
+    let host = TestHost::start().await;
+    let repo = host.repo("shop");
+    support::commit_config(&repo, "stack = \"laravel\"\n");
+    host.core().add_project(&repo).await.unwrap();
+
+    let config = host.core().config("shop").await.unwrap();
+
+    assert_eq!(config.note, None);
+}
+
+#[tokio::test]
 async fn a_project_without_config_files_sets_nothing() {
     let host = TestHost::start().await;
     let repo = host.repo("bare");
