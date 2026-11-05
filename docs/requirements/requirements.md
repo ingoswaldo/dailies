@@ -148,7 +148,7 @@ Each worktree session gets an **environment**. The main checkout has none in Dai
 | EN-12 | **Herd delegation**: for a Laravel project served by Laravel Herd, create and manage the session via Herd Workspaces instead of the built-in environment layer. | P2 |
 | EN-13 | Per-session `docker compose` stack with a unique project name, for apps that need it. | P2 |
 | EN-14 | Open two sessions in the browser side by side (e.g. two agents' results, or a session vs main). | P1 |
-| EN-15 | **The app works under the HTTPS session URL without code changes**: the app sees requests as HTTPS (Laravel: the preset's `server` process tells PHP the request is secure), and the Vite dev server, including hot reload, works on the session page. The exact Vite approach is settled by an M0 spike. | P0 |
+| EN-15 | **The app works under the HTTPS session URL without code changes**: the app sees requests as HTTPS (Laravel: the preset's `server` process tells PHP the request is secure), and the Vite dev server, including hot reload, works on the session page: Vite stays on plain HTTP on loopback, which Chrome lets an HTTPS page load from. ([ADR-0010](../adr/0010-laravel-and-vite-under-the-https-session-url.md)) | P0 |
 | EN-16 | Session database actions: **Re-clone from main** and **Reset empty** (then the `after` command). | P1 |
 
 ### 7.5 Review and Git
@@ -239,7 +239,9 @@ dir      = "node_modules"
 command  = "npm ci"
 
 [processes]
-from = "artisan-dev"               # process source; older Laravel falls back to server/queue/vite defaults
+from   = "artisan-dev"             # process source; older Laravel falls back to a queue listener
+server = "php -S 127.0.0.1:{{ports.server}} -t public '{{laravel.router}}'"   # requests read as HTTPS
+vite   = "npm run dev -- --host 127.0.0.1 --port {{ports.vite}} --strictPort"  # with a package.json
 
 [proxy]
 process = "server"                 # the process that receives the session URL
@@ -274,7 +276,7 @@ mode  = "clone"
 after = "bin/rails db:prepare"
 ```
 
-**Placeholders:** `{{url}}` (full session URL), `{{domain}}` (host without port), `{{session}}` (slug), `{{branch}}`, `{{database}}`, `{{database_url}}`, `{{ports.<process>}}`, `{{proxy_port}}`, `{{tls.cert}}`, `{{tls.key}}`.
+**Placeholders:** `{{url}}` (full session URL), `{{domain}}` (host without port), `{{session}}` (slug), `{{branch}}`, `{{database}}`, `{{database_url}}`, `{{ports.<process>}}`, `{{proxy_port}}`, `{{tls.cert}}`, `{{tls.key}}`, `{{laravel.router}}` (Dailies' router for PHP's built-in server, which tells Laravel the request is HTTPS).
 
 ## 10. Architecture
 
@@ -326,9 +328,9 @@ The pre-build validation spike (trying Herd Workspaces and isola + Orca first) w
 | Database cloning differs per engine and can be slow for large DBs. | Server-side SQL cloning for MySQL (no data through the host); `empty` + `after` command as the fast alternative; Postgres template cloning in M2. |
 | Agent state from raw PTY output is unreliable. | The agent's own hooks where available (Claude Code); clearly labeled heuristics otherwise; ACP in M3. |
 | macOS doesn't resolve `*.localhost` subdomains: Safari, Node and server-side code fail; only Chrome and Firefox resolve them themselves. | Chrome/Firefox in M0; opt-in resolver + port 443 in M1 (needs research: whether macOS honors `/etc/resolver/localhost`). |
-| Laravel behind a TLS proxy sees plain HTTP by default (no trusted proxies), so it generates `http://` links. | The Laravel preset's `server` process tells PHP the request is HTTPS without app changes; verified in the M0 spike. |
-| `laravel-vite-plugin` derives Vite's host from `APP_URL` including its port, and Node can't resolve `*.localhost` on macOS, so its TLS env vars don't work with session URLs. | M0 spike compares plain Vite on `http://localhost` (treated as secure by Chrome), a proxy route for Vite, and TLS env vars once clean URLs exist. |
-| `php artisan dev` only exists in recent Laravel 13 releases. | The preset falls back to `serve`, `queue:listen` and `npm run dev` when `dev:list` is unavailable. |
+| Laravel behind a TLS proxy sees plain HTTP by default (no trusted proxies), so it generates `http://` links. | The Laravel preset's `server` process runs Dailies' router, which tells PHP the request is HTTPS, without app changes; verified on vensure and techdepcrm in the M0 spike ([ADR-0010](../adr/0010-laravel-and-vite-under-the-https-session-url.md)). |
+| `laravel-vite-plugin` derives Vite's host from `APP_URL` including its port, and Node can't resolve `*.localhost` on macOS, so its TLS env vars don't work with session URLs. | Vite stays on plain HTTP at `127.0.0.1` on its own port, which Chrome treats as secure; verified with hot reload in the M0 spike ([ADR-0010](../adr/0010-laravel-and-vite-under-the-https-session-url.md)). Safari waits for clean URLs. |
+| `php artisan dev` only exists in recent Laravel 13 releases. | The preset falls back to `queue:listen` when `dev:list` is unavailable; its own `server` and `vite` run either way. |
 | Sail's app user can't create databases. | Admin login (Sail default: `root` with `DB_PASSWORD`), overridable locally. |
 | Three UI shells are a lot for one person. | Strict "logic in core" rule; Linux/Windows after the macOS MVP. |
 | Crowded market, fast-moving competitors. | Stay focused on the environment niche; interoperate rather than compete on orchestration. |
