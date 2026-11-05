@@ -5,6 +5,7 @@
 //! fails halfway can still be cut cleanly.
 
 use std::collections::{BTreeMap, HashSet};
+use std::fmt;
 use std::io;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
@@ -387,11 +388,23 @@ async fn bring_in_dependencies(
 ) -> Result<(), SetupError> {
     for pair in pairs {
         match env::reuse(&session.project.path, &session.worktree, pair).await? {
-            Reuse::Cloned => info!(
-                session = %reference,
-                dir = %pair.dir,
-                "cloned a dependency folder from the main checkout"
-            ),
+            Reuse::Cloned => {
+                info!(
+                    session = %reference,
+                    dir = %pair.dir,
+                    "cloned a dependency folder from the main checkout"
+                );
+                if let Some(after_clone) = &pair.after_clone {
+                    let which = PairCommand::AfterClone;
+                    run_pair_command(core, session, reference, &pair.dir, which, after_clone)
+                        .await?;
+                    info!(
+                        session = %reference,
+                        dir = %pair.dir,
+                        "ran a cloned dependency folder's after_clone command"
+                    );
+                }
+            }
             Reuse::Install(reason) => {
                 info!(
                     session = %reference,
@@ -399,7 +412,8 @@ async fn bring_in_dependencies(
                     reason = %reason,
                     "installing a dependency folder with its install command"
                 );
-                install(core, session, reference, pair).await?;
+                let which = PairCommand::Install;
+                run_pair_command(core, session, reference, &pair.dir, which, &pair.command).await?;
                 info!(session = %reference, dir = %pair.dir, "installed a dependency folder");
             }
             Reuse::LeftOut(reason) => warn!(
@@ -414,29 +428,62 @@ async fn bring_in_dependencies(
     Ok(())
 }
 
-/// Runs `pair`'s install command in the worktree, its output going to the setup log, the
-/// host's log for now. It runs before the session has ports or a database, so no
-/// placeholder has a value in it yet.
-async fn install(
+/// One of a dependency pair's commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PairCommand {
+    /// `command`, which makes the folder when it wasn't cloned.
+    Install,
+    /// `after_clone`, which runs once the folder was cloned.
+    AfterClone,
+}
+
+impl PairCommand {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Install => "install",
+            Self::AfterClone => "after_clone",
+        }
+    }
+}
+
+impl fmt::Display for PairCommand {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Runs `template`, one of the commands of the dependency pair for `dir`, in the worktree,
+/// its output going to the setup log, the host's log for now. It runs before the session
+/// has ports or a database, so no placeholder has a value in it yet.
+async fn run_pair_command(
     core: &Core,
     session: &SessionRow,
     reference: &SessionRef,
-    pair: &DependencyPair,
+    dir: &CheckoutPath,
+    which: PairCommand,
+    template: &Template,
 ) -> Result<(), SetupError> {
-    let command = pair
-        .command
+    let command = template
         .render(|_| None)
-        .map_err(|source| SetupError::InstallCommand {
-            dir: pair.dir.clone(),
+        .map_err(|source| SetupError::PairCommandValue {
+            dir: dir.clone(),
+            command: which,
             source,
         })?;
-    let (logged_session, logged_dir) = (reference.clone(), pair.dir.clone());
+    let (logged_session, logged_dir) = (reference.clone(), dir.clone());
     let output = move |line: &str| {
-        info!(session = %logged_session, dir = %logged_dir, line, "install output");
+        info!(
+            session = %logged_session,
+            dir = %logged_dir,
+            command = %which,
+            line,
+            "dependency command output"
+        );
     };
     run_in_worktree(core, session, &command, output, |source| {
-        SetupError::Install {
-            dir: pair.dir.clone(),
+        SetupError::PairCommand {
+            dir: dir.clone(),
+            command: which,
             source,
         }
     })
@@ -976,15 +1023,17 @@ enum SetupError {
     Copy(#[from] CopyError),
     #[error(transparent)]
     Deps(#[from] DepsError),
-    #[error("could not fill in the install command of {dir}")]
-    InstallCommand {
+    #[error("could not fill in the {command} command of {dir}")]
+    PairCommandValue {
         dir: CheckoutPath,
+        command: PairCommand,
         #[source]
         source: MissingValue,
     },
-    #[error("could not install {dir}")]
-    Install {
+    #[error("the {command} command of {dir} failed")]
+    PairCommand {
         dir: CheckoutPath,
+        command: PairCommand,
         #[source]
         source: CommandError,
     },

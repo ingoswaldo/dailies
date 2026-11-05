@@ -2,6 +2,7 @@
 //! `.dailies.local.toml`, merging them over the stack preset, and showing the result.
 
 use dailies_domain::config::merge::{Config, Origin, Sourced};
+use dailies_domain::config::placeholders::Template;
 use dailies_domain::config::presets::Stack;
 use dailies_domain::config::schema::{BaseBranch, Layer};
 
@@ -58,9 +59,10 @@ user         = "root"
 password_env = "DB_PASSWORD"       # read from the session's env file
 
 [[install]]                        # dependency pairs; npm, yarn and pnpm lockfiles are detected
-lockfile = "composer.lock"
-dir      = "vendor"
-command  = "composer install"
+lockfile    = "composer.lock"
+dir         = "vendor"
+command     = "composer install"
+after_clone = "composer run-script post-autoload-dump"   # runs only when vendor was cloned
 
 [[install]]
 lockfile = "package-lock.json"
@@ -198,6 +200,34 @@ fn an_unknown_table_is_an_error_naming_its_line() {
 }
 
 #[test]
+fn an_install_pair_can_name_a_command_that_runs_after_its_folder_is_cloned() {
+    let text = "[[install]]\nlockfile = \"composer.lock\"\ndir = \"vendor\"\n\
+                command = \"composer install\"\nafter_clone = \"composer dump-autoload\"\n";
+
+    let layer = Layer::parse(text).unwrap_or_else(|error| panic!("{error}"));
+
+    let [pair] = layer.install.unwrap().try_into().unwrap();
+    assert_eq!(
+        pair.after_clone.as_ref().map(Template::as_str),
+        Some("composer dump-autoload")
+    );
+}
+
+#[test]
+fn after_clone_is_optional_in_an_install_pair() {
+    let text = "[[install]]\nlockfile = \"a\"\ndir = \"b\"\ncommand = \"c\"\n";
+
+    let [pair] = Layer::parse(text)
+        .unwrap()
+        .install
+        .unwrap()
+        .try_into()
+        .unwrap();
+
+    assert_eq!(pair.after_clone, None);
+}
+
+#[test]
 fn an_unknown_key_in_an_install_pair_is_an_error() {
     let text = "[[install]]\nlockfile = \"a\"\ndir = \"b\"\ncommand = \"c\"\ncmd = \"d\"\n";
 
@@ -227,6 +257,7 @@ fn placeholders_are_checked_in_every_command() {
         "[hooks]\nafter_create = [\"{{nope}}\"]\n",
         "[processes]\nweb = \"{{nope}}\"\n",
         "[[install]]\nlockfile = \"a\"\ndir = \"b\"\ncommand = \"{{nope}}\"\n",
+        "[[install]]\nlockfile = \"a\"\ndir = \"b\"\ncommand = \"c\"\nafter_clone = \"{{nope}}\"\n",
     ] {
         let (_, message) = parse_error(text);
         assert!(message.contains("{{nope}}"), "{text}: {message}");
@@ -501,6 +532,27 @@ fn a_list_replaces_the_whole_list_before_it() {
         .map(|pair| pair.lockfile.as_str())
         .collect();
     assert_eq!(lockfiles, ["bun.lock"]);
+}
+
+#[test]
+fn a_project_that_lists_its_pairs_sets_or_clears_the_presets_after_clone() {
+    let config = merged(
+        "stack = \"laravel\"\n\
+         [[install]]\nlockfile = \"composer.lock\"\ndir = \"vendor\"\n\
+         command = \"composer install\"\nafter_clone = \"php artisan filament:upgrade\"\n\
+         [[install]]\nlockfile = \"backend/composer.lock\"\ndir = \"backend/vendor\"\n\
+         command = \"composer install\"\n",
+        "",
+    );
+
+    let install = config.install.unwrap();
+    assert_eq!(install.origin, Origin::File);
+    let after_clone: Vec<Option<&str>> = install
+        .value
+        .iter()
+        .map(|pair| pair.after_clone.as_ref().map(Template::as_str))
+        .collect();
+    assert_eq!(after_clone, [Some("php artisan filament:upgrade"), None]);
 }
 
 #[test]

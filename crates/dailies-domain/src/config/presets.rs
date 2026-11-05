@@ -43,6 +43,9 @@ password_env = "DB_PASSWORD"
 lockfile = "composer.lock"
 dir = "vendor"
 command = "composer install"
+# A cloned vendor skipped the scripts composer install runs, which make untracked files
+# such as Filament's published assets.
+after_clone = "composer run-script post-autoload-dump"
 
 [processes]
 from = "artisan-dev"
@@ -211,6 +214,7 @@ impl JsPackageManager {
                 .install_command()
                 .parse()
                 .expect("install commands have no placeholders"),
+            after_clone: None,
         }
     }
 }

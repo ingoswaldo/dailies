@@ -39,6 +39,7 @@ before_delete = ["php artisan queue:clear"]  # .dailies.toml
 lockfile = "composer.lock"
 dir = "vendor"
 command = "composer install"
+after_clone = "composer run-script post-autoload-dump"
 
 [[install]]  # laravel preset
 lockfile = "package-lock.json"

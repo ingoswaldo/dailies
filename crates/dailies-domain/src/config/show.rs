@@ -169,6 +169,9 @@ fn dependency_pair(pair: &DependencyPair, origin: Origin) -> Section {
     );
     section.line(format!("dir = {}", string(pair.dir.as_str())), None);
     section.line(format!("command = {}", pair.command.to_toml()), None);
+    if let Some(after_clone) = &pair.after_clone {
+        section.line(format!("after_clone = {}", after_clone.to_toml()), None);
+    }
     section
 }
 

@@ -135,7 +135,7 @@ Each worktree session gets an **environment**. The main checkout has none in Dai
 | ID | Requirement | Priority |
 |----|-------------|----------|
 | EN-1 | **Copy or link gitignored files** listed in config: `[copy] files` are copied, `[copy] link` are symlinked to the main checkout (`.env`, certs, `config/master.key`, `storage/app/public`…). | P0 |
-| EN-2 | **Dependencies**: for each dependency pair (lockfile → directory → install command), reuse the main checkout's directory by copy-on-write clone when the lockfile is identical; otherwise run the install command. | P0 |
+| EN-2 | **Dependencies**: for each dependency pair (lockfile → directory → install command), reuse the main checkout's directory by copy-on-write clone when the lockfile is identical, then run the pair's optional `after_clone` command (for what the install would have done besides filling the directory, such as Composer's `post-autoload-dump` scripts); otherwise run the install command. | P0 |
 | EN-3 | **Session database** per worktree session, modes `shared` / `clone` / `empty`, plus an `after` command (e.g. migrate). Engines: SQLite, MySQL (P0); PostgreSQL, MariaDB (P1). Created on the project's shared services ([ADR-0007](../adr/0007-session-databases-use-an-admin-login-and-server-side-cloning.md)): the connection is read from the env file through the preset; Sail container host names become `127.0.0.1` and the published port; an admin login creates the database and grants the app user access; MySQL is cloned on the server with SQL, so no client tools are needed. If the shared services are down, setup stops with a clear message. | P0 (SQLite, MySQL) |
 | EN-4 | **Env rewriting**: the worktree's env file (default `.env`) is the source of truth and is rewritten with the session's values (`APP_URL`, `DB_DATABASE`/`DATABASE_URL`, `SESSION_DOMAIN`, `SANCTUM_STATEFUL_DOMAINS`, CORS origins, any key in config) using placeholders like `{{url}}`, `{{domain}}`, `{{session}}`, `{{branch}}`, `{{database}}`, `{{ports.<process>}}`. `DAILIES_*` variables are also injected into every process. ([ADR-0005](../adr/0005-session-env-file-is-the-source-of-truth.md)) | P0 |
 | EN-5 | **Multiple processes per environment** (web server, queue workers, scheduler, Vite, websockets), each supervised separately with its own allocated port (`{{ports.<name>}}`, `SERVER_PORT`/`PORT`) and injected env. The list comes from a **process source**: Laravel's `php artisan dev:list --json` (Laravel with `artisan dev`; older versions fall back to preset defaults), Rails' `Procfile.dev` (P1), or the `[processes]` table, whose entries add to or override the imported ones. The process named `server` or `web` (configurable) receives the session URL. ([ADR-0006](../adr/0006-laravel-processes-come-from-artisan-dev.md)) | P0 |
@@ -210,7 +210,7 @@ before_delete = ["php artisan queue:clear"]
 
 Never run `php artisan key:generate` in a hook when cloning: a new `APP_KEY` makes encrypted columns and stored sessions in the cloned database unreadable.
 
-What the `laravel` preset supplies (each can be overridden in either file):
+What the `laravel` preset supplies (each can be overridden in either file); listing `[[install]]` replaces all of its pairs, so a project changes or drops the Composer pair's `after_clone` by listing its pairs with or without it):
 
 ```toml
 base_branch = "<main checkout's current branch>"
@@ -229,9 +229,10 @@ SERVER_PORT              = "{{ports.server}}"
 keys = "DB_*"                      # DB_CONNECTION, DB_HOST, DB_PORT, DB_DATABASE, DB_USERNAME, DB_PASSWORD
 
 [[install]]                        # dependency pairs; npm, yarn and pnpm lockfiles are detected
-lockfile = "composer.lock"
-dir      = "vendor"
-command  = "composer install"
+lockfile    = "composer.lock"
+dir         = "vendor"
+command     = "composer install"
+after_clone = "composer run-script post-autoload-dump"   # runs only when vendor was cloned
 
 [[install]]
 lockfile = "package-lock.json"
