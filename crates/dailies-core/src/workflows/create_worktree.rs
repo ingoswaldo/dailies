@@ -228,6 +228,7 @@ async fn set_up(
         None
     };
     let values = SessionValues {
+        home: &core.home,
         session,
         host: &host,
         proxy_port: core.proxy_port,
@@ -302,6 +303,7 @@ async fn list_processes(
     };
     let kind = source.value;
     let values = SessionValues {
+        home: &core.home,
         session,
         host,
         proxy_port: core.proxy_port,

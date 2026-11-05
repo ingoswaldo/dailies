@@ -28,7 +28,8 @@ fn session_value(placeholder: &Placeholder) -> Option<String> {
         | Placeholder::DatabaseUrl
         | Placeholder::Port(_)
         | Placeholder::TlsCert
-        | Placeholder::TlsKey => return None,
+        | Placeholder::TlsKey
+        | Placeholder::LaravelRouter => return None,
     };
     Some(value.to_owned())
 }

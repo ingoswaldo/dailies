@@ -76,7 +76,7 @@ dailies/
     └── dailies-cli/
 ```
 
-Everything Dailies writes at runtime lives under `~/.dailies/`: the store (`dailies.db`), the host lock file, the control token, the CA and certificates, logs, and `worktrees/<project>/<slug>`.
+Everything Dailies writes at runtime lives under `~/.dailies/`: the store (`dailies.db`), the host lock file, the control token, the CA and certificates, the Laravel router for PHP's built-in server (`laravel/router.php`), logs, and `worktrees/<project>/<slug>`.
 
 ---
 
@@ -440,7 +440,7 @@ Not needed for M0: `agents`, `herd`, `ffi`.
 | EN-11 | `core/supervisor/idle_watcher`, `proxy/activity` |
 | EN-12 | `herd/detect`, `herd/workspace` |
 | EN-13 | (P2 — future `dailies-compose` feature crate) |
-| EN-15 | `domain/config/presets` (Laravel `server` process, Vite settings), `proxy/ca/leaf` |
+| EN-15 | `domain/config/presets` (Laravel `server` and `vite` processes), `procs/laravel_router`, `proxy/ca/leaf` |
 | EN-16 | `db/service` |
 | RV-1 | `git/diff` |
 | RV-2 | `git/stage`, `git/commit` |

@@ -16,6 +16,7 @@ use tracing::{info, warn};
 use self::lock::{HostInfo, HostLock, LockError};
 use crate::DailiesHome;
 use crate::app::Core;
+use crate::procs;
 use crate::proxy::auth::Token;
 use crate::proxy::ca::{Authority, Certificates};
 use crate::proxy::control::ControlServer;
@@ -199,8 +200,8 @@ struct Prepared {
 }
 
 /// The blocking part of starting: creates `$DAILIES_HOME`, takes the lock, loads the
-/// control token and the certificate authority (making them the first time), and opens
-/// the store.
+/// control token and the certificate authority (making them the first time), writes the
+/// Laravel router, and opens the store.
 fn prepare(home: &DailiesHome) -> Result<Prepared, HostError> {
     home.create().map_err(|source| HostError::Home {
         path: home.root().to_owned(),
@@ -227,6 +228,11 @@ fn prepare(home: &DailiesHome) -> Result<Prepared, HostError> {
     })?;
     let authority = Authority::load_or_create(&home.ca_dir())
         .map_err(|error| HostError::CertificateAuthority(Box::new(error)))?;
+    let router = home.laravel_router();
+    procs::laravel_router::write(&router).map_err(|source| HostError::Home {
+        path: router,
+        source,
+    })?;
     let mut store = Store::open(&home.store_file())?;
     let unfinished = store.fail_unfinished_setups(SETUP_INTERRUPTED)?;
     if unfinished > 0 {

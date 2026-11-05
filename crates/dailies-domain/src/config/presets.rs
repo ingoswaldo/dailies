@@ -11,9 +11,15 @@ use super::schema::{BaseBranch, DependencyPair, Layer};
 use crate::environment::ProcessSpec;
 
 /// The laravel preset as requirements §9 lists it, except for what depends on the project:
-/// the base branch, and the JavaScript dependency pair, which follows the lockfile the
-/// project has. It never runs `php artisan key:generate`: a new `APP_KEY` makes encrypted
-/// columns and stored sessions in a cloned database unreadable.
+/// the base branch, the JavaScript dependency pair, which follows the lockfile the project
+/// has, and `vite`, which runs only when the project has a `package.json`. It never runs
+/// `php artisan key:generate`: a new `APP_KEY` makes encrypted columns and stored sessions
+/// in a cloned database unreadable.
+///
+/// `server` and `vite` replace what `artisan dev` lists by those names, so the app works
+/// under the HTTPS session URL unchanged (EN-15, ADR-0010): PHP's own server, as `php
+/// artisan serve` runs it, with Dailies' router telling Laravel the request is HTTPS; and
+/// Vite on its own port on loopback, which Chrome lets an HTTPS page load from.
 const LARAVEL: &str = r#"
 [env]
 file = ".env"
@@ -40,6 +46,7 @@ command = "composer install"
 
 [processes]
 from = "artisan-dev"
+server = "php -S 127.0.0.1:{{ports.server}} -t public '{{laravel.router}}'"
 
 [proxy]
 process = "server"
@@ -66,10 +73,21 @@ impl Stack {
             Self::Laravel => {
                 let mut layer = Layer::parse(LARAVEL).expect("the laravel preset is valid");
                 layer.base_branch = Some(BaseBranch::MainCheckout);
+                let manager = JsPackageManager::detect(&has_file);
                 layer
                     .install
                     .get_or_insert_default()
-                    .push(JsPackageManager::detect(has_file).dependency_pair());
+                    .push(manager.dependency_pair());
+                if has_file("package.json") {
+                    let vite = manager
+                        .vite_command()
+                        .parse()
+                        .expect("vite commands name only the vite port");
+                    layer.processes.entries.insert(
+                        "vite".parse().expect("`vite` is a valid process name"),
+                        vite,
+                    );
+                }
                 layer
             }
         }
@@ -78,23 +96,16 @@ impl Stack {
 
 impl Stack {
     /// The processes an environment runs when the preset's process source isn't there:
-    /// for laravel, a Laravel without `artisan dev` (before 13). `has_file` says whether the
-    /// checkout has a file with this name at its top. `server` receives the session URL.
-    pub fn fallback_processes(self, has_file: impl Fn(&str) -> bool) -> Vec<ProcessSpec> {
+    /// for laravel, a Laravel without `artisan dev` (before 13), which gets a queue
+    /// listener here, and `server` and `vite` from the preset's `[processes]` entries.
+    pub fn fallback_processes(self) -> Vec<ProcessSpec> {
         match self {
-            Self::Laravel => [
-                ("server", "php artisan serve"),
-                ("queue", "php artisan queue:listen --tries=1"),
-                ("vite", JsPackageManager::detect(has_file).run_dev_command()),
-            ]
-            .into_iter()
-            .map(|(name, command)| ProcessSpec {
-                name: name.parse().expect("fallback process names are valid"),
-                command: command
+            Self::Laravel => vec![ProcessSpec {
+                name: "queue".parse().expect("`queue` is a valid process name"),
+                command: "php artisan queue:listen --tries=1"
                     .parse()
-                    .expect("fallback commands have no placeholders"),
-            })
-            .collect(),
+                    .expect("the queue command has no placeholders"),
+            }],
         }
     }
 }
@@ -175,12 +186,15 @@ impl JsPackageManager {
         }
     }
 
-    /// Runs the `dev` script of `package.json`, as Laravel's own `artisan dev` does.
-    fn run_dev_command(self) -> &'static str {
+    /// Runs the `dev` script of `package.json`, as Laravel's own `artisan dev` does, with
+    /// Vite on loopback on the port Dailies gave it, failing rather than taking another.
+    /// npm passes arguments to the script only after `--`; pnpm and yarn pass them as they
+    /// are, and pnpm would pass a `--` on too.
+    fn vite_command(self) -> &'static str {
         match self {
-            Self::Npm => "npm run dev",
-            Self::Pnpm => "pnpm run dev",
-            Self::Yarn => "yarn run dev",
+            Self::Npm => "npm run dev -- --host 127.0.0.1 --port {{ports.vite}} --strictPort",
+            Self::Pnpm => "pnpm run dev --host 127.0.0.1 --port {{ports.vite}} --strictPort",
+            Self::Yarn => "yarn run dev --host 127.0.0.1 --port {{ports.vite}} --strictPort",
         }
     }
 

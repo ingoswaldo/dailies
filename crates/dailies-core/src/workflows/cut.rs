@@ -107,6 +107,7 @@ async fn run_before_delete(
     let host = SessionHost::new(&session.project.name, &session.slug);
     let tls = owns(ResourceKind::Route).then(|| core.certificates.files(&host.to_string()));
     let values = SessionValues {
+        home: &core.home,
         session,
         host: &host,
         proxy_port: core.proxy_port,

@@ -8,12 +8,14 @@ use dailies_domain::config::placeholders::Placeholder;
 use dailies_domain::environment::{PortVariableClash, ProcessName, dailies_variables};
 use dailies_domain::session_url::SessionHost;
 
+use crate::DailiesHome;
 use crate::proxy::ca::TlsFiles;
 use crate::store::SessionRow;
 
 /// What a session's placeholders stand for, once its ports are allocated and its route
 /// prepared.
 pub(super) struct SessionValues<'a> {
+    pub(super) home: &'a DailiesHome,
     pub(super) session: &'a SessionRow,
     pub(super) host: &'a SessionHost,
     pub(super) proxy_port: u16,
@@ -38,6 +40,7 @@ impl SessionValues<'_> {
             Placeholder::ProxyPort => Some(self.proxy_port.to_string()),
             Placeholder::TlsCert => self.tls.map(|files| path_name(&files.certificate)),
             Placeholder::TlsKey => self.tls.map(|files| path_name(&files.key)),
+            Placeholder::LaravelRouter => Some(path_name(&self.home.laravel_router())),
             Placeholder::Database => self.database.map(str::to_owned),
             Placeholder::DatabaseUrl => None,
         }

@@ -61,8 +61,20 @@ impl TestHost {
             .unwrap_or_else(|error| panic!("GET https://{host}/ failed: {error}"))
     }
 
+    /// `GET <path>` through the proxy, as [`get`](Self::get) does for `/`: the whole
+    /// response, headers included.
+    pub async fn get_path(&self, host: &str, path: &str) -> String {
+        self.try_get_path(host, path)
+            .await
+            .unwrap_or_else(|error| panic!("GET https://{host}{path} failed: {error}"))
+    }
+
     /// [`get`](Self::get), but a failed connection or TLS handshake is returned.
     pub async fn try_get(&self, host: &str) -> std::io::Result<String> {
+        self.try_get_path(host, "/").await
+    }
+
+    async fn try_get_path(&self, host: &str, path: &str) -> std::io::Result<String> {
         use std::sync::Arc;
 
         use rustls::pki_types::pem::PemObject;
@@ -87,7 +99,8 @@ impl TestHost {
             .await?;
         stream
             .write_all(
-                format!("GET / HTTP/1.1\r\nhost: {host}\r\nconnection: close\r\n\r\n").as_bytes(),
+                format!("GET {path} HTTP/1.1\r\nhost: {host}\r\nconnection: close\r\n\r\n")
+                    .as_bytes(),
             )
             .await?;
         let mut response = String::new();
