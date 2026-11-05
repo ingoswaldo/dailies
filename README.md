@@ -59,13 +59,14 @@ files = [".env"]
 link = ["storage/app/public"]
 ```
 
-Then each dependency pair of `[[install]]` gets its folder. When the worktree's lockfile is the main checkout's byte for byte and the main checkout has the folder, the folder is cloned from it, which on APFS is near-instant and uses no extra space; elsewhere it is copied. Otherwise the pair's command runs in the worktree, and its output goes to the `dailies serve` log; if it fails, setup fails and shows its last lines. A pair whose lockfile the worktree doesn't have, or whose folder the worktree already has (from its branch, or from `[copy]`), is left out with a warning. The commands run before the session has ports or a database, so they can't use placeholders. The `laravel` preset lists `composer install` for `vendor`, and `npm ci` (or pnpm or yarn, following the lockfile) for `node_modules`; listing `[[install]]` yourself replaces its pairs.
+Then each dependency pair of `[[install]]` gets its folder. When the worktree's lockfile is the main checkout's byte for byte and the main checkout has the folder, the folder is cloned from it, which on APFS is near-instant and uses no extra space; elsewhere it is copied. A cloned folder then gets the pair's `after_clone` command, when it has one, for what the install would have done besides filling the folder. Otherwise the pair's command runs in the worktree, and its output goes to the `dailies serve` log; if it fails, setup fails and shows its last lines. The same goes for `after_clone`. A pair whose lockfile the worktree doesn't have, or whose folder the worktree already has (from its branch, or from `[copy]`), is left out with a warning. The commands run before the session has ports or a database, so they can't use placeholders. The `laravel` preset lists `composer install` for `vendor`, with `composer run-script post-autoload-dump` after a clone so scripts such as Filament's asset publishing still run, and `npm ci` (or pnpm or yarn, following the lockfile) for `node_modules`; listing `[[install]]` yourself replaces its pairs.
 
 ```toml
 [[install]]
 lockfile = "composer.lock"
 dir = "vendor"
 command = "composer install"
+after_clone = "composer run-script post-autoload-dump"   # optional; runs only when vendor was cloned
 ```
 
 When `[database] mode` is set, the session then gets its session database, from the connection the worktree's copied env file names through `[database.connection] keys` (`DB_*` reads `DB_CONNECTION`, then `DB_DATABASE` and, for MySQL, `DB_HOST`, `DB_PORT`, `DB_USERNAME` and `DB_PASSWORD`). The connection can be SQLite or MySQL. With `clone` or `empty`, setup fails when no `[env.set]` value uses `{{database}}`, since the env file would still name the main checkout's database. `shared` uses the main checkout's own database, with a warning in the log that migrations then change the main checkout's data. Every process gets `{{database}}` as `DAILIES_DATABASE`. Once the env file is rewritten, `[database] after` runs in the worktree against the session database, its output going to the `dailies serve` log; it doesn't run with `shared`.
