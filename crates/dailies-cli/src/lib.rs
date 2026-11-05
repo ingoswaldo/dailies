@@ -23,7 +23,8 @@ pub struct Cli {
 enum Command {
     /// Run the Dailies host in the foreground: the session proxy and the control endpoint
     /// every other command talks to. Ctrl-C, or closing the terminal, stops it and every
-    /// session's processes.
+    /// session's processes; the next `dailies serve` starts again the sessions that were
+    /// running, on the same ports and URLs.
     Serve {
         /// The port the session proxy serves HTTPS on, on 127.0.0.1: the port in every
         /// session URL.
@@ -102,6 +103,18 @@ enum SessionCommand {
     },
     /// List every session.
     List,
+    /// Stop a session's processes, keeping its worktree, branch, session database, ports
+    /// and URL. It stays stopped when `dailies serve` starts again.
+    Stop {
+        /// The session, as <project>/<slug>.
+        session: String,
+    },
+    /// Start a stopped session again: run its `before_start` hooks, then its processes on
+    /// the same ports.
+    Start {
+        /// The session, as <project>/<slug>.
+        session: String,
+    },
     /// Restart a session's processes on the same ports: one, or all of them.
     Restart {
         /// The session, as <project>/<slug>.
@@ -138,6 +151,8 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             commands::session::create(&project, &branch)
         }
         Command::Session(SessionCommand::List) => commands::session::list(),
+        Command::Session(SessionCommand::Stop { session }) => commands::session::stop(&session),
+        Command::Session(SessionCommand::Start { session }) => commands::session::start(&session),
         Command::Session(SessionCommand::Restart { session, process }) => {
             commands::session::restart(&session, process.as_deref())
         }
