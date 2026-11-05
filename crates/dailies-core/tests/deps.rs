@@ -177,7 +177,7 @@ async fn a_left_out_pairs_after_clone_command_does_not_run() {
         .await
         .unwrap();
 
-    assert_eq!(session.status, SessionStatus::Running);
+    assert_eq!(session.status, SessionStatus::NoProcesses);
     assert!(!spawned.exists(), "the after_clone command ran");
 }
 
@@ -407,7 +407,7 @@ async fn a_pair_whose_lockfile_the_worktree_lacks_is_left_out_and_setup_goes_on(
         .await
         .unwrap();
 
-    assert_eq!(session.status, SessionStatus::Running);
+    assert_eq!(session.status, SessionStatus::NoProcesses);
     assert!(!spawned.exists(), "the install command ran");
     assert!(fs::symlink_metadata(session.worktree.join("node_modules")).is_err());
 }

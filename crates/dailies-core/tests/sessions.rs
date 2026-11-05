@@ -200,6 +200,21 @@ async fn processes_run_in_the_worktree_with_their_ports_filled_in() {
 }
 
 #[tokio::test]
+async fn a_set_up_session_whose_config_has_no_processes_has_no_processes_not_running() {
+    let host = TestHost::start().await;
+    let repo = host.repo("empty");
+    host.core().add_project(&repo).await.unwrap();
+
+    let created = host.core().create_session("empty", "feat-x").await.unwrap();
+
+    assert!(created.processes.is_empty(), "{:?}", created.processes);
+    assert_eq!(created.status, SessionStatus::NoProcesses);
+    let [listed] = host.core().sessions().await.unwrap().try_into().unwrap();
+    assert_eq!(listed.status, SessionStatus::NoProcesses);
+    assert_eq!(serde_json::to_value(listed.status).unwrap(), "no_processes");
+}
+
+#[tokio::test]
 async fn a_web_process_that_exits_during_setup_fails_it_and_keeps_what_was_created() {
     let host = TestHost::start().await;
     let repo = host.repo("web-exits");
