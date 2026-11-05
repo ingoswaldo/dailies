@@ -24,7 +24,9 @@ use crate::api::{ApiError, BeforeDelete};
 use crate::host::lock::HostInfo;
 use crate::proxy::auth::Token;
 use crate::proxy::control::{self, AddProject, CreateSession, Cut, LogsQuery, Restart};
-use crate::view_models::{ConfigView, CutView, LogsView, ProjectView, SessionView, TrustView};
+use crate::view_models::{
+    ConfigView, CutView, LogsView, LossesView, ProjectView, SessionView, TrustView,
+};
 
 /// A connection to the host that runs on a `DAILIES_HOME`.
 #[derive(Debug)]
@@ -97,6 +99,13 @@ impl ControlClient {
     /// The session `reference` (`<project>/<slug>`) names.
     pub fn session(&self, reference: &str) -> Result<SessionView, ClientError> {
         let path = session_path(reference)?;
+        self.call(Method::GET, &path, None::<&()>)
+    }
+
+    /// The exact list of what cutting the session `reference` (`<project>/<slug>`) names
+    /// loses (NF-6), for the user to confirm.
+    pub fn cut_losses(&self, reference: &str) -> Result<LossesView, ClientError> {
+        let path = format!("{}/cut", session_path(reference)?);
         self.call(Method::GET, &path, None::<&()>)
     }
 

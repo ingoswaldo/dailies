@@ -292,3 +292,96 @@ async fn a_session_database_no_env_value_names_fails_setup_before_after_could_re
     assert!(error.message.contains("{{database}}"), "{error}");
     assert_eq!(tables(&main), ["products"]);
 }
+
+#[tokio::test]
+async fn a_database_that_cannot_be_removed_is_reported_and_the_rest_of_the_cut_still_runs() {
+    let host = TestHost::start().await;
+    let repo = sqlite_project(&host, "stuck", "clone", "").await;
+    let session = host.core().create_session("stuck", "feat-x").await.unwrap();
+    let file = session.worktree.join("database/database.sqlite");
+    // Something in the session swaps its database file for a folder, which a file
+    // deletion can't remove.
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+
+    let cut = host
+        .core()
+        .cut_session("stuck/feat-x", BeforeDelete::Run)
+        .await
+        .unwrap();
+
+    let left: Vec<(&str, &Path)> = cut
+        .left
+        .iter()
+        .map(|left| (left.resource.kind.as_str(), Path::new(&left.resource.name)))
+        .collect();
+    assert_eq!(left, [("database", file.as_path())]);
+    assert!(
+        cut.left[0]
+            .problem
+            .starts_with("could not delete the session database"),
+        "{}",
+        cut.left[0].problem
+    );
+    let removed: Vec<&str> = cut.removed.iter().map(|r| r.kind.as_str()).collect();
+    assert_eq!(removed, ["worktree", "branch"]);
+    assert!(!session.worktree.exists());
+    assert_eq!(support::branches(&repo), ["main"]);
+    let kept = host.core().session("stuck/feat-x").await.unwrap();
+    assert_eq!(owned_kinds(&kept), ["database"]);
+    assert_eq!(products(&repo.join("database/database.sqlite")), ["main's"]);
+
+    let again = host
+        .core()
+        .cut_session("stuck/feat-x", BeforeDelete::Run)
+        .await
+        .unwrap();
+
+    assert!(again.left.is_empty(), "{:?}", again.left);
+    assert_eq!(host.core().sessions().await.unwrap(), Vec::new());
+}
+
+#[tokio::test]
+async fn cutting_leaves_the_main_checkouts_files_branch_and_database_as_they_were() {
+    let host = TestHost::start().await;
+    let repo = sqlite_project(&host, "untouched", "clone", "").await;
+    support::git(&repo, &["switch", "--quiet", "--create", "develop"]);
+    support::git(&repo, &["branch", "keep-me"]);
+    write(&repo.join("scratch.txt"), "the main checkout's own work\n");
+    write(&repo.join("README.md"), "# changed in main\n");
+    let session = host
+        .core()
+        .create_session("untouched", "feat-x")
+        .await
+        .unwrap();
+    write(
+        &session.worktree.join("README.md"),
+        "# changed in the session\n",
+    );
+    let main_db = repo.join("database/database.sqlite");
+    let (status, head, db) = (
+        support::status(&repo),
+        support::git(&repo, &["rev-parse", "HEAD"]),
+        fs::read(&main_db).unwrap(),
+    );
+
+    let cut = host
+        .core()
+        .cut_session("untouched/feat-x", BeforeDelete::Run)
+        .await
+        .unwrap();
+
+    assert!(cut.left.is_empty(), "{:?}", cut.left);
+    assert_eq!(support::status(&repo), status);
+    assert_eq!(support::git(&repo, &["rev-parse", "HEAD"]), head);
+    assert_eq!(
+        support::git(&repo, &["branch", "--show-current"]),
+        "develop\n"
+    );
+    assert_eq!(support::branches(&repo), ["develop", "keep-me", "main"]);
+    assert_eq!(fs::read(&main_db).unwrap(), db);
+    assert_eq!(
+        fs::read_to_string(repo.join("scratch.txt")).unwrap(),
+        "the main checkout's own work\n"
+    );
+}

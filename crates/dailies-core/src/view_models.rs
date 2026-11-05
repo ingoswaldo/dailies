@@ -3,7 +3,9 @@
 
 use std::path::PathBuf;
 
+use dailies_domain::database::DbRef;
 use dailies_domain::events::{ProcessChange, ProcessEvent};
+use dailies_domain::policies::destructive::{Commit, Listing, Loss};
 use dailies_domain::session::{OwnedResource, ResourceKind, SetupState};
 use dailies_domain::session_url::SessionHost;
 use serde::{Deserialize, Serialize};
@@ -245,11 +247,152 @@ impl From<&OwnedResource> for OwnedView {
     }
 }
 
-/// What cutting a session removed.
+/// What cutting a session removed, and what it couldn't.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CutView {
     pub session: String,
     pub removed: Vec<OwnedView>,
+    /// What the cut couldn't remove. Empty when it removed everything, and the session
+    /// with it; otherwise the session stays, stopped, and cutting it again retries these.
+    #[serde(default)]
+    pub left: Vec<LeftView>,
+}
+
+/// An owned resource a cut couldn't remove.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeftView {
+    pub resource: OwnedView,
+    /// Why it couldn't be removed.
+    pub problem: String,
+}
+
+/// The exact list of what cutting a session loses (NF-6), in the order the cut removes it.
+/// Empty when Dailies created nothing for the session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LossesView {
+    pub session: String,
+    pub losses: Vec<LossView>,
+}
+
+/// One thing cutting a session loses.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LossView {
+    /// The session URL stops answering.
+    SessionUrl { url: String },
+    /// The session database is deleted (SQLite, `name` is its file) or dropped (MySQL,
+    /// `name` is the database on `server`).
+    Database {
+        engine: DatabaseEngine,
+        name: String,
+        server: Option<String>,
+    },
+    /// The worktree is removed, with these files' changes that aren't committed (ignored
+    /// files aren't listed).
+    Worktree {
+        path: PathBuf,
+        uncommitted: ListingView<String>,
+    },
+    /// The branch is deleted, with these commits that its base branch doesn't have.
+    Branch {
+        name: String,
+        base_branch: String,
+        unmerged: ListingView<CommitView>,
+    },
+    /// An ownership record Dailies can't read; the cut tries to remove it all the same.
+    Unreadable { resource: OwnedView },
+}
+
+/// What git could list about part of a session's work.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum ListingView<T> {
+    Listed {
+        items: Vec<T>,
+    },
+    /// Git couldn't say, for this reason; the cut loses whatever is there all the same.
+    Unknown {
+        problem: String,
+    },
+}
+
+impl<T, U: Into<T>> From<Listing<U>> for ListingView<T> {
+    fn from(listing: Listing<U>) -> Self {
+        match listing {
+            Listing::Listed(items) => Self::Listed {
+                items: items.into_iter().map(Into::into).collect(),
+            },
+            Listing::Unknown(problem) => Self::Unknown { problem },
+        }
+    }
+}
+
+/// The engine of a session database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DatabaseEngine {
+    Sqlite,
+    Mysql,
+}
+
+impl DatabaseEngine {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Sqlite => "SQLite",
+            Self::Mysql => "MySQL",
+        }
+    }
+}
+
+/// A commit on a session's branch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitView {
+    /// The abbreviated hash.
+    pub id: String,
+    pub subject: String,
+}
+
+impl From<Commit> for CommitView {
+    fn from(commit: Commit) -> Self {
+        Self {
+            id: commit.id,
+            subject: commit.subject,
+        }
+    }
+}
+
+impl From<Loss> for LossView {
+    fn from(loss: Loss) -> Self {
+        match loss {
+            Loss::SessionUrl(url) => Self::SessionUrl { url },
+            Loss::Database(DbRef::SqliteFile(file)) => Self::Database {
+                engine: DatabaseEngine::Sqlite,
+                name: file.display().to_string(),
+                server: None,
+            },
+            Loss::Database(DbRef::Mysql { server, name }) => Self::Database {
+                engine: DatabaseEngine::Mysql,
+                name,
+                server: Some(server.to_string()),
+            },
+            Loss::Worktree { path, uncommitted } => Self::Worktree {
+                path,
+                uncommitted: uncommitted.into(),
+            },
+            Loss::Branch {
+                name,
+                base_branch,
+                unmerged,
+            } => Self::Branch {
+                name,
+                base_branch,
+                unmerged: unmerged.into(),
+            },
+            Loss::Unreadable(resource) => Self::Unreadable {
+                resource: OwnedView::from(&resource),
+            },
+        }
+    }
 }
 
 /// A project's effective config (PR-5).

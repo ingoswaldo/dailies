@@ -40,7 +40,8 @@ pub(crate) const TRUST: &str = "/v1/trust";
 /// `GET /v1/sessions` lists sessions; `POST` creates one.
 pub(crate) const SESSIONS: &str = "/v1/sessions";
 
-/// `GET` shows one session; `POST …/cut` cuts it; `POST …/stop` stops it and `POST …/start`
+/// `GET` shows one session; `GET …/cut` lists what cutting it loses and `POST …/cut` cuts
+/// it; `POST …/stop` stops it and `POST …/start`
 /// starts it again; `POST …/open` opens its URL in the browser; `POST …/restart` restarts
 /// its processes; `GET …/logs` reads their logs.
 pub(crate) fn session_path(project: &str, slug: &str) -> String {
@@ -205,6 +206,10 @@ async fn handle(request: Request<Incoming>, token: &Token, core: &Core) -> Respo
         (&Method::GET, ["v1", "sessions", project, slug]) => reply(
             StatusCode::OK,
             core.session(&format!("{project}/{slug}")).await,
+        ),
+        (&Method::GET, ["v1", "sessions", project, slug, "cut"]) => reply(
+            StatusCode::OK,
+            core.cut_losses(&format!("{project}/{slug}")).await,
         ),
         (&Method::POST, ["v1", "sessions", project, slug, "cut"]) => {
             match read_json::<Cut>(body).await {

@@ -3,7 +3,9 @@
 use anyhow::bail;
 use dailies_core::api::{BeforeDelete, ErrorKind};
 use dailies_core::client::ClientError;
-use dailies_core::view_models::{OwnedView, SessionStatus, SessionView};
+use dailies_core::view_models::{
+    ListingView, LossView, LossesView, OwnedView, SessionStatus, SessionView,
+};
 
 use crate::output;
 
@@ -116,15 +118,17 @@ pub(crate) fn restart(reference: &str, process: Option<&str>) -> anyhow::Result<
     Ok(())
 }
 
-/// `dailies session cut <project>/<slug> [--yes]`. When a `before_delete` hook fails, asks
-/// whether to cut without the hooks; `--yes` says yes to that too.
+/// `dailies session cut <project>/<slug> [--yes]`: lists exactly what the cut loses and
+/// asks first (NF-6). When a `before_delete` hook fails, asks whether to cut without the
+/// hooks; `--yes` says yes to both. A cut that leaves something it couldn't remove fails,
+/// naming what is left.
 pub(crate) fn cut(reference: &str, yes: bool) -> anyhow::Result<()> {
     let client = super::client()?;
     if !yes {
-        let session = client.session(reference)?;
-        output::note(&removal_list(&session))?;
-        if !output::confirm(&format!("Cut {}?", session.reference()))? {
-            bail!("did not cut {}; nothing was removed", session.reference());
+        let losses = client.cut_losses(reference)?;
+        output::note(&loss_list(&losses))?;
+        if !output::confirm(&format!("Cut {}?", losses.session))? {
+            bail!("did not cut {}; nothing was removed", losses.session);
         }
     }
     let cut = match client.cut_session(reference, BeforeDelete::Run) {
@@ -137,27 +141,139 @@ pub(crate) fn cut(reference: &str, yes: bool) -> anyhow::Result<()> {
         }
         cut => cut?,
     };
-    output::line(&format!("Cut {}", cut.session))?;
+    let done = if cut.left.is_empty() {
+        "Cut"
+    } else {
+        "Partly cut"
+    };
+    output::line(&format!("{done} {}", cut.session))?;
     for resource in &cut.removed {
         output::line(&format!("  removed {}", resource_line(resource)))?;
+    }
+    if !cut.left.is_empty() {
+        let mut message = vec![format!(
+            "could not remove all of {}; it stays, stopped, and cutting it again retries what \
+             is left:",
+            cut.session
+        )];
+        message.extend(
+            cut.left
+                .iter()
+                .map(|left| format!("{}: {}", resource_line(&left.resource), left.problem))
+                .map(|line| format!("  {line}")),
+        );
+        bail!(message.join("\n"));
     }
     Ok(())
 }
 
-/// What cutting `session` stops and removes, in the order it happens.
-fn removal_list(session: &SessionView) -> String {
-    let mut list = format!(
+/// What cutting a session stops and loses, in the order it happens.
+fn loss_list(losses: &LossesView) -> String {
+    let mut lines = vec![format!(
         "Cutting {} stops its processes and removes:",
-        session.reference()
-    );
-    for resource in session.owned.iter().rev() {
-        list.push_str("\n  ");
-        list.push_str(&resource_line(resource));
+        losses.session
+    )];
+    for loss in &losses.losses {
+        lines.extend(loss_lines(loss));
     }
-    if session.owned.is_empty() {
-        list.push_str("\n  nothing else: Dailies created nothing for it");
+    if losses.losses.is_empty() {
+        lines.push("  nothing else: Dailies created nothing for it".to_owned());
     }
-    list
+    lines.join("\n")
+}
+
+/// Where the details of a loss start, under its name.
+const DETAIL: &str = "            ";
+
+/// One loss: its kind and name, then what goes with it, one item a line.
+fn loss_lines(loss: &LossView) -> Vec<String> {
+    let named = |kind: &str, name: &str| format!("  {kind:<9} {name}");
+    match loss {
+        LossView::SessionUrl { url } => vec![named("url", url)],
+        LossView::Database {
+            engine,
+            name,
+            server,
+        } => {
+            let engine = engine.as_str();
+            let what = match server {
+                Some(server) => format!("{engine} database {name} on {server}"),
+                None => format!("{engine} file {name}"),
+            };
+            vec![named("database", &what)]
+        }
+        LossView::Worktree { path, uncommitted } => {
+            let (summary, files) = match uncommitted {
+                ListingView::Listed { items } if items.is_empty() => {
+                    ("with no uncommitted changes".to_owned(), items.as_slice())
+                }
+                ListingView::Listed { items } => (
+                    format!(
+                        "with the uncommitted changes to {}:",
+                        counted(items.len(), "file")
+                    ),
+                    items.as_slice(),
+                ),
+                ListingView::Unknown { problem } => (
+                    format!("with uncommitted changes Dailies can't list: {problem}"),
+                    [].as_slice(),
+                ),
+            };
+            [
+                named("worktree", &path.display().to_string()),
+                format!("{DETAIL}{summary}"),
+            ]
+            .into_iter()
+            .chain(files.iter().map(|file| format!("{DETAIL}  {file}")))
+            .collect()
+        }
+        LossView::Branch {
+            name,
+            base_branch,
+            unmerged,
+        } => {
+            let (summary, commits) = match unmerged {
+                ListingView::Listed { items } if items.is_empty() => (
+                    format!("with no commits {base_branch} doesn't have"),
+                    items.as_slice(),
+                ),
+                ListingView::Listed { items } => (
+                    format!(
+                        "with {} {base_branch} doesn't have:",
+                        counted(items.len(), "commit")
+                    ),
+                    items.as_slice(),
+                ),
+                ListingView::Unknown { problem } => (
+                    format!(
+                        "with commits {base_branch} may not have, which Dailies can't list: {problem}"
+                    ),
+                    [].as_slice(),
+                ),
+            };
+            [named("branch", name), format!("{DETAIL}{summary}")]
+                .into_iter()
+                .chain(
+                    commits
+                        .iter()
+                        .map(|commit| format!("{DETAIL}  {} {}", commit.id, commit.subject)),
+                )
+                .collect()
+        }
+        LossView::Unreadable { resource } => vec![
+            format!("  {}", resource_line(resource)),
+            format!("{DETAIL}a record Dailies can't read; the cut tries to remove it"),
+        ],
+    }
+}
+
+/// `1 file`, `2 files`.
+fn counted(count: usize, noun: &str) -> String {
+    if count == 1 {
+        format!("1 {noun}")
+    } else {
+        format!("{count} {noun}s")
+    }
 }
 
 fn resource_line(resource: &OwnedView) -> String {
