@@ -48,7 +48,7 @@ use crate::workflows::values::{SessionValues, path_name};
 
 /// The process the session URL routes to when the config's `[proxy] process` names none
 /// (EN-5).
-fn default_routed_process() -> ProcessName {
+pub(super) fn default_routed_process() -> ProcessName {
     "web".parse().expect("`web` is a valid process name")
 }
 
@@ -247,10 +247,22 @@ async fn set_up(
     for hook in [LifecycleHook::AfterCreate, LifecycleHook::BeforeStart] {
         hooks::run(core, reference, hook, &config.hooks, &values).await?;
     }
-    let processes = start_processes(core, reference, &specs, &routed, &values).await?;
-    // The routed process is among the processes exactly when the route was prepared.
+    launch(core, reference, &specs, &routed, &values).await
+}
+
+/// Starts every process, then routes the session URL to the `routed` process, when it is
+/// among them, and waits until it accepts connections. Leaves no process running when it
+/// fails.
+pub(super) async fn launch(
+    core: &Core,
+    reference: &SessionRef,
+    specs: &[ProcessSpec],
+    routed: &ProcessName,
+    values: &SessionValues<'_>,
+) -> Result<ProcessGroup, SetupError> {
+    let processes = start_processes(core, reference, specs, routed, values).await?;
     let live = match processes.get(routed.as_str()) {
-        Some(process) => go_live(core, &host, process).await,
+        Some(process) => go_live(core, values.host, process).await,
         None => Ok(()),
     };
     match live {
@@ -293,6 +305,31 @@ async fn list_processes(
     env: &EnvFile<'_>,
     host: &SessionHost,
 ) -> Result<Vec<ProcessSpec>, SetupError> {
+    if config.from.is_none() {
+        return list_specs(core, session, reference, config).await;
+    }
+    let values = SessionValues {
+        home: &core.home,
+        session,
+        host,
+        proxy_port: core.proxy_port,
+        ports: &BTreeMap::new(),
+        tls: None,
+        database: env.database.map(|setup| setup.database.value()),
+    };
+    rewrite_env_file(reference, env, &values, Pass::BeforeProcesses).await?;
+    list_specs(core, session, reference, config).await
+}
+
+/// The environment's processes as `config` and the worktree, as it is now, have them: those
+/// the process source lists, or the stack preset's fallback, with the `[processes]` entries
+/// laid over them.
+pub(super) async fn list_specs(
+    core: &Core,
+    session: &SessionRow,
+    reference: &SessionRef,
+    config: ProcessesConfig,
+) -> Result<Vec<ProcessSpec>, SetupError> {
     let ProcessesConfig {
         from,
         entries,
@@ -306,16 +343,6 @@ async fn list_processes(
         return Ok(merge_processes(Vec::new(), entries));
     };
     let kind = source.value;
-    let values = SessionValues {
-        home: &core.home,
-        session,
-        host,
-        proxy_port: core.proxy_port,
-        ports: &BTreeMap::new(),
-        tls: None,
-        database: env.database.map(|setup| setup.database.value()),
-    };
-    rewrite_env_file(reference, env, &values, Pass::BeforeProcesses).await?;
     let listed = tokio::select! {
         listed = procs::list(kind, &session.worktree) => {
             listed.map_err(|error| SetupError::ListProcesses { kind, source: error })?
@@ -367,7 +394,7 @@ fn warn_skipped(reference: &SessionRef, skipped: &[Skipped]) {
 /// The effective config of the session's worktree. Refuses a worktree whose branch lacks
 /// the main checkout's `.dailies.toml`, rather than setting up with less than the main
 /// checkout's config shows.
-async fn load_config(session: &SessionRow) -> Result<Config, SetupError> {
+pub(super) async fn load_config(session: &SessionRow) -> Result<Config, SetupError> {
     let main_checkout = &session.project.path;
     if config::is_file_only_in_main_checkout(&session.worktree, main_checkout).await? {
         return Err(SetupError::FileNotCommitted {
@@ -819,9 +846,9 @@ fn needs_ports_or_tls(template: &Template) -> bool {
     })
 }
 
-/// Gives each process a port and records it, before any process starts, so commands can
-/// refer to each other's ports.
-async fn allocate_ports(
+/// Gives each process that has no port yet one and records it, before any process starts,
+/// so commands can refer to each other's ports. Returns every port the session has.
+pub(super) async fn allocate_ports(
     core: &Core,
     session: &SessionRow,
     specs: &[ProcessSpec],
@@ -835,8 +862,11 @@ async fn allocate_ports(
     core.store
         .run(move |store| {
             let mut allocated = store.allocated_ports()?;
-            let mut ports = BTreeMap::new();
+            let mut ports = store.ports(id)?;
             for name in names {
+                if ports.contains_key(&name) {
+                    continue;
+                }
                 let Some(port) = allocate_port(&project, &slug, &name, &allocated) else {
                     return Ok(Err(SetupError::NoFreePort(name)));
                 };
@@ -890,7 +920,7 @@ async fn start_processes(
 
 /// Records the session URL's route and issues its host's certificate, before the processes
 /// start, so they can serve TLS with it themselves.
-async fn prepare_route(
+pub(super) async fn prepare_route(
     core: &Core,
     session: SessionId,
     host: &SessionHost,
@@ -1008,7 +1038,7 @@ fn git_failed(error: &GitError) -> ApiError {
 
 /// Why a setup step failed.
 #[derive(Debug, thiserror::Error)]
-enum SetupError {
+pub(super) enum SetupError {
     #[error(transparent)]
     Config(#[from] ConfigError),
     /// Setting up with an empty config would leave the session without its env file,
