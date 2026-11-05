@@ -11,9 +11,12 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use dailies_domain::checkout_path::CheckoutPath;
-use dailies_domain::config::merge::{DatabaseConfig, EnvConfig, Origin, ProcessesConfig, Sourced};
+use dailies_domain::config::merge::{
+    Config, DatabaseConfig, EnvConfig, Origin, ProcessesConfig, Sourced,
+};
 use dailies_domain::config::placeholders::{MissingValue, Placeholder, Template};
 use dailies_domain::config::schema::DependencyPair;
+use dailies_domain::config::{FILE, LOCAL_FILE};
 use dailies_domain::database::{Connection, DatabaseMode, DbRef, Login, Mysql, Server};
 use dailies_domain::env_file::EnvKey;
 use dailies_domain::environment::{
@@ -187,7 +190,7 @@ async fn set_up(
     )
     .await?;
 
-    let config = config::load(&session.worktree, repo).await?;
+    let config = load_config(session).await?;
     let skipped = env::bring_in(repo, &session.worktree, CopyList::from(config.copy)).await?;
     warn_skipped(reference, &skipped);
     let pairs = config.install.map(|pairs| pairs.value).unwrap_or_default();
@@ -358,6 +361,19 @@ fn warn_skipped(reference: &SessionRef, skipped: &[Skipped]) {
             ),
         }
     }
+}
+
+/// The effective config of the session's worktree. Refuses a worktree whose branch lacks
+/// the main checkout's `.dailies.toml`, rather than setting up with less than the main
+/// checkout's config shows.
+async fn load_config(session: &SessionRow) -> Result<Config, SetupError> {
+    let main_checkout = &session.project.path;
+    if config::is_file_only_in_main_checkout(&session.worktree, main_checkout).await? {
+        return Err(SetupError::FileNotCommitted {
+            base: session.base_branch.clone(),
+        });
+    }
+    Ok(config::load(&session.worktree, main_checkout).await?)
 }
 
 /// Gives the worktree the folder of each dependency pair (EN-2), in the order the config
@@ -948,6 +964,14 @@ fn git_failed(error: &GitError) -> ApiError {
 enum SetupError {
     #[error(transparent)]
     Config(#[from] ConfigError),
+    /// Setting up with an empty config would leave the session without its env file,
+    /// dependencies and processes, and say nothing about why.
+    #[error(
+        "the main checkout has a {FILE} that isn't committed to {base}, the base branch, so \
+         the session's worktree has none; commit it to {base}, or move its settings to \
+         {LOCAL_FILE}"
+    )]
+    FileNotCommitted { base: String },
     #[error(transparent)]
     Copy(#[from] CopyError),
     #[error(transparent)]

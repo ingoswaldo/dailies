@@ -19,6 +19,23 @@ pub(crate) async fn load(checkout: &Path, main_checkout: &Path) -> Result<Config
     Ok(Config::merge(file, local, |name| top_level.contains(name)))
 }
 
+/// Whether the main checkout has a `.dailies.toml` that `checkout` lacks: the file isn't
+/// committed to the branch `checkout` came from, so [`load`] would read none for it.
+pub(crate) async fn is_file_only_in_main_checkout(
+    checkout: &Path,
+    main_checkout: &Path,
+) -> Result<bool, ConfigError> {
+    Ok(!has_file(checkout).await? && has_file(main_checkout).await?)
+}
+
+/// Whether `checkout` has a `.dailies.toml`.
+pub(crate) async fn has_file(checkout: &Path) -> Result<bool, ConfigError> {
+    let path = checkout.join(FILE);
+    tokio::fs::try_exists(&path)
+        .await
+        .map_err(|source| ConfigError::Read { path, source })
+}
+
 async fn read_layer(path: &Path) -> Result<Layer, ConfigError> {
     let text = match tokio::fs::read_to_string(path).await {
         Ok(text) => text,
