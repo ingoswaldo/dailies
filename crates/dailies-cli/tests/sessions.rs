@@ -226,6 +226,72 @@ fn cut_lists_what_it_removes_and_does_nothing_unless_told_yes() {
 }
 
 #[test]
+fn cut_asks_with_the_unmerged_commit_subjects_and_the_uncommitted_file_paths() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.repo("losses");
+    let _serve = sandbox.serve();
+    assert_success(&sandbox.dailies(&["project", "add", repo.to_str().unwrap()]));
+    assert_success(&sandbox.dailies(&["session", "create", "losses", "feat-x"]));
+    let worktree = sandbox.home().join("worktrees/losses/feat-x");
+    support::write(&worktree, "cart.txt", "a cart\n");
+    git(&worktree, &["add", "cart.txt"]);
+    git(
+        &worktree,
+        &["commit", "--quiet", "--message", "add the cart"],
+    );
+    support::write(&worktree, "README.md", "# changed\n");
+    support::write(&worktree, "notes/todo.txt", "untracked\n");
+
+    let declined = sandbox.dailies_with_input(&["session", "cut", "losses/feat-x"], "n\n");
+
+    assert!(!declined.status.success());
+    let asked = stderr(&declined);
+    assert!(asked.contains("1 commit main doesn't have"), "{asked}");
+    assert!(asked.contains(" add the cart\n"), "{asked}");
+    assert!(asked.contains("uncommitted changes to 2 files"), "{asked}");
+    assert!(asked.contains("    README.md\n"), "{asked}");
+    assert!(asked.contains("    notes/todo.txt\n"), "{asked}");
+    assert!(worktree.join("notes/todo.txt").exists());
+}
+
+#[test]
+fn a_cut_that_leaves_something_fails_naming_it_and_cutting_again_retries() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.repo("locked");
+    let _serve = sandbox.serve();
+    assert_success(&sandbox.dailies(&["project", "add", repo.to_str().unwrap()]));
+    assert_success(&sandbox.dailies(&["session", "create", "locked", "feat-x"]));
+    let worktree = sandbox.home().join("worktrees/locked/feat-x");
+    // A locked worktree survives `git worktree remove --force`, and its branch then can't
+    // be deleted either.
+    git(&repo, &["worktree", "lock", worktree.to_str().unwrap()]);
+
+    let cut = sandbox.dailies(&["session", "cut", "locked/feat-x", "--yes"]);
+
+    assert!(!cut.status.success());
+    let said = stderr(&cut);
+    assert!(said.contains("cutting it again retries"), "{said}");
+    assert!(said.contains("  worktree "), "{said}");
+    assert!(said.contains("  branch    feat-x: "), "{said}");
+    assert!(
+        stdout(&cut).contains("Partly cut locked/feat-x"),
+        "{}",
+        stdout(&cut)
+    );
+    let listed = stdout(&sandbox.dailies(&["session", "list"]));
+    assert!(listed.contains("locked/feat-x"), "{listed}");
+
+    git(&repo, &["worktree", "unlock", worktree.to_str().unwrap()]);
+    assert_success(&sandbox.dailies(&["session", "cut", "locked/feat-x", "--yes"]));
+
+    assert!(!worktree.exists());
+    assert_eq!(
+        git(&repo, &["branch", "--format=%(refname:short)"]),
+        "main\n"
+    );
+}
+
+#[test]
 fn a_relative_project_path_is_taken_from_where_the_command_runs() {
     let sandbox = Sandbox::new();
     let repo = sandbox.repo("relative");
