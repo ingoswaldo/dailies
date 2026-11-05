@@ -8,10 +8,12 @@ use std::path::Path;
 use dailies_domain::database::{Connection, DbRef, DbRefError, Server};
 use dailies_domain::environment::LifecycleHook;
 use dailies_domain::naming::SessionRef;
-use dailies_domain::policies::destructive::{DropRefused, may_drop_database};
+use dailies_domain::policies::destructive::{
+    self, Commit, DropRefused, Listing, Loss, SessionWork, may_drop_database,
+};
 use dailies_domain::session::{OwnedResource, ResourceKind, SessionId};
 use dailies_domain::session_url::SessionHost;
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 use crate::api::{ApiError, BeforeDelete, Chain, ErrorKind};
 use crate::app::Core;
@@ -25,20 +27,105 @@ use crate::workflows::database::{self, ReadConnectionError};
 use crate::workflows::hooks::{self, HookError};
 use crate::workflows::values::SessionValues;
 
-/// Cuts the session `reference` names and returns what it removed, in the order it did.
-/// A failing `before_delete` hook stops it before it stops or removes anything.
+/// The exact list of what cutting the session `reference` names loses (NF-6): what it owns,
+/// with the commits on its branch that its base branch doesn't have and the changes in its
+/// worktree that aren't committed. Only an owned branch or worktree is looked into. What git
+/// can't read is listed as unknown, with why, so a broken session can still be cut.
+pub(crate) async fn losses(core: &Core, reference: &SessionRef) -> Result<Vec<Loss>, ApiError> {
+    let record = core.record(reference).await?;
+    let session = &record.row;
+    let owned = |kind, name: &str| {
+        record
+            .owned
+            .iter()
+            .any(|resource| resource.kind == kind && resource.name == name)
+    };
+    let unmerged = if owned(ResourceKind::Branch, &session.branch) {
+        listing(unmerged(session).await)
+    } else {
+        Listing::default()
+    };
+    let uncommitted = if owned(ResourceKind::Worktree, &session.worktree.to_string_lossy()) {
+        listing(uncommitted(&session.worktree).await)
+    } else {
+        Listing::default()
+    };
+    let work = SessionWork {
+        base_branch: &session.base_branch,
+        unmerged: &unmerged,
+        uncommitted: &uncommitted,
+    };
+    Ok(destructive::losses(&record.owned, &work, core.proxy_port))
+}
+
+/// What git listed, or why it couldn't.
+fn listing<T>(listed: Result<Vec<T>, WorkError>) -> Listing<T> {
+    match listed {
+        Ok(items) => Listing::Listed(items),
+        Err(error) => Listing::Unknown(Chain(&error).to_string()),
+    }
+}
+
+/// The commits on the session's branch that its base branch doesn't have; none once the
+/// branch is gone.
+async fn unmerged(session: &SessionRow) -> Result<Vec<Commit>, WorkError> {
+    let repo = &session.project.path;
+    if !git::branch_exists(repo, &session.branch).await? {
+        return Ok(Vec::new());
+    }
+    Ok(git::unmerged_commits(repo, &session.branch, &session.base_branch).await?)
+}
+
+/// The files in `worktree` whose changes aren't committed; none once the worktree is gone.
+async fn uncommitted(worktree: &Path) -> Result<Vec<String>, WorkError> {
+    if !tokio::fs::try_exists(worktree).await? {
+        return Ok(Vec::new());
+    }
+    // Without it, git would look in the folders above, and could list another repository.
+    if !tokio::fs::try_exists(worktree.join(".git")).await? {
+        return Err(WorkError::NoGitLink);
+    }
+    Ok(git::uncommitted_files(worktree).await?)
+}
+
+/// Why git couldn't list part of a session's work.
+#[derive(Debug, thiserror::Error)]
+enum WorkError {
+    #[error("could not look in the worktree")]
+    Io(#[from] std::io::Error),
+    #[error("the worktree's .git file is missing, so git can't say what isn't committed")]
+    NoGitLink,
+    #[error(transparent)]
+    Git(#[from] GitError),
+}
+
+/// What a cut did.
+#[derive(Debug)]
+pub(crate) struct Outcome {
+    /// What it removed, in the order it did.
+    pub(crate) removed: Vec<OwnedResource>,
+    /// What it couldn't remove, with why; still recorded, so cutting again retries it.
+    pub(crate) left: Vec<Leftover>,
+}
+
+/// An owned resource a cut couldn't remove.
+#[derive(Debug)]
+pub(crate) struct Leftover {
+    pub(crate) resource: OwnedResource,
+    pub(crate) problem: String,
+}
+
+/// Cuts the session `reference` names. A failing `before_delete` hook stops it before it
+/// stops or removes anything. After that, a resource that can't be removed is reported and
+/// the cut goes on with the next; the session then stays, stopped, owning only what is
+/// left, and leaves the store once a cut removes everything.
 pub(crate) async fn run(
     core: &Core,
     reference: &SessionRef,
     before_delete: BeforeDelete,
-) -> Result<Vec<OwnedResource>, ApiError> {
+) -> Result<Outcome, ApiError> {
     let _workflow = core.begin_workflow().await?;
-    let lookup = reference.clone();
-    let record = core
-        .store
-        .run(move |store| store.session_record(&lookup))
-        .await?
-        .ok_or_else(|| ApiError::not_found(format!("there is no session {reference}")))?;
+    let record = core.record(reference).await?;
     let session = &record.row;
 
     if before_delete == BeforeDelete::Run {
@@ -65,28 +152,52 @@ pub(crate) async fn run(
         processes.stop().await;
     }
 
-    let mut removed = Vec::with_capacity(record.owned.len());
-    for resource in record.owned.iter().rev() {
-        remove(core, session, resource).await.map_err(|error| {
-            ApiError::failed(
-                format!(
-                    "could not remove the {} {} of {reference}; what is left is still \
-                     recorded, so cutting again retries",
-                    resource.kind, resource.name
-                ),
-                &error,
-            )
-        })?;
-        forget(core, session.id, resource.clone()).await?;
-        removed.push(resource.clone());
+    let mut outcome = Outcome {
+        removed: Vec::with_capacity(record.owned.len()),
+        left: Vec::new(),
+    };
+    for resource in destructive::removal_order(&record.owned) {
+        match remove(core, session, resource).await {
+            Ok(()) => {
+                forget(core, session.id, resource.clone()).await?;
+                outcome.removed.push(resource.clone());
+            }
+            Err(error) => {
+                let problem = Chain(&error).to_string();
+                warn!(
+                    session = %reference,
+                    kind = %resource.kind,
+                    name = %resource.name,
+                    error = %problem,
+                    "could not remove an owned resource; the cut goes on with the next"
+                );
+                outcome.left.push(Leftover {
+                    resource: resource.clone(),
+                    problem,
+                });
+            }
+        }
     }
 
     let id = session.id;
-    core.store
-        .run(move |store| store.delete_session(id))
-        .await?;
-    info!(session = %reference, "cut a worktree session");
-    Ok(removed)
+    if outcome.left.is_empty() {
+        core.store
+            .run(move |store| store.delete_session(id))
+            .await?;
+        info!(session = %reference, "cut a worktree session");
+    } else {
+        let problem = format!(
+            "cutting it left {} of what Dailies created; cut it again to retry",
+            outcome.left.len()
+        );
+        core.store
+            .run(move |store| {
+                store.set_stopped(id, true)?;
+                store.set_broken(id, Some(&problem))
+            })
+            .await?;
+    }
+    Ok(outcome)
 }
 
 /// Runs the session's `before_delete` hooks while everything it owns is still there and its

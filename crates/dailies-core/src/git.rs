@@ -1,5 +1,7 @@
 //! Git, by running the `git` binary (architecture §4.2).
 
+mod status;
+
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -7,6 +9,8 @@ use std::process::{Output, Stdio};
 
 use tokio::process::Command;
 use tracing::debug;
+
+pub(crate) use status::{uncommitted_files, unmerged_commits};
 
 /// The top-level folder of the work tree that contains `path`.
 pub(crate) async fn toplevel(path: &Path) -> Result<PathBuf, GitError> {
@@ -119,10 +123,22 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
+    git_untrimmed(repo, args)
+        .await
+        .map(|output| output.trim().to_owned())
+}
+
+/// Like [`git`], but its standard output exactly as git wrote it, for output whose leading
+/// spaces mean something.
+async fn git_untrimmed<I, S>(repo: &Path, args: I) -> Result<String, GitError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
     let args: Vec<S> = args.into_iter().collect();
     let output = run(repo, &args).await?;
     if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {
         Err(GitError::failed(&args, &output))
     }

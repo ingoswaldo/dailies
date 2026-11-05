@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{ApiError, Core, parse};
 use crate::store::SessionRecord;
-use crate::view_models::{CutView, OwnedView, SessionView};
+use crate::view_models::{CutView, LeftView, LossView, LossesView, OwnedView, SessionView};
 use crate::workflows::{create_worktree, cut, stop_start};
 
 impl Core {
@@ -24,17 +24,40 @@ impl Core {
     /// Cuts the session `reference` (`<project>/<slug>`) names (SE-8): runs its
     /// `before_delete` hooks unless `before_delete` skips them, then stops its processes and
     /// removes everything it owns, without merging. A failing hook stops the cut before it
-    /// changes anything, with [`ErrorKind::HookFailed`](super::ErrorKind::HookFailed).
+    /// changes anything, with [`ErrorKind::HookFailed`](super::ErrorKind::HookFailed). A
+    /// resource that can't be removed doesn't stop it: the view lists it as left, and the
+    /// session stays, stopped, until a cut removes everything.
     pub async fn cut_session(
         &self,
         reference: &str,
         before_delete: BeforeDelete,
     ) -> Result<CutView, ApiError> {
         let reference: SessionRef = parse(reference)?;
-        let removed = cut::run(self, &reference, before_delete).await?;
+        let outcome = cut::run(self, &reference, before_delete).await?;
         Ok(CutView {
             session: reference.to_string(),
-            removed: removed.iter().map(OwnedView::from).collect(),
+            removed: outcome.removed.iter().map(OwnedView::from).collect(),
+            left: outcome
+                .left
+                .into_iter()
+                .map(|left| LeftView {
+                    resource: OwnedView::from(&left.resource),
+                    problem: left.problem,
+                })
+                .collect(),
+        })
+    }
+
+    /// The exact list of what cutting the session `reference` (`<project>/<slug>`) names
+    /// loses (NF-6), for the user to confirm: its session URL, its session database, its
+    /// worktree with the files whose changes aren't committed, and its branch with the
+    /// commits its base branch doesn't have. Only what Dailies created is listed.
+    pub async fn cut_losses(&self, reference: &str) -> Result<LossesView, ApiError> {
+        let reference: SessionRef = parse(reference)?;
+        let losses = cut::losses(self, &reference).await?;
+        Ok(LossesView {
+            session: reference.to_string(),
+            losses: losses.into_iter().map(LossView::from).collect(),
         })
     }
 
