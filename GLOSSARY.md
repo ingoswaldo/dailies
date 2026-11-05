@@ -60,6 +60,10 @@ _Avoid_: parent branch, target branch
 Where an environment's list of processes comes from: the project's own dev runner (`php artisan dev`, `Procfile.dev`) or the `[processes]` table in `.dailies.toml`.
 _Avoid_: process config, Procfile (when meaning the general idea)
 
+**Lifecycle hook**:
+Commands from `[hooks]` that Dailies runs in a worktree session's worktree at a point of its life: `after_create`, `before_start` or `before_delete`.
+_Avoid_: agent hook (an agent's own hooks, which report its agent state), script
+
 **Overlap**:
 Two open sessions of the same project have changed the same file. A warning, not a git merge conflict.
 _Avoid_: conflict (reserved for git merge conflicts)
