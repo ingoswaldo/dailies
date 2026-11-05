@@ -20,10 +20,10 @@ use tokio::runtime::Runtime;
 use tracing::debug;
 
 use crate::DailiesHome;
-use crate::api::ApiError;
+use crate::api::{ApiError, BeforeDelete};
 use crate::host::lock::HostInfo;
 use crate::proxy::auth::Token;
-use crate::proxy::control::{self, AddProject, CreateSession, LogsQuery, Restart};
+use crate::proxy::control::{self, AddProject, CreateSession, Cut, LogsQuery, Restart};
 use crate::view_models::{ConfigView, CutView, LogsView, ProjectView, SessionView, TrustView};
 
 /// A connection to the host that runs on a `DAILIES_HOME`.
@@ -100,10 +100,15 @@ impl ControlClient {
         self.call(Method::GET, &path, None::<&()>)
     }
 
-    /// Cuts the session `reference` (`<project>/<slug>`) names (SE-8).
-    pub fn cut_session(&self, reference: &str) -> Result<CutView, ClientError> {
+    /// Cuts the session `reference` (`<project>/<slug>`) names (SE-8), after its
+    /// `before_delete` hooks unless `before_delete` skips them.
+    pub fn cut_session(
+        &self,
+        reference: &str,
+        before_delete: BeforeDelete,
+    ) -> Result<CutView, ClientError> {
         let path = format!("{}/cut", session_path(reference)?);
-        self.call(Method::POST, &path, None::<&()>)
+        self.call(Method::POST, &path, Some(&Cut { before_delete }))
     }
 
     /// Opens the session URL of the session `reference` (`<project>/<slug>`) names in the

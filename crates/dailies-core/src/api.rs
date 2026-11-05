@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 pub use environments::Events;
 pub(crate) use environments::{no_process, not_running};
+pub use sessions::BeforeDelete;
 
 pub use crate::app::Core;
 use crate::store::StoreError;
@@ -43,6 +44,9 @@ pub enum ErrorKind {
     Unauthorized,
     /// Something went wrong while carrying the request out.
     Failed,
+    /// A lifecycle hook failed before the request changed anything, so the caller can ask
+    /// whether to go on without it (EN-8).
+    HookFailed,
 }
 
 impl ApiError {

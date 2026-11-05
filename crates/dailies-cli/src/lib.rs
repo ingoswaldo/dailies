@@ -109,12 +109,13 @@ enum SessionCommand {
         /// Only this process.
         process: Option<String>,
     },
-    /// Stop a session's processes and remove its route, worktree and branch, without
-    /// merging. Only what Dailies created is removed.
+    /// Run a session's `before_delete` hooks, then stop its processes and remove its route,
+    /// session database, worktree and branch, without merging. Only what Dailies created is
+    /// removed.
     Cut {
         /// The session, as <project>/<slug>.
         session: String,
-        /// Don't ask for confirmation.
+        /// Don't ask for confirmation, and cut even when a `before_delete` hook fails.
         #[arg(long)]
         yes: bool,
     },

@@ -17,7 +17,7 @@ use super::schema::{
 use crate::checkout_path::CheckoutPath;
 use crate::database::DatabaseMode;
 use crate::env_file::EnvKey;
-use crate::environment::{ProcessName, ProcessSourceKind, ProcessSpec};
+use crate::environment::{LifecycleHook, ProcessName, ProcessSourceKind, ProcessSpec};
 use crate::session::SessionMode;
 
 /// Where a config value came from.
@@ -106,6 +106,18 @@ pub struct HooksConfig {
     pub after_create: Option<Sourced<Vec<Template>>>,
     pub before_start: Option<Sourced<Vec<Template>>>,
     pub before_delete: Option<Sourced<Vec<Template>>>,
+}
+
+impl HooksConfig {
+    /// The commands `hook` runs, in the order they run; none when no source lists any.
+    pub fn commands(&self, hook: LifecycleHook) -> &[Template] {
+        let commands = match hook {
+            LifecycleHook::AfterCreate => &self.after_create,
+            LifecycleHook::BeforeStart => &self.before_start,
+            LifecycleHook::BeforeDelete => &self.before_delete,
+        };
+        commands.as_ref().map_or(&[], |commands| &commands.value)
+    }
 }
 
 /// `[processes]`.

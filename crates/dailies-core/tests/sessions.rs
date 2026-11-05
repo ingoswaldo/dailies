@@ -3,7 +3,7 @@
 
 mod support;
 
-use dailies_core::api::ErrorKind;
+use dailies_core::api::{BeforeDelete, ErrorKind};
 use dailies_core::view_models::SessionStatus;
 use support::{TestHost, branches, git, worktrees};
 
@@ -409,7 +409,11 @@ async fn cutting_a_session_removes_its_route_worktree_branch_and_processes_and_n
         .unwrap()
         .port;
 
-    let cut = host.core().cut_session("cut/feat-x").await.unwrap();
+    let cut = host
+        .core()
+        .cut_session("cut/feat-x", BeforeDelete::Run)
+        .await
+        .unwrap();
 
     let removed: Vec<&str> = cut.removed.iter().map(|r| r.kind.as_str()).collect();
     assert_eq!(removed, ["route", "worktree", "branch"]);
@@ -445,7 +449,10 @@ async fn cutting_a_session_whose_setup_failed_removes_what_was_created_and_nothi
         .await
         .unwrap_err();
 
-    host.core().cut_session("cut-failed/feat-x").await.unwrap();
+    host.core()
+        .cut_session("cut-failed/feat-x", BeforeDelete::Run)
+        .await
+        .unwrap();
 
     assert!(!host.home().join("worktrees/cut-failed/feat-x").exists());
     assert_eq!(worktrees(&repo), std::slice::from_ref(&repo));
@@ -460,7 +467,10 @@ async fn a_cut_session_can_be_created_again_with_the_same_slug() {
     let repo = host.repo("again");
     host.core().add_project(&repo).await.unwrap();
     host.core().create_session("again", "feat-x").await.unwrap();
-    host.core().cut_session("again/feat-x").await.unwrap();
+    host.core()
+        .cut_session("again/feat-x", BeforeDelete::Run)
+        .await
+        .unwrap();
 
     let session = host.core().create_session("again", "feat-x").await.unwrap();
 
@@ -471,7 +481,11 @@ async fn a_cut_session_can_be_created_again_with_the_same_slug() {
 async fn cutting_a_session_that_does_not_exist_is_refused() {
     let host = TestHost::start().await;
 
-    let error = host.core().cut_session("nope/feat-x").await.unwrap_err();
+    let error = host
+        .core()
+        .cut_session("nope/feat-x", BeforeDelete::Run)
+        .await
+        .unwrap_err();
 
     assert_eq!(error.kind, ErrorKind::NotFound);
 }
@@ -497,7 +511,10 @@ async fn cutting_a_session_whose_worktree_folder_is_gone_leaves_other_worktrees_
     let session = host.core().create_session("gone", "feat-x").await.unwrap();
     std::fs::remove_dir_all(&session.worktree).unwrap();
 
-    host.core().cut_session("gone/feat-x").await.unwrap();
+    host.core()
+        .cut_session("gone/feat-x", BeforeDelete::Run)
+        .await
+        .unwrap();
 
     assert_eq!(worktrees(&repo), [repo.clone(), theirs]);
     assert_eq!(branches(&repo), ["main", "theirs"]);

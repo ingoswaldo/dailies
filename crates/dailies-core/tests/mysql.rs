@@ -18,7 +18,7 @@ mod support;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use dailies_core::api::ErrorKind;
+use dailies_core::api::{BeforeDelete, ErrorKind};
 use sqlx::mysql::{MySqlConnectOptions, MySqlConnection, MySqlRow};
 use sqlx::{AssertSqlSafe, Connection, Executor, Row};
 use support::{TestHost, project, write};
@@ -675,7 +675,7 @@ async fn a_shared_session_uses_the_main_database_owns_none_and_cut_leaves_it() {
     );
 
     host.core()
-        .cut_session(&format!("{}/feat-x", shop.name))
+        .cut_session(&format!("{}/feat-x", shop.name), BeforeDelete::Run)
         .await
         .unwrap();
 
@@ -728,7 +728,7 @@ async fn cutting_drops_the_session_database_and_leaves_main() {
 
     let cut = host
         .core()
-        .cut_session(&format!("{}/feat-x", shop.name))
+        .cut_session(&format!("{}/feat-x", shop.name), BeforeDelete::Run)
         .await
         .unwrap();
 
@@ -770,7 +770,7 @@ async fn cutting_never_drops_a_database_that_has_no_ownership_record() {
         .await
         .unwrap_err();
     host.core()
-        .cut_session(&format!("{}/feat-x", shop.name))
+        .cut_session(&format!("{}/feat-x", shop.name), BeforeDelete::Run)
         .await
         .unwrap();
 

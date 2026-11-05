@@ -22,7 +22,7 @@ use tokio::net::TcpListener;
 use tracing::{debug, warn};
 
 use super::auth::Token;
-use crate::api::{ApiError, Core, ErrorKind};
+use crate::api::{ApiError, BeforeDelete, Core, ErrorKind};
 
 /// The largest request body the endpoint reads.
 const MAX_BODY_BYTES: usize = 64 * 1024;
@@ -57,6 +57,12 @@ pub(crate) struct AddProject {
 pub(crate) struct CreateSession {
     pub(crate) project: String,
     pub(crate) branch: String,
+}
+
+/// The body of `POST …/cut`.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct Cut {
+    pub(crate) before_delete: BeforeDelete,
 }
 
 /// The body of `POST …/restart`.
@@ -199,10 +205,16 @@ async fn handle(request: Request<Incoming>, token: &Token, core: &Core) -> Respo
             StatusCode::OK,
             core.session(&format!("{project}/{slug}")).await,
         ),
-        (&Method::POST, ["v1", "sessions", project, slug, "cut"]) => reply(
-            StatusCode::OK,
-            core.cut_session(&format!("{project}/{slug}")).await,
-        ),
+        (&Method::POST, ["v1", "sessions", project, slug, "cut"]) => {
+            match read_json::<Cut>(body).await {
+                Ok(cut) => reply(
+                    StatusCode::OK,
+                    core.cut_session(&format!("{project}/{slug}"), cut.before_delete)
+                        .await,
+                ),
+                Err(failure) => error(&failure),
+            }
+        }
         (&Method::POST, ["v1", "sessions", project, slug, "open"]) => reply(
             StatusCode::OK,
             core.open_session(&format!("{project}/{slug}")).await,
@@ -264,7 +276,8 @@ fn reply<T: Serialize>(status: StatusCode, result: Result<T, ApiError>) -> Respo
 fn error(failure: &ApiError) -> Response<Full<Bytes>> {
     let status = match failure.kind {
         ErrorKind::NotFound => StatusCode::NOT_FOUND,
-        ErrorKind::Conflict => StatusCode::CONFLICT,
+        // A failed hook, like a conflict, leaves things as they were for the caller to decide.
+        ErrorKind::Conflict | ErrorKind::HookFailed => StatusCode::CONFLICT,
         ErrorKind::Invalid => StatusCode::UNPROCESSABLE_ENTITY,
         ErrorKind::Unauthorized => StatusCode::UNAUTHORIZED,
         ErrorKind::Failed => StatusCode::INTERNAL_SERVER_ERROR,

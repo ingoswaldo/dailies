@@ -359,14 +359,14 @@ workflows::create_worktree
  │   ├─ procs::ports ...................... a port per process, before env values name them ({{ports.server}})
  │   ├─ env::dotenv ....................... rewrite the session's env file with every value  EN-4
  │   ├─ db::service ....................... run the `after` command      EN-3
- │   ├─ env::hooks ........................ after_create, before_start  EN-8
+ │   ├─ workflows::hooks .................. after_create, before_start through procs::command  EN-8
  │   ├─ procs ............................. start processes with the DAILIES_* variables, PORT, SERVER_PORT  EN-4 EN-5
  │   └─ proxy::routes ..................... session URL + certificate   EN-6  → owned
  ├─ events ................................ EnvironmentReady { url } → shells
  └─ agents ................................ start agent, if any         SE-10 AG-2
 ```
 
-Each `→ owned` step writes its ownership record before the next step runs. **Cut** (SE-8) runs the chain in reverse, removing only what ownership records list; `domain::policies::destructive` builds the exact list of what will be lost (unmerged commits, the session database), which the user confirms (NF-6). **Keep** (RV-6) checks `domain::policies::keep`, merges, then runs the same removal for the items the user ticked.
+Each `→ owned` step writes its ownership record before the next step runs. **Cut** (SE-8) first runs the `before_delete` hooks, asking whether to go on when one fails, then runs the chain in reverse, removing only what ownership records list; `domain::policies::destructive` builds the exact list of what will be lost (unmerged commits, the session database), which the user confirms (NF-6). **Keep** (RV-6) checks `domain::policies::keep`, merges, then runs the same removal for the items the user ticked.
 
 ---
 
@@ -434,7 +434,7 @@ Not needed for M0: `agents`, `herd`, `ffi`.
 | EN-5 | `procs/source`, `procs/process`, `procs/ports`, `store/ports` |
 | EN-6 | `proxy/server`, `proxy/redirect`, `proxy/routes`, `proxy/ca`, `proxy/resolver`, `domain/session_url`, `core/api/trust` |
 | EN-7, EN-14 | `core/api/launch`, `core/workflows/open_session` |
-| EN-8 | `env/hooks` |
+| EN-8 | `core/workflows/hooks` (M0; `env/hooks` once promoted) |
 | EN-9 | `procs/group`, `procs/logs`, `core/api/environments` |
 | EN-10 | `db/redis` |
 | EN-11 | `core/supervisor/idle_watcher`, `proxy/activity` |

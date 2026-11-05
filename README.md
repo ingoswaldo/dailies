@@ -95,6 +95,14 @@ APP_URL = "{{url}}"
 SESSION_DOMAIN = "{{domain}}"
 ```
 
+Then the `[hooks]` run in the worktree, each list in its order: `after_create` once, after the env file is rewritten and `[database] after` has run, and `before_start` every time the environment starts, before its processes. Each hook gets the session's `DAILIES_*` variables and the same placeholders as a process command, and its output goes to the `dailies serve` log. A failing hook fails setup with its command and last lines of output, and no later hook or process runs. `before_delete` runs when the session is cut (see below). Don't run `php artisan key:generate` in a hook when the database is cloned: a new `APP_KEY` makes the clone's encrypted columns and stored sessions unreadable.
+
+```toml
+[hooks]
+after_create = ["php artisan storage:link"]
+before_delete = ["php artisan queue:clear"]
+```
+
 Its processes come from the `[processes]` table of the repository's `.dailies.toml`, where `{{ports.<name>}}` is the port Dailies gave that process, and from the process source `[processes] from` names, if any. With `from = "artisan-dev"`, as the `laravel` preset sets, Dailies runs `php artisan dev:list --json` in the worktree once its env file names the session (values that need ports or the certificate are filled in right after), and runs each process it lists, so an app that leaves out `server` under Valet gets it back in a session. A Laravel without `artisan dev` (before 13) gets the preset's `server` (`php artisan serve`), `queue` (`php artisan queue:listen --tries=1`) and `vite` (`npm run dev`, or the pnpm or yarn equivalent). If `dev:list` fails for another reason, setup fails with its output. `[processes]` entries add to these or replace them by name. Each process gets its port as `PORT`, and the one the session URL routes to also as `SERVER_PORT`. Each process also gets `DAILIES_URL`, `DAILIES_SESSION` and a `DAILIES_PORT_<NAME>` for every process of the session, such as `DAILIES_PORT_QUEUE_HIGH` for `queue-high`. The process that `[proxy] process` names (`server` in the `laravel` preset, otherwise `web`) is served at the session URL, such as `https://feat-x.shop.localhost:7443`:
 
 ```toml
@@ -114,6 +122,6 @@ The app sees `X-Forwarded-Proto: https` and the original `Host`, port included. 
 
 `.dailies.local.toml`, next to `.dailies.toml` in the main checkout and gitignored, holds your personal overrides. With `stack = "laravel"`, the Laravel stack preset supplies the defaults listed in the [requirements](docs/requirements/requirements.md#9-per-repository-config-dailiestoml). `dailies config show shop` prints the effective config, with a comment after each value naming where it came from: the preset, `.dailies.toml` or `.dailies.local.toml`.
 
-`dailies session cut shop/feat-x` stops the processes and removes the route with its certificate, the session database (its SQLite file, or its MySQL database, dropped), the worktree and the branch, without merging. It never deletes the main checkout's database: a session database path that leads out of the worktree by then is left alone, and a MySQL database whose name is the one the main checkout's env file names is never dropped, whatever the record says. Dropping a MySQL database uses the admin login of the main checkout's config and env file. It removes only what Dailies created, and asks first unless you pass `--yes`.
+`dailies session cut shop/feat-x` runs the `before_delete` hooks while everything is still there, then stops the processes and removes the route with its certificate, the session database (its SQLite file, or its MySQL database, dropped), the worktree and the branch, without merging. It never deletes the main checkout's database: a session database path that leads out of the worktree by then is left alone, and a MySQL database whose name is the one the main checkout's env file names is never dropped, whatever the record says. Dropping a MySQL database uses the admin login of the main checkout's config and env file. It removes only what Dailies created, and asks first unless you pass `--yes`. When a `before_delete` hook fails, nothing is removed yet: the cut shows the hook's command and output and asks whether to go on without the hooks, which `--yes` also answers yes to.
 
 Everything Dailies writes lives in `~/.dailies`; set `DAILIES_HOME` to use another folder.

@@ -1,29 +1,36 @@
-//! Cut a worktree session (SE-8, NF-6): stop its processes, then remove what it owns,
-//! newest first, and nothing else. Each ownership record is dropped only once its resource
-//! is gone, so a cut that stops halfway can simply be run again.
+//! Cut a worktree session (SE-8, NF-6): run its `before_delete` hooks (EN-8), stop its
+//! processes, then remove what it owns, newest first, and nothing else. Each ownership
+//! record is dropped only once its resource is gone, so a cut that stops halfway can simply
+//! be run again.
 
 use std::path::Path;
 
 use dailies_domain::database::{Connection, DbRef, DbRefError, Server};
+use dailies_domain::environment::LifecycleHook;
 use dailies_domain::naming::SessionRef;
 use dailies_domain::policies::destructive::{DropRefused, may_drop_database};
 use dailies_domain::session::{OwnedResource, ResourceKind, SessionId};
-use tracing::info;
+use dailies_domain::session_url::SessionHost;
+use tracing::{debug, info};
 
-use crate::api::ApiError;
+use crate::api::{ApiError, BeforeDelete, Chain, ErrorKind};
 use crate::app::Core;
 use crate::config::{self, ConfigError};
 use crate::db::{self, MysqlAdmin, MysqlError, SqliteError};
 use crate::env;
 use crate::git::{self, GitError};
 use crate::proxy::ca::CaError;
-use crate::store::{SessionRow, StoreError};
+use crate::store::{SessionRecord, SessionRow, StoreError};
 use crate::workflows::database::{self, ReadConnectionError};
+use crate::workflows::hooks::{self, HookError};
+use crate::workflows::values::SessionValues;
 
 /// Cuts the session `reference` names and returns what it removed, in the order it did.
+/// A failing `before_delete` hook stops it before it stops or removes anything.
 pub(crate) async fn run(
     core: &Core,
     reference: &SessionRef,
+    before_delete: BeforeDelete,
 ) -> Result<Vec<OwnedResource>, ApiError> {
     let _workflow = core.begin_workflow().await?;
     let lookup = reference.clone();
@@ -33,6 +40,25 @@ pub(crate) async fn run(
         .await?
         .ok_or_else(|| ApiError::not_found(format!("there is no session {reference}")))?;
     let session = &record.row;
+
+    if before_delete == BeforeDelete::Run {
+        run_before_delete(core, reference, &record)
+            .await
+            .map_err(|error| {
+                // Going on without the hooks is no answer when the host is stopping.
+                let kind = match error {
+                    BeforeDeleteError::Hook(HookError::HostStopping) => ErrorKind::Failed,
+                    _ => ErrorKind::HookFailed,
+                };
+                ApiError::new(
+                    kind,
+                    format!(
+                        "cutting {reference} stopped before it removed anything: {}",
+                        Chain(&error)
+                    ),
+                )
+            })?;
+    }
 
     let processes = core.environments().remove(&session.id);
     if let Some(processes) = processes {
@@ -61,6 +87,53 @@ pub(crate) async fn run(
         .await?;
     info!(session = %reference, "cut a worktree session");
     Ok(removed)
+}
+
+/// Runs the session's `before_delete` hooks while everything it owns is still there and its
+/// processes still run, with the config its worktree has. A session whose setup failed
+/// before its worktree existed has nowhere to run them, so it runs none.
+async fn run_before_delete(
+    core: &Core,
+    reference: &SessionRef,
+    record: &SessionRecord,
+) -> Result<(), BeforeDeleteError> {
+    let session = &record.row;
+    let owns = |kind| record.owned.iter().any(|resource| resource.kind == kind);
+    if !owns(ResourceKind::Worktree) || !tokio::fs::try_exists(&session.worktree).await? {
+        debug!(session = %reference, "no worktree to run before_delete hooks in");
+        return Ok(());
+    }
+    let config = config::load(&session.worktree, &session.project.path).await?;
+    let host = SessionHost::new(&session.project.name, &session.slug);
+    let tls = owns(ResourceKind::Route).then(|| core.certificates.files(&host.to_string()));
+    let values = SessionValues {
+        session,
+        host: &host,
+        proxy_port: core.proxy_port,
+        ports: &record.ports,
+        tls: tls.as_ref(),
+        database: session.database.as_deref(),
+    };
+    hooks::run(
+        core,
+        reference,
+        LifecycleHook::BeforeDelete,
+        &config.hooks,
+        &values,
+    )
+    .await?;
+    Ok(())
+}
+
+/// Why the `before_delete` hooks didn't all run.
+#[derive(Debug, thiserror::Error)]
+enum BeforeDeleteError {
+    #[error("could not look for the worktree")]
+    Worktree(#[from] std::io::Error),
+    #[error("could not read the config, so the before_delete hooks could not run")]
+    Config(#[from] ConfigError),
+    #[error(transparent)]
+    Hook(#[from] HookError),
 }
 
 /// Removes one owned resource. A worktree or branch is removed only through the main

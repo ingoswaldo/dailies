@@ -1,6 +1,8 @@
 //! `dailies session …`.
 
 use anyhow::bail;
+use dailies_core::api::{BeforeDelete, ErrorKind};
+use dailies_core::client::ClientError;
 use dailies_core::view_models::{OwnedView, SessionStatus, SessionView};
 
 use crate::output;
@@ -92,7 +94,8 @@ pub(crate) fn restart(reference: &str, process: Option<&str>) -> anyhow::Result<
     Ok(())
 }
 
-/// `dailies session cut <project>/<slug> [--yes]`.
+/// `dailies session cut <project>/<slug> [--yes]`. When a `before_delete` hook fails, asks
+/// whether to cut without the hooks; `--yes` says yes to that too.
 pub(crate) fn cut(reference: &str, yes: bool) -> anyhow::Result<()> {
     let client = super::client()?;
     if !yes {
@@ -102,7 +105,16 @@ pub(crate) fn cut(reference: &str, yes: bool) -> anyhow::Result<()> {
             bail!("did not cut {}; nothing was removed", session.reference());
         }
     }
-    let cut = client.cut_session(reference)?;
+    let cut = match client.cut_session(reference, BeforeDelete::Run) {
+        Err(ClientError::Api(failure)) if failure.kind == ErrorKind::HookFailed => {
+            output::note(&failure.message)?;
+            if !yes && !output::confirm(&format!("Cut {reference} anyway?"))? {
+                bail!("did not cut {reference}; nothing was removed");
+            }
+            client.cut_session(reference, BeforeDelete::Skip)?
+        }
+        cut => cut?,
+    };
     output::line(&format!("Cut {}", cut.session))?;
     for resource in &cut.removed {
         output::line(&format!("  removed {}", resource_line(resource)))?;

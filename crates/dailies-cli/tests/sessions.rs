@@ -215,3 +215,103 @@ fn a_relative_project_path_is_taken_from_where_the_command_runs() {
         stdout(&added)
     );
 }
+
+/// A project `hooked` whose `before_delete` hook fails, with a session `hooked/feat-x`, on a
+/// running host. Returns the host and the session's worktree.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test helper panics like a test does; clippy counts only #[test] code"
+)]
+fn failing_before_delete(sandbox: &Sandbox) -> (support::Serve, std::path::PathBuf) {
+    let repo = sandbox.repo("hooked");
+    support::write(
+        &repo,
+        ".dailies.toml",
+        "[processes]\nworker = \"exec sleep 60\"\n\n\
+         [hooks]\nbefore_delete = [\"echo queue is busy; exit 2\"]\n",
+    );
+    support::commit_all(&repo);
+    let serve = sandbox.serve();
+    assert_success(&sandbox.dailies(&["project", "add", repo.to_str().unwrap()]));
+    assert_success(&sandbox.dailies(&["session", "create", "hooked", "feat-x"]));
+    let worktree = sandbox
+        .home()
+        .canonicalize()
+        .unwrap()
+        .join("worktrees/hooked/feat-x");
+    (serve, worktree)
+}
+
+#[test]
+fn a_failing_before_delete_hook_asks_whether_to_cut_anyway() {
+    let sandbox = Sandbox::new();
+    let (_serve, worktree) = failing_before_delete(&sandbox);
+
+    let declined = sandbox.dailies_with_input(&["session", "cut", "hooked/feat-x"], "y\nn\n");
+
+    assert!(!declined.status.success());
+    let asked = stderr(&declined);
+    assert!(
+        asked.contains("the before_delete hook `echo queue is busy; exit 2` failed"),
+        "{asked}"
+    );
+    assert!(asked.contains("queue is busy"), "{asked}");
+    assert!(asked.contains("Cut hooked/feat-x anyway?"), "{asked}");
+    assert!(asked.contains("nothing was removed"), "{asked}");
+    assert!(worktree.exists());
+
+    let accepted = sandbox.dailies_with_input(&["session", "cut", "hooked/feat-x"], "y\ny\n");
+
+    assert_success(&accepted);
+    assert!(!worktree.exists());
+}
+
+#[test]
+fn cut_yes_goes_on_past_a_failing_before_delete_hook_and_shows_its_output() {
+    let sandbox = Sandbox::new();
+    let (_serve, worktree) = failing_before_delete(&sandbox);
+
+    let cut = sandbox.dailies(&["session", "cut", "hooked/feat-x", "--yes"]);
+
+    assert_success(&cut);
+    assert!(stderr(&cut).contains("queue is busy"), "{}", stderr(&cut));
+    assert!(!stderr(&cut).contains("anyway?"), "{}", stderr(&cut));
+    assert!(!worktree.exists());
+}
+
+#[test]
+fn a_host_that_stops_during_a_before_delete_hook_fails_the_cut_without_asking_to_go_on() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.repo("stopping");
+    let started = sandbox.path().join("hook-started");
+    support::write(
+        &repo,
+        ".dailies.toml",
+        &format!(
+            "[processes]\nworker = \"exec sleep 60\"\n\n\
+             [hooks]\nbefore_delete = [\"echo started > {}; sleep 30\"]\n",
+            started.display()
+        ),
+    );
+    support::commit_all(&repo);
+    let mut serve = sandbox.serve();
+    assert_success(&sandbox.dailies(&["project", "add", repo.to_str().unwrap()]));
+    assert_success(&sandbox.dailies(&["session", "create", "stopping", "feat-x"]));
+    let mut cut = sandbox
+        .command(&["session", "cut", "stopping/feat-x"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(&mut cut.stdin.take().unwrap(), b"y\ny\n").unwrap();
+    support::wait_for_file(&started);
+
+    serve.stop();
+    let cut = cut.wait_with_output().unwrap();
+
+    assert!(!cut.status.success());
+    let said = stderr(&cut);
+    assert!(said.contains("the Dailies host started to stop"), "{said}");
+    assert!(!said.contains("anyway?"), "{said}");
+}

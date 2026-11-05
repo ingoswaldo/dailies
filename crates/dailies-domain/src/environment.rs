@@ -121,6 +121,36 @@ impl ProcessSourceKind {
     }
 }
 
+/// A point of a worktree session's life where the commands `[hooks]` lists for it run, in
+/// the worktree (EN-8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LifecycleHook {
+    /// Once, when the session is created: after its env file is rewritten and `[database]
+    /// after` has run.
+    AfterCreate,
+    /// Every time the environment starts, before its processes.
+    BeforeStart,
+    /// When the session is cut, before anything is removed.
+    BeforeDelete,
+}
+
+impl LifecycleHook {
+    /// Its key in `[hooks]`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AfterCreate => "after_create",
+            Self::BeforeStart => "before_start",
+            Self::BeforeDelete => "before_delete",
+        }
+    }
+}
+
+impl fmt::Display for LifecycleHook {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// One of an environment's processes: its name and the command that runs it, before
 /// placeholders are filled in.
 #[derive(Debug, Clone, PartialEq, Eq)]

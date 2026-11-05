@@ -63,6 +63,9 @@ const MIGRATIONS: &[&str] = &[
     DROP TABLE owned_resources;
     ALTER TABLE owned_resources_new RENAME TO owned_resources;
     ",
+    // 3: what `{{database}}` and `DAILIES_DATABASE` stand for in a session, so the commands
+    // run after setup, such as `before_delete` hooks (EN-8), see the same database.
+    "ALTER TABLE sessions ADD COLUMN database TEXT;",
 ];
 
 /// Runs the migrations `connection` hasn't run yet, all in one transaction.
