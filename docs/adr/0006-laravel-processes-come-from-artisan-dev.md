@@ -8,3 +8,7 @@ A Laravel without `artisan dev` (before 13), where artisan knows no `dev:list` c
 
 - **Run `php artisan dev --json` as one process.** Less code, but Dailies would lose per-process status, logs, restart and stop, and would depend on the `@laravel/multiplex` event format.
 - **Copy the processes into `.dailies.toml`.** Rejected: two definitions that drift apart.
+
+## Later changes
+
+- [ADR-0010](0010-laravel-and-vite-under-the-https-session-url.md) gives the laravel preset its own `server` and `vite` entries, which replace the listed ones by name, so the fallback now holds only `queue`.
