@@ -56,6 +56,11 @@ impl DailiesHome {
         self.root.join("certs")
     }
 
+    /// Dailies' router for PHP's built-in server, `{{laravel.router}}` (EN-15).
+    pub(crate) fn laravel_router(&self) -> PathBuf {
+        self.root.join("laravel").join("router.php")
+    }
+
     pub(crate) fn store_file(&self) -> PathBuf {
         self.root.join("dailies.db")
     }

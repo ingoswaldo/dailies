@@ -33,12 +33,15 @@ pub enum Placeholder {
     TlsCert,
     /// `{{tls.key}}`: the path of the session host's private key.
     TlsKey,
+    /// `{{laravel.router}}`: the path of Dailies' router for PHP's built-in server, which
+    /// tells a Laravel app that its requests came over HTTPS (EN-15, ADR-0010).
+    LaravelRouter,
 }
 
 /// Every placeholder, as the error for an unknown one lists them.
 const KNOWN: &str = "{{url}}, {{domain}}, {{session}}, {{branch}}, {{database}}, \
                      {{database_url}}, {{ports.<process>}}, {{proxy_port}}, {{tls.cert}}, \
-                     {{tls.key}}";
+                     {{tls.key}}, {{laravel.router}}";
 
 impl Placeholder {
     /// Parses the name between the braces, such as `ports.web`.
@@ -53,6 +56,7 @@ impl Placeholder {
             "proxy_port" => Self::ProxyPort,
             "tls.cert" => Self::TlsCert,
             "tls.key" => Self::TlsKey,
+            "laravel.router" => Self::LaravelRouter,
             _ => return name.strip_prefix("ports.")?.parse().ok().map(Self::Port),
         };
         Some(placeholder)
@@ -73,6 +77,7 @@ impl fmt::Display for Placeholder {
             Self::ProxyPort => f.write_str("proxy_port"),
             Self::TlsCert => f.write_str("tls.cert"),
             Self::TlsKey => f.write_str("tls.key"),
+            Self::LaravelRouter => f.write_str("laravel.router"),
         }
     }
 }
@@ -246,6 +251,7 @@ mod tests {
             "proxy_port",
             "tls.cert",
             "tls.key",
+            "laravel.router",
         ] {
             let text = format!("{{{{{name}}}}}");
             let parsed: Template = text.parse().unwrap_or_else(|error| panic!("{error}"));

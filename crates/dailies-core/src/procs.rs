@@ -3,6 +3,7 @@
 
 mod command;
 mod group;
+pub(crate) mod laravel_router;
 mod logs;
 mod ports;
 mod process;
