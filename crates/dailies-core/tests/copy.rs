@@ -131,7 +131,7 @@ async fn a_missing_source_is_left_out_and_the_session_is_still_set_up() {
         .await
         .unwrap();
 
-    assert_eq!(session.status, SessionStatus::Running);
+    assert_eq!(session.status, SessionStatus::NoProcesses);
     assert_eq!(session.problem, None);
     assert!(session.worktree.join(".env").exists());
     assert!(fs::symlink_metadata(session.worktree.join("missing.key")).is_err());
@@ -161,7 +161,7 @@ async fn a_path_the_branch_already_has_is_left_as_the_branch_has_it() {
         .await
         .unwrap();
 
-    assert_eq!(session.status, SessionStatus::Running);
+    assert_eq!(session.status, SessionStatus::NoProcesses);
     let public = session.worktree.join("storage/app/public");
     assert!(!is_symlink(&public), "{} is a symlink", public.display());
     assert!(public.join(".gitignore").is_file());
@@ -278,7 +278,7 @@ async fn a_path_whose_folder_the_branch_has_as_a_file_is_left_as_the_branch_has_
         .await
         .unwrap();
 
-    assert_eq!(session.status, SessionStatus::Running);
+    assert_eq!(session.status, SessionStatus::NoProcesses);
     assert_eq!(
         fs::read_to_string(session.worktree.join("config")).unwrap(),
         "a file on the branch\n"

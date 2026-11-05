@@ -40,6 +40,10 @@ _Avoid_: branch session, parallel session
 Everything that makes a worktree session's checkout run as a complete app: copied files, dependencies, its session database, its rewritten env file, its processes and its session URL.
 _Avoid_: stack, instance, sandbox, workspace
 
+**Session status**:
+Where a worktree session is in its life: `creating` while setup runs, `failed` when setup failed, `running` when it is set up and its environment has processes, `no processes` when it is set up but its config names no processes (valid, for a project without a stack preset), and `stopped` when it is set up but its environment isn't up, as after the host restarted.
+_Avoid_: session state (an agent's is its agent state)
+
 **Session database**:
 The database Dailies creates for one worktree session on the project's shared services, as a clone of the main checkout's database or empty.
 _Avoid_: branch database, child database

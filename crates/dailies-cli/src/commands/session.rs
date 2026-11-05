@@ -16,6 +16,7 @@ pub(crate) fn create(project: &str, branch: &str) -> anyhow::Result<()> {
         session.branch,
         session.base_branch
     ))?;
+    output::line(&format!("  status    {}", session.status.as_str()))?;
     let url = session
         .url
         .clone()

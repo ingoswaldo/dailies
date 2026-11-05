@@ -52,6 +52,11 @@ impl ProcessGroup {
         Ok(())
     }
 
+    /// Whether the environment has no processes.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.processes.is_empty()
+    }
+
     /// The process named `name`, if the environment has one.
     pub(crate) fn get(&self, name: &str) -> Option<&Process> {
         self.processes

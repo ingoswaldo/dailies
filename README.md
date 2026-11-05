@@ -51,6 +51,8 @@ dailies session create shop feat-x
 dailies session list
 ```
 
+`session create` and `session list` show the session's status: `creating` while setup runs, `failed` when it failed, `running` once its processes started, `no processes` when its config names none, so the session has nothing to serve, and `stopped` when its environment isn't up, as after the host restarted.
+
 The session gets its own branch, from the main checkout's current branch, in a worktree at `~/.dailies/worktrees/shop/feat-x`. Gitignored files the app needs come from the main checkout through the `[copy]` table of `.dailies.toml`: `files` are copied into the worktree (as a copy-on-write clone on APFS), and `link` entries become symlinks to the main checkout's path. Paths are relative to the repository's top folder and can't leave it. A path the main checkout doesn't have, or that the session's branch already has, is left out, with a warning in the `dailies serve` log.
 
 ```toml

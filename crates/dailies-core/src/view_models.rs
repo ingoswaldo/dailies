@@ -42,6 +42,7 @@ impl SessionView {
         let status = match (row.setup, environment) {
             (SetupState::Creating, _) => SessionStatus::Creating,
             (SetupState::Failed, _) => SessionStatus::Failed,
+            (SetupState::Ready, Some(group)) if group.is_empty() => SessionStatus::NoProcesses,
             (SetupState::Ready, Some(_)) => SessionStatus::Running,
             (SetupState::Ready, None) => SessionStatus::Stopped,
         };
@@ -85,7 +86,9 @@ pub enum SessionStatus {
     Creating,
     /// Set up, with its processes started.
     Running,
-    /// Set up, with no processes running (for example after the host restarted).
+    /// Set up, but its environment has no processes: its config names none.
+    NoProcesses,
+    /// Set up, but its environment isn't up (for example after the host restarted).
     Stopped,
     /// Setup failed; cutting the session removes what was created.
     Failed,
@@ -96,6 +99,7 @@ impl SessionStatus {
         match self {
             Self::Creating => "creating",
             Self::Running => "running",
+            Self::NoProcesses => "no processes",
             Self::Stopped => "stopped",
             Self::Failed => "failed",
         }
