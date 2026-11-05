@@ -7,7 +7,7 @@ mod support;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use dailies_core::api::ErrorKind;
+use dailies_core::api::{BeforeDelete, ErrorKind};
 use dailies_core::view_models::{OwnedView, SessionView};
 use rusqlite::{Connection, OpenFlags};
 use support::{TestHost, project, write};
@@ -187,7 +187,10 @@ async fn a_shared_session_uses_the_main_checkouts_file_owns_no_database_and_skip
     );
     assert_eq!(owned_kinds(&session), ["branch", "worktree"]);
 
-    host.core().cut_session("shared/feat-x").await.unwrap();
+    host.core()
+        .cut_session("shared/feat-x", BeforeDelete::Run)
+        .await
+        .unwrap();
 
     assert_eq!(products(&main), ["main's"]);
 }
@@ -199,7 +202,11 @@ async fn cutting_removes_the_session_database_and_leaves_the_main_checkouts() {
     let session = host.core().create_session("cut", "feat-x").await.unwrap();
     let file = session.worktree.join("database/database.sqlite");
 
-    let cut = host.core().cut_session("cut/feat-x").await.unwrap();
+    let cut = host
+        .core()
+        .cut_session("cut/feat-x", BeforeDelete::Run)
+        .await
+        .unwrap();
 
     assert!(has_database(&cut.removed, &file), "{:?}", cut.removed);
     assert!(!file.exists());
@@ -219,7 +226,10 @@ async fn cutting_never_deletes_the_main_checkouts_file_when_the_sessions_path_no
     fs::remove_dir_all(session.worktree.join("database")).unwrap();
     std::os::unix::fs::symlink(repo.join("database"), session.worktree.join("database")).unwrap();
 
-    host.core().cut_session("relinked/feat-x").await.unwrap();
+    host.core()
+        .cut_session("relinked/feat-x", BeforeDelete::Run)
+        .await
+        .unwrap();
 
     assert_eq!(products(&repo.join("database/database.sqlite")), ["main's"]);
 }

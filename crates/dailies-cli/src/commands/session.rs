@@ -1,6 +1,7 @@
 //! `dailies session …`.
 
 use anyhow::bail;
+use dailies_core::api::BeforeDelete;
 use dailies_core::view_models::{OwnedView, SessionStatus, SessionView};
 
 use crate::output;
@@ -102,7 +103,7 @@ pub(crate) fn cut(reference: &str, yes: bool) -> anyhow::Result<()> {
             bail!("did not cut {}; nothing was removed", session.reference());
         }
     }
-    let cut = client.cut_session(reference)?;
+    let cut = client.cut_session(reference, BeforeDelete::Run)?;
     output::line(&format!("Cut {}", cut.session))?;
     for resource in &cut.removed {
         output::line(&format!("  removed {}", resource_line(resource)))?;

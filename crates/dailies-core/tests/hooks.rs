@@ -13,7 +13,7 @@ mod support;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use dailies_core::api::ErrorKind;
+use dailies_core::api::{BeforeDelete, ErrorKind};
 use dailies_core::view_models::SessionStatus;
 use support::{TestHost, project, wait_for_file, write};
 
@@ -38,7 +38,7 @@ after = "echo after >> hooks.log"
 keys = "DB_*"
 
 [processes]
-worker = "echo process >> hooks.log; exec sleep 60"
+worker = "echo process >> hooks.log; echo $$ > worker.pid; exec sleep 60"
 
 [hooks]
 {hooks}
@@ -52,7 +52,7 @@ async fn hooks_project(host: &TestHost, name: &str, hooks: &str) -> PathBuf {
     let repo = project(
         host,
         name,
-        &[".env", "/database/*.sqlite", "hooks.log"],
+        &[".env", "/database/*.sqlite", "hooks.log", "worker.pid"],
         &config(hooks),
     )
     .await;
@@ -250,4 +250,104 @@ async fn php_artisan_storage_link_as_an_after_create_hook_links_the_worktrees_ow
         !repo.join("public/storage").exists(),
         "the main checkout got a link"
     );
+}
+
+/// A `before_delete` hook that writes to `out`, outside the worktree, what is still there
+/// when it runs: the session database, the worker's process and the session's variables.
+fn reporting_hook(out: &Path) -> String {
+    let out = out.display();
+    format!(
+        r#"before_delete = [
+    "ls database > {out}",
+    "kill -0 $(cat worker.pid) && echo worker running >> {out}",
+    "echo $DAILIES_SESSION $DAILIES_DATABASE >> {out}",
+]"#
+    )
+}
+
+#[tokio::test]
+async fn before_delete_hooks_run_before_the_cut_removes_or_stops_anything() {
+    let host = TestHost::start().await;
+    let out = host.dir.path().join("at-cut");
+    let repo = hooks_project(&host, "cut-hooks", &reporting_hook(&out)).await;
+    let session = host
+        .core()
+        .create_session("cut-hooks", "feat-x")
+        .await
+        .unwrap();
+    log_through(&session.worktree, "process").await;
+
+    host.core()
+        .cut_session("cut-hooks/feat-x", BeforeDelete::Run)
+        .await
+        .unwrap();
+
+    let database = session.worktree.join("database/database.sqlite");
+    assert_eq!(
+        fs::read_to_string(&out).unwrap(),
+        format!(
+            "database.sqlite\nworker running\nfeat-x {}\n",
+            database.display()
+        )
+    );
+    assert!(
+        !session.worktree.exists(),
+        "the cut went on after the hooks"
+    );
+    assert_eq!(support::branches(&repo), ["main"]);
+}
+
+#[tokio::test]
+async fn a_failing_before_delete_hook_stops_the_cut_until_it_is_told_to_go_on_without_it() {
+    let host = TestHost::start().await;
+    let out = host.dir.path().join("at-cut");
+    let repo = hooks_project(
+        &host,
+        "cut-fails",
+        &format!(
+            r#"before_delete = ["echo queue is busy; exit 2", "echo second >> {}"]"#,
+            out.display()
+        ),
+    )
+    .await;
+    let created = host
+        .core()
+        .create_session("cut-fails", "feat-x")
+        .await
+        .unwrap();
+    log_through(&created.worktree, "process").await;
+
+    let error = host
+        .core()
+        .cut_session("cut-fails/feat-x", BeforeDelete::Run)
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.kind, ErrorKind::HookFailed);
+    assert!(
+        error
+            .message
+            .contains("the before_delete hook `echo queue is busy; exit 2` failed"),
+        "{error}"
+    );
+    assert!(error.message.contains("queue is busy"), "{error}");
+    let session = host.core().session("cut-fails/feat-x").await.unwrap();
+    assert_eq!(support::owned(&session), support::owned(&created));
+    assert!(
+        session.processes.iter().all(|process| process.running),
+        "the processes were stopped: {:?}",
+        session.processes
+    );
+    assert!(!out.exists(), "a hook after the failing one ran");
+
+    let cut = host
+        .core()
+        .cut_session("cut-fails/feat-x", BeforeDelete::Skip)
+        .await
+        .unwrap();
+
+    assert_eq!(cut.removed.len(), created.owned.len());
+    assert!(!created.worktree.exists());
+    assert_eq!(support::branches(&repo), ["main"]);
+    assert!(!out.exists(), "the hooks ran again");
 }

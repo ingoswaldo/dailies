@@ -206,6 +206,9 @@ async fn set_up(
         &env_values,
     )
     .await?;
+    if let Some(setup) = &database {
+        record_database(core, session.id, setup.database.value()).await?;
+    }
 
     let host = SessionHost::new(&session.project.name, &session.slug);
     let env = EnvFile {
@@ -910,6 +913,15 @@ async fn record_owned(
     let resource = OwnedResource { kind, name };
     core.store
         .run(move |store| store.record_owned(session, &resource))
+        .await
+        .map_err(SetupError::Record)
+}
+
+/// Records what `{{database}}` stands for, for the commands that run after setup.
+async fn record_database(core: &Core, session: SessionId, value: &str) -> Result<(), SetupError> {
+    let value = value.to_owned();
+    core.store
+        .run(move |store| store.set_database(session, &value))
         .await
         .map_err(SetupError::Record)
 }

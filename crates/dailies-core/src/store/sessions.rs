@@ -25,6 +25,8 @@ pub(crate) struct SessionRow {
     pub(crate) setup: SetupState,
     /// Why setup failed, when it did.
     pub(crate) setup_error: Option<String>,
+    /// What `{{database}}` stands for, once setup has given the session a database.
+    pub(crate) database: Option<String>,
 }
 
 /// A session with what it owns and its ports.
@@ -47,7 +49,7 @@ pub(crate) struct NewSession<'a> {
 
 const SELECT_SESSIONS: &str = "
     SELECT s.id, s.slug, s.branch, s.base_branch, s.worktree, s.setup, s.setup_error,
-           p.id, p.name, p.path
+           s.database, p.id, p.name, p.path
     FROM sessions s JOIN projects p ON p.id = s.project_id";
 
 impl Store {
@@ -76,6 +78,7 @@ impl Store {
             worktree: new.worktree.to_owned(),
             setup: SetupState::Creating,
             setup_error: None,
+            database: None,
         })
     }
 
@@ -159,6 +162,19 @@ impl Store {
         Ok(())
     }
 
+    /// Records what `{{database}}` stands for in `session`.
+    pub(crate) fn set_database(
+        &mut self,
+        session: SessionId,
+        database: &str,
+    ) -> Result<(), StoreError> {
+        self.connection.execute(
+            "UPDATE sessions SET database = ?2 WHERE id = ?1",
+            params![session.0, database],
+        )?;
+        Ok(())
+    }
+
     /// Marks sessions whose setup never finished, because the host stopped during it, as
     /// failed. Returns how many there were.
     pub(crate) fn fail_unfinished_setups(&mut self, error: &str) -> Result<usize, StoreError> {
@@ -198,6 +214,7 @@ struct SessionColumns {
     worktree: String,
     setup: String,
     setup_error: Option<String>,
+    database: Option<String>,
     project: ProjectColumns,
 }
 
@@ -223,6 +240,7 @@ impl SessionColumns {
             worktree: PathBuf::from(self.worktree),
             setup,
             setup_error: self.setup_error,
+            database: self.database,
         })
     }
 }
@@ -236,6 +254,7 @@ fn session_columns(row: &Row<'_>) -> rusqlite::Result<SessionColumns> {
         worktree: row.get(4)?,
         setup: row.get(5)?,
         setup_error: row.get(6)?,
-        project: project_columns_at(row, 7)?,
+        database: row.get(7)?,
+        project: project_columns_at(row, 8)?,
     })
 }

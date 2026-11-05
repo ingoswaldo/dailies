@@ -1,6 +1,7 @@
 //! Worktree sessions (SE-2, SE-8, SE-11).
 
 use dailies_domain::naming::{ProjectName, SessionRef};
+use serde::{Deserialize, Serialize};
 
 use super::{ApiError, Core, parse};
 use crate::store::SessionRecord;
@@ -20,11 +21,17 @@ impl Core {
         Ok(self.view(&record))
     }
 
-    /// Cuts the session `reference` (`<project>/<slug>`) names (SE-8): stops its processes
-    /// and removes everything it owns, without merging.
-    pub async fn cut_session(&self, reference: &str) -> Result<CutView, ApiError> {
+    /// Cuts the session `reference` (`<project>/<slug>`) names (SE-8): runs its
+    /// `before_delete` hooks unless `before_delete` skips them, then stops its processes and
+    /// removes everything it owns, without merging. A failing hook stops the cut before it
+    /// changes anything, with [`ErrorKind::HookFailed`](super::ErrorKind::HookFailed).
+    pub async fn cut_session(
+        &self,
+        reference: &str,
+        before_delete: BeforeDelete,
+    ) -> Result<CutView, ApiError> {
         let reference: SessionRef = parse(reference)?;
-        let removed = cut::run(self, &reference).await?;
+        let removed = cut::run(self, &reference, before_delete).await?;
         Ok(CutView {
             session: reference.to_string(),
             removed: removed.iter().map(OwnedView::from).collect(),
@@ -57,4 +64,13 @@ impl Core {
         let environments = self.environments();
         SessionView::new(record, environments.get(&record.row.id), self.proxy_port)
     }
+}
+
+/// Whether a cut runs the session's `before_delete` hooks first (EN-8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BeforeDelete {
+    Run,
+    /// Cut without them, as when they failed and the user chose to go on.
+    Skip,
 }

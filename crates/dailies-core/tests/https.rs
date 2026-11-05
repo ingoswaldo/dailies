@@ -6,6 +6,7 @@ mod support;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
+use dailies_core::api::BeforeDelete;
 use dailies_core::host::Host;
 use support::TestHost;
 
@@ -99,7 +100,10 @@ async fn cutting_a_session_removes_its_certificate_and_key() {
     let certs = host.home().join("certs");
     assert!(certs.join("feat-x.tls-cut.localhost.crt").exists());
 
-    host.core().cut_session("tls-cut/feat-x").await.unwrap();
+    host.core()
+        .cut_session("tls-cut/feat-x", BeforeDelete::Run)
+        .await
+        .unwrap();
 
     assert!(!certs.join("feat-x.tls-cut.localhost.crt").exists());
     assert!(!certs.join("feat-x.tls-cut.localhost.key").exists());

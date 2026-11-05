@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use std::time::Duration;
 
-use dailies_core::api::{ErrorKind, Events};
+use dailies_core::api::{BeforeDelete, ErrorKind, Events};
 use dailies_core::view_models::{EventView, SessionStatus, SessionView};
 use support::{TestHost, commit_all, commit_config, write};
 
@@ -474,7 +474,10 @@ async fn cutting_a_session_leaves_none_of_its_processes_or_their_children_runnin
         .unwrap();
     let tree = process_tree(&session, &["one", "two"], 3).await;
 
-    host.core().cut_session("tree-cut/feat-x").await.unwrap();
+    host.core()
+        .cut_session("tree-cut/feat-x", BeforeDelete::Run)
+        .await
+        .unwrap();
 
     assert_all_gone(&tree).await;
 }

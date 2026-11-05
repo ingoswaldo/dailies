@@ -6,7 +6,7 @@ mod support;
 use std::fs;
 use std::path::Path;
 
-use dailies_core::api::ErrorKind;
+use dailies_core::api::{BeforeDelete, ErrorKind};
 use dailies_core::view_models::SessionStatus;
 use support::{TestHost, is_symlink, project, write};
 
@@ -189,7 +189,10 @@ async fn cutting_a_session_removes_its_link_and_leaves_the_main_checkouts_folder
         .await
         .unwrap();
 
-    host.core().cut_session("cut-link/feat-x").await.unwrap();
+    host.core()
+        .cut_session("cut-link/feat-x", BeforeDelete::Run)
+        .await
+        .unwrap();
 
     assert!(fs::symlink_metadata(&session.worktree).is_err());
     assert_eq!(
@@ -221,7 +224,10 @@ async fn a_copied_read_only_folder_stays_private_and_its_session_can_still_be_cu
     let copy = session.worktree.join("secrets");
     let mode = fs::metadata(&copy).unwrap().permissions().mode();
 
-    let cut = host.core().cut_session("read-only/feat-x").await;
+    let cut = host
+        .core()
+        .cut_session("read-only/feat-x", BeforeDelete::Run)
+        .await;
 
     fs::set_permissions(&secrets, fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(mode & 0o077, 0, "the copy is open to others: {mode:o}");
