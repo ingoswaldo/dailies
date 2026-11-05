@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use super::{ApiError, Core, parse};
 use crate::store::SessionRecord;
 use crate::view_models::{CutView, OwnedView, SessionView};
-use crate::workflows::{create_worktree, cut};
+use crate::workflows::{create_worktree, cut, stop_start};
 
 impl Core {
     /// Creates a worktree session of `project` on the new branch `branch` (SE-2): the
@@ -38,6 +38,24 @@ impl Core {
         })
     }
 
+    /// Stops the session `reference` (`<project>/<slug>`) names (SE-8): stops its processes
+    /// and takes its session URL out of the proxy, keeping everything else, its ports
+    /// included. It stays stopped when the host starts again.
+    pub async fn stop_session(&self, reference: &str) -> Result<SessionView, ApiError> {
+        let reference: SessionRef = parse(reference)?;
+        let record = stop_start::stop(self, &reference).await?;
+        Ok(self.view(&record))
+    }
+
+    /// Starts the session `reference` (`<project>/<slug>`) names again (SE-8): runs its
+    /// `before_start` hooks, then its processes, each on the port it had, and routes its
+    /// session URL.
+    pub async fn start_session(&self, reference: &str) -> Result<SessionView, ApiError> {
+        let reference: SessionRef = parse(reference)?;
+        let record = stop_start::start(self, &reference).await?;
+        Ok(self.view(&record))
+    }
+
     /// Every session, by project and slug.
     pub async fn sessions(&self) -> Result<Vec<SessionView>, ApiError> {
         let records = self.store.run(|store| store.session_records()).await?;
@@ -52,7 +70,7 @@ impl Core {
     }
 
     /// The session `reference` names, from the store.
-    pub(super) async fn record(&self, reference: &SessionRef) -> Result<SessionRecord, ApiError> {
+    pub(crate) async fn record(&self, reference: &SessionRef) -> Result<SessionRecord, ApiError> {
         let lookup = reference.clone();
         self.store
             .run(move |store| store.session_record(&lookup))

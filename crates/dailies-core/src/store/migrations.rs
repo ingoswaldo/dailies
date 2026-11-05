@@ -66,6 +66,12 @@ const MIGRATIONS: &[&str] = &[
     // 3: what `{{database}}` and `DAILIES_DATABASE` stand for in a session, so the commands
     // run after setup, such as `before_delete` hooks (EN-8), see the same database.
     "ALTER TABLE sessions ADD COLUMN database TEXT;",
+    // 4: whether the user stopped a session (SE-8), so a host that starts again restores
+    // only the sessions that were running (SE-7), and why a session that should run can't.
+    "
+    ALTER TABLE sessions ADD COLUMN stopped INTEGER NOT NULL DEFAULT 0 CHECK (stopped IN (0, 1));
+    ALTER TABLE sessions ADD COLUMN broken TEXT;
+    ",
 ];
 
 /// Runs the migrations `connection` hasn't run yet, all in one transaction.

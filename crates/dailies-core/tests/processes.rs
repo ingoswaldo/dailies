@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use dailies_core::api::{BeforeDelete, ErrorKind, Events};
 use dailies_core::view_models::{EventView, SessionStatus, SessionView};
-use support::{TestHost, commit_all, commit_config, write};
+use support::{TestHost, commit_all, commit_config, pid_of, write};
 
 /// The `dev:list` of a Laravel 13 app that registers queue listeners and drops `server`
 /// when `APP_URL` is a Valet `.test` domain, as vensure's `DevServiceProvider` does. PHP
@@ -351,16 +351,6 @@ async fn worker_project(host: &TestHost, name: &str, command: &str) {
     let repo = host.repo(name);
     commit_config(&repo, &format!("[processes]\nworker = \"{command}\"\n"));
     host.core().add_project(&repo).await.unwrap();
-}
-
-fn pid_of(session: &SessionView, process: &str) -> i32 {
-    let pid = session
-        .processes
-        .iter()
-        .find(|p| p.name == process)
-        .and_then(|p| p.pid)
-        .unwrap_or_else(|| panic!("{process} has no pid: {:?}", session.processes));
-    i32::try_from(pid).unwrap()
 }
 
 #[tokio::test]

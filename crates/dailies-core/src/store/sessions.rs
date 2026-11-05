@@ -7,6 +7,7 @@ use dailies_domain::environment::ProcessName;
 use dailies_domain::naming::{SessionRef, SessionSlug};
 use dailies_domain::project::ProjectId;
 use dailies_domain::session::{OwnedResource, SessionId, SetupState};
+use dailies_domain::session_url::SessionHost;
 use rusqlite::{OptionalExtension, Row, params};
 
 use super::projects::{ProjectColumns, path_text, project_columns_at};
@@ -27,6 +28,26 @@ pub(crate) struct SessionRow {
     pub(crate) setup_error: Option<String>,
     /// What `{{database}}` stands for, once setup has given the session a database.
     pub(crate) database: Option<String>,
+    /// The user stopped the session, so a host that starts again leaves it stopped.
+    pub(crate) stopped: bool,
+    /// Why the session is broken: set up, but missing what its environment needs to start,
+    /// such as its worktree.
+    pub(crate) broken: Option<String>,
+}
+
+impl SessionRow {
+    /// `<project>/<slug>`, the way callers name the session.
+    pub(crate) fn reference(&self) -> SessionRef {
+        SessionRef {
+            project: self.project.name.clone(),
+            slug: self.slug.clone(),
+        }
+    }
+
+    /// The host of the session URL.
+    pub(crate) fn host(&self) -> SessionHost {
+        SessionHost::new(&self.project.name, &self.slug)
+    }
 }
 
 /// A session with what it owns and its ports.
@@ -49,7 +70,7 @@ pub(crate) struct NewSession<'a> {
 
 const SELECT_SESSIONS: &str = "
     SELECT s.id, s.slug, s.branch, s.base_branch, s.worktree, s.setup, s.setup_error,
-           s.database, p.id, p.name, p.path
+           s.database, s.stopped, s.broken, p.id, p.name, p.path
     FROM sessions s JOIN projects p ON p.id = s.project_id";
 
 impl Store {
@@ -79,6 +100,8 @@ impl Store {
             setup: SetupState::Creating,
             setup_error: None,
             database: None,
+            stopped: false,
+            broken: None,
         })
     }
 
@@ -175,6 +198,32 @@ impl Store {
         Ok(())
     }
 
+    /// Records why `session` is broken, or that it isn't.
+    pub(crate) fn set_broken(
+        &mut self,
+        session: SessionId,
+        broken: Option<&str>,
+    ) -> Result<(), StoreError> {
+        self.connection.execute(
+            "UPDATE sessions SET broken = ?2 WHERE id = ?1",
+            params![session.0, broken],
+        )?;
+        Ok(())
+    }
+
+    /// Records whether the user stopped `session`.
+    pub(crate) fn set_stopped(
+        &mut self,
+        session: SessionId,
+        stopped: bool,
+    ) -> Result<(), StoreError> {
+        self.connection.execute(
+            "UPDATE sessions SET stopped = ?2 WHERE id = ?1",
+            params![session.0, stopped],
+        )?;
+        Ok(())
+    }
+
     /// Marks sessions whose setup never finished, because the host stopped during it, as
     /// failed. Returns how many there were.
     pub(crate) fn fail_unfinished_setups(&mut self, error: &str) -> Result<usize, StoreError> {
@@ -215,6 +264,8 @@ struct SessionColumns {
     setup: String,
     setup_error: Option<String>,
     database: Option<String>,
+    stopped: bool,
+    broken: Option<String>,
     project: ProjectColumns,
 }
 
@@ -241,6 +292,8 @@ impl SessionColumns {
             setup,
             setup_error: self.setup_error,
             database: self.database,
+            stopped: self.stopped,
+            broken: self.broken,
         })
     }
 }
@@ -255,6 +308,8 @@ fn session_columns(row: &Row<'_>) -> rusqlite::Result<SessionColumns> {
         setup: row.get(5)?,
         setup_error: row.get(6)?,
         database: row.get(7)?,
-        project: project_columns_at(row, 8)?,
+        stopped: row.get(8)?,
+        broken: row.get(9)?,
+        project: project_columns_at(row, 10)?,
     })
 }

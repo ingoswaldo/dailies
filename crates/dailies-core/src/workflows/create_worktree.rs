@@ -251,8 +251,8 @@ async fn set_up(
 }
 
 /// Starts every process, then routes the session URL to the `routed` process, when it is
-/// among them, and waits until it accepts connections. Leaves no process running when it
-/// fails.
+/// among them, and waits until it accepts connections. Leaves no process running, and the
+/// session URL without a route, when it fails.
 pub(super) async fn launch(
     core: &Core,
     reference: &SessionRef,
@@ -268,6 +268,7 @@ pub(super) async fn launch(
     match live {
         Ok(()) => Ok(processes),
         Err(failure) => {
+            core.routes.remove(values.host.as_str());
             processes.stop().await;
             Err(failure)
         }

@@ -1,0 +1,196 @@
+//! Stop and start a worktree session (SE-8, EN-9). Stopping ends its processes and takes
+//! its route out of the proxy, keeping its worktree, branch, session database, ports and
+//! session URL. Starting runs its `before_start` hooks and its processes again with the
+//! config its worktree has now, each process on the port it had.
+
+use dailies_domain::environment::LifecycleHook;
+use dailies_domain::naming::SessionRef;
+use dailies_domain::session::{ResourceKind, SessionId, SetupState};
+use tracing::info;
+
+use crate::api::{ApiError, ErrorKind};
+use crate::app::Core;
+use crate::procs::ProcessGroup;
+use crate::store::{SessionRecord, SessionRow, StoreError};
+use crate::workflows::create_worktree::{
+    SetupError, allocate_ports, default_routed_process, launch, list_specs, load_config,
+    prepare_route,
+};
+use crate::workflows::hooks;
+use crate::workflows::values::SessionValues;
+
+/// Starts the session `reference` names and returns it. Starting a session that is running
+/// changes nothing.
+pub(crate) async fn start(core: &Core, reference: &SessionRef) -> Result<SessionRecord, ApiError> {
+    let _workflow = core.begin_workflow().await?;
+    let record = core.record(reference).await?;
+    refuse_unless_set_up(reference, record.row.setup)?;
+    start_now(core, reference, record).await
+}
+
+/// Starts the session `reference` names as the host restores it (SE-7), unless it is gone,
+/// isn't set up or the user stopped it, which may have changed since the restore listed
+/// it. Returns whether it started.
+pub(crate) async fn restore(core: &Core, reference: &SessionRef) -> Result<bool, ApiError> {
+    let _workflow = core.begin_workflow().await?;
+    let lookup = reference.clone();
+    let Some(record) = core
+        .store
+        .run(move |store| store.session_record(&lookup))
+        .await?
+    else {
+        return Ok(false);
+    };
+    if record.row.setup != SetupState::Ready || record.row.stopped {
+        return Ok(false);
+    }
+    start_now(core, reference, record).await?;
+    Ok(true)
+}
+
+/// Starts the set-up session `record`, while the caller holds the workflow lock.
+async fn start_now(
+    core: &Core,
+    reference: &SessionRef,
+    record: SessionRecord,
+) -> Result<SessionRecord, ApiError> {
+    let session = &record.row;
+    if core.environments().contains_key(&session.id) {
+        return Ok(record);
+    }
+    if !worktree_exists(session).await {
+        let broken = format!(
+            "its worktree {} is gone, so its environment can't start; cutting the session \
+             removes what is left",
+            session.worktree.display()
+        );
+        let (id, recorded) = (session.id, broken.clone());
+        core.store
+            .run(move |store| store.set_broken(id, Some(&recorded)))
+            .await?;
+        return Err(ApiError::new(
+            ErrorKind::Failed,
+            format!("starting {reference} failed: {broken}"),
+        ));
+    }
+    let processes = bring_up(core, reference, &record)
+        .await
+        .map_err(|failure| ApiError::failed(format!("starting {reference} failed"), &failure))?;
+    if let Err(error) = record_started(core, session.id).await {
+        core.routes.remove(session.host().as_str());
+        processes.stop().await;
+        return Err(error.into());
+    }
+    core.environments().insert(session.id, processes);
+    info!(session = %reference, "started a worktree session");
+    // Read again: a process that had no port yet has one now.
+    core.record(reference).await
+}
+
+/// Runs the session's `before_start` hooks, then its processes, and routes its session URL.
+async fn bring_up(
+    core: &Core,
+    reference: &SessionRef,
+    record: &SessionRecord,
+) -> Result<ProcessGroup, SetupError> {
+    let session = &record.row;
+    let config = load_config(session).await?;
+    let specs = list_specs(core, session, reference, config.processes).await?;
+    let routed = config
+        .proxy
+        .process
+        .map_or_else(default_routed_process, |process| process.value);
+    let ports = allocate_ports(core, session, &specs).await?;
+    let host = session.host();
+    let tls = if !specs.iter().any(|spec| spec.name == routed) {
+        None
+    } else if record
+        .owned
+        .iter()
+        .any(|resource| resource.kind == ResourceKind::Route)
+    {
+        // Issued again: the proxy forgets certificates when the host stops.
+        Some(
+            core.certificates
+                .issue(&host)
+                .await
+                .map_err(SetupError::Certificate)?,
+        )
+    } else {
+        Some(prepare_route(core, session.id, &host).await?)
+    };
+    let values = SessionValues {
+        home: &core.home,
+        session,
+        host: &host,
+        proxy_port: core.proxy_port,
+        ports: &ports,
+        tls: tls.as_ref(),
+        database: session.database.as_deref(),
+    };
+    hooks::run(
+        core,
+        reference,
+        LifecycleHook::BeforeStart,
+        &config.hooks,
+        &values,
+    )
+    .await?;
+    launch(core, reference, &specs, &routed, &values).await
+}
+
+/// Stops the session `reference` names and returns it. Stopping a session that isn't
+/// running changes nothing.
+pub(crate) async fn stop(core: &Core, reference: &SessionRef) -> Result<SessionRecord, ApiError> {
+    let _workflow = core.begin_workflow().await?;
+    let record = core.record(reference).await?;
+    let session = &record.row;
+    refuse_unless_set_up(reference, session.setup)?;
+    core.routes.remove(session.host().as_str());
+    let processes = core.environments().remove(&session.id);
+    if let Some(processes) = processes {
+        processes.stop().await;
+    }
+    record_stopped(core, session.id).await?;
+    info!(session = %reference, "stopped a worktree session");
+    core.record(reference).await
+}
+
+/// Only a session whose setup finished has an environment to stop or start.
+fn refuse_unless_set_up(reference: &SessionRef, setup: SetupState) -> Result<(), ApiError> {
+    match setup {
+        SetupState::Ready => Ok(()),
+        SetupState::Creating => Err(ApiError::conflict(format!(
+            "{reference} is still being set up"
+        ))),
+        SetupState::Failed => Err(ApiError::invalid(format!(
+            "setting up {reference} failed, so it has no environment to stop or start; cut \
+             it and create it again"
+        ))),
+    }
+}
+
+/// Records that the user stopped `session`, so the host doesn't restore it.
+async fn record_stopped(core: &Core, session: SessionId) -> Result<(), StoreError> {
+    core.store
+        .run(move |store| store.set_stopped(session, true))
+        .await
+}
+
+/// Records that `session` runs: not stopped, nor broken.
+async fn record_started(core: &Core, session: SessionId) -> Result<(), StoreError> {
+    core.store
+        .run(move |store| {
+            store.set_stopped(session, false)?;
+            store.set_broken(session, None)
+        })
+        .await
+}
+
+/// Whether the session's worktree folder is still there. A folder that can't be looked at
+/// counts as there, so starting reports what is wrong with it.
+async fn worktree_exists(session: &SessionRow) -> bool {
+    tokio::fs::try_exists(&session.worktree)
+        .await
+        .unwrap_or(true)
+}

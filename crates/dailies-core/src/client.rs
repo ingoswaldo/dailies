@@ -111,6 +111,20 @@ impl ControlClient {
         self.call(Method::POST, &path, Some(&Cut { before_delete }))
     }
 
+    /// Stops the session `reference` (`<project>/<slug>`) names, keeping everything else
+    /// (SE-8).
+    pub fn stop_session(&self, reference: &str) -> Result<SessionView, ClientError> {
+        let path = format!("{}/stop", session_path(reference)?);
+        self.call(Method::POST, &path, None::<&()>)
+    }
+
+    /// Starts the session `reference` (`<project>/<slug>`) names again, on the same ports
+    /// (SE-8).
+    pub fn start_session(&self, reference: &str) -> Result<SessionView, ClientError> {
+        let path = format!("{}/start", session_path(reference)?);
+        self.call(Method::POST, &path, None::<&()>)
+    }
+
     /// Opens the session URL of the session `reference` (`<project>/<slug>`) names in the
     /// browser (EN-7).
     pub fn open_session(&self, reference: &str) -> Result<SessionView, ClientError> {

@@ -8,7 +8,9 @@ mod database;
 mod hooks;
 pub(crate) mod open_session;
 pub(crate) mod restart;
+pub(crate) mod restore;
 pub(crate) mod show_config;
+pub(crate) mod stop_start;
 mod values;
 
 /// Output lines shown when a command or process fails during a workflow.

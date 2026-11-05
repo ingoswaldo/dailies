@@ -21,7 +21,7 @@ pub struct SessionView {
     pub base_branch: String,
     pub worktree: PathBuf,
     pub status: SessionStatus,
-    /// Why setup failed, when it did.
+    /// Why setup failed, or why the session is broken.
     pub problem: Option<String>,
     /// The session URL, once the session has a route.
     pub url: Option<String>,
@@ -44,6 +44,7 @@ impl SessionView {
             (SetupState::Failed, _) => SessionStatus::Failed,
             (SetupState::Ready, Some(group)) if group.is_empty() => SessionStatus::NoProcesses,
             (SetupState::Ready, Some(_)) => SessionStatus::Running,
+            (SetupState::Ready, None) if row.broken.is_some() => SessionStatus::Broken,
             (SetupState::Ready, None) => SessionStatus::Stopped,
         };
         let url = owned
@@ -57,7 +58,7 @@ impl SessionView {
             base_branch: row.base_branch.clone(),
             worktree: row.worktree.clone(),
             status,
-            problem: row.setup_error.clone(),
+            problem: row.setup_error.clone().or_else(|| row.broken.clone()),
             url,
             processes: ports
                 .iter()
@@ -88,8 +89,12 @@ pub enum SessionStatus {
     Running,
     /// Set up, but its environment has no processes: its config names none.
     NoProcesses,
-    /// Set up, but its environment isn't up (for example after the host restarted).
+    /// Set up, but its environment isn't up: the user stopped it, or the host hasn't
+    /// restored it yet.
     Stopped,
+    /// Set up, but its environment can't start, as when its worktree was deleted by hand;
+    /// cutting the session removes what is left.
+    Broken,
     /// Setup failed; cutting the session removes what was created.
     Failed,
 }
@@ -101,6 +106,7 @@ impl SessionStatus {
             Self::Running => "running",
             Self::NoProcesses => "no processes",
             Self::Stopped => "stopped",
+            Self::Broken => "broken",
             Self::Failed => "failed",
         }
     }

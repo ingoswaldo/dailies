@@ -40,8 +40,9 @@ pub(crate) const TRUST: &str = "/v1/trust";
 /// `GET /v1/sessions` lists sessions; `POST` creates one.
 pub(crate) const SESSIONS: &str = "/v1/sessions";
 
-/// `GET` shows one session; `POST …/cut` cuts it; `POST …/open` opens its URL in the
-/// browser; `POST …/restart` restarts its processes; `GET …/logs` reads their logs.
+/// `GET` shows one session; `POST …/cut` cuts it; `POST …/stop` stops it and `POST …/start`
+/// starts it again; `POST …/open` opens its URL in the browser; `POST …/restart` restarts
+/// its processes; `GET …/logs` reads their logs.
 pub(crate) fn session_path(project: &str, slug: &str) -> String {
     format!("{SESSIONS}/{project}/{slug}")
 }
@@ -215,6 +216,14 @@ async fn handle(request: Request<Incoming>, token: &Token, core: &Core) -> Respo
                 Err(failure) => error(&failure),
             }
         }
+        (&Method::POST, ["v1", "sessions", project, slug, "stop"]) => reply(
+            StatusCode::OK,
+            core.stop_session(&format!("{project}/{slug}")).await,
+        ),
+        (&Method::POST, ["v1", "sessions", project, slug, "start"]) => reply(
+            StatusCode::OK,
+            core.start_session(&format!("{project}/{slug}")).await,
+        ),
         (&Method::POST, ["v1", "sessions", project, slug, "open"]) => reply(
             StatusCode::OK,
             core.open_session(&format!("{project}/{slug}")).await,
