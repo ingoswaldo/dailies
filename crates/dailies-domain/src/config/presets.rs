@@ -8,7 +8,7 @@ use std::str::FromStr;
 use serde::Deserialize;
 
 use super::schema::{BaseBranch, DependencyPair, Layer};
-use crate::environment::{ProcessName, ProcessSpec};
+use crate::environment::ProcessSpec;
 
 /// The laravel preset as requirements §9 lists it, except for what depends on the project:
 /// the base branch, the JavaScript dependency pair, which follows the lockfile the project
@@ -83,7 +83,10 @@ impl Stack {
                         .vite_command()
                         .parse()
                         .expect("vite commands name only the vite port");
-                    layer.processes.entries.insert(vite_name(), vite);
+                    layer.processes.entries.insert(
+                        "vite".parse().expect("`vite` is a valid process name"),
+                        vite,
+                    );
                 }
                 layer
             }
@@ -147,11 +150,6 @@ impl fmt::Display for UnknownStack {
 }
 
 impl Error for UnknownStack {}
-
-/// The name of the process that runs Vite, as `artisan dev` lists it.
-fn vite_name() -> ProcessName {
-    "vite".parse().expect("`vite` is a valid process name")
-}
 
 /// The JavaScript package managers a preset tells apart by their lockfiles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
