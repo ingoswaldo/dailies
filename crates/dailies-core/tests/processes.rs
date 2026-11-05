@@ -44,6 +44,38 @@ const LARAVEL_12: &str = r#"
     exit(1);
 "#;
 
+/// Laravel's own router for PHP's built-in server, from
+/// `vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php` (Laravel 13),
+/// which `php artisan serve` runs from `public/`.
+const LARAVEL_SERVER_PHP: &str = r#"<?php
+
+$publicPath = getcwd();
+
+$uri = urldecode(
+    parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH) ?? ''
+);
+
+if ($uri !== '/' && file_exists($publicPath.$uri)) {
+    return false;
+}
+
+$formattedDateTime = date('D M j H:i:s Y');
+
+$requestMethod = $_SERVER['REQUEST_METHOD'];
+$remoteAddress = $_SERVER['REMOTE_ADDR'].':'.$_SERVER['REMOTE_PORT'];
+
+file_put_contents('php://stdout', "[$formattedDateTime] $remoteAddress [$requestMethod] URI: $uri\n");
+
+require_once $publicPath.'/index.php';
+"#;
+
+/// The app's front controller: says which port it was served on and whether the request
+/// reads as HTTPS, as Laravel's `Request::isSecure()` decides it without trusted proxies.
+const INDEX_PHP: &str = r"<?php
+$https = ! empty($_SERVER['HTTPS']) && strtolower($_SERVER['HTTPS']) !== 'off';
+echo 'served on ', getenv('SERVER_PORT'), ' over ', $https ? 'https' : 'http';
+";
+
 /// The artisan stand-in. `dev_list` is the PHP that runs for `dev:list`, with the
 /// worktree's `.env` in `$env`. `serve` serves `public/` on `SERVER_PORT`; the queue and
 /// `pail` commands write their arguments to `<command>.args` and wait.
@@ -92,9 +124,11 @@ async fn laravel_project(host: &TestHost, name: &str, dev_list: &str, extra: &st
     );
     write(&repo.join("artisan"), &artisan(dev_list));
     write(&repo.join("database/.gitignore"), "*.sqlite\n");
+    write(&repo.join("public/index.php"), INDEX_PHP);
+    write(&repo.join("public/css/app.css"), "body { color: teal; }\n");
     write(
-        &repo.join("public/index.php"),
-        "<?php echo 'served by artisan serve on ', getenv('SERVER_PORT');\n",
+        &repo.join("vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php"),
+        LARAVEL_SERVER_PHP,
     );
     commit_all(&repo, "a Laravel app");
     commit_config(
@@ -158,10 +192,7 @@ async fn the_processes_come_from_artisan_dev_list_run_after_the_env_file_names_t
     assert_eq!(session.status, SessionStatus::Running);
     let server = port_of(&session, "server");
     let page = host.get("feat-x.shop.localhost").await;
-    assert!(
-        page.contains(&format!("served by artisan serve on {server}")),
-        "{page}"
-    );
+    assert!(page.contains(&format!("served on {server}")), "{page}");
     let env = session.worktree.join(".env");
     assert_eq!(env_value(&env, "SERVER_PORT"), Some(server.to_string()));
     assert_eq!(
@@ -190,11 +221,42 @@ async fn without_artisan_dev_the_laravel_presets_fallback_processes_run() {
 
     assert_eq!(names(&session), ["queue", "server", "vite"]);
     let page = host.get("feat-x.older.localhost").await;
-    assert!(page.contains("served by artisan serve"), "{page}");
+    assert!(page.contains("served on"), "{page}");
     let queue = support::wait_for_file(&session.worktree.join("queue:listen.args")).await;
     assert_eq!(queue.trim(), "--tries=1");
     let vite = support::wait_for_file(&session.worktree.join("vite.args")).await;
     assert_eq!(vite.trim(), "vite ran");
+}
+
+#[tokio::test]
+async fn the_laravel_server_tells_the_app_its_requests_are_https_and_serves_static_files() {
+    let host = TestHost::start().await;
+    laravel_project(
+        &host,
+        "secure",
+        LARAVEL_13,
+        "[processes]\nvite = \"exec sleep 60\"\n",
+    )
+    .await;
+    let session = host
+        .core()
+        .create_session("secure", "feat-x")
+        .await
+        .unwrap();
+
+    let page = host.get("feat-x.secure.localhost").await;
+    let css = host
+        .get_path("feat-x.secure.localhost", "/css/app.css")
+        .await;
+
+    let server = port_of(&session, "server");
+    assert!(
+        page.contains(&format!("served on {server} over https")),
+        "{page}"
+    );
+    let css = css.to_ascii_lowercase();
+    assert!(css.contains("content-type: text/css"), "{css}");
+    assert!(css.ends_with("body { color: teal; }\n"), "{css}");
 }
 
 #[tokio::test]

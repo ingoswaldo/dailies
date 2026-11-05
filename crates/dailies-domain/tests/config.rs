@@ -68,7 +68,9 @@ dir      = "node_modules"
 command  = "npm ci"
 
 [processes]
-from = "artisan-dev"               # process source; older Laravel falls back to server/queue/vite defaults
+from   = "artisan-dev"             # process source; older Laravel falls back to a queue listener
+server = "php -S 127.0.0.1:{{ports.server}} -t public '{{laravel.router}}'"   # requests read as HTTPS
+vite   = "npm run dev -- --host 127.0.0.1 --port {{ports.vite}} --strictPort"  # with a package.json
 
 [proxy]
 process = "server"                 # the process that receives the session URL
@@ -352,7 +354,12 @@ fn the_laravel_preset_supplies_what_the_requirements_list() {
     let mut expected = Layer::parse(SECTION_9_LARAVEL_PRESET).unwrap();
     expected.base_branch = Some(BaseBranch::MainCheckout);
 
-    let preset = Stack::Laravel.preset(files(&["artisan", "composer.lock", "package-lock.json"]));
+    let preset = Stack::Laravel.preset(files(&[
+        "artisan",
+        "composer.lock",
+        "package.json",
+        "package-lock.json",
+    ]));
 
     assert_eq!(preset, expected);
 }
@@ -584,37 +591,73 @@ fn fallback(config: &Config) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The `[processes]` entry `name` of `config`, as its command and origin.
+fn process_entry(config: &Config, name: &str) -> Option<(String, Origin)> {
+    let name = name.parse().expect("tests ask for valid process names");
+    shown(config.processes.entries.get(&name))
+}
+
 #[test]
-fn without_artisan_dev_the_laravel_preset_falls_back_to_serve_queue_listen_and_vite() {
+fn without_artisan_dev_the_laravel_preset_falls_back_to_a_queue_listener() {
     let config = merged("stack = \"laravel\"\n", "");
 
     assert_eq!(
         fallback(&config),
-        [
-            ("server", "php artisan serve"),
-            ("queue", "php artisan queue:listen --tries=1"),
-            ("vite", "npm run dev"),
-        ]
-        .map(|(name, command)| (name.to_owned(), command.to_owned()))
+        [(
+            "queue".to_owned(),
+            "php artisan queue:listen --tries=1".to_owned()
+        )]
     );
 }
 
 #[test]
-fn the_laravel_fallback_runs_vite_with_the_package_manager_whose_lockfile_the_project_has() {
+fn the_laravel_server_is_phps_own_server_with_the_router_that_marks_requests_https() {
+    let config = merged("stack = \"laravel\"\n", "");
+
+    assert_eq!(
+        process_entry(&config, "server"),
+        Some((
+            "php -S 127.0.0.1:{{ports.server}} -t public '{{laravel.router}}'".to_owned(),
+            PRESET
+        ))
+    );
+}
+
+#[test]
+fn the_laravel_vite_runs_on_loopback_on_its_own_port_with_the_projects_package_manager() {
     for (lockfile, command) in [
-        ("package-lock.json", "npm run dev"),
-        ("pnpm-lock.yaml", "pnpm run dev"),
-        ("yarn.lock", "yarn run dev"),
+        (
+            "package-lock.json",
+            "npm run dev -- --host 127.0.0.1 --port {{ports.vite}} --strictPort",
+        ),
+        (
+            "pnpm-lock.yaml",
+            "pnpm run dev --host 127.0.0.1 --port {{ports.vite}} --strictPort",
+        ),
+        (
+            "yarn.lock",
+            "yarn run dev --host 127.0.0.1 --port {{ports.vite}} --strictPort",
+        ),
     ] {
         let config = Config::merge(
             Layer::parse("stack = \"laravel\"\n").unwrap(),
             Layer::default(),
-            |name| name == lockfile,
+            |name| name == lockfile || name == "package.json",
         );
 
-        let vite = fallback(&config).pop().unwrap();
-        assert_eq!(vite, ("vite".to_owned(), command.to_owned()), "{lockfile}");
+        assert_eq!(
+            process_entry(&config, "vite"),
+            Some((command.to_owned(), PRESET)),
+            "{lockfile}"
+        );
     }
+}
+
+#[test]
+fn without_a_package_json_the_laravel_preset_runs_no_vite() {
+    let config = merged("stack = \"laravel\"\n", "");
+
+    assert_eq!(process_entry(&config, "vite"), None);
 }
 
 #[test]

@@ -46,11 +46,10 @@ dir = "node_modules"
 command = "npm ci"
 
 [processes]
-from = "artisan-dev"  # laravel preset
+from = "artisan-dev"                                                         # laravel preset
+server = "php -S 127.0.0.1:{{ports.server}} -t public '{{laravel.router}}'"  # laravel preset
 # without `artisan-dev` in the checkout, the laravel preset runs:
-#   server = "php artisan serve"
 #   queue = "php artisan queue:listen --tries=1"
-#   vite = "npm run dev"
 
 [proxy]
 process = "server"  # laravel preset

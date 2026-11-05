@@ -145,7 +145,7 @@ impl Config {
         let mut config = Self::default();
         if let Some(stack) = local.stack.or(file.stack) {
             config.apply(stack.preset(&has_file), Origin::Preset(stack));
-            config.processes.fallback = stack.fallback_processes(&has_file);
+            config.processes.fallback = stack.fallback_processes();
         }
         config.apply(file, Origin::File);
         config.apply(local, Origin::Local);
