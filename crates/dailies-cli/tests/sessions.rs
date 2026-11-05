@@ -1,18 +1,23 @@
 //! A worktree session through the real binary: `project add`, `session create`, the page
 //! through the proxy over HTTPS, `session list` and `session cut` (the acceptance criteria
-//! of issues #3 and #5).
+//! of issues #3, #5 and #52).
 
 mod support;
 
 use support::{Sandbox, assert_success, git, stderr, stdout};
 
+/// The value of the `field` line `session create` printed, such as `url` or `status`.
+fn field_from<'a>(created: &'a str, field: &str) -> &'a str {
+    created
+        .lines()
+        .find_map(|line| line.trim().strip_prefix(field))
+        .unwrap_or_else(|| panic!("no {field} in:\n{created}"))
+        .trim()
+}
+
 /// The session URL `session create` printed, which names the proxy's port.
 fn url_from(created: &str) -> String {
-    let url = created
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("url"))
-        .unwrap_or_else(|| panic!("no session URL in:\n{created}"))
-        .trim();
+    let url = field_from(created, "url");
     assert!(
         url.strip_prefix("https://feat-x.fixture.localhost:")
             .is_some_and(|port| port.parse::<u16>().is_ok()),
@@ -105,6 +110,30 @@ fn a_session_serves_its_page_through_the_proxy_until_it_is_cut() {
         stdout(&sandbox.dailies(&["session", "list"])),
         "No sessions.\n"
     );
+}
+
+#[test]
+fn a_session_whose_config_has_no_processes_shows_no_processes_not_running() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.repo("empty");
+    let _serve = sandbox.serve();
+    assert_success(&sandbox.dailies(&["project", "add", repo.to_str().unwrap()]));
+
+    let created = sandbox.dailies(&["session", "create", "empty", "feat-x"]);
+    assert_success(&created);
+    assert_eq!(field_from(&stdout(&created), "status"), "no processes");
+
+    let listed = sandbox.dailies(&["session", "list"]);
+    assert_success(&listed);
+    let row = stdout(&listed)
+        .lines()
+        .find(|line| line.starts_with("empty/feat-x"))
+        .map_or_else(
+            || panic!("no empty/feat-x in:\n{}", stdout(&listed)),
+            str::to_owned,
+        );
+    assert!(row.contains("no processes"), "{row}");
+    assert!(!row.contains("running"), "{row}");
 }
 
 #[test]
