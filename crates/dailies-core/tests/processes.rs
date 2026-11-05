@@ -77,8 +77,8 @@ echo 'served on ', getenv('SERVER_PORT'), ' over ', $https ? 'https' : 'http';
 ";
 
 /// The artisan stand-in. `dev_list` is the PHP that runs for `dev:list`, with the
-/// worktree's `.env` in `$env`. `serve` serves `public/` on `SERVER_PORT`; the queue and
-/// `pail` commands write their arguments to `<command>.args` and wait.
+/// worktree's `.env` in `$env`. The queue and `pail` commands write their arguments to
+/// `<command>.args` and wait.
 fn artisan(dev_list: &str) -> String {
     format!(
         r#"<?php
@@ -93,10 +93,6 @@ $command = $argv[1] ?? '';
 switch ($command) {{
     case 'dev:list':
 {dev_list}
-        break;
-    case 'serve':
-        $port = getenv('SERVER_PORT') ?: 8000;
-        passthru('exec php -S 127.0.0.1:'.$port.' -t public');
         break;
     case 'queue:listen':
     case 'pail':

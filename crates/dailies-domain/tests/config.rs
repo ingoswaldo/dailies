@@ -82,13 +82,13 @@ fn files(names: &'static [&'static str]) -> impl Fn(&str) -> bool {
 }
 
 /// The effective config of `.dailies.toml` holding `file` and `.dailies.local.toml` holding
-/// `local`, for a checkout with an npm lockfile.
+/// `local`, for a checkout with a `package.json` and an npm lockfile.
 fn merged(file: &str, local: &str) -> Config {
     let parse = |text| Layer::parse(text).unwrap_or_else(|error| panic!("{error}:\n{text}"));
     Config::merge(
         parse(file),
         parse(local),
-        files(&["composer.lock", "package-lock.json"]),
+        files(&["composer.lock", "package.json", "package-lock.json"]),
     )
 }
 
@@ -655,7 +655,11 @@ fn the_laravel_vite_runs_on_loopback_on_its_own_port_with_the_projects_package_m
 
 #[test]
 fn without_a_package_json_the_laravel_preset_runs_no_vite() {
-    let config = merged("stack = \"laravel\"\n", "");
+    let config = Config::merge(
+        Layer::parse("stack = \"laravel\"\n").unwrap(),
+        Layer::default(),
+        files(&["composer.lock"]),
+    );
 
     assert_eq!(process_entry(&config, "vite"), None);
 }

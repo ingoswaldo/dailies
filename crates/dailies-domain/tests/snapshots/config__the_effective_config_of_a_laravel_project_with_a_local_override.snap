@@ -49,6 +49,7 @@ command = "npm ci"
 from = "artisan-dev"                                                         # laravel preset
 reverb = "php artisan reverb:start --port={{ports.reverb}}"                  # .dailies.local.toml
 server = "php -S 127.0.0.1:{{ports.server}} -t public '{{laravel.router}}'"  # laravel preset
+vite = "npm run dev -- --host 127.0.0.1 --port {{ports.vite}} --strictPort"  # laravel preset
 # without `artisan-dev` in the checkout, the laravel preset runs:
 #   queue = "php artisan queue:listen --tries=1"
 
