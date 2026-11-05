@@ -267,6 +267,104 @@ async fn an_invalid_config_fails_setup_after_the_branch_and_worktree() {
 }
 
 #[tokio::test]
+async fn a_dailies_toml_the_base_branch_does_not_have_fails_setup_saying_how_to_fix_it() {
+    let host = TestHost::start().await;
+    let repo = host.repo("uncommitted");
+    std::fs::write(
+        repo.join(".dailies.toml"),
+        "[processes]\nworker = \"exec sleep 60\"\n",
+    )
+    .unwrap();
+    host.core().add_project(&repo).await.unwrap();
+
+    let error = host
+        .core()
+        .create_session("uncommitted", "feat-x")
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.kind, ErrorKind::Failed);
+    let [session] = host.core().sessions().await.unwrap().try_into().unwrap();
+    assert_eq!(session.status, SessionStatus::Failed);
+    let problem = session.problem.as_deref().unwrap_or_default();
+    for expected in [".dailies.toml", "commit it to main", ".dailies.local.toml"] {
+        assert!(problem.contains(expected), "no {expected} in: {problem}");
+        assert!(
+            error.message.contains(expected),
+            "no {expected} in: {error}"
+        );
+    }
+    assert!(session.processes.is_empty(), "{:?}", session.processes);
+}
+
+#[tokio::test]
+async fn cutting_a_session_whose_branch_lacks_the_dailies_toml_removes_what_was_created() {
+    let host = TestHost::start().await;
+    let repo = host.repo("uncommitted");
+    std::fs::write(repo.join(".dailies.toml"), "stack = \"laravel\"\n").unwrap();
+    host.core().add_project(&repo).await.unwrap();
+    host.core()
+        .create_session("uncommitted", "feat-x")
+        .await
+        .unwrap_err();
+
+    host.core()
+        .cut_session("uncommitted/feat-x", BeforeDelete::Run)
+        .await
+        .unwrap();
+
+    assert_eq!(worktrees(&repo), std::slice::from_ref(&repo));
+    assert_eq!(branches(&repo), ["main"]);
+    assert!(repo.join(".dailies.toml").exists());
+    assert_eq!(host.core().sessions().await.unwrap(), Vec::new());
+}
+
+#[tokio::test]
+async fn a_worktree_with_its_own_dailies_toml_reads_it_even_when_the_main_checkouts_differs() {
+    let host = TestHost::start().await;
+    let repo = host.repo("changed");
+    support::commit_config(&repo, "[processes]\nworker = \"exec sleep 60\"\n");
+    std::fs::write(
+        repo.join(".dailies.toml"),
+        "[processes]\nother = \"exec sleep 60\"\n",
+    )
+    .unwrap();
+    host.core().add_project(&repo).await.unwrap();
+
+    let session = host
+        .core()
+        .create_session("changed", "feat-x")
+        .await
+        .unwrap();
+
+    let names: Vec<&str> = session.processes.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["worker"]);
+    assert_eq!(session.status, SessionStatus::Running);
+}
+
+#[tokio::test]
+async fn a_project_with_only_a_local_file_sets_up_from_it() {
+    let host = TestHost::start().await;
+    let repo = host.repo("local-only");
+    std::fs::write(
+        repo.join(".dailies.local.toml"),
+        "[processes]\nmine = \"exec sleep 60\"\n",
+    )
+    .unwrap();
+    host.core().add_project(&repo).await.unwrap();
+
+    let session = host
+        .core()
+        .create_session("local-only", "feat-x")
+        .await
+        .unwrap();
+
+    let names: Vec<&str> = session.processes.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["mine"]);
+    assert_eq!(session.status, SessionStatus::Running);
+}
+
+#[tokio::test]
 async fn the_session_url_serves_the_web_process_of_the_worktree_through_the_proxy() {
     let host = TestHost::start().await;
     let repo = host.repo("routed");

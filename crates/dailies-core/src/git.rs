@@ -30,6 +30,15 @@ pub(crate) async fn branch_exists(repo: &Path, branch: &str) -> Result<bool, Git
     Ok(found.is_some())
 }
 
+/// Whether the commit `HEAD` names in `repo` has the file at `path`, relative to the top
+/// of the work tree. A file that is only staged, untracked or ignored isn't there, nor is
+/// any file before the first commit.
+pub(crate) async fn is_committed(repo: &Path, path: &str) -> Result<bool, GitError> {
+    let object = format!("HEAD:{path}");
+    let found = git_if(repo, ["rev-parse", "--verify", "--quiet", object.as_str()]).await?;
+    Ok(found.is_some())
+}
+
 /// Whether git accepts `name` as the name of a new branch.
 pub(crate) async fn is_valid_branch_name(repo: &Path, name: &str) -> Result<bool, GitError> {
     // `git branch` reads a leading `-` as an option and refuses `HEAD`; check-ref-format

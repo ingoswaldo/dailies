@@ -34,6 +34,28 @@ fn config_show_prints_the_effective_config_and_where_each_value_came_from() {
 }
 
 #[test]
+fn config_show_notes_on_stderr_that_new_sessions_wont_read_an_uncommitted_dailies_toml() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.repo("shop");
+    support::write(&repo, ".dailies.toml", "stack = \"laravel\"\n");
+    let _serve = sandbox.serve();
+    assert_success(&sandbox.dailies(&["project", "add", repo.to_str().unwrap()]));
+
+    let shown = sandbox.dailies(&["config", "show", "shop"]);
+
+    assert_success(&shown);
+    let note = stderr(&shown);
+    assert!(note.contains(".dailies.toml isn't committed"), "{note}");
+    assert!(
+        note.contains("new worktree sessions won't read it"),
+        "{note}"
+    );
+    let text = stdout(&shown);
+    assert!(text.contains("stack = \"laravel\""), "{text}");
+    assert!(!text.contains("isn't committed"), "{text}");
+}
+
+#[test]
 fn config_show_fails_naming_the_file_and_line_of_an_unknown_key() {
     let sandbox = Sandbox::new();
     let repo = sandbox.repo("shop");
