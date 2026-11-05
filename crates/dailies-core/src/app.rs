@@ -65,13 +65,18 @@ impl Core {
     /// is stopping, so nothing new starts behind the shutdown.
     pub(crate) async fn begin_workflow(&self) -> Result<MutexGuard<'_, ()>, ApiError> {
         let workflow = self.workflows.lock().await;
-        if *self.stopping.borrow() {
+        if self.is_stopping() {
             return Err(ApiError::new(
                 ErrorKind::Failed,
                 "the Dailies host is stopping",
             ));
         }
         Ok(workflow)
+    }
+
+    /// Whether the host has started to stop.
+    pub(crate) fn is_stopping(&self) -> bool {
+        *self.stopping.borrow()
     }
 
     /// Resolves once the host has started to stop. Setup steps that wait race this.

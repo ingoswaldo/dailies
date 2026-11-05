@@ -31,7 +31,7 @@ DAILIES_TEST_MYSQL_URL=mysql://root:password@127.0.0.1:33306 scripts/check test
 
 ## Try it
 
-`dailies serve` is the host: it runs in the foreground until Ctrl-C, which also stops every session's processes. Every other command talks to it, so start it in its own terminal.
+`dailies serve` is the host: it runs in the foreground until Ctrl-C, which also stops every session's processes. The next `dailies serve` starts again every session that was running, with the same ports and URLs. Every other command talks to it, so start it in its own terminal.
 
 ```bash
 dailies serve
@@ -51,7 +51,7 @@ dailies session create shop feat-x
 dailies session list
 ```
 
-`session create` and `session list` show the session's status: `creating` while setup runs, `failed` when it failed, `running` once its processes started, `no processes` when its config names none, so the session has nothing to serve, and `stopped` when its environment isn't up, as after the host restarted.
+`session create` and `session list` show the session's status: `creating` while setup runs, `failed` when it failed, `running` once its processes started, `no processes` when its config names none, so the session has nothing to serve, `stopped` when its environment isn't up, because you stopped it or the host hasn't restored it yet, and `broken` when it can't start because its worktree was deleted by hand; `session list` shows why under it, and cutting the session removes what is left.
 
 The session gets its own branch, from the main checkout's current branch, in a worktree at `~/.dailies/worktrees/shop/feat-x`. Gitignored files the app needs come from the main checkout through the `[copy]` table of `.dailies.toml`: `files` are copied into the worktree (as a copy-on-write clone on APFS), and `link` entries become symlinks to the main checkout's path. Paths are relative to the repository's top folder and can't leave it. A path the main checkout doesn't have, or that the session's branch already has, is left out, with a warning in the `dailies serve` log.
 
@@ -113,7 +113,7 @@ Its processes come from the `[processes]` table of the repository's `.dailies.to
 web = "php -S 127.0.0.1:{{ports.web}} -t public"
 ```
 
-A process that exits without Dailies asking it to starts again on its own port after a quarter of a second, then twice as long after each crash in a row, up to 30 seconds; one that ran for 10 seconds before crashing starts again after the shortest wait. `dailies session restart shop/feat-x [process]` restarts one process, or all of them. `dailies logs shop/feat-x [process] [--follow]` prints the last 2,000 lines of each process, each after its process's name unless you name one; Dailies' own notes (a crash, a restart, a stop) start with `[dailies]`, and `--follow` keeps printing new lines until Ctrl-C.
+A process that exits without Dailies asking it to starts again on its own port after a quarter of a second, then twice as long after each crash in a row, up to 30 seconds; one that ran for 10 seconds before crashing starts again after the shortest wait. `dailies session restart shop/feat-x [process]` restarts one process, or all of them. `dailies session stop shop/feat-x` stops its processes and takes its URL off the proxy, keeping its worktree, branch, session database, ports and URL; it stays stopped when `dailies serve` starts again. `dailies session start shop/feat-x` runs its `before_start` hooks, then its processes on the same ports, with the config its worktree has now. `dailies logs shop/feat-x [process] [--follow]` prints the last 2,000 lines of each process, each after its process's name unless you name one; Dailies' own notes (a crash, a restart, a stop) start with `[dailies]`, and `--follow` keeps printing new lines until Ctrl-C.
 
 `dailies open shop/feat-x` opens it in your default browser, or in the command `$BROWSER` names when `dailies serve` runs with it set. Chrome resolves `*.localhost` by itself; macOS doesn't, so for curl pass the address and the CA:
 

@@ -334,3 +334,14 @@ pub async fn worker_port_while_listening_on(
 
     (preferred, session.processes[0].port)
 }
+
+/// The id of `session`'s process `process`, which must be running.
+pub fn pid_of(session: &dailies_core::view_models::SessionView, process: &str) -> i32 {
+    let pid = session
+        .processes
+        .iter()
+        .find(|p| p.name == process)
+        .and_then(|p| p.pid)
+        .unwrap_or_else(|| panic!("{process} has no pid: {:?}", session.processes));
+    i32::try_from(pid).unwrap()
+}

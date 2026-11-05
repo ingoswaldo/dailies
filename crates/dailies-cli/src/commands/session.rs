@@ -16,6 +16,25 @@ pub(crate) fn create(project: &str, branch: &str) -> anyhow::Result<()> {
         session.branch,
         session.base_branch
     ))?;
+    details(&session)
+}
+
+/// `dailies session stop <project>/<slug>`.
+pub(crate) fn stop(reference: &str) -> anyhow::Result<()> {
+    let session = super::client()?.stop_session(reference)?;
+    output::line(&format!("Stopped {}", session.reference()))?;
+    Ok(())
+}
+
+/// `dailies session start <project>/<slug>`.
+pub(crate) fn start(reference: &str) -> anyhow::Result<()> {
+    let session = super::client()?.start_session(reference)?;
+    output::line(&format!("Started {}", session.reference()))?;
+    details(&session)
+}
+
+/// The status, URL, worktree and process ports of `session`, one per line.
+fn details(session: &SessionView) -> anyhow::Result<()> {
     output::line(&format!("  status    {}", session.status.as_str()))?;
     let url = session
         .url
@@ -60,8 +79,10 @@ pub(crate) fn list() -> anyhow::Result<()> {
     output::line(&table_row(&header, &widths))?;
     for (row, session) in rows.iter().zip(&sessions) {
         output::line(&table_row(row, &widths))?;
-        if session.status == SessionStatus::Failed
-            && let Some(problem) = &session.problem
+        if matches!(
+            session.status,
+            SessionStatus::Failed | SessionStatus::Broken
+        ) && let Some(problem) = &session.problem
         {
             for line in problem.lines() {
                 output::line(&format!("    {line}"))?;

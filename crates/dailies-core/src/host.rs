@@ -1,5 +1,6 @@
 //! The host (ADR-0001): the one process that runs the core. It holds the host lock, opens
-//! the store, and runs the proxy and the control endpoint until it is told to stop.
+//! the store, restores the sessions that were running when the last host stopped (SE-7),
+//! and runs the proxy and the control endpoint until it is told to stop.
 
 pub(crate) mod lock;
 
@@ -22,6 +23,7 @@ use crate::proxy::ca::{Authority, Certificates};
 use crate::proxy::control::ControlServer;
 use crate::proxy::{Proxy, Redirect, Routes};
 use crate::store::{SharedStore, Store, StoreError};
+use crate::workflows::restore;
 
 /// The port the proxy serves session URLs on over HTTPS, unless told otherwise (EN-6).
 pub const DEFAULT_PROXY_PORT: u16 = 7443;
@@ -48,6 +50,8 @@ pub struct Host {
     http_addr: SocketAddr,
     control_addr: SocketAddr,
     tasks: Vec<JoinHandle<()>>,
+    /// Starts the sessions that were running again; `None` once waited for.
+    restore: Option<JoinHandle<()>>,
     /// Released last, once everything else has stopped.
     _lock: HostLock,
 }
@@ -119,12 +123,16 @@ impl Host {
             tokio::spawn(control.run()),
         ];
         info!(proxy = %proxy_addr, http = %http_addr, control = %control_addr, "the Dailies host is running");
+        // In the background, so the host answers, and can stop, while sessions start.
+        let restoring = Arc::clone(&core);
+        let restore = tokio::spawn(async move { restore::run(&restoring).await });
         Ok(Self {
             core,
             proxy_addr,
             http_addr,
             control_addr,
             tasks,
+            restore: Some(restore),
             _lock: lock,
         })
     }
@@ -148,12 +156,24 @@ impl Host {
         self.control_addr
     }
 
-    /// Stops serving and every session's processes, then releases the host lock.
-    pub async fn shutdown(self) {
+    /// Waits until the host has tried to start again every session that was running when
+    /// the last host stopped.
+    pub async fn restored(&mut self) {
+        if let Some(restore) = self.restore.take()
+            && let Err(error) = restore.await
+        {
+            warn!(%error, "restoring the sessions stopped unexpectedly");
+        }
+    }
+
+    /// Stops serving and every session's processes, then releases the host lock. A restore
+    /// still running gives up on the sessions it hasn't started.
+    pub async fn shutdown(mut self) {
         for task in &self.tasks {
             task.abort();
         }
         self.core.stop().await;
+        self.restored().await;
         info!("the Dailies host stopped");
     }
 }
