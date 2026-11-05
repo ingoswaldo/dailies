@@ -41,7 +41,7 @@ Everything that makes a worktree session's checkout run as a complete app: copie
 _Avoid_: stack, instance, sandbox, workspace
 
 **Session status**:
-Where a worktree session is in its life: `creating` while setup runs, `failed` when setup failed, `running` when it is set up and its environment has processes, `no processes` when it is set up but its config names no processes (valid, for a project without a stack preset), `stopped` when it is set up but its environment isn't up (you stopped it, or the host hasn't restored it yet), and `broken` when it is set up but its environment can't start, as when its worktree was deleted by hand.
+Where a worktree session is in its life: `creating` while setup runs, `failed` when setup failed, `running` when it is set up and its environment has processes, `no processes` when it is set up but its config names no processes (valid, for a project without a stack preset), `stopped` when it is set up but its environment isn't up (you stopped it, or the host hasn't restored it yet), and `broken` when it is set up but its environment can't start, as when its worktree was deleted by hand or a cut couldn't remove everything it owns.
 _Avoid_: session state (an agent's is its agent state)
 
 **Session database**:
