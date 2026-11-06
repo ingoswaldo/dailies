@@ -40,6 +40,10 @@ _Avoid_: branch session, parallel session
 Everything that makes a worktree session's checkout run as a complete app: copied files, dependencies, its session database, its rewritten env file, its processes and its session URL.
 _Avoid_: stack, instance, sandbox, workspace
 
+**Session status**:
+Where a worktree session is in its life: `creating` while setup runs, `failed` when setup failed, `running` when it is set up and its environment has processes, `crashing` when it is running but one of its processes crashed and hasn't run for 10 seconds since, or was given up on because its command wasn't found, `no processes` when it is set up but its config names no processes (valid, for a project without a stack preset), `stopped` when it is set up but its environment isn't up (you stopped it, or the host hasn't restored it yet), and `broken` when it is set up but its environment can't start, as when its worktree was deleted by hand or a cut couldn't remove everything it owns.
+_Avoid_: session state (an agent's is its agent state)
+
 **Session database**:
 The database Dailies creates for one worktree session on the project's shared services, as a clone of the main checkout's database or empty.
 _Avoid_: branch database, child database
@@ -59,6 +63,10 @@ _Avoid_: parent branch, target branch
 **Process source**:
 Where an environment's list of processes comes from: the project's own dev runner (`php artisan dev`, `Procfile.dev`) or the `[processes]` table in `.dailies.toml`.
 _Avoid_: process config, Procfile (when meaning the general idea)
+
+**Lifecycle hook**:
+Commands from `[hooks]` that Dailies runs in a worktree session's worktree at a point of its life: `after_create`, `before_start` or `before_delete`.
+_Avoid_: agent hook (an agent's own hooks, which report its agent state), script
 
 **Overlap**:
 Two open sessions of the same project have changed the same file. A warning, not a git merge conflict.

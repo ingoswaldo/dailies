@@ -1,0 +1,86 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+# The Rust version the project's guidelines target (.ai/skills/rust-skills). CI checks it.
+rust-version = "1.96"
+repository = "https://github.com/ingoswaldo/dailies"
+publish = false
+
+# Members inherit these with `<name>.workspace = true`, so every crate uses the same version.
+# Libraries report errors with thiserror and log through tracing; the binary uses anyhow and
+# installs the tracing-subscriber.
+[workspace.dependencies]
+dailies-core = { path = "crates/dailies-core" }
+dailies-domain = { path = "crates/dailies-domain" }
+
+anyhow = "1.0.104"
+bytes = "1.12.1"
+clap = { version = "4.6.7", features = ["derive"] }
+getrandom = { version = "0.4.3", features = ["std"] }
+http-body-util = "0.1.5"
+hyper = { version = "1.12.0", features = ["client", "http1", "server"] }
+hyper-util = { version = "0.1.21", features = ["tokio"] }
+# Snapshot tests: `.snap` files sit next to the tests and are reviewed like code.
+insta = "1.49.0"
+# Process groups and signals, so stopping a process also stops what it started.
+nix = { version = "0.31.3", features = ["process", "signal"] }
+# The local certificate authority and session certificates (EN-6). rcgen, rustls and
+# tokio-rustls all use ring rather than rustls's default aws-lc-rs, so only one crypto
+# library is built.
+rcgen = "0.14.10"
+# Copies `[copy] files` into worktrees (EN-1): a copy-on-write clone where the file system
+# has one (APFS clonefile, Linux FICLONE), a plain copy otherwise.
+reflink-copy = "0.1.32"
+# The SHA-256 fingerprint that names the CA in the macOS keychain. Already built for rustls.
+ring = "0.17.14"
+# bundled: the store doesn't depend on the system's SQLite version. backup: SQLite session
+# databases are cloned with SQLite's backup API (EN-3).
+rusqlite = { version = "0.41.1", features = ["backup", "bundled"] }
+rustls = { version = "0.23.46", default-features = false, features = ["logging", "ring", "std", "tls12"] }
+# MySQL session databases (EN-3, ADR-0007): created and cloned with SQL, so no MySQL client
+# tools are needed. TLS through rustls on ring, like the rest of the workspace: MySQL 8's
+# default login sends the password only over TLS (or with RSA, which `rsa` would add).
+sqlx = { version = "0.9.0", default-features = false, features = ["mysql", "runtime-tokio", "tls-rustls-ring-webpki"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+syn = { version = "3.0.9", default-features = false, features = ["full", "parsing", "visit"] }
+# A new file next to one to replace, renamed over it: the session's env file (EN-4) is
+# replaced this way, so the rewrite never writes through a symlink.
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+# Certificate validity dates, the type rcgen takes them in.
+time = { version = "0.3.55", default-features = false, features = ["std"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
+toml = "1.1.8"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+# Members opt in with `[lints] workspace = true`. Warnings fail CI (`-D warnings`).
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+# Restriction lints, opted into one by one. clippy.toml allows unwrap and printing in tests.
+dbg_macro = "warn"
+print_stderr = "warn"
+print_stdout = "warn"
+todo = "warn"
+unwrap_used = "warn"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+# Keep the default panic = "unwind": actor isolation (NF-5) depends on it.

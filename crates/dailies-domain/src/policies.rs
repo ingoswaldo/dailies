@@ -1,0 +1,3 @@
+//! Rules that decide whether an action may go ahead (architecture §4.1).
+
+pub mod destructive;

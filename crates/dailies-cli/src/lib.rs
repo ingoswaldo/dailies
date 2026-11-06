@@ -1,0 +1,170 @@
+//! The `dailies` command line (architecture §4.12).
+//!
+//! `dailies serve` hosts the core in the foreground; every other command is a client of the
+//! running host's control endpoint (ADR-0001).
+
+mod commands;
+mod output;
+
+use std::path::PathBuf;
+
+use clap::{CommandFactory, Parser, Subcommand};
+use dailies_core::host::{DEFAULT_HTTP_PORT, DEFAULT_PROXY_PORT};
+
+/// The parsed `dailies` command line.
+#[derive(Debug, Parser)]
+#[command(name = "dailies", version, about, long_about = None)]
+pub struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Run the Dailies host in the foreground: the session proxy and the control endpoint
+    /// every other command talks to. Ctrl-C, or closing the terminal, stops it and every
+    /// session's processes; the next `dailies serve` starts again the sessions that were
+    /// running, on the same ports and URLs.
+    Serve {
+        /// The port the session proxy serves HTTPS on, on 127.0.0.1: the port in every
+        /// session URL.
+        #[arg(long, default_value_t = DEFAULT_PROXY_PORT)]
+        proxy_port: u16,
+        /// The port on 127.0.0.1 whose plain HTTP redirects to the session proxy.
+        #[arg(long, default_value_t = DEFAULT_HTTP_PORT)]
+        http_port: u16,
+    },
+    /// Manage projects: the git repositories Dailies knows.
+    #[command(subcommand)]
+    Project(ProjectCommand),
+    /// Inspect a project's config: its stack preset, .dailies.toml and .dailies.local.toml.
+    #[command(subcommand)]
+    Config(ConfigCommand),
+    /// Manage worktree sessions.
+    #[command(subcommand)]
+    Session(SessionCommand),
+    /// Print the output of a session's processes, each line after its process's name. Dailies
+    /// keeps the last 2,000 lines of each process while its session runs; its own notes about
+    /// a process (it crashed, started again or stopped) start with [dailies].
+    Logs {
+        /// The session, as <project>/<slug>.
+        session: String,
+        /// Only this process's output, without its name before each line.
+        process: Option<String>,
+        /// Keep printing new lines as they are written, until interrupted.
+        #[arg(long, short)]
+        follow: bool,
+    },
+    /// Open a session's URL in your default browser, or in `$BROWSER` when `dailies serve`
+    /// runs with it set.
+    Open {
+        /// The session, as <project>/<slug>.
+        session: String,
+    },
+    /// Trust the local certificate authority, so browsers accept session URLs. On macOS it
+    /// becomes a trusted root in your login keychain, which asks for your password; elsewhere
+    /// this prints the steps. Running it again changes nothing.
+    Trust {
+        /// Stop trusting it: on macOS, delete it from your login keychain.
+        #[arg(long)]
+        remove: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ProjectCommand {
+    /// Add a git repository as a project, named after its folder.
+    Add {
+        /// The top folder of the repository.
+        path: PathBuf,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ConfigCommand {
+    /// Print the effective config of a project's main checkout, with a comment after each
+    /// value naming where it came from: the stack preset, .dailies.toml or
+    /// .dailies.local.toml.
+    Show {
+        /// The project's name.
+        project: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum SessionCommand {
+    /// Create a worktree session on a new branch, from the main checkout's current branch,
+    /// and start its processes.
+    Create {
+        /// The project's name.
+        project: String,
+        /// The new branch. It must not exist yet.
+        branch: String,
+    },
+    /// List every session.
+    List,
+    /// Stop a session's processes, keeping its worktree, branch, session database, ports
+    /// and URL. It stays stopped when `dailies serve` starts again.
+    Stop {
+        /// The session, as <project>/<slug>.
+        session: String,
+    },
+    /// Start a stopped session again: run its `before_start` hooks, then its processes on
+    /// the same ports.
+    Start {
+        /// The session, as <project>/<slug>.
+        session: String,
+    },
+    /// Restart a session's processes on the same ports: one, or all of them.
+    Restart {
+        /// The session, as <project>/<slug>.
+        session: String,
+        /// Only this process.
+        process: Option<String>,
+    },
+    /// Run a session's `before_delete` hooks, then stop its processes and remove its route,
+    /// session database, worktree and branch, without merging. Only what Dailies created is
+    /// removed.
+    Cut {
+        /// The session, as <project>/<slug>.
+        session: String,
+        /// Don't ask for confirmation, and cut even when a `before_delete` hook fails.
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+/// Runs the command `cli` asks for.
+pub fn run(cli: Cli) -> anyhow::Result<()> {
+    let Some(command) = cli.command else {
+        Cli::command().print_help()?;
+        return Ok(());
+    };
+    match command {
+        Command::Serve {
+            proxy_port,
+            http_port,
+        } => commands::serve::run(proxy_port, http_port),
+        Command::Project(ProjectCommand::Add { path }) => commands::project::add(&path),
+        Command::Config(ConfigCommand::Show { project }) => commands::config::show(&project),
+        Command::Session(SessionCommand::Create { project, branch }) => {
+            commands::session::create(&project, &branch)
+        }
+        Command::Session(SessionCommand::List) => commands::session::list(),
+        Command::Session(SessionCommand::Stop { session }) => commands::session::stop(&session),
+        Command::Session(SessionCommand::Start { session }) => commands::session::start(&session),
+        Command::Session(SessionCommand::Restart { session, process }) => {
+            commands::session::restart(&session, process.as_deref())
+        }
+        Command::Logs {
+            session,
+            process,
+            follow,
+        } => commands::logs::run(&session, process.as_deref(), follow),
+        Command::Session(SessionCommand::Cut { session, yes }) => {
+            commands::session::cut(&session, yes)
+        }
+        Command::Open { session } => commands::open::run(&session),
+        Command::Trust { remove } => commands::trust::run(remove),
+    }
+}

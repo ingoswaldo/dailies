@@ -76,7 +76,7 @@ dailies/
     └── dailies-cli/
 ```
 
-Everything Dailies writes at runtime lives under `~/.dailies/`: the store (`dailies.db`), the host lock file, the control token, the CA and certificates, logs, and `worktrees/<project>/<slug>`.
+Everything Dailies writes at runtime lives under `~/.dailies/`: the store (`dailies.db`), the host lock file, the control token, the CA and certificates, the Laravel router for PHP's built-in server (`laravel/router.php`), logs, and `worktrees/<project>/<slug>`.
 
 ---
 
@@ -92,8 +92,9 @@ dailies-domain/src/
 ├── session                 # SessionId, Mode (single|worktree), Status, Outcome (stop|keep|cut|end)  SE-*
 ├── naming                  # slugs, session URL host, database names, collisions  SE-11
 ├── agent                   # AgentDefinition (command, args, prompt arg, context arg), AgentState  AG-3 AG-5
-├── environment             # EnvStatus, ProcessSpec, ProcessStatus, ProcessSourceKind  EN-5 EN-9
-├── database                # Engine, Mode (shared|clone|empty), Connection, DbRef  EN-3
+├── environment             # EnvStatus, ProcessSpec, ProcessStatus, ProcessSourceKind, DAILIES_* variables  EN-4 EN-5 EN-9
+├── env_file                # env variable names; rewriting an env file's values, every other byte kept  EN-4
+├── database                # Mode (shared|clone|empty), Connection from env (Sail host → 127.0.0.1 + published port), admin login, DbRef  EN-3
 ├── session_url             # https://<slug>.<project>.localhost[:port]  EN-6
 ├── config/
 │   ├── schema              # .dailies.toml shape (deny unknown fields)  PR-2 §9
@@ -145,7 +146,7 @@ dailies-agents/src/
 ```
 dailies-env/src/
 ├── copy                    # copy and link files, reflink where available     EN-1
-├── deps                    # dependency pairs: lockfile compare, clone or install  EN-2
+├── deps                    # dependency pairs: lockfile compare, clone, or say to install  EN-2
 ├── dotenv                  # rewrite the session's env file                   EN-4
 ├── hooks                   # after_create, before_start, before_delete        EN-8
 └── stack_detect            # artisan, package.json, Gemfile, manage.py → preset  PR-3
@@ -156,9 +157,8 @@ dailies-env/src/
 ```
 dailies-db/src/
 ├── service                 # create / clone / drop entry point          EN-3
-├── connection              # read from env via preset; Sail host → 127.0.0.1 + published port; admin login
 ├── mysql                   # server-side clone with SQL (no mysqldump)   ADR-0007
-├── sqlite                  # file copy
+├── sqlite                  # copy with SQLite's backup API
 ├── postgres                # template cloning                            M2
 └── redis                   # logical DB / key prefix                     EN-10 (M2)
 ```
@@ -173,6 +173,7 @@ dailies-procs/src/
 │   ├── procfile            # Procfile.dev                               M2
 │   └── table               # [processes] entries (add / override by name)
 ├── process         ⚙       # one per process: run, restart, capture    EN-5
+├── command         ƒ       # a setup command run to its end: install commands  EN-2
 ├── group           ⚙       # all processes of one environment          EN-9
 └── logs            ƒ       # ring buffer per process                   EN-9
 ```
@@ -182,6 +183,7 @@ dailies-procs/src/
 ```
 dailies-proxy/src/
 ├── server          ⚙       # single app-wide HTTPS reverse proxy, loopback :7443, WebSockets  EN-6
+├── redirect        ⚙       # plain HTTP on loopback :7080, sends session hosts to HTTPS  EN-6
 ├── routes          ƒ       # host → port table
 ├── activity        ƒ       # last request time per route               EN-11
 ├── control         ⚙       # local control endpoint (CLI clients, agent hooks)  NF-7 NF-10
@@ -242,7 +244,8 @@ dailies-core/src/
 │   ├── end                 # single sessions                            SE-8
 │   ├── compare             # same prompt → many agents                  SE-6
 │   ├── move_to_worktree                                                 SE-9
-│   └── review_comments     # diff comments → follow-up prompt           RV-4
+│   ├── review_comments     # diff comments → follow-up prompt           RV-4
+│   └── open_session        # a running session's URL in the browser     EN-7
 ├── api/                    # public surface, one module per UI area
 │   ├── projects                                                         PR-*
 │   ├── agents                                                           AG-*
@@ -250,6 +253,7 @@ dailies-core/src/
 │   ├── environments        # start / stop / restart, logs               EN-9
 │   ├── review                                                           RV-*
 │   ├── terminals                                                        TN-1
+│   ├── trust               # trust the local certificate authority      EN-6
 │   └── launch              # open browser, side by side, open editor    EN-7 EN-14 RV-3
 └── view_models/            # ProjectView, SessionView, EnvironmentView, DiffView, LogLine…
 ```
@@ -348,19 +352,21 @@ workflows::create_worktree
  ├─ git ................................... branch + worktree           → owned
  ├─ environment_up
  │   ├─ env::copy ......................... copy + link files           EN-1
- │   ├─ env::deps ......................... clone or install            EN-2
+ │   ├─ env::deps ......................... clone, or procs::command installs  EN-2
  │   ├─ db::service ....................... create / clone (connection read from the copied env file)  EN-3 → owned
- │   ├─ env::dotenv ....................... rewrite the session's env file  EN-4
+ │   ├─ env::dotenv ....................... rewrite the env file, but for values naming ports or TLS  EN-4
+ │   ├─ procs::source ..................... artisan dev:list (or the preset's fallback) + table  EN-5 ADR-0006
+ │   ├─ procs::ports ...................... a port per process, before env values name them ({{ports.server}})
+ │   ├─ env::dotenv ....................... rewrite the session's env file with every value  EN-4
  │   ├─ db::service ....................... run the `after` command      EN-3
- │   ├─ env::hooks ........................ after_create, before_start  EN-8
- │   ├─ procs::source ..................... artisan dev:list / table    EN-5
- │   ├─ procs ............................. start processes on allocated ports
+ │   ├─ workflows::hooks .................. after_create, before_start through procs::command  EN-8
+ │   ├─ procs ............................. start processes with the DAILIES_* variables, PORT, SERVER_PORT  EN-4 EN-5
  │   └─ proxy::routes ..................... session URL + certificate   EN-6  → owned
  ├─ events ................................ EnvironmentReady { url } → shells
  └─ agents ................................ start agent, if any         SE-10 AG-2
 ```
 
-Each `→ owned` step writes its ownership record before the next step runs. **Cut** (SE-8) runs the chain in reverse, removing only what ownership records list; `domain::policies::destructive` builds the exact list of what will be lost (unmerged commits, the session database), which the user confirms (NF-6). **Keep** (RV-6) checks `domain::policies::keep`, merges, then runs the same removal for the items the user ticked.
+Each `→ owned` step writes its ownership record before the next step runs. **Cut** (SE-8) first runs the `before_delete` hooks, asking whether to go on when one fails, then runs the chain in reverse, removing only what ownership records list; `domain::policies::destructive` builds the exact list of what will be lost (unmerged commits, the session database), which the user confirms (NF-6). **Keep** (RV-6) checks `domain::policies::keep`, merges, then runs the same removal for the items the user ticked.
 
 ---
 
@@ -422,19 +428,19 @@ Not needed for M0: `agents`, `herd`, `ffi`.
 | SE-9 | `core/workflows/move_to_worktree`, `git/carry` |
 | SE-11 | `domain/naming` |
 | EN-1 | `env/copy` |
-| EN-2 | `env/deps` |
-| EN-3 | `db/service`, `db/connection`, `db/mysql`, `db/sqlite`, `db/postgres` |
-| EN-4 | `env/dotenv`, `domain/config/placeholders` |
+| EN-2 | `env/deps`, `procs/command` |
+| EN-3 | `db/service`, `domain/database`, `db/mysql`, `db/sqlite`, `db/postgres` |
+| EN-4 | `env/dotenv`, `domain/env_file`, `domain/environment`, `domain/config/placeholders` |
 | EN-5 | `procs/source`, `procs/process`, `procs/ports`, `store/ports` |
-| EN-6 | `proxy/server`, `proxy/routes`, `proxy/ca`, `proxy/resolver`, `domain/session_url` |
-| EN-7, EN-14 | `core/api/launch` |
-| EN-8 | `env/hooks` |
+| EN-6 | `proxy/server`, `proxy/redirect`, `proxy/routes`, `proxy/ca`, `proxy/resolver`, `domain/session_url`, `core/api/trust` |
+| EN-7, EN-14 | `core/api/launch`, `core/workflows/open_session` |
+| EN-8 | `core/workflows/hooks` (M0; `env/hooks` once promoted) |
 | EN-9 | `procs/group`, `procs/logs`, `core/api/environments` |
 | EN-10 | `db/redis` |
 | EN-11 | `core/supervisor/idle_watcher`, `proxy/activity` |
 | EN-12 | `herd/detect`, `herd/workspace` |
 | EN-13 | (P2 — future `dailies-compose` feature crate) |
-| EN-15 | `domain/config/presets` (Laravel `server` process, Vite settings), `proxy/ca/leaf` |
+| EN-15 | `domain/config/presets` (Laravel `server` and `vite` processes), `procs/laravel_router`, `proxy/ca/leaf` |
 | EN-16 | `db/service` |
 | RV-1 | `git/diff` |
 | RV-2 | `git/stage`, `git/commit` |

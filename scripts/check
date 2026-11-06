@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# The checks CI runs on every pull request; .github/workflows/ci.yml calls this script.
+#
+#   scripts/check               run every check
+#   scripts/check clippy test   run only the named checks: fmt, clippy, test
+#
+# CI also builds on the minimum Rust version (rust-version in Cargo.toml); that check runs
+# only in CI.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+run_check() {
+  case "$1" in
+    fmt) cargo fmt --all --check ;;
+    clippy) cargo clippy --workspace --all-targets --locked -- -D warnings ;;
+    test) cargo test --workspace --locked ;;
+    *)
+      echo "scripts/check: unknown check '$1' (expected fmt, clippy or test)" >&2
+      exit 2
+      ;;
+  esac
+}
+
+if [ "$#" -eq 0 ]; then
+  set -- fmt clippy test
+fi
+for check in "$@"; do
+  echo "==> $check" >&2
+  run_check "$check"
+done

@@ -1,0 +1,494 @@
+//! What the API returns: plain data for shells and clients, never domain types
+//! (architecture §4.10).
+
+use std::path::PathBuf;
+
+use dailies_domain::database::DbRef;
+use dailies_domain::environment::ProcessName;
+use dailies_domain::events::{ProcessChange, ProcessEvent};
+use dailies_domain::policies::destructive::{Commit, Listing, Loss};
+use dailies_domain::session::{OwnedResource, ResourceKind, SetupState};
+use dailies_domain::session_url::SessionHost;
+use serde::{Deserialize, Serialize};
+
+use crate::procs::{Crash, LineSource, LogLine, ProcessGroup};
+use crate::store::{ProjectRow, SessionRecord};
+
+/// A worktree session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionView {
+    pub project: String,
+    pub slug: String,
+    /// The session's branch, also its name.
+    pub branch: String,
+    pub base_branch: String,
+    pub worktree: PathBuf,
+    pub status: SessionStatus,
+    /// Why setup failed, why the session is broken, or which of its processes crashed.
+    pub problem: Option<String>,
+    /// The session URL, once the session has a route.
+    pub url: Option<String>,
+    pub processes: Vec<ProcessView>,
+    /// What Dailies created for the session, and what cutting it removes.
+    pub owned: Vec<OwnedView>,
+}
+
+impl SessionView {
+    /// The view of `record`, whose processes run in `environment` when its environment is
+    /// up, served by a proxy on `proxy_port`.
+    pub(crate) fn new(
+        record: &SessionRecord,
+        environment: Option<&ProcessGroup>,
+        proxy_port: u16,
+    ) -> Self {
+        let SessionRecord { row, owned, ports } = record;
+        let crashes = environment.map(ProcessGroup::crashes).unwrap_or_default();
+        let status = match (row.setup, environment) {
+            (SetupState::Creating, _) => SessionStatus::Creating,
+            (SetupState::Failed, _) => SessionStatus::Failed,
+            (SetupState::Ready, Some(group)) if group.is_empty() => SessionStatus::NoProcesses,
+            (SetupState::Ready, Some(_)) if !crashes.is_empty() => SessionStatus::Crashing,
+            (SetupState::Ready, Some(_)) => SessionStatus::Running,
+            (SetupState::Ready, None) if row.broken.is_some() => SessionStatus::Broken,
+            (SetupState::Ready, None) => SessionStatus::Stopped,
+        };
+        let url = owned
+            .iter()
+            .any(|resource| resource.kind == ResourceKind::Route)
+            .then(|| SessionHost::new(&row.project.name, &row.slug).url(proxy_port));
+        Self {
+            project: row.project.name.to_string(),
+            slug: row.slug.to_string(),
+            branch: row.branch.clone(),
+            base_branch: row.base_branch.clone(),
+            worktree: row.worktree.clone(),
+            status,
+            problem: row
+                .setup_error
+                .clone()
+                .or_else(|| row.broken.clone())
+                .or_else(|| crash_report(&crashes)),
+            url,
+            processes: ports
+                .iter()
+                .map(|(name, port)| ProcessView {
+                    name: name.to_string(),
+                    port: *port,
+                    running: environment.is_some_and(|group| group.is_running(name.as_str())),
+                    pid: environment.and_then(|group| group.pid(name.as_str())),
+                })
+                .collect(),
+            owned: owned.iter().map(OwnedView::from).collect(),
+        }
+    }
+
+    /// `<project>/<slug>`, the way commands name the session.
+    pub fn reference(&self) -> String {
+        format!("{}/{}", self.project, self.slug)
+    }
+}
+
+/// What `crashes` says about the processes that crashed: for each, how it ended, whether
+/// it starts again on its own, and the last line it wrote. `None` when none crashed.
+fn crash_report(crashes: &[(&ProcessName, Crash, Option<String>)]) -> Option<String> {
+    if crashes.is_empty() {
+        return None;
+    }
+    let mut lines = Vec::new();
+    for (name, crash, last_line) in crashes {
+        let next = if crash.gave_up {
+            "its command wasn't found, so it stays down until it is restarted"
+        } else {
+            "it starts again on its own"
+        };
+        lines.push(format!("{name} crashed ({}); {next}", crash.status));
+        if let Some(line) = last_line {
+            lines.push(format!("  {line}"));
+        }
+    }
+    Some(lines.join("\n"))
+}
+
+/// Where a session is in its life.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionStatus {
+    /// Setup is still running.
+    Creating,
+    /// Set up, with its processes started.
+    Running,
+    /// Set up and started, but at least one of its processes crashed and hasn't run for 10
+    /// seconds since, or was given up on as starting it again can't help.
+    Crashing,
+    /// Set up, but its environment has no processes: its config names none.
+    NoProcesses,
+    /// Set up, but its environment isn't up: the user stopped it, or the host hasn't
+    /// restored it yet.
+    Stopped,
+    /// Set up, but its environment can't start, as when its worktree was deleted by hand;
+    /// cutting the session removes what is left.
+    Broken,
+    /// Setup failed; cutting the session removes what was created.
+    Failed,
+}
+
+impl SessionStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Creating => "creating",
+            Self::Running => "running",
+            Self::Crashing => "crashing",
+            Self::NoProcesses => "no processes",
+            Self::Stopped => "stopped",
+            Self::Broken => "broken",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+/// One of a session's processes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessView {
+    pub name: String,
+    pub port: u16,
+    pub running: bool,
+    /// The process's id while it runs.
+    pub pid: Option<u32>,
+}
+
+/// Something that happened in the host (EN-9), as [`Core::subscribe`](crate::api::Core::subscribe)
+/// delivers it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum EventView {
+    /// A process of `session` (`<project>/<slug>`) started, or started again.
+    ProcessStarted {
+        session: String,
+        process: String,
+        pid: u32,
+    },
+    /// A process exited, or couldn't start, without Dailies asking it to stop. It starts
+    /// again in `restart_in_ms`; `crashes` counts its crashes in a row.
+    ProcessCrashed {
+        session: String,
+        process: String,
+        status: String,
+        crashes: u32,
+        restart_in_ms: u64,
+    },
+    /// A process exited in a way starting it again can't help, such as a command that
+    /// wasn't found; it stays down until it is restarted.
+    ProcessGaveUp {
+        session: String,
+        process: String,
+        status: String,
+    },
+    /// Dailies stopped a process: to restart it, or because its environment stopped.
+    ProcessStopped {
+        session: String,
+        process: String,
+        status: String,
+    },
+}
+
+impl From<ProcessEvent> for EventView {
+    fn from(event: ProcessEvent) -> Self {
+        let ProcessEvent {
+            session,
+            process,
+            change,
+        } = event;
+        let (session, process) = (session.to_string(), process.to_string());
+        match change {
+            ProcessChange::Started { pid } => Self::ProcessStarted {
+                session,
+                process,
+                pid,
+            },
+            ProcessChange::Crashed {
+                status,
+                crashes,
+                restart_in,
+            } => Self::ProcessCrashed {
+                session,
+                process,
+                status,
+                crashes,
+                restart_in_ms: u64::try_from(restart_in.as_millis()).unwrap_or(u64::MAX),
+            },
+            ProcessChange::GaveUp { status } => Self::ProcessGaveUp {
+                session,
+                process,
+                status,
+            },
+            ProcessChange::Stopped { status } => Self::ProcessStopped {
+                session,
+                process,
+                status,
+            },
+        }
+    }
+}
+
+/// Lines of a session's process logs (EN-9), oldest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogsView {
+    pub lines: Vec<LogLineView>,
+    /// What to ask for next to get only lines written after these: the number of the last
+    /// line written so far.
+    pub next: u64,
+}
+
+/// One line of a process's logs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogLineView {
+    /// Counts up across the session's processes, in the order lines came.
+    pub number: u64,
+    pub process: String,
+    pub source: LogSource,
+    pub text: String,
+}
+
+/// Who wrote a log line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogSource {
+    /// The process, on its stdout or stderr.
+    Process,
+    /// Dailies, about the process: that it crashed, started again or stopped.
+    Dailies,
+}
+
+impl From<LogLine> for LogLineView {
+    fn from(line: LogLine) -> Self {
+        Self {
+            number: line.number,
+            process: line.process.to_string(),
+            source: match line.source {
+                LineSource::Process => LogSource::Process,
+                LineSource::Dailies => LogSource::Dailies,
+            },
+            text: line.text,
+        }
+    }
+}
+
+/// Something Dailies created for a session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnedView {
+    /// `branch`, `worktree` or `route`.
+    pub kind: String,
+    /// The branch name, worktree path or session host.
+    pub name: String,
+}
+
+impl From<&OwnedResource> for OwnedView {
+    fn from(resource: &OwnedResource) -> Self {
+        Self {
+            kind: resource.kind.to_string(),
+            name: resource.name.clone(),
+        }
+    }
+}
+
+/// What cutting a session removed, and what it couldn't.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CutView {
+    pub session: String,
+    pub removed: Vec<OwnedView>,
+    /// What the cut couldn't remove. Empty when it removed everything, and the session
+    /// with it; otherwise the session stays, stopped, and cutting it again retries these.
+    #[serde(default)]
+    pub left: Vec<LeftView>,
+}
+
+/// An owned resource a cut couldn't remove.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeftView {
+    pub resource: OwnedView,
+    /// Why it couldn't be removed.
+    pub problem: String,
+}
+
+/// The exact list of what cutting a session loses (NF-6), in the order the cut removes it.
+/// Empty when Dailies created nothing for the session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LossesView {
+    pub session: String,
+    pub losses: Vec<LossView>,
+}
+
+/// One thing cutting a session loses.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LossView {
+    /// The session URL stops answering.
+    SessionUrl { url: String },
+    /// The session database is deleted (SQLite, `name` is its file) or dropped (MySQL,
+    /// `name` is the database on `server`).
+    Database {
+        engine: DatabaseEngine,
+        name: String,
+        server: Option<String>,
+    },
+    /// The worktree is removed, with these files' changes that aren't committed (ignored
+    /// files aren't listed).
+    Worktree {
+        path: PathBuf,
+        uncommitted: ListingView<String>,
+    },
+    /// The branch is deleted, with these commits that its base branch doesn't have.
+    Branch {
+        name: String,
+        base_branch: String,
+        unmerged: ListingView<CommitView>,
+    },
+    /// An ownership record Dailies can't read; the cut tries to remove it all the same.
+    Unreadable { resource: OwnedView },
+}
+
+/// What git could list about part of a session's work.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum ListingView<T> {
+    Listed {
+        items: Vec<T>,
+    },
+    /// Git couldn't say, for this reason; the cut loses whatever is there all the same.
+    Unknown {
+        problem: String,
+    },
+}
+
+impl<T, U: Into<T>> From<Listing<U>> for ListingView<T> {
+    fn from(listing: Listing<U>) -> Self {
+        match listing {
+            Listing::Listed(items) => Self::Listed {
+                items: items.into_iter().map(Into::into).collect(),
+            },
+            Listing::Unknown(problem) => Self::Unknown { problem },
+        }
+    }
+}
+
+/// The engine of a session database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DatabaseEngine {
+    Sqlite,
+    Mysql,
+}
+
+impl DatabaseEngine {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Sqlite => "SQLite",
+            Self::Mysql => "MySQL",
+        }
+    }
+}
+
+/// A commit on a session's branch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitView {
+    /// The abbreviated hash.
+    pub id: String,
+    pub subject: String,
+}
+
+impl From<Commit> for CommitView {
+    fn from(commit: Commit) -> Self {
+        Self {
+            id: commit.id,
+            subject: commit.subject,
+        }
+    }
+}
+
+impl From<Loss> for LossView {
+    fn from(loss: Loss) -> Self {
+        match loss {
+            Loss::SessionUrl(url) => Self::SessionUrl { url },
+            Loss::Database(DbRef::SqliteFile(file)) => Self::Database {
+                engine: DatabaseEngine::Sqlite,
+                name: file.display().to_string(),
+                server: None,
+            },
+            Loss::Database(DbRef::Mysql { server, name }) => Self::Database {
+                engine: DatabaseEngine::Mysql,
+                name,
+                server: Some(server.to_string()),
+            },
+            Loss::Worktree { path, uncommitted } => Self::Worktree {
+                path,
+                uncommitted: uncommitted.into(),
+            },
+            Loss::Branch {
+                name,
+                base_branch,
+                unmerged,
+            } => Self::Branch {
+                name,
+                base_branch,
+                unmerged: unmerged.into(),
+            },
+            Loss::Unreadable(resource) => Self::Unreadable {
+                resource: OwnedView::from(&resource),
+            },
+        }
+    }
+}
+
+/// A project's effective config (PR-5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigView {
+    pub project: String,
+    /// The effective config as TOML, each value followed by a comment naming where it came
+    /// from: the stack preset, `.dailies.toml` or `.dailies.local.toml`.
+    pub text: String,
+    /// Where new worktree sessions won't read the config shown, why, and how to fix it.
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// A project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectView {
+    pub name: String,
+    /// The main checkout.
+    pub path: PathBuf,
+}
+
+impl From<&ProjectRow> for ProjectView {
+    fn from(project: &ProjectRow) -> Self {
+        Self {
+            name: project.name.to_string(),
+            path: project.path.clone(),
+        }
+    }
+}
+
+/// The local certificate authority, and what a trust step did with it (EN-6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrustView {
+    /// The certificate authority's certificate, the one the OS trusts.
+    pub certificate: PathBuf,
+    pub outcome: TrustOutcome,
+}
+
+/// What a trust step did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TrustOutcome {
+    /// The OS trusts it now.
+    Trusted,
+    /// The OS trusted it already, so nothing changed.
+    AlreadyTrusted,
+    /// The OS no longer trusts it.
+    Removed,
+    /// The OS didn't trust it and it wasn't in the login keychain, so there was nothing to
+    /// remove.
+    NotTrusted,
+    /// Dailies can't do it on this system; these are the steps to do by hand.
+    Manual { steps: Vec<String> },
+}

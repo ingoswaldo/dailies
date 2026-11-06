@@ -135,20 +135,20 @@ Each worktree session gets an **environment**. The main checkout has none in Dai
 | ID | Requirement | Priority |
 |----|-------------|----------|
 | EN-1 | **Copy or link gitignored files** listed in config: `[copy] files` are copied, `[copy] link` are symlinked to the main checkout (`.env`, certs, `config/master.key`, `storage/app/public`…). | P0 |
-| EN-2 | **Dependencies**: for each dependency pair (lockfile → directory → install command), reuse the main checkout's directory by copy-on-write clone when the lockfile is identical; otherwise run the install command. | P0 |
+| EN-2 | **Dependencies**: for each dependency pair (lockfile → directory → install command), reuse the main checkout's directory by copy-on-write clone when the lockfile is identical, then run the pair's optional `after_clone` command (for what the install would have done besides filling the directory, such as Composer's `post-autoload-dump` scripts); otherwise run the install command. | P0 |
 | EN-3 | **Session database** per worktree session, modes `shared` / `clone` / `empty`, plus an `after` command (e.g. migrate). Engines: SQLite, MySQL (P0); PostgreSQL, MariaDB (P1). Created on the project's shared services ([ADR-0007](../adr/0007-session-databases-use-an-admin-login-and-server-side-cloning.md)): the connection is read from the env file through the preset; Sail container host names become `127.0.0.1` and the published port; an admin login creates the database and grants the app user access; MySQL is cloned on the server with SQL, so no client tools are needed. If the shared services are down, setup stops with a clear message. | P0 (SQLite, MySQL) |
 | EN-4 | **Env rewriting**: the worktree's env file (default `.env`) is the source of truth and is rewritten with the session's values (`APP_URL`, `DB_DATABASE`/`DATABASE_URL`, `SESSION_DOMAIN`, `SANCTUM_STATEFUL_DOMAINS`, CORS origins, any key in config) using placeholders like `{{url}}`, `{{domain}}`, `{{session}}`, `{{branch}}`, `{{database}}`, `{{ports.<process>}}`. `DAILIES_*` variables are also injected into every process. ([ADR-0005](../adr/0005-session-env-file-is-the-source-of-truth.md)) | P0 |
 | EN-5 | **Multiple processes per environment** (web server, queue workers, scheduler, Vite, websockets), each supervised separately with its own allocated port (`{{ports.<name>}}`, `SERVER_PORT`/`PORT`) and injected env. The list comes from a **process source**: Laravel's `php artisan dev:list --json` (Laravel with `artisan dev`; older versions fall back to preset defaults), Rails' `Procfile.dev` (P1), or the `[processes]` table, whose entries add to or override the imported ones. The process named `server` or `web` (configurable) receives the session URL. ([ADR-0006](../adr/0006-laravel-processes-come-from-artisan-dev.md)) | P0 |
 | EN-6 | **Session URLs** via a built-in reverse proxy and local certificate authority: `https://<slug>.<project>.localhost:7443` (port configurable), served on loopback with no admin rights. Cookies are **isolated per session** by rewriting `SESSION_DOMAIN`. An opt-in, one-time admin setup gives **clean URLs** (port 443, no port in the URL) and makes the system resolve `*.localhost`, so Safari and server-side calls work. ([ADR-0003](../adr/0003-localhost-urls-on-a-high-port.md)) | P0 (clean URLs in M1) |
 | EN-7 | **Open in real browser**: one click opens the session's URL in the user's default (or chosen) browser. | P0 |
 | EN-8 | **Lifecycle hooks**: `after_create`, `before_start`, `before_delete` commands (e.g. `php artisan storage:link`, `bin/rails db:prepare`, `npx prisma migrate deploy`). | P0 |
-| EN-9 | Start / stop / restart an environment and each of its processes; stream each process's logs. | P0 |
+| EN-9 | Start / stop / restart an environment and each of its processes; stream each process's logs. A crashed process starts again on its own, unless its command wasn't found; the session shows as `crashing`, with the process and its last output, until it runs again. | P0 |
 | EN-10 | Redis isolation per session (separate logical DB or key prefix). | P1 |
 | EN-11 | Auto-stop idle environments after a configurable time (a **Stop**). | P1 |
 | EN-12 | **Herd delegation**: for a Laravel project served by Laravel Herd, create and manage the session via Herd Workspaces instead of the built-in environment layer. | P2 |
 | EN-13 | Per-session `docker compose` stack with a unique project name, for apps that need it. | P2 |
 | EN-14 | Open two sessions in the browser side by side (e.g. two agents' results, or a session vs main). | P1 |
-| EN-15 | **The app works under the HTTPS session URL without code changes**: the app sees requests as HTTPS (Laravel: the preset's `server` process tells PHP the request is secure), and the Vite dev server, including hot reload, works on the session page. The exact Vite approach is settled by an M0 spike. | P0 |
+| EN-15 | **The app works under the HTTPS session URL without code changes**: the app sees requests as HTTPS (Laravel: the preset's `server` process tells PHP the request is secure), and the Vite dev server, including hot reload, works on the session page: Vite stays on plain HTTP on loopback, which Chrome lets an HTTPS page load from. ([ADR-0010](../adr/0010-laravel-and-vite-under-the-https-session-url.md)) | P0 |
 | EN-16 | Session database actions: **Re-clone from main** and **Reset empty** (then the `after` command). | P1 |
 
 ### 7.5 Review and Git
@@ -196,7 +196,7 @@ stack = "laravel"                  # stack preset: laravel (P0) | rails | node |
 default_mode = "worktree"          # worktree | single
 
 [copy]
-files = [".env"]                   # copied into each worktree
+files = ["config/app.key"]         # copied into each worktree, besides the preset's .env
 link  = ["storage/app/public"]     # symlinked to the main checkout
 
 [database]
@@ -210,10 +210,13 @@ before_delete = ["php artisan queue:clear"]
 
 Never run `php artisan key:generate` in a hook when cloning: a new `APP_KEY` makes encrypted columns and stored sessions in the cloned database unreadable.
 
-What the `laravel` preset supplies (each can be overridden in either file):
+What the `laravel` preset supplies (each can be overridden in either file); listing `[[install]]` replaces all of its pairs, so a project changes or drops the Composer pair's `after_clone` by listing its pairs with or without it). The `[copy]` lists are the exception: each file's paths add to the preset's, and a path any of them lists under `link` is linked, not copied, so a project that links `.env` keeps doing so:
 
 ```toml
 base_branch = "<main checkout's current branch>"
+
+[copy]
+files = [".env"]                   # the session's env file starts as the main checkout's
 
 [env]
 file = ".env"                      # the env file Dailies rewrites
@@ -229,9 +232,10 @@ SERVER_PORT              = "{{ports.server}}"
 keys = "DB_*"                      # DB_CONNECTION, DB_HOST, DB_PORT, DB_DATABASE, DB_USERNAME, DB_PASSWORD
 
 [[install]]                        # dependency pairs; npm, yarn and pnpm lockfiles are detected
-lockfile = "composer.lock"
-dir      = "vendor"
-command  = "composer install"
+lockfile    = "composer.lock"
+dir         = "vendor"
+command     = "composer install"
+after_clone = "composer run-script post-autoload-dump"   # runs only when vendor was cloned
 
 [[install]]
 lockfile = "package-lock.json"
@@ -239,7 +243,9 @@ dir      = "node_modules"
 command  = "npm ci"
 
 [processes]
-from = "artisan-dev"               # process source; older Laravel falls back to server/queue/vite defaults
+from   = "artisan-dev"             # process source; older Laravel falls back to a queue listener
+server = "php -S 127.0.0.1:{{ports.server}} -t public '{{laravel.router}}'"   # requests read as HTTPS
+vite   = "npm run dev -- --host 127.0.0.1 --port {{ports.vite}} --strictPort"  # with a package.json
 
 [proxy]
 process = "server"                 # the process that receives the session URL
@@ -274,7 +280,7 @@ mode  = "clone"
 after = "bin/rails db:prepare"
 ```
 
-**Placeholders:** `{{url}}` (full session URL), `{{domain}}` (host without port), `{{session}}` (slug), `{{branch}}`, `{{database}}`, `{{database_url}}`, `{{ports.<process>}}`, `{{proxy_port}}`, `{{tls.cert}}`, `{{tls.key}}`.
+**Placeholders:** `{{url}}` (full session URL), `{{domain}}` (host without port), `{{session}}` (slug), `{{branch}}`, `{{database}}`, `{{database_url}}`, `{{ports.<process>}}`, `{{proxy_port}}`, `{{tls.cert}}`, `{{tls.key}}`, `{{laravel.router}}` (Dailies' router for PHP's built-in server, which tells Laravel the request is HTTPS).
 
 ## 10. Architecture
 
@@ -326,9 +332,9 @@ The pre-build validation spike (trying Herd Workspaces and isola + Orca first) w
 | Database cloning differs per engine and can be slow for large DBs. | Server-side SQL cloning for MySQL (no data through the host); `empty` + `after` command as the fast alternative; Postgres template cloning in M2. |
 | Agent state from raw PTY output is unreliable. | The agent's own hooks where available (Claude Code); clearly labeled heuristics otherwise; ACP in M3. |
 | macOS doesn't resolve `*.localhost` subdomains: Safari, Node and server-side code fail; only Chrome and Firefox resolve them themselves. | Chrome/Firefox in M0; opt-in resolver + port 443 in M1 (needs research: whether macOS honors `/etc/resolver/localhost`). |
-| Laravel behind a TLS proxy sees plain HTTP by default (no trusted proxies), so it generates `http://` links. | The Laravel preset's `server` process tells PHP the request is HTTPS without app changes; verified in the M0 spike. |
-| `laravel-vite-plugin` derives Vite's host from `APP_URL` including its port, and Node can't resolve `*.localhost` on macOS, so its TLS env vars don't work with session URLs. | M0 spike compares plain Vite on `http://localhost` (treated as secure by Chrome), a proxy route for Vite, and TLS env vars once clean URLs exist. |
-| `php artisan dev` only exists in recent Laravel 13 releases. | The preset falls back to `serve`, `queue:listen` and `npm run dev` when `dev:list` is unavailable. |
+| Laravel behind a TLS proxy sees plain HTTP by default (no trusted proxies), so it generates `http://` links. | The Laravel preset's `server` process runs Dailies' router, which tells PHP the request is HTTPS, without app changes; verified on vensure and techdepcrm in the M0 spike ([ADR-0010](../adr/0010-laravel-and-vite-under-the-https-session-url.md)). |
+| `laravel-vite-plugin` derives Vite's host from `APP_URL` including its port, and Node can't resolve `*.localhost` on macOS, so its TLS env vars don't work with session URLs. | Vite stays on plain HTTP at `127.0.0.1` on its own port, which Chrome treats as secure; verified with hot reload in the M0 spike ([ADR-0010](../adr/0010-laravel-and-vite-under-the-https-session-url.md)). Safari waits for clean URLs. |
+| `php artisan dev` only exists in recent Laravel 13 releases. | The preset falls back to `queue:listen` when `dev:list` is unavailable; its own `server` and `vite` run either way. |
 | Sail's app user can't create databases. | Admin login (Sail default: `root` with `DB_PASSWORD`), overridable locally. |
 | Three UI shells are a lot for one person. | Strict "logic in core" rule; Linux/Windows after the macOS MVP. |
 | Crowded market, fast-moving competitors. | Stay focused on the environment niche; interoperate rather than compete on orchestration. |

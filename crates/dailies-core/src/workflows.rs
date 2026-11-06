@@ -1,0 +1,17 @@
+//! Multi-step operations across feature modules (architecture §4.10). The only place that
+//! combines git, procs, the proxy and the store.
+
+pub(crate) mod add_project;
+pub(crate) mod create_worktree;
+pub(crate) mod cut;
+mod database;
+mod hooks;
+pub(crate) mod open_session;
+pub(crate) mod restart;
+pub(crate) mod restore;
+pub(crate) mod show_config;
+pub(crate) mod stop_start;
+mod values;
+
+/// Output lines shown when a command or process fails during a workflow.
+const OUTPUT_SHOWN: usize = 10;
