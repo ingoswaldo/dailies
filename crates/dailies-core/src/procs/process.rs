@@ -25,7 +25,7 @@ use nix::unistd::Pid;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot, watch};
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, JoinSet};
 use tracing::{debug, info, warn};
 
 use super::logs::{EnvironmentLogs, LineSource, LogBuffer};
@@ -36,6 +36,8 @@ const MAX_LINE_BYTES: usize = 16 * 1024;
 
 /// How long a process gets to exit after SIGTERM before it gets SIGKILL.
 const STOP_GRACE: Duration = Duration::from_secs(5);
+/// How long to keep reading a run's output after it exits, for lines still in the pipe.
+const OUTPUT_GRACE: Duration = Duration::from_secs(1);
 
 /// Restart requests a process holds before asking for more waits.
 const RESTART_QUEUE: usize = 4;
@@ -256,6 +258,7 @@ struct Running {
     pid: u32,
     group: Option<Pid>,
     started: Instant,
+    readers: JoinSet<()>,
 }
 
 impl Launch {
@@ -266,11 +269,12 @@ impl Launch {
             .spawn()?;
         let pid = child.id().expect("a child that was just spawned has an id");
         let group = group_of(&child);
+        let mut readers = JoinSet::new();
         if let Some(stdout) = child.stdout.take() {
-            tokio::spawn(read_lines(stdout, self.keep_output()));
+            readers.spawn(read_lines(stdout, self.keep_output()));
         }
         if let Some(stderr) = child.stderr.take() {
-            tokio::spawn(read_lines(stderr, self.keep_output()));
+            readers.spawn(read_lines(stderr, self.keep_output()));
         }
         self.publish(ProcessChange::Started { pid });
         Ok(Running {
@@ -278,6 +282,7 @@ impl Launch {
             pid,
             group,
             started: Instant::now(),
+            readers,
         })
     }
 
@@ -477,6 +482,7 @@ async fn watch_run(
             // The leader is gone; anything it left in its group would otherwise run on
             // unowned.
             end_group(&mut running.group);
+            finish_reading(&mut running.readers).await;
             let hopeless = exit
                 .as_ref()
                 .is_ok_and(|exit| !is_worth_restarting(exit.code()));
@@ -491,7 +497,19 @@ async fn watch_run(
 async fn stop_run(running: &mut Running) -> String {
     let exit = terminate(&mut running.child, running.group).await;
     end_group(&mut running.group);
+    finish_reading(&mut running.readers).await;
     describe(exit)
+}
+
+/// Waits for a run's output readers to reach the end of its output, so the logs hold
+/// everything it wrote before its exit is reported. Gives up after [`OUTPUT_GRACE`]: only
+/// something that left the run's group can still hold the pipes open by then.
+async fn finish_reading(readers: &mut JoinSet<()>) {
+    let all_read = async { while readers.join_next().await.is_some() {} };
+    if tokio::time::timeout(OUTPUT_GRACE, all_read).await.is_err() {
+        debug!("stopped reading a process's output, which something outside its group holds");
+        readers.abort_all();
+    }
 }
 
 /// Sleeps for `wait`, or forever when there is none.
