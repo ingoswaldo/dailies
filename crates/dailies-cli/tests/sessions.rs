@@ -137,6 +137,42 @@ fn a_session_whose_config_has_no_processes_shows_no_processes_not_running() {
 }
 
 #[test]
+fn a_process_whose_command_is_missing_is_warned_about_at_create_and_shown_as_crashing() {
+    let sandbox = Sandbox::new();
+    let repo = support::php_fixture(&sandbox);
+    support::write(
+        &repo,
+        ".dailies.toml",
+        "[processes]\nweb = \"php -S 127.0.0.1:{{ports.web}} -t public\"\n\
+         vite = \"not-a-command-dailies-knows\"\n",
+    );
+    support::commit_all(&repo);
+    let _serve = sandbox.serve();
+    assert_success(&sandbox.dailies(&["project", "add", repo.to_str().unwrap()]));
+
+    let created = sandbox.dailies(&["session", "create", "fixture", "feat-x"]);
+
+    assert_success(&created);
+    assert_eq!(field_from(&stdout(&created), "status"), "crashing");
+    let warning = stderr(&created);
+    assert!(
+        warning.contains("warning: a process crashed as it started:\n  vite crashed (exit status: 127); its command wasn't found"),
+        "{warning}"
+    );
+    assert!(warning.contains("not-a-command-dailies-knows"), "{warning}");
+    let listed = stdout(&sandbox.dailies(&["session", "list"]));
+    let row = listed
+        .lines()
+        .find(|line| line.starts_with("fixture/feat-x"))
+        .unwrap_or_else(|| panic!("no fixture/feat-x in:\n{listed}"));
+    assert!(row.contains("crashing"), "{row}");
+    assert!(
+        listed.contains("\n    vite crashed (exit status: 127)"),
+        "{listed}"
+    );
+}
+
+#[test]
 fn a_session_on_a_branch_that_already_exists_is_refused_and_nothing_is_adopted() {
     let sandbox = Sandbox::new();
     let repo = sandbox.repo("existing");
