@@ -17,10 +17,10 @@ Classic Git Flow, with every merge going through a pull request. Why: [ADR-0009]
 
 ## Who does what
 
-You create the branch, commit (`commit-atomic` skill), push, and open the PR. The maintainer merges PRs, creates tags, and publishes releases.
+You create the branch, commit (`commit-atomic` skill), push, and open the PR. The maintainer merges PRs. Once they merge a release or hotfix PR, you tag it and publish the GitHub release.
 
 - Commit only on `feature/`, `bugfix/`, `release/` and `hotfix/` branches. GitHub can't protect branches on this repo, so this rule is the only guard for `main` and `develop`.
-- Leave every PR for the maintainer to merge; `gh pr merge`, `git tag` and `gh release` are theirs.
+- Leave every PR for the maintainer to merge; `gh pr merge` is theirs. Run `git tag` and `gh release` only for a release or hotfix PR they have merged.
 - Create `release/` and `hotfix/` branches only when asked.
 - Use plain `git` and `gh`. The `git flow` CLI's `finish` merges and tags locally, skipping the PR.
 
@@ -50,7 +50,12 @@ PRs merge as merge commits, so each atomic commit survives. Squash and rebase me
 
 1. `git switch -c release/vX.Y.Z develop`, then commit the version bump and any release-only fixes there.
 2. Open a PR from `release/vX.Y.Z` into `main`.
-3. The maintainer merges it, tags `vX.Y.Z` on `main`, and publishes with `gh release create vX.Y.Z --generate-notes`.
+3. Once the maintainer merges it, tag `main` and publish the release. Merging alone publishes nothing: GitHub shows a release only after these run.
+
+   ```bash
+   git fetch origin && git tag vX.Y.Z origin/main && git push origin vX.Y.Z
+   gh release create vX.Y.Z --verify-tag --generate-notes --title vX.Y.Z
+   ```
 4. Back-merge: point the release branch at `main` and open a PR from it into `develop`:
 
    ```bash
