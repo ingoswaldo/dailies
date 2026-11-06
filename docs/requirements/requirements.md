@@ -142,7 +142,7 @@ Each worktree session gets an **environment**. The main checkout has none in Dai
 | EN-6 | **Session URLs** via a built-in reverse proxy and local certificate authority: `https://<slug>.<project>.localhost:7443` (port configurable), served on loopback with no admin rights. Cookies are **isolated per session** by rewriting `SESSION_DOMAIN`. An opt-in, one-time admin setup gives **clean URLs** (port 443, no port in the URL) and makes the system resolve `*.localhost`, so Safari and server-side calls work. ([ADR-0003](../adr/0003-localhost-urls-on-a-high-port.md)) | P0 (clean URLs in M1) |
 | EN-7 | **Open in real browser**: one click opens the session's URL in the user's default (or chosen) browser. | P0 |
 | EN-8 | **Lifecycle hooks**: `after_create`, `before_start`, `before_delete` commands (e.g. `php artisan storage:link`, `bin/rails db:prepare`, `npx prisma migrate deploy`). | P0 |
-| EN-9 | Start / stop / restart an environment and each of its processes; stream each process's logs. | P0 |
+| EN-9 | Start / stop / restart an environment and each of its processes; stream each process's logs. A crashed process starts again on its own, unless its command wasn't found; the session shows as `crashing`, with the process and its last output, until it runs again. | P0 |
 | EN-10 | Redis isolation per session (separate logical DB or key prefix). | P1 |
 | EN-11 | Auto-stop idle environments after a configurable time (a **Stop**). | P1 |
 | EN-12 | **Herd delegation**: for a Laravel project served by Laravel Herd, create and manage the session via Herd Workspaces instead of the built-in environment layer. | P2 |
