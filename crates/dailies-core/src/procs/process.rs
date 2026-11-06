@@ -1,7 +1,8 @@
 //! One process of an environment (EN-5, EN-9): an actor that runs it, starts it again
 //! when it crashes, after a wait that grows with each crash in a row, restarts it when asked,
-//! keeps its output and stops it. It reports each start, crash and stop as an event and as a
-//! line in the process's logs.
+//! keeps its output and stops it. A crash that starting it again can't help, such as a
+//! command that wasn't found, leaves it down until it is restarted. It reports each start,
+//! crash and stop as an event and as a line in the process's logs.
 //!
 //! Each run of the process goes through `sh -c` in a process group of its own, so stopping
 //! it also stops whatever it started (`php -S` workers, `npm run dev` children). The group is
@@ -15,7 +16,7 @@ use std::process::{ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use dailies_domain::environment::{ProcessName, STABLE_RUN, restart_delay};
+use dailies_domain::environment::{ProcessName, STABLE_RUN, is_worth_restarting, restart_delay};
 use dailies_domain::events::{ProcessChange, ProcessEvent};
 use dailies_domain::naming::SessionRef;
 use nix::errno::Errno;
@@ -53,10 +54,24 @@ pub(crate) struct Owner {
 struct Status {
     /// While it runs.
     pid: Option<u32>,
+    /// When the run in progress started.
+    started: Option<Instant>,
     /// How many times it has exited, or failed to start again.
     exits: u64,
     /// How it last exited.
     last_exit: Option<String>,
+    /// Its last crash, until it is restarted. It still counts once a run after it has lasted
+    /// [`STABLE_RUN`]; [`Process::crash`] leaves it out then.
+    crash: Option<Crash>,
+}
+
+/// A crash a process hasn't got over yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Crash {
+    /// How the run ended, or why it couldn't start.
+    pub(crate) status: String,
+    /// Whether Dailies stopped starting it again, as starting it again can't help.
+    pub(crate) gave_up: bool,
 }
 
 /// The answer to a restart request: the new run's pid, or why it couldn't start.
@@ -100,6 +115,7 @@ impl Process {
         info!(session = %launch.owner.session, process = %name, port, "started a process");
         let (status_sender, status) = watch::channel(Status {
             pid: Some(first.pid),
+            started: Some(first.started),
             ..Status::default()
         });
         let (restarts, restart_requests) = mpsc::channel(RESTART_QUEUE);
@@ -137,6 +153,20 @@ impl Process {
 
     pub(crate) fn is_running(&self) -> bool {
         self.pid().is_some()
+    }
+
+    /// The process's last crash, while it is down after it or hasn't run for
+    /// [`STABLE_RUN`] since; `None` once it has, or once it was restarted.
+    pub(crate) fn crash(&self) -> Option<Crash> {
+        let status = self.status.borrow();
+        let recovered = status
+            .started
+            .is_some_and(|started| started.elapsed() >= STABLE_RUN);
+        if recovered {
+            None
+        } else {
+            status.crash.clone()
+        }
     }
 
     /// Waits until the process has exited for the first time, and says how.
@@ -289,6 +319,25 @@ impl Launch {
         });
     }
 
+    fn gave_up(&self, status: &str) {
+        warn!(
+            session = %self.owner.session,
+            process = %self.name,
+            status,
+            path = std::env::var("PATH").unwrap_or_default(),
+            "a process's command wasn't found; it won't start again until it is restarted"
+        );
+        self.note(format!(
+            "crashed ({status}): its command wasn't found, so it won't start again on its own; \
+             once the command is on the PATH `dailies serve` runs with, `dailies session \
+             restart {} {}` starts it",
+            self.owner.session, self.name
+        ));
+        self.publish(ProcessChange::GaveUp {
+            status: status.to_owned(),
+        });
+    }
+
     fn stopped(&self, status: &str) {
         info!(session = %self.owner.session, process = %self.name, status, "stopped a process");
         self.note(format!("stopped ({status})"));
@@ -307,8 +356,13 @@ impl Launch {
 
 /// What ended a run, or the wait for one.
 enum Woke {
-    /// It exited, or couldn't start, without being asked to.
-    Crashed { status: String, ran: Duration },
+    /// It exited, or couldn't start, without being asked to. `hopeless` when starting it
+    /// again can't help.
+    Crashed {
+        status: String,
+        ran: Duration,
+        hopeless: bool,
+    },
     /// It was asked to stop, and has.
     Stopped(String),
     /// It was asked to restart, and has stopped.
@@ -316,7 +370,8 @@ enum Woke {
 }
 
 /// Owns the process's runs until it is told to stop: starts it again after each crash,
-/// after [`restart_delay`], and at once when asked to restart.
+/// after [`restart_delay`], unless starting it again can't help, and at once when asked to
+/// restart.
 async fn supervise(
     launch: Launch,
     first: Running,
@@ -332,6 +387,7 @@ async fn supervise(
             Err(error) => Woke::Crashed {
                 status: format!("could not start: {error}"),
                 ran: Duration::ZERO,
+                hopeless: error.kind() == io::ErrorKind::NotFound,
             },
         };
         let exit = match &woke {
@@ -339,10 +395,19 @@ async fn supervise(
                 status.clone()
             }
         };
+        let crash = match &woke {
+            Woke::Crashed { hopeless, .. } => Some(Crash {
+                status: exit.clone(),
+                gave_up: *hopeless,
+            }),
+            Woke::Stopped(_) | Woke::Restart(..) => None,
+        };
         status.send_modify(|status| {
             status.pid = None;
+            status.started = None;
             status.exits += 1;
             status.last_exit = Some(exit);
+            status.crash = crash;
         });
         let reply = match woke {
             Woke::Stopped(exit) => {
@@ -354,15 +419,22 @@ async fn supervise(
                 crashes = 0;
                 Some(reply)
             }
-            Woke::Crashed { status: exit, ran } => {
+            Woke::Crashed {
+                status: exit,
+                ran,
+                hopeless,
+            } => {
                 if ran >= STABLE_RUN {
                     crashes = 0;
                 }
                 crashes = crashes.saturating_add(1);
-                let wait = restart_delay(crashes);
-                launch.crashed(&exit, crashes, wait);
+                let wait = (!hopeless).then(|| restart_delay(crashes));
+                match wait {
+                    Some(wait) => launch.crashed(&exit, crashes, wait),
+                    None => launch.gave_up(&exit),
+                }
                 tokio::select! {
-                    () = tokio::time::sleep(wait) => None,
+                    () = sleep_for(wait) => None,
                     // Asked to stop, or the `Process` was dropped.
                     _ = &mut stop => return,
                     Some(reply) = restarts.recv() => {
@@ -375,7 +447,14 @@ async fn supervise(
         run = launch.start().map_err(Arc::new);
         launch.started_again(&run);
         if let Ok(running) = &run {
-            status.send_modify(|status| status.pid = Some(running.pid));
+            status.send_modify(|status| {
+                status.pid = Some(running.pid);
+                status.started = Some(running.started);
+                // Asked to restart: whatever crashed before is the past.
+                if reply.is_some() {
+                    status.crash = None;
+                }
+            });
         }
         if let Some(reply) = reply {
             // Fails only when whoever asked stopped waiting for the answer.
@@ -398,7 +477,10 @@ async fn watch_run(
             // The leader is gone; anything it left in its group would otherwise run on
             // unowned.
             end_group(&mut running.group);
-            Woke::Crashed { status: describe(exit), ran: running.started.elapsed() }
+            let hopeless = exit
+                .as_ref()
+                .is_ok_and(|exit| !is_worth_restarting(exit.code()));
+            Woke::Crashed { status: describe(exit), ran: running.started.elapsed(), hopeless }
         }
         // Asked to stop, or the `Process` was dropped.
         _ = stop => Woke::Stopped(stop_run(running).await),
@@ -410,6 +492,14 @@ async fn stop_run(running: &mut Running) -> String {
     let exit = terminate(&mut running.child, running.group).await;
     end_group(&mut running.group);
     describe(exit)
+}
+
+/// Sleeps for `wait`, or forever when there is none.
+async fn sleep_for(wait: Option<Duration>) {
+    match wait {
+        Some(wait) => tokio::time::sleep(wait).await,
+        None => std::future::pending().await,
+    }
 }
 
 /// Kills every process left in the group, once.

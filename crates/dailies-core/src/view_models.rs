@@ -4,13 +4,14 @@
 use std::path::PathBuf;
 
 use dailies_domain::database::DbRef;
+use dailies_domain::environment::ProcessName;
 use dailies_domain::events::{ProcessChange, ProcessEvent};
 use dailies_domain::policies::destructive::{Commit, Listing, Loss};
 use dailies_domain::session::{OwnedResource, ResourceKind, SetupState};
 use dailies_domain::session_url::SessionHost;
 use serde::{Deserialize, Serialize};
 
-use crate::procs::{LineSource, LogLine, ProcessGroup};
+use crate::procs::{Crash, LineSource, LogLine, ProcessGroup};
 use crate::store::{ProjectRow, SessionRecord};
 
 /// A worktree session.
@@ -23,7 +24,7 @@ pub struct SessionView {
     pub base_branch: String,
     pub worktree: PathBuf,
     pub status: SessionStatus,
-    /// Why setup failed, or why the session is broken.
+    /// Why setup failed, why the session is broken, or which of its processes crashed.
     pub problem: Option<String>,
     /// The session URL, once the session has a route.
     pub url: Option<String>,
@@ -41,10 +42,12 @@ impl SessionView {
         proxy_port: u16,
     ) -> Self {
         let SessionRecord { row, owned, ports } = record;
+        let crashes = environment.map(ProcessGroup::crashes).unwrap_or_default();
         let status = match (row.setup, environment) {
             (SetupState::Creating, _) => SessionStatus::Creating,
             (SetupState::Failed, _) => SessionStatus::Failed,
             (SetupState::Ready, Some(group)) if group.is_empty() => SessionStatus::NoProcesses,
+            (SetupState::Ready, Some(_)) if !crashes.is_empty() => SessionStatus::Crashing,
             (SetupState::Ready, Some(_)) => SessionStatus::Running,
             (SetupState::Ready, None) if row.broken.is_some() => SessionStatus::Broken,
             (SetupState::Ready, None) => SessionStatus::Stopped,
@@ -60,7 +63,11 @@ impl SessionView {
             base_branch: row.base_branch.clone(),
             worktree: row.worktree.clone(),
             status,
-            problem: row.setup_error.clone().or_else(|| row.broken.clone()),
+            problem: row
+                .setup_error
+                .clone()
+                .or_else(|| row.broken.clone())
+                .or_else(|| crash_report(&crashes)),
             url,
             processes: ports
                 .iter()
@@ -81,6 +88,27 @@ impl SessionView {
     }
 }
 
+/// What `crashes` says about the processes that crashed: for each, how it ended, whether
+/// it starts again on its own, and the last line it wrote. `None` when none crashed.
+fn crash_report(crashes: &[(&ProcessName, Crash, Option<String>)]) -> Option<String> {
+    if crashes.is_empty() {
+        return None;
+    }
+    let mut lines = Vec::new();
+    for (name, crash, last_line) in crashes {
+        let next = if crash.gave_up {
+            "its command wasn't found, so it stays down until it is restarted"
+        } else {
+            "it starts again on its own"
+        };
+        lines.push(format!("{name} crashed ({}); {next}", crash.status));
+        if let Some(line) = last_line {
+            lines.push(format!("  {line}"));
+        }
+    }
+    Some(lines.join("\n"))
+}
+
 /// Where a session is in its life.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -89,6 +117,9 @@ pub enum SessionStatus {
     Creating,
     /// Set up, with its processes started.
     Running,
+    /// Set up and started, but at least one of its processes crashed and hasn't run for 10
+    /// seconds since, or was given up on as starting it again can't help.
+    Crashing,
     /// Set up, but its environment has no processes: its config names none.
     NoProcesses,
     /// Set up, but its environment isn't up: the user stopped it, or the host hasn't
@@ -106,6 +137,7 @@ impl SessionStatus {
         match self {
             Self::Creating => "creating",
             Self::Running => "running",
+            Self::Crashing => "crashing",
             Self::NoProcesses => "no processes",
             Self::Stopped => "stopped",
             Self::Broken => "broken",
@@ -144,6 +176,13 @@ pub enum EventView {
         crashes: u32,
         restart_in_ms: u64,
     },
+    /// A process exited in a way starting it again can't help, such as a command that
+    /// wasn't found; it stays down until it is restarted.
+    ProcessGaveUp {
+        session: String,
+        process: String,
+        status: String,
+    },
     /// Dailies stopped a process: to restart it, or because its environment stopped.
     ProcessStopped {
         session: String,
@@ -176,6 +215,11 @@ impl From<ProcessEvent> for EventView {
                 status,
                 crashes,
                 restart_in_ms: u64::try_from(restart_in.as_millis()).unwrap_or(u64::MAX),
+            },
+            ProcessChange::GaveUp { status } => Self::ProcessGaveUp {
+                session,
+                process,
+                status,
             },
             ProcessChange::Stopped { status } => Self::ProcessStopped {
                 session,

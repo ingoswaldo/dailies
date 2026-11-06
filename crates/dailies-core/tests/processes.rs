@@ -465,6 +465,95 @@ async fn a_process_that_keeps_crashing_waits_twice_as_long_before_each_restart()
     );
 }
 
+#[tokio::test]
+async fn a_crashing_process_makes_the_session_crashing_with_its_last_line_as_the_problem() {
+    let host = TestHost::start().await;
+    let mut events = host.core().subscribe();
+    worker_project(&host, "flaky", "echo boom; exit 1").await;
+
+    host.core().create_session("flaky", "feat-x").await.unwrap();
+    next_event(&mut events, |event| {
+        matches!(event, EventView::ProcessCrashed { .. }).then_some(())
+    })
+    .await;
+
+    let session = host.core().session("flaky/feat-x").await.unwrap();
+    assert_eq!(session.status, SessionStatus::Crashing);
+    assert_eq!(
+        session.problem.as_deref(),
+        Some("worker crashed (exit status: 1); it starts again on its own\n  boom")
+    );
+}
+
+#[tokio::test]
+async fn a_process_whose_command_is_not_found_is_given_up_on_until_it_is_restarted() {
+    let host = TestHost::start().await;
+    let mut events = host.core().subscribe();
+    worker_project(&host, "missing", "./run.sh").await;
+
+    let session = host
+        .core()
+        .create_session("missing", "feat-x")
+        .await
+        .unwrap();
+    let gave_up = next_event(&mut events, |event| match event {
+        EventView::ProcessGaveUp {
+            process, status, ..
+        } => Some((process, status)),
+        _ => None,
+    })
+    .await;
+
+    assert_eq!(
+        gave_up,
+        ("worker".to_owned(), "exit status: 127".to_owned())
+    );
+    let restarted = tokio::time::timeout(
+        Duration::from_secs(1),
+        next_event(&mut events, |event| {
+            matches!(event, EventView::ProcessStarted { .. }).then_some(())
+        }),
+    )
+    .await;
+    assert!(restarted.is_err(), "it started again on its own");
+    let down = host.core().session("missing/feat-x").await.unwrap();
+    assert_eq!(down.status, SessionStatus::Crashing);
+    let problem = down.problem.unwrap();
+    assert!(
+        problem.starts_with(
+            "worker crashed (exit status: 127); its command wasn't found, so it stays down \
+             until it is restarted\n  "
+        ),
+        "{problem}"
+    );
+    assert!(problem.contains("run.sh"), "{problem}");
+    assert!(!down.processes[0].running);
+    let logs = host
+        .core()
+        .logs("missing/feat-x", Some("worker"), None)
+        .await
+        .unwrap();
+    assert!(
+        logs.lines.iter().any(|line| line
+            .text
+            .contains("dailies session restart missing/feat-x worker")),
+        "{logs:?}"
+    );
+
+    let script = session.worktree.join("run.sh");
+    write(&script, "#!/bin/sh\nexec sleep 60\n");
+    fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let back = host
+        .core()
+        .restart("missing/feat-x", Some("worker"))
+        .await
+        .unwrap();
+
+    assert_eq!(back.status, SessionStatus::Running);
+    assert_eq!(back.problem, None);
+    assert!(back.processes[0].running);
+}
+
 /// The processes `pid` started, and the ones they started, from `ps`.
 fn descendants(pid: i32) -> Vec<i32> {
     let output = std::process::Command::new("ps")

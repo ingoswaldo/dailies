@@ -26,6 +26,9 @@ pub enum ProcessChange {
         crashes: u32,
         restart_in: Duration,
     },
+    /// It exited in a way starting it again can't help, such as a command that wasn't
+    /// found, so it stays down until it is restarted or its environment starts again.
+    GaveUp { status: String },
     /// Dailies stopped it: to restart it, or because its environment stopped.
     Stopped { status: String },
 }

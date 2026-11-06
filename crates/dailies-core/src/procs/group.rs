@@ -10,7 +10,7 @@ use dailies_domain::naming::SessionRef;
 use tokio::task::JoinSet;
 
 use super::logs::EnvironmentLogs;
-use super::process::{Owner, Process, Restarter};
+use super::process::{Crash, Owner, Process, Restarter};
 use crate::events::EventBus;
 
 /// Lines kept per process.
@@ -67,6 +67,19 @@ impl ProcessGroup {
     /// Whether the process named `name` is running.
     pub(crate) fn is_running(&self, name: &str) -> bool {
         self.get(name).is_some_and(Process::is_running)
+    }
+
+    /// Each process that hasn't got over its last crash, with that crash and the last line
+    /// it wrote, in the order they started.
+    pub(crate) fn crashes(&self) -> Vec<(&ProcessName, Crash, Option<String>)> {
+        self.processes
+            .iter()
+            .filter_map(|process| {
+                let crash = process.crash()?;
+                let last_line = process.output_tail(1).pop();
+                Some((process.name(), crash, last_line))
+            })
+            .collect()
     }
 
     /// The id of the process named `name` while it runs.
