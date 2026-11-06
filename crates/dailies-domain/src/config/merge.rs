@@ -3,7 +3,8 @@
 //!
 //! A value a later source sets replaces the one before it, and a list replaces the whole
 //! list (so a project that lists `[[install]]` states all of its dependency pairs). The two
-//! tables of named entries, `[env.set]` and `[processes]`, merge entry by entry instead.
+//! tables of named entries, `[env.set]` and `[processes]`, merge entry by entry instead, and
+//! the `[copy]` lists add up, so a project that copies one more file keeps the preset's.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -64,11 +65,41 @@ pub struct Config {
     pub proxy: ProxyConfig,
 }
 
-/// `[copy]`.
+/// `[copy]`: the paths of every source, in the order they were first named, each once. A
+/// path any source links is linked and not copied, so a project that links its `.env`
+/// keeps doing so when the preset copies it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CopyConfig {
-    pub files: Option<Sourced<Vec<CheckoutPath>>>,
-    pub link: Option<Sourced<Vec<CheckoutPath>>>,
+    pub files: Vec<Sourced<CheckoutPath>>,
+    pub link: Vec<Sourced<CheckoutPath>>,
+}
+
+impl CopyConfig {
+    /// Adds the paths `table` lists to the ones before them.
+    fn add(&mut self, CopyTable { files, link }: CopyTable, origin: Origin) {
+        for path in link.into_iter().flatten() {
+            self.files.retain(|copied| copied.value != path);
+            if !names(&self.link, &path) {
+                self.link.push(Sourced {
+                    value: path,
+                    origin,
+                });
+            }
+        }
+        for path in files.into_iter().flatten() {
+            if !names(&self.link, &path) && !names(&self.files, &path) {
+                self.files.push(Sourced {
+                    value: path,
+                    origin,
+                });
+            }
+        }
+    }
+}
+
+/// Whether `paths` holds `path`.
+fn names(paths: &[Sourced<CheckoutPath>], path: &CheckoutPath) -> bool {
+    paths.iter().any(|named| named.value == *path)
 }
 
 /// `[env]`.
@@ -159,7 +190,7 @@ impl Config {
             stack,
             default_mode,
             base_branch,
-            copy: CopyTable { files, link },
+            copy,
             env: EnvTable { file, set },
             database:
                 DatabaseTable {
@@ -182,8 +213,7 @@ impl Config {
         replace(&mut self.stack, stack, origin);
         replace(&mut self.default_mode, default_mode, origin);
         replace(&mut self.base_branch, base_branch, origin);
-        replace(&mut self.copy.files, files, origin);
-        replace(&mut self.copy.link, link, origin);
+        self.copy.add(copy, origin);
         replace(&mut self.env.file, file, origin);
         merge_entries(&mut self.env.set, set, origin);
         replace(&mut self.database.mode, mode, origin);

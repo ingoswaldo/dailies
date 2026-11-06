@@ -130,7 +130,7 @@ async fn laravel_project(host: &TestHost, name: &str, dev_list: &str, extra: &st
     commit_config(
         &repo,
         &format!(
-            "stack = \"laravel\"\n\n[copy]\nfiles = [\".env\"]\n\n[database]\nmode = \"empty\"\n\n\
+            "stack = \"laravel\"\n\n[database]\nmode = \"empty\"\n\n\
              {extra}"
         ),
     );
@@ -200,6 +200,33 @@ async fn the_processes_come_from_artisan_dev_list_run_after_the_env_file_names_t
     );
     let queues = support::wait_for_file(&session.worktree.join("queue:listen.args")).await;
     assert!(queues.contains("--queue=default"), "{queues}");
+}
+
+#[tokio::test]
+async fn a_laravel_session_starts_from_the_main_checkouts_env_file_without_a_copy_table() {
+    let host = TestHost::start().await;
+    let repo = laravel_project(
+        &host,
+        "plain",
+        LARAVEL_13,
+        "[processes]\nvite = \"exec sleep 60\"\n",
+    )
+    .await;
+    write(
+        &repo.join(".env"),
+        "APP_NAME=plain\nAPP_URL=http://plain.test\nDB_CONNECTION=sqlite\n",
+    );
+
+    let session = host.core().create_session("plain", "feat-x").await.unwrap();
+
+    let env = session.worktree.join(".env");
+    assert!(!support::is_symlink(&env), "{} is a symlink", env.display());
+    assert_eq!(env_value(&env, "APP_NAME"), Some("plain".to_owned()));
+    assert_eq!(
+        env_value(&repo.join(".env"), "APP_URL"),
+        Some("http://plain.test".to_owned())
+    );
+    assert_eq!(session.status, SessionStatus::Running);
 }
 
 #[tokio::test]

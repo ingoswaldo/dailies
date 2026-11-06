@@ -87,8 +87,8 @@ impl Config {
         }
 
         let mut copy = Section::new(Some("[copy]"));
-        copy.value("files", files.as_ref());
-        copy.value("link", link.as_ref());
+        copy.paths("files", files);
+        copy.paths("link", link);
 
         let mut env = Section::new(Some("[env]"));
         env.value("file", file.as_ref());
@@ -199,6 +199,27 @@ impl Section {
                 Some(value.origin),
             );
         }
+    }
+
+    /// `key = [paths]  # origin` when one source named every path; otherwise one path per
+    /// line, each with the source that named it.
+    fn paths(&mut self, key: &str, paths: &[Sourced<CheckoutPath>]) {
+        let Some(first) = paths.first() else {
+            return;
+        };
+        if paths.iter().all(|path| path.origin == first.origin) {
+            let values: Vec<CheckoutPath> = paths.iter().map(|path| path.value.clone()).collect();
+            self.line(
+                format!("{} = {}", key_text(key), values.to_toml()),
+                Some(first.origin),
+            );
+            return;
+        }
+        self.line(format!("{} = [", key_text(key)), None);
+        for path in paths {
+            self.line(format!("  {},", path.value.to_toml()), Some(path.origin));
+        }
+        self.line("]".to_owned(), None);
     }
 
     fn line(&mut self, text: String, origin: Option<Origin>) {
