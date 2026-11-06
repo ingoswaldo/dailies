@@ -1,17 +1,26 @@
 //! `dailies session …`.
 
+use std::thread;
+use std::time::Duration;
+
 use anyhow::bail;
 use dailies_core::api::{BeforeDelete, ErrorKind};
-use dailies_core::client::ClientError;
+use dailies_core::client::{ClientError, ControlClient};
 use dailies_core::view_models::{
     ListingView, LossView, LossesView, OwnedView, SessionStatus, SessionView,
 };
 
 use crate::output;
 
+/// How long `create` and `start` watch a session's processes before they report, so a
+/// process that crashes as it starts, such as one whose command isn't installed, is warned
+/// about instead of found later.
+const STARTUP_WATCH: Duration = Duration::from_secs(2);
+
 /// `dailies session create <project> <branch>`.
 pub(crate) fn create(project: &str, branch: &str) -> anyhow::Result<()> {
-    let session = super::client()?.create_session(project, branch)?;
+    let client = super::client()?;
+    let session = watch_startup(&client, client.create_session(project, branch)?)?;
     output::line(&format!(
         "Created the session {} on the new branch {}, from {}",
         session.reference(),
@@ -30,9 +39,31 @@ pub(crate) fn stop(reference: &str) -> anyhow::Result<()> {
 
 /// `dailies session start <project>/<slug>`.
 pub(crate) fn start(reference: &str) -> anyhow::Result<()> {
-    let session = super::client()?.start_session(reference)?;
+    let client = super::client()?;
+    let session = watch_startup(&client, client.start_session(reference)?)?;
     output::line(&format!("Started {}", session.reference()))?;
     details(&session)
+}
+
+/// `session` as it is after [`STARTUP_WATCH`], when its processes just started, with a
+/// warning on stderr for each process that crashed in that time. The session is still
+/// created or started: the crash is for the user to fix.
+fn watch_startup(client: &ControlClient, session: SessionView) -> anyhow::Result<SessionView> {
+    let session = if session.status == SessionStatus::Running {
+        thread::sleep(STARTUP_WATCH);
+        client.session(&session.reference())?
+    } else {
+        session
+    };
+    if session.status == SessionStatus::Crashing
+        && let Some(problem) = &session.problem
+    {
+        output::note("warning: a process crashed as it started:")?;
+        for line in problem.lines() {
+            output::note(&format!("  {line}"))?;
+        }
+    }
+    Ok(session)
 }
 
 /// The status, URL, worktree and process ports of `session`, one per line.
@@ -83,7 +114,7 @@ pub(crate) fn list() -> anyhow::Result<()> {
         output::line(&table_row(row, &widths))?;
         if matches!(
             session.status,
-            SessionStatus::Failed | SessionStatus::Broken
+            SessionStatus::Failed | SessionStatus::Broken | SessionStatus::Crashing
         ) && let Some(problem) = &session.problem
         {
             for line in problem.lines() {

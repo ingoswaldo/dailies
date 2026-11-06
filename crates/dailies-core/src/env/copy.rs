@@ -22,8 +22,8 @@ pub(crate) struct CopyList {
 impl From<CopyConfig> for CopyList {
     fn from(CopyConfig { files, link }: CopyConfig) -> Self {
         Self {
-            files: files.map(|files| files.value).unwrap_or_default(),
-            link: link.map(|link| link.value).unwrap_or_default(),
+            files: files.into_iter().map(|path| path.value).collect(),
+            link: link.into_iter().map(|path| path.value).collect(),
         }
     }
 }

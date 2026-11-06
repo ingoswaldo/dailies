@@ -7,7 +7,10 @@ default_mode = "worktree"                          # .dailies.toml
 # base_branch: the main checkout's current branch  # laravel preset
 
 [copy]
-files = [".env"]               # .dailies.toml
+files = [
+  ".env",                      # laravel preset
+  "config/app.key",            # .dailies.toml
+]
 link = ["storage/app/public"]  # .dailies.toml
 
 [env]

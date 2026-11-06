@@ -21,6 +21,11 @@ use crate::environment::ProcessSpec;
 /// artisan serve` runs it, with Dailies' router telling Laravel the request is HTTPS; and
 /// Vite on its own port on loopback, which Chrome lets an HTTPS page load from.
 const LARAVEL: &str = r#"
+# A new worktree has only what git tracks; the session's env file starts as a copy of the
+# main checkout's.
+[copy]
+files = [".env"]
+
 [env]
 file = ".env"
 

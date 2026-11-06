@@ -1,6 +1,7 @@
 //! The per-repository config (PR-2, PR-5, requirements §9): parsing `.dailies.toml` and
 //! `.dailies.local.toml`, merging them over the stack preset, and showing the result.
 
+use dailies_domain::checkout_path::CheckoutPath;
 use dailies_domain::config::merge::{Config, Origin, Sourced};
 use dailies_domain::config::placeholders::Template;
 use dailies_domain::config::presets::Stack;
@@ -12,7 +13,7 @@ stack = "laravel"                  # stack preset: laravel (P0) | rails | node |
 default_mode = "worktree"          # worktree | single
 
 [copy]
-files = [".env"]                   # copied into each worktree
+files = ["config/app.key"]         # copied into each worktree, besides the preset's .env
 link  = ["storage/app/public"]     # symlinked to the main checkout
 
 [database]
@@ -41,6 +42,9 @@ reverb = "php artisan reverb:start --port={{ports.reverb}}"
 /// lockfile. `base_branch` isn't TOML there ("<main checkout's current branch>"), so the
 /// tests add it.
 const SECTION_9_LARAVEL_PRESET: &str = r#"
+[copy]
+files = [".env"]                   # the session's env file starts as the main checkout's
+
 [env]
 file = ".env"                      # the env file Dailies rewrites
 
@@ -113,7 +117,10 @@ fn parse_error(text: &str) -> (Option<usize>, String) {
 fn the_typical_laravel_file_of_the_requirements_parses() {
     let layer = Layer::parse(LARAVEL_FILE).unwrap();
 
-    assert_eq!(layer.copy.files, Some(vec![".env".parse().unwrap()]));
+    assert_eq!(
+        layer.copy.files,
+        Some(vec!["config/app.key".parse().unwrap()])
+    );
     assert_eq!(
         layer.database.after.map(|after| after.to_string()),
         Some("php artisan migrate --force".to_owned())
@@ -457,6 +464,82 @@ fn the_local_file_wins_over_the_repository_file_which_wins_over_the_preset() {
     assert_eq!(
         shown(config.stack.as_ref()),
         Some(("laravel".to_owned(), Origin::File))
+    );
+}
+
+/// The paths of `paths`, each with the source that named it.
+fn copied(paths: &[Sourced<CheckoutPath>]) -> Vec<(&str, Origin)> {
+    paths
+        .iter()
+        .map(|path| (path.value.as_str(), path.origin))
+        .collect()
+}
+
+#[test]
+fn copy_lists_add_up_across_sources_each_path_once() {
+    let config = merged(
+        "stack = \"laravel\"\n[copy]\nfiles = [\"config/master.key\", \"./.env\"]\nlink = [\"storage/app/public\"]\n",
+        "[copy]\nfiles = [\"certs\"]\nlink = [\"storage/app/public\", \"shared\"]\n",
+    );
+
+    assert_eq!(
+        copied(&config.copy.files),
+        [
+            (".env", PRESET),
+            ("config/master.key", Origin::File),
+            ("certs", Origin::Local),
+        ]
+    );
+    assert_eq!(
+        copied(&config.copy.link),
+        [
+            ("storage/app/public", Origin::File),
+            ("shared", Origin::Local)
+        ]
+    );
+}
+
+#[test]
+fn a_path_any_source_links_is_linked_and_not_copied() {
+    let linked_by_the_project = merged("stack = \"laravel\"\n[copy]\nlink = [\".env\"]\n", "");
+    let copied_after_a_link = merged(
+        "[copy]\nlink = [\"config/app.key\"]\n",
+        "[copy]\nfiles = [\"config/app.key\"]\n",
+    );
+
+    assert_eq!(copied(&linked_by_the_project.copy.files), []);
+    assert_eq!(
+        copied(&linked_by_the_project.copy.link),
+        [(".env", Origin::File)]
+    );
+    assert_eq!(copied(&copied_after_a_link.copy.files), []);
+    assert_eq!(
+        copied(&copied_after_a_link.copy.link),
+        [("config/app.key", Origin::File)]
+    );
+}
+
+#[test]
+fn copy_paths_from_several_sources_show_each_with_its_source_and_read_back() {
+    let config = merged(
+        "stack = \"laravel\"\n[copy]\nfiles = [\"config/master.key\"]\n",
+        "",
+    );
+    let shown = config.to_string();
+
+    assert!(
+        shown.contains(
+            "files = [\n  \".env\",               # laravel preset\n  \"config/master.key\",  # .dailies.toml\n]\n"
+        ),
+        "{shown}"
+    );
+    let read_back = Layer::parse(&shown).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(
+        read_back.copy.files,
+        Some(vec![
+            ".env".parse().unwrap(),
+            "config/master.key".parse().unwrap()
+        ])
     );
 }
 

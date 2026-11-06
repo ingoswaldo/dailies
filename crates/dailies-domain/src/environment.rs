@@ -272,6 +272,16 @@ pub fn restart_delay(crashes: u32) -> Duration {
         .min(MAX_RESTART_DELAY)
 }
 
+/// The exit code `sh` gives when it can't find the command it was asked to run.
+const COMMAND_NOT_FOUND: i32 = 127;
+
+/// Whether a process that exited with `code` (`None` when a signal ended it) can be helped
+/// by starting it again. A command `sh` couldn't find stays missing however often it is
+/// started, until the user installs it or fixes the `PATH` the host runs with.
+pub fn is_worth_restarting(code: Option<i32>) -> bool {
+    code != Some(COMMAND_NOT_FOUND)
+}
+
 /// The port a process of a session asks for first: derived from the project, the session
 /// and the process name, so it is the same every time the session is created.
 pub fn preferred_port(project: &ProjectName, slug: &SessionSlug, process: &ProcessName) -> u16 {
@@ -431,6 +441,14 @@ mod tests {
                 spec("mail", "mailpit"),
             ]
         );
+    }
+
+    #[test]
+    fn only_a_command_sh_could_not_find_is_not_worth_restarting() {
+        assert!(!is_worth_restarting(Some(127)));
+        for code in [Some(0), Some(1), Some(126), Some(255), None] {
+            assert!(is_worth_restarting(code), "{code:?}");
+        }
     }
 
     #[test]
