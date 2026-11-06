@@ -6,7 +6,7 @@
 > **Owner:** Personal project, to be published as open source on GitHub
 
 Terms in **bold** throughout (project, main checkout, session, environment, keep, cut…) are defined in [`GLOSSARY.md`](../../GLOSSARY.md).
-UI prototype: [`prototype/prototype.html`](../../prototype/prototype.html), screenshots in [`prototype/screens/`](../../prototype/screens/). Some screens predate v0.3 (structured agent transcript, Herd, a Dailies-run main checkout) and are being updated to match.
+UI prototype: [`prototype/prototype.html`](../../prototype/prototype.html), screenshots in [`prototype/screens/`](../../prototype/screens/).
 
 ---
 
