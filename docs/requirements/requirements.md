@@ -196,7 +196,7 @@ stack = "laravel"                  # stack preset: laravel (P0) | rails | node |
 default_mode = "worktree"          # worktree | single
 
 [copy]
-files = [".env"]                   # copied into each worktree
+files = ["config/app.key"]         # copied into each worktree, besides the preset's .env
 link  = ["storage/app/public"]     # symlinked to the main checkout
 
 [database]
@@ -210,10 +210,13 @@ before_delete = ["php artisan queue:clear"]
 
 Never run `php artisan key:generate` in a hook when cloning: a new `APP_KEY` makes encrypted columns and stored sessions in the cloned database unreadable.
 
-What the `laravel` preset supplies (each can be overridden in either file); listing `[[install]]` replaces all of its pairs, so a project changes or drops the Composer pair's `after_clone` by listing its pairs with or without it):
+What the `laravel` preset supplies (each can be overridden in either file); listing `[[install]]` replaces all of its pairs, so a project changes or drops the Composer pair's `after_clone` by listing its pairs with or without it). The `[copy]` lists are the exception: each file's paths add to the preset's, and a path any of them lists under `link` is linked, not copied, so a project that links `.env` keeps doing so:
 
 ```toml
 base_branch = "<main checkout's current branch>"
+
+[copy]
+files = [".env"]                   # the session's env file starts as the main checkout's
 
 [env]
 file = ".env"                      # the env file Dailies rewrites
