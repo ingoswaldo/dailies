@@ -19,6 +19,8 @@ struct DailiesApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = HostModel()
     private var sigtermSource: DispatchSourceSignal?
+    /// A quit came while the host was starting: quit once it has.
+    private var quitWhenStarted = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Run from `swift run`, the executable isn't in an .app bundle; show it as an app.
@@ -28,7 +30,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // an error instead of killing the app. The processes it starts get the default back.
         signal(SIGPIPE, SIG_IGN)
         quitOnSigterm()
-        Task { await model.start() }
+        Task {
+            await model.start()
+            if quitWhenStarted { NSApp.terminate(nil) }
+        }
     }
 
     /// SIGTERM (`kill`) quits like ⌘Q, so the host still shuts down and frees its lock.
@@ -44,6 +49,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if model.isStarting {
+            // The host being started can't be shut down yet. Waiting for it here would hang:
+            // see below. Cancel this quit and quit again once it has started.
+            quitWhenStarted = true
+            return .terminateCancel
+        }
         guard let host = model.stop() else { return .terminateNow }
         // While AppKit waits for the reply, the main run loop runs only in its modal panel
         // mode, where neither main-actor tasks nor the main queue run: shut down off the
@@ -85,6 +96,11 @@ final class HostModel: ObservableObject {
     @Published private(set) var state = State.starting
     private var host: DailiesHost?
     private var subscription: Subscription?
+
+    /// Until `start()` returns.
+    var isStarting: Bool {
+        if case .starting = state { true } else { false }
+    }
 
     func start() async {
         do {
