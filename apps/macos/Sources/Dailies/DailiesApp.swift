@@ -3,7 +3,7 @@ import DailiesBindings
 import SwiftUI
 
 /// The app is the Dailies host (ADR-0001): it starts one when it opens and shuts it down
-/// when it quits, which releases the host lock.
+/// when it quits, which releases the host lock. Closing the window leaves both running.
 @main
 struct DailiesApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
@@ -70,10 +70,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         return .terminateLater
-    }
-
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
     }
 }
 
