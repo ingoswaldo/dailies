@@ -4,6 +4,7 @@
 //! feature modules directly.
 
 mod environments;
+mod host;
 mod launch;
 mod projects;
 mod sessions;

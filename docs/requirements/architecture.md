@@ -254,6 +254,7 @@ dailies-core/src/
 │   ├── review                                                           RV-*
 │   ├── terminals                                                        TN-1
 │   ├── trust               # trust the local certificate authority      EN-6
+│   ├── host                # what quitting the host stops               NF-10
 │   └── launch              # open browser, side by side, open editor    EN-7 EN-14 RV-3
 └── view_models/            # ProjectView, SessionView, EnvironmentView, DiffView, LogLine…
 ```
@@ -454,4 +455,4 @@ Not needed for M0: `agents`, `herd`, `ffi`.
 | NF-5 | `core/supervisor` (actor isolation) |
 | NF-6 | `domain/policies/destructive`, `store/ownership`, `git/status` |
 | NF-7 | `proxy/auth`, `proxy/control` |
-| NF-10 | `core/host` |
+| NF-10 | `core/host`, `core/api/host` |

@@ -4,6 +4,12 @@ Dailies turns every coding-agent session into a running copy of a full-stack web
 
 ## Language
 
+### The host
+
+**Host**:
+The one process that runs Dailies: the macOS app, or `dailies serve` in a terminal. It runs every session's environment, and every other `dailies` command talks to it. Quitting it stops every environment, and fails any setup still running; the app asks first, except when the system logs out, restarts or shuts down. The next host starts the environments again.
+_Avoid_: server, daemon, backend
+
 ### Projects
 
 **Project**:

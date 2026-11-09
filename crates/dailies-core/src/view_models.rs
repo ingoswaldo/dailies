@@ -146,6 +146,15 @@ impl SessionStatus {
     }
 }
 
+/// What quitting the host stops (ADR-0001), for the user to confirm.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuitView {
+    /// Each session whose environment has processes up, with its processes, and each
+    /// session whose setup is running (status `creating`), which quitting makes fail. Empty
+    /// when nothing runs, so quitting needn't ask.
+    pub sessions: Vec<SessionView>,
+}
+
 /// One of a session's processes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProcessView {
