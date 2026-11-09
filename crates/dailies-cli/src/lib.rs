@@ -10,6 +10,7 @@ use std::path::PathBuf;
 
 use clap::{CommandFactory, Parser, Subcommand};
 use dailies_core::host::{DEFAULT_HTTP_PORT, DEFAULT_PROXY_PORT};
+use dailies_core::view_models::PromptArgumentView;
 
 /// The parsed `dailies` command line.
 #[derive(Debug, Parser)]
@@ -43,6 +44,9 @@ enum Command {
     /// Manage worktree sessions.
     #[command(subcommand)]
     Session(SessionCommand),
+    /// Manage agent definitions: how Dailies launches each coding agent.
+    #[command(subcommand)]
+    Agent(AgentCommand),
     /// Print the output of a session's processes, each line after its process's name. Dailies
     /// keeps the last 2,000 lines of each process while its session runs; its own notes about
     /// a process (it crashed, started again or stopped) start with [dailies].
@@ -134,6 +138,73 @@ enum SessionCommand {
     },
 }
 
+#[derive(Debug, Subcommand)]
+enum AgentCommand {
+    /// List every agent, built in first, with where its command was found on the PATH the
+    /// Dailies host runs with. Each list looks again, so run it again after installing one.
+    List,
+    /// Add a custom agent. Its key is its name slugged, and never changes. The command
+    /// needn't be installed yet.
+    Add {
+        /// The agent's name, unique ignoring case.
+        name: String,
+        #[command(flatten)]
+        prompt: PromptOption,
+        /// The program, a name on PATH or an absolute path, then its arguments.
+        #[arg(last = true, required = true, value_name = "COMMAND")]
+        launch: Vec<String>,
+    },
+    /// Change a custom agent; what isn't given stays as it is. Built-in agents can't be
+    /// changed: add a custom agent to run one differently.
+    Edit {
+        /// The agent's key.
+        key: String,
+        /// A new name.
+        #[arg(long)]
+        name: Option<String>,
+        #[command(flatten)]
+        prompt: PromptOption,
+        /// The agent takes no first prompt.
+        #[arg(long, group = "prompt_argument")]
+        no_prompt: bool,
+        /// A new program, a name on PATH or an absolute path, then its arguments.
+        #[arg(last = true, value_name = "COMMAND")]
+        launch: Vec<String>,
+    },
+    /// Remove a custom agent. Agents already running keep running.
+    Remove {
+        /// The agent's key.
+        key: String,
+    },
+}
+
+/// How an agent takes its first prompt. Without either option, it takes none.
+#[derive(Debug, clap::Args)]
+struct PromptOption {
+    /// The first prompt goes last, after the agent's arguments.
+    #[arg(long, group = "prompt_argument")]
+    prompt_positional: bool,
+    /// The first prompt goes after this flag, such as --message.
+    #[arg(
+        long,
+        group = "prompt_argument",
+        value_name = "FLAG",
+        allow_hyphen_values = true
+    )]
+    prompt_flag: Option<String>,
+}
+
+impl PromptOption {
+    /// The prompt argument these options give, if any.
+    fn given(self) -> Option<PromptArgumentView> {
+        match (self.prompt_positional, self.prompt_flag) {
+            (_, Some(flag)) => Some(PromptArgumentView::Flag { flag }),
+            (true, None) => Some(PromptArgumentView::Positional),
+            (false, None) => None,
+        }
+    }
+}
+
 /// Runs the command `cli` asks for.
 pub fn run(cli: Cli) -> anyhow::Result<()> {
     let Some(command) = cli.command else {
@@ -156,6 +227,31 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Session(SessionCommand::Restart { session, process }) => {
             commands::session::restart(&session, process.as_deref())
         }
+        Command::Agent(AgentCommand::List) => commands::agent::list(),
+        Command::Agent(AgentCommand::Add {
+            name,
+            prompt,
+            launch,
+        }) => commands::agent::add(
+            name,
+            prompt.given().unwrap_or(PromptArgumentView::None),
+            launch,
+        ),
+        Command::Agent(AgentCommand::Edit {
+            key,
+            name,
+            prompt,
+            no_prompt,
+            launch,
+        }) => commands::agent::edit(
+            &key,
+            name,
+            prompt
+                .given()
+                .or(no_prompt.then_some(PromptArgumentView::None)),
+            launch,
+        ),
+        Command::Agent(AgentCommand::Remove { key }) => commands::agent::remove(&key),
         Command::Logs {
             session,
             process,
