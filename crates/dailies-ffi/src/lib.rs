@@ -45,9 +45,15 @@ static RUNTIME: LazyLock<io::Result<Runtime>> = LazyLock::new(|| {
 async fn on_runtime<T: Send + 'static>(
     future: impl Future<Output = T> + Send + 'static,
 ) -> Result<T, String> {
-    let runtime = RUNTIME
-        .as_ref()
-        .map_err(|error| format!("could not start the async runtime: {error}"))?;
+    run_on(RUNTIME.as_ref(), future).await
+}
+
+/// [`on_runtime`] on `runtime`, which may have failed to start.
+async fn run_on<T: Send + 'static>(
+    runtime: Result<&Runtime, &io::Error>,
+    future: impl Future<Output = T> + Send + 'static,
+) -> Result<T, String> {
+    let runtime = runtime.map_err(|error| format!("could not start the async runtime: {error}"))?;
     runtime
         .spawn(future)
         .await
@@ -224,5 +230,70 @@ impl DailiesCore {
         listeners.retain(|listener| !listener.is_finished());
         listeners.push(task.clone());
         Ok(Arc::new(Subscription { task }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tempfile::TempDir;
+
+    use super::*;
+
+    /// Ignores every event.
+    struct Ignore;
+
+    impl EventListener for Ignore {
+        fn on_event(&self, _event: EventView) {}
+    }
+
+    async fn start(dir: &TempDir) -> Arc<DailiesHost> {
+        let home = dir.path().join("home").display().to_string();
+        DailiesHost::start(Some(home), Some(0), Some(0))
+            .await
+            .unwrap()
+    }
+
+    /// Waits up to five seconds for `task` to end.
+    async fn ended(task: &AbortHandle) -> bool {
+        for _ in 0..500 {
+            if task.is_finished() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        false
+    }
+
+    fn listeners(host: &DailiesHost) -> usize {
+        host.shared.listeners.lock().unwrap().len()
+    }
+
+    #[tokio::test]
+    async fn a_runtime_that_could_not_start_fails_the_call_instead_of_panicking() {
+        let failed = io::Error::other("no threads left");
+
+        let result = run_on(Err(&failed), async {}).await;
+
+        assert_eq!(
+            result,
+            Err("could not start the async runtime: no threads left".to_owned())
+        );
+    }
+
+    #[tokio::test]
+    async fn subscribing_again_forgets_the_cancelled_listeners() {
+        let dir = TempDir::new().unwrap();
+        let host = start(&dir).await;
+        let core = host.core();
+        let cancelled = core.subscribe(Arc::new(Ignore)).await.unwrap();
+        cancelled.cancel();
+        assert!(ended(&cancelled.task).await);
+
+        let _subscription = core.subscribe(Arc::new(Ignore)).await.unwrap();
+
+        assert_eq!(listeners(&host), 1);
+        host.shutdown().await;
     }
 }
