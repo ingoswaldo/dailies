@@ -14,6 +14,7 @@ publish = false
 # Libraries report errors with thiserror and log through tracing; the binary uses anyhow and
 # installs the tracing-subscriber.
 [workspace.dependencies]
+dailies-agents = { path = "crates/dailies-agents" }
 dailies-core = { path = "crates/dailies-core" }
 dailies-domain = { path = "crates/dailies-domain" }
 

@@ -426,6 +426,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dailies-agents"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+]
+
+[[package]]
 name = "dailies-cli"
 version = "0.1.0"
 dependencies = [
