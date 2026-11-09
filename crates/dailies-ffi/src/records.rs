@@ -1,0 +1,288 @@
+//! The view models and errors the exports return, as `UniFFI` records, enums and errors.
+//! They mirror `dailies-core`'s field for field; paths cross as strings.
+
+use std::fmt::Display;
+
+use dailies_core::{api, host, view_models};
+
+/// Why the host couldn't start.
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum HostError {
+    /// Another host, such as `dailies serve` or another copy of the app, holds the host lock.
+    #[error("{message}")]
+    AlreadyRunning { pid: Option<u32>, message: String },
+    #[error("{message}")]
+    Failed { message: String },
+}
+
+impl HostError {
+    pub(crate) fn from_display(error: &impl Display) -> Self {
+        Self::Failed {
+            message: error.to_string(),
+        }
+    }
+}
+
+impl From<host::HostError> for HostError {
+    fn from(error: host::HostError) -> Self {
+        let message = chain(&error);
+        match error {
+            host::HostError::AlreadyRunning { pid } => Self::AlreadyRunning { pid, message },
+            _ => Self::Failed { message },
+        }
+    }
+}
+
+/// `error: its source: …`, as the CLI shows host errors.
+fn chain(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(next) = source {
+        text = format!("{text}: {next}");
+        source = next.source();
+    }
+    text
+}
+
+/// Why a core call failed: the core's `ApiError`.
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum CoreError {
+    #[error("{message}")]
+    Api { kind: ErrorKind, message: String },
+}
+
+impl CoreError {
+    /// The host was shut down, so its core can't answer.
+    pub(crate) fn stopped() -> Self {
+        Self::Api {
+            kind: ErrorKind::Failed,
+            message: "the Dailies host has stopped".to_owned(),
+        }
+    }
+
+    pub(crate) fn failed(error: &impl Display) -> Self {
+        Self::Api {
+            kind: ErrorKind::Failed,
+            message: error.to_string(),
+        }
+    }
+}
+
+impl From<api::ApiError> for CoreError {
+    fn from(error: api::ApiError) -> Self {
+        Self::Api {
+            kind: error.kind.into(),
+            message: error.message,
+        }
+    }
+}
+
+/// What kind of failure a [`CoreError`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ErrorKind {
+    NotFound,
+    Conflict,
+    Invalid,
+    Unauthorized,
+    Failed,
+    HookFailed,
+}
+
+impl From<api::ErrorKind> for ErrorKind {
+    fn from(kind: api::ErrorKind) -> Self {
+        match kind {
+            api::ErrorKind::NotFound => Self::NotFound,
+            api::ErrorKind::Conflict => Self::Conflict,
+            api::ErrorKind::Invalid => Self::Invalid,
+            api::ErrorKind::Unauthorized => Self::Unauthorized,
+            api::ErrorKind::Failed => Self::Failed,
+            api::ErrorKind::HookFailed => Self::HookFailed,
+        }
+    }
+}
+
+/// A worktree session.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SessionView {
+    pub project: String,
+    pub slug: String,
+    pub branch: String,
+    pub base_branch: String,
+    pub worktree: String,
+    pub status: SessionStatus,
+    pub problem: Option<String>,
+    pub url: Option<String>,
+    pub processes: Vec<ProcessView>,
+    pub owned: Vec<OwnedView>,
+}
+
+impl From<view_models::SessionView> for SessionView {
+    fn from(view: view_models::SessionView) -> Self {
+        Self {
+            project: view.project,
+            slug: view.slug,
+            branch: view.branch,
+            base_branch: view.base_branch,
+            worktree: view.worktree.display().to_string(),
+            status: view.status.into(),
+            problem: view.problem,
+            url: view.url,
+            processes: view.processes.into_iter().map(Into::into).collect(),
+            owned: view.owned.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// Where a session is in its life.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SessionStatus {
+    Creating,
+    Running,
+    Crashing,
+    NoProcesses,
+    Stopped,
+    Broken,
+    Failed,
+}
+
+impl From<view_models::SessionStatus> for SessionStatus {
+    fn from(status: view_models::SessionStatus) -> Self {
+        use view_models::SessionStatus as Core;
+        match status {
+            Core::Creating => Self::Creating,
+            Core::Running => Self::Running,
+            Core::Crashing => Self::Crashing,
+            Core::NoProcesses => Self::NoProcesses,
+            Core::Stopped => Self::Stopped,
+            Core::Broken => Self::Broken,
+            Core::Failed => Self::Failed,
+        }
+    }
+}
+
+/// One of a session's processes.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ProcessView {
+    pub name: String,
+    pub port: u16,
+    pub running: bool,
+    pub pid: Option<u32>,
+}
+
+impl From<view_models::ProcessView> for ProcessView {
+    fn from(view: view_models::ProcessView) -> Self {
+        Self {
+            name: view.name,
+            port: view.port,
+            running: view.running,
+            pid: view.pid,
+        }
+    }
+}
+
+/// Something Dailies created for a session.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OwnedView {
+    pub kind: String,
+    pub name: String,
+}
+
+impl From<view_models::OwnedView> for OwnedView {
+    fn from(view: view_models::OwnedView) -> Self {
+        Self {
+            kind: view.kind,
+            name: view.name,
+        }
+    }
+}
+
+/// A project.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ProjectView {
+    pub name: String,
+    pub path: String,
+}
+
+impl From<view_models::ProjectView> for ProjectView {
+    fn from(view: view_models::ProjectView) -> Self {
+        Self {
+            name: view.name,
+            path: view.path.display().to_string(),
+        }
+    }
+}
+
+/// Something that happened in the host.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum EventView {
+    ProcessStarted {
+        session: String,
+        process: String,
+        pid: u32,
+    },
+    ProcessCrashed {
+        session: String,
+        process: String,
+        status: String,
+        crashes: u32,
+        restart_in_ms: u64,
+    },
+    ProcessGaveUp {
+        session: String,
+        process: String,
+        status: String,
+    },
+    ProcessStopped {
+        session: String,
+        process: String,
+        status: String,
+    },
+}
+
+impl From<view_models::EventView> for EventView {
+    fn from(event: view_models::EventView) -> Self {
+        use view_models::EventView as Core;
+        match event {
+            Core::ProcessStarted {
+                session,
+                process,
+                pid,
+            } => Self::ProcessStarted {
+                session,
+                process,
+                pid,
+            },
+            Core::ProcessCrashed {
+                session,
+                process,
+                status,
+                crashes,
+                restart_in_ms,
+            } => Self::ProcessCrashed {
+                session,
+                process,
+                status,
+                crashes,
+                restart_in_ms,
+            },
+            Core::ProcessGaveUp {
+                session,
+                process,
+                status,
+            } => Self::ProcessGaveUp {
+                session,
+                process,
+                status,
+            },
+            Core::ProcessStopped {
+                session,
+                process,
+                status,
+            } => Self::ProcessStopped {
+                session,
+                process,
+                status,
+            },
+        }
+    }
+}

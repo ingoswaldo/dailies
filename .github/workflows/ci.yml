@@ -66,6 +66,23 @@ jobs:
       - name: Test
         run: scripts/check test
 
+  macos-app:
+    name: macOS app
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      # Debug: the release profile's fat LTO makes this job much slower and checks nothing
+      # more about whether the app builds.
+      - name: Build the XCFramework and Swift bindings
+        run: scripts/build-apple --debug
+      - name: Build the app
+        run: swift build --package-path apps/macos
+
   msrv:
     name: MSRV
     runs-on: ubuntu-latest

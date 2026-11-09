@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Builds dailies-ffi for the macOS app: a universal (Apple Silicon and Intel) static
+# library wrapped in an XCFramework, and the Swift bindings, where apps/macos expects them.
+# Both are build outputs, ignored by git. Needs Xcode's command-line tools.
+#
+#   scripts/build-apple            release build, as the app ships
+#   scripts/build-apple --debug    faster to build, for working on the app
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+profile=release
+cargo_profile=(--release)
+if [ "${1:-}" = "--debug" ]; then
+  profile=debug
+  cargo_profile=()
+fi
+
+targets=(aarch64-apple-darwin x86_64-apple-darwin)
+out=target/apple
+app=apps/macos
+# The oldest macOS the app supports; Package.swift says the same.
+export MACOSX_DEPLOYMENT_TARGET=14.0
+
+echo "==> adding the Rust targets" >&2
+rustup target add "${targets[@]}"
+
+echo "==> building dailies-ffi ($profile)" >&2
+libs=()
+for target in "${targets[@]}"; do
+  cargo build -p dailies-ffi --lib --locked ${cargo_profile[@]+"${cargo_profile[@]}"} --target "$target"
+  libs+=("target/$target/$profile/libdailies_ffi.a")
+done
+rm -rf "$out"
+mkdir -p "$out/headers"
+lipo -create "${libs[@]}" -output "$out/libdailies_ffi.a"
+
+echo "==> generating the Swift bindings" >&2
+# The generator built from the workspace, so it matches the crate's UniFFI version.
+cargo run -p dailies-ffi --features cli --bin uniffi-bindgen --locked --quiet -- \
+  generate --library "$out/libdailies_ffi.a" --language swift --out-dir "$out/swift"
+cp "$out/swift/"*.h "$out/headers/"
+cp "$out/swift/dailies_ffiFFI.modulemap" "$out/headers/module.modulemap"
+
+echo "==> packaging the XCFramework" >&2
+rm -rf "$app/Frameworks/DailiesFFI.xcframework"
+xcodebuild -create-xcframework \
+  -library "$out/libdailies_ffi.a" -headers "$out/headers" \
+  -output "$app/Frameworks/DailiesFFI.xcframework"
+mkdir -p "$app/Sources/DailiesBindings"
+cp "$out/swift/dailies_ffi.swift" "$app/Sources/DailiesBindings/"
+
+echo "==> done: build the app with 'swift build --package-path $app'" >&2

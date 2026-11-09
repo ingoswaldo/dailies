@@ -26,3 +26,7 @@ DerivedData/
 .env.*
 !.env.example
 .dailies.local.toml
+
+# The macOS app's build outputs, made by scripts/build-apple
+/apps/macos/Frameworks/
+/apps/macos/Sources/DailiesBindings/

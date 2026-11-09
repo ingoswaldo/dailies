@@ -1,0 +1,251 @@
+//! Dailies' core for the native shells, through `UniFFI` (architecture §4.11).
+//!
+//! No logic lives here: each export translates one `dailies-core` call and its result. The
+//! macOS app is the host (ADR-0001), so it starts one with [`DailiesHost::start`], reaches
+//! its core through [`DailiesHost::core`], and stops it with [`DailiesHost::shutdown`].
+//!
+//! The exports are `async`, so Swift awaits them without blocking a thread. The core runs on
+//! [`RUNTIME`], a tokio runtime this crate owns: every export hands its work to it and
+//! awaits the result, so it doesn't matter which executor polls the export's future.
+
+mod records;
+
+use std::future::Future;
+use std::io;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+
+use dailies_core::DailiesHome;
+use dailies_core::host::{DEFAULT_HTTP_PORT, DEFAULT_PROXY_PORT, Host, HostOptions};
+use tokio::runtime::Runtime;
+use tokio::sync::RwLock;
+use tokio::task::AbortHandle;
+use tracing::error;
+
+pub use records::{
+    CoreError, ErrorKind, EventView, HostError, OwnedView, ProcessView, ProjectView, SessionStatus,
+    SessionView,
+};
+
+uniffi::setup_scaffolding!();
+
+/// The runtime the core runs on, for as long as the process lives. Kept as a result so a
+/// runtime that can't start fails each call instead of panicking across the FFI boundary.
+static RUNTIME: LazyLock<io::Result<Runtime>> = LazyLock::new(|| {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_name("dailies-core")
+        .build()
+});
+
+/// Runs `future` on [`RUNTIME`] and waits for it. Fails, with why, if the runtime couldn't
+/// start or `future` panicked.
+async fn on_runtime<T: Send + 'static>(
+    future: impl Future<Output = T> + Send + 'static,
+) -> Result<T, String> {
+    let runtime = RUNTIME
+        .as_ref()
+        .map_err(|error| format!("could not start the async runtime: {error}"))?;
+    runtime
+        .spawn(future)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// What a running host shares with its core and its listeners.
+#[derive(Debug, Default)]
+struct Shared {
+    /// `None` once shut down.
+    host: RwLock<Option<Host>>,
+    /// The tasks forwarding events to listeners, stopped on shutdown.
+    listeners: Mutex<Vec<AbortHandle>>,
+}
+
+/// A running Dailies host.
+#[derive(Debug, uniffi::Object)]
+pub struct DailiesHost {
+    shared: Arc<Shared>,
+}
+
+#[uniffi::export]
+impl DailiesHost {
+    /// Becomes the host for `home` (`$DAILIES_HOME` or `~/.dailies` when `None`), with the
+    /// proxy on `proxy_port` and its HTTP redirect on `http_port` (the defaults when `None`,
+    /// a free port when 0). Fails with [`HostError::AlreadyRunning`] while another host,
+    /// such as `dailies serve`, is running.
+    #[uniffi::constructor]
+    pub async fn start(
+        home: Option<String>,
+        proxy_port: Option<u16>,
+        http_port: Option<u16>,
+    ) -> Result<Arc<Self>, HostError> {
+        let home = match home {
+            Some(home) => DailiesHome::new(home),
+            None => DailiesHome::from_env().map_err(|error| HostError::from_display(&error))?,
+        };
+        let options = HostOptions {
+            home,
+            proxy_port: proxy_port.unwrap_or(DEFAULT_PROXY_PORT),
+            http_port: http_port.unwrap_or(DEFAULT_HTTP_PORT),
+        };
+        let host = on_runtime(Host::start(options))
+            .await
+            .map_err(|error| HostError::from_display(&error))??;
+        let shared = Shared {
+            host: RwLock::new(Some(host)),
+            listeners: Mutex::default(),
+        };
+        Ok(Arc::new(Self {
+            shared: Arc::new(shared),
+        }))
+    }
+
+    /// The host's core.
+    pub fn core(&self) -> Arc<DailiesCore> {
+        Arc::new(DailiesCore {
+            shared: Arc::clone(&self.shared),
+        })
+    }
+
+    /// Stops every listener, every session's processes and the host, then releases the
+    /// host lock. Calling it again does nothing.
+    pub async fn shutdown(&self) {
+        let shared = Arc::clone(&self.shared);
+        let stopped = on_runtime(async move {
+            for listener in shared
+                .listeners
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .drain(..)
+            {
+                listener.abort();
+            }
+            let host = shared.host.write().await.take();
+            if let Some(host) = host {
+                host.shutdown().await;
+            }
+        })
+        .await;
+        if let Err(error) = stopped {
+            error!(%error, "the Dailies host failed to shut down");
+        }
+    }
+}
+
+/// The core's API (architecture §4.10), as the shells call it.
+#[derive(Debug, uniffi::Object)]
+pub struct DailiesCore {
+    shared: Arc<Shared>,
+}
+
+/// Receives the host's events.
+#[uniffi::export(with_foreign)]
+pub trait EventListener: Send + Sync {
+    fn on_event(&self, event: EventView);
+}
+
+/// A registered [`EventListener`]; events stop once it is cancelled or the host shuts down.
+#[derive(Debug, uniffi::Object)]
+pub struct Subscription {
+    task: AbortHandle,
+}
+
+#[uniffi::export]
+impl Subscription {
+    pub fn cancel(&self) {
+        self.task.abort();
+    }
+}
+
+/// Runs `$body` on [`RUNTIME`] with `$core`, the running host's core, or fails if the host
+/// has shut down. The host stays read-locked while `$body` runs, so shutdown waits for it.
+macro_rules! core_call {
+    ($self:ident, |$core:ident| $body:expr) => {{
+        let shared = Arc::clone(&$self.shared);
+        on_runtime(async move {
+            let host = shared.host.read().await;
+            let $core = host.as_ref().ok_or_else(CoreError::stopped)?.core();
+            $body
+        })
+        .await
+        .map_err(|error| CoreError::failed(&error))?
+    }};
+}
+
+#[uniffi::export]
+impl DailiesCore {
+    /// Every session.
+    pub async fn sessions(&self) -> Result<Vec<SessionView>, CoreError> {
+        core_call!(self, |core| Ok(core
+            .sessions()
+            .await?
+            .into_iter()
+            .map(SessionView::from)
+            .collect()))
+    }
+
+    /// The session `reference` (`<project>/<slug>`) names.
+    pub async fn session(&self, reference: String) -> Result<SessionView, CoreError> {
+        core_call!(self, |core| Ok(core.session(&reference).await?.into()))
+    }
+
+    /// Adds the git repository at `path` as a project.
+    pub async fn add_project(&self, path: String) -> Result<ProjectView, CoreError> {
+        core_call!(self, |core| Ok(core
+            .add_project(path.as_ref())
+            .await?
+            .into()))
+    }
+
+    /// Creates a worktree session of `project` on the new branch `branch`.
+    pub async fn create_session(
+        &self,
+        project: String,
+        branch: String,
+    ) -> Result<SessionView, CoreError> {
+        core_call!(self, |core| Ok(core
+            .create_session(&project, &branch)
+            .await?
+            .into()))
+    }
+
+    /// Stops the session's environment.
+    pub async fn stop_session(&self, reference: String) -> Result<SessionView, CoreError> {
+        core_call!(self, |core| Ok(core.stop_session(&reference).await?.into()))
+    }
+
+    /// Starts the session's environment again.
+    pub async fn start_session(&self, reference: String) -> Result<SessionView, CoreError> {
+        core_call!(self, |core| Ok(core
+            .start_session(&reference)
+            .await?
+            .into()))
+    }
+
+    /// Forwards every event from now on to `listener`, until the subscription is cancelled
+    /// or the host shuts down.
+    pub async fn subscribe(
+        &self,
+        listener: Arc<dyn EventListener>,
+    ) -> Result<Arc<Subscription>, CoreError> {
+        let task = core_call!(self, |core| {
+            let mut events = core.subscribe();
+            Ok::<_, CoreError>(
+                tokio::spawn(async move {
+                    while let Some(event) = events.next().await {
+                        listener.on_event(event.into());
+                    }
+                })
+                .abort_handle(),
+            )
+        })?;
+        let mut listeners = self
+            .shared
+            .listeners
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // Drop the cancelled ones, so subscribing and cancelling doesn't grow the list.
+        listeners.retain(|listener| !listener.is_finished());
+        listeners.push(task.clone());
+        Ok(Arc::new(Subscription { task }))
+    }
+}
