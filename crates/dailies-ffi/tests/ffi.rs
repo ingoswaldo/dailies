@@ -9,7 +9,7 @@
 use std::fs;
 use std::path::Path;
 use std::process::Command;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use dailies_ffi::{DailiesHost, EventListener, EventView, HostError};
@@ -49,11 +49,11 @@ async fn the_core_fails_once_the_host_shut_down() {
 }
 
 /// Sends what it receives down a channel.
-struct Forward(Mutex<mpsc::Sender<EventView>>);
+struct Forward(mpsc::Sender<EventView>);
 
 impl EventListener for Forward {
     fn on_event(&self, event: EventView) {
-        let _ = self.0.lock().unwrap().send(event);
+        let _ = self.0.send(event);
     }
 }
 
@@ -65,10 +65,7 @@ async fn a_listener_receives_the_events_of_a_session_whose_process_prints_and_ex
     let repo = repo(&dir.path().join("worker"));
     core.add_project(repo.display().to_string()).await.unwrap();
     let (sender, events) = mpsc::channel();
-    let subscription = core
-        .subscribe(Arc::new(Forward(Mutex::new(sender))))
-        .await
-        .unwrap();
+    let subscription = core.subscribe(Arc::new(Forward(sender))).await.unwrap();
 
     core.create_session("worker".to_owned(), "feat-x".to_owned())
         .await
