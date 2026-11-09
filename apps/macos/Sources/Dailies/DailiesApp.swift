@@ -2,28 +2,48 @@ import AppKit
 import DailiesBindings
 import SwiftUI
 
-/// The app is the Dailies host (ADR-0001): it starts one when it opens and shuts it down
-/// when it quits, which releases the host lock. Closing the window leaves both running.
+/// The app is the Dailies host (ADR-0001): it starts one when it opens, which restores the
+/// sessions that were running, and shuts it down when it quits, which releases the host
+/// lock. Closing the window leaves both running, in the menu bar.
 @main
 struct DailiesApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
-        WindowGroup("Dailies") {
+        Window("Dailies", id: MainWindow.id) {
             SessionsView(model: delegate.model)
+        }
+        MenuBarExtra("Dailies", systemImage: "square.stack.3d.up") {
+            MenuBarMenu(model: delegate.model)
         }
     }
 }
 
+enum MainWindow {
+    static let id = "main"
+}
+
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// Whether quitting goes ahead without asking.
+    private enum Confirmation {
+        case notAsked
+        /// The quit confirmation is up, so another quit doesn't ask a second time.
+        case asking
+        /// The user confirmed, or the quit doesn't ask (SIGTERM, or nothing runs).
+        case confirmed
+    }
+
     let model = HostModel()
     private var sigtermSource: DispatchSourceSignal?
     /// A quit came while the host was starting: quit once it has.
     private var quitWhenStarted = false
+    private var confirmation = Confirmation.notAsked
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Run from `swift run`, the executable isn't in an .app bundle; show it as an app.
+        // It keeps its Dock icon while its window is closed, as the way back to it besides
+        // the menu-bar item.
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         // As Rust programs such as `dailies serve` do: the core writing to a closed pipe gets
@@ -36,14 +56,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// SIGTERM (`kill`) quits like ⌘Q, so the host still shuts down and frees its lock.
+    /// The host keeps running in the menu bar.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    /// SIGTERM (`kill`) quits like ⌘Q, without asking, so the host still shuts down and
+    /// frees its lock. The main queue runs while the quit confirmation is up, so it quits
+    /// then too.
     private func quitOnSigterm() {
         // A handler that does nothing, not SIG_IGN, stops SIGTERM from killing the app at
         // once: the session processes the host starts would inherit SIG_IGN and ignore the
         // SIGTERM that stops them, but a handler resets to the default when they start.
         signal(SIGTERM) { _ in }
         let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-        source.setEventHandler { NSApp.terminate(nil) }
+        source.setEventHandler { [weak self] in self?.quitWithoutAsking() }
         source.resume()
         sigtermSource = source
     }
@@ -53,6 +80,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // The host being started can't be shut down yet. Waiting for it here would hang:
             // see below. Cancel this quit and quit again once it has started.
             quitWhenStarted = true
+            return .terminateCancel
+        }
+        if model.isHosting && confirmation != .confirmed && !Self.isSystemQuit {
+            // What quitting stops comes from the core, asynchronously: cancel this quit and
+            // quit again once the user confirms.
+            if confirmation == .notAsked {
+                confirmation = .asking
+                Task { await confirmQuit() }
+            }
             return .terminateCancel
         }
         guard let host = model.stop() else { return .terminateNow }
@@ -71,89 +107,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         return .terminateLater
     }
-}
 
-/// Logs the host's events.
-final class EventLogger: EventListener {
-    func onEvent(event: EventView) {
-        NSLog("Dailies event: %@", String(describing: event))
-    }
-}
-
-@MainActor
-final class HostModel: ObservableObject {
-    enum State {
-        case starting
-        case running([SessionView])
-        case anotherHostRunning(String)
-        case failed(String)
+    /// Whether the system is quitting the app to log out, restart or shut down. It doesn't
+    /// wait for an answer, so the app quits without asking.
+    private static var isSystemQuit: Bool {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent,
+              event.eventClass == AEEventClass(kCoreEventClass),
+              event.eventID == AEEventID(kAEQuitApplication),
+              let reason = event.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason))
+        else { return false }
+        let systemReasons = [
+            kAELogOut, kAEReallyLogOut, kAEShowRestartDialog, kAERestart,
+            kAEShowShutdownDialog, kAEShutDown,
+        ].map { OSType($0) }
+        return systemReasons.contains(reason.enumCodeValue)
     }
 
-    @Published private(set) var state = State.starting
-    private var host: DailiesHost?
-    private var subscription: Subscription?
-
-    /// Until `start()` returns.
-    var isStarting: Bool {
-        if case .starting = state { true } else { false }
-    }
-
-    func start() async {
+    /// Asks before quitting stops anything, listing what the core says will stop. Quits
+    /// without asking when nothing runs.
+    private func confirmQuit() async {
+        let alert = NSAlert()
+        alert.addButton(withTitle: "Quit")
+        alert.addButton(withTitle: "Cancel")
         do {
-            let host = try await DailiesHost.start(home: nil, proxyPort: nil, httpPort: nil)
-            self.host = host
-            let core = host.core()
-            subscription = try await core.subscribe(listener: EventLogger())
-            let sessions = try await core.sessions()
-            NSLog("Dailies: the host lists %d sessions", sessions.count)
-            state = .running(sessions)
-        } catch let HostError.AlreadyRunning(_, message) {
-            state = .anotherHostRunning(message)
-        } catch {
-            state = .failed(String(describing: error))
-        }
-    }
-
-    /// Stops listening and hands over the host for the caller to shut down.
-    func stop() -> DailiesHost? {
-        subscription?.cancel()
-        subscription = nil
-        defer { host = nil }
-        return host
-    }
-}
-
-struct SessionsView: View {
-    @ObservedObject var model: HostModel
-
-    var body: some View {
-        Group {
-            switch model.state {
-            case .starting:
-                ProgressView("Starting the Dailies host…")
-            case .running(let sessions) where sessions.isEmpty:
-                Text("No sessions yet.")
-            case .running(let sessions):
-                List(sessions, id: \.reference) { session in
-                    VStack(alignment: .leading) {
-                        Text(session.reference).font(.headline)
-                        Text("\(session.branch) · \(String(describing: session.status))")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            case .anotherHostRunning(let message):
-                Text("Another Dailies host is running, such as `dailies serve`. Stop it, then open Dailies again.\n\n\(message)")
-                    .multilineTextAlignment(.center)
-            case .failed(let message):
-                Text("Dailies couldn't start.\n\n\(message)").multilineTextAlignment(.center)
+            let stops = try await model.quitStops()
+            if stops.sessions.isEmpty {
+                quitWithoutAsking()
+                return
             }
+            alert.messageText = "Quit Dailies and stop \(counted(stops.sessions.count, "session"))?"
+            var text = "Their processes stop now and start again when you open Dailies."
+            if stops.sessions.contains(where: { $0.status == .creating }) {
+                text += " A setup still running stops, and its session fails."
+            }
+            alert.informativeText =
+                text + "\n\n" + stops.sessions.map(\.quitLine).joined(separator: "\n")
+        } catch {
+            alert.messageText = "Quit Dailies?"
+            alert.informativeText =
+                "Dailies couldn't list what is running (\(error)). Quitting stops every session."
         }
-        .padding()
-        .frame(minWidth: 480, minHeight: 320)
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            quitWithoutAsking()
+        } else if confirmation == .asking {
+            confirmation = .notAsked
+        }
     }
-}
 
-extension SessionView {
-    /// `<project>/<slug>`: unique, where a slug is unique only within its project.
-    var reference: String { "\(project)/\(slug)" }
+    private func quitWithoutAsking() {
+        confirmation = .confirmed
+        NSApp.terminate(nil)
+    }
 }

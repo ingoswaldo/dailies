@@ -9,7 +9,7 @@ use dailies_core::{api, host, view_models};
 /// Why the host couldn't start or shut down.
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum HostError {
-    /// Another host, such as `dailies serve` or another copy of the app, holds the host lock.
+    /// Another host, `dailies serve` or another copy of the app, holds the host lock.
     #[error("{message}")]
     AlreadyRunning { pid: Option<u32>, message: String },
     #[error("{message}")]
@@ -127,6 +127,20 @@ impl From<view_models::SessionView> for SessionView {
             url: view.url,
             processes: view.processes.into_iter().map(Into::into).collect(),
             owned: view.owned.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// What quitting the host stops.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct QuitView {
+    pub sessions: Vec<SessionView>,
+}
+
+impl From<view_models::QuitView> for QuitView {
+    fn from(view: view_models::QuitView) -> Self {
+        Self {
+            sessions: view.sessions.into_iter().map(Into::into).collect(),
         }
     }
 }

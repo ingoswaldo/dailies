@@ -87,7 +87,9 @@ async fn a_client_says_to_start_the_host_when_none_has_run() {
 
     assert!(matches!(error, ClientError::NoHost), "{error:?}");
     assert!(
-        error.to_string().contains("run `dailies serve` first"),
+        error
+            .to_string()
+            .contains("open the Dailies app or run `dailies serve`"),
         "{error}"
     );
 }

@@ -37,6 +37,9 @@ pub(crate) fn config_path(project: &str) -> String {
 /// `POST /v1/trust` trusts the certificate authority; `DELETE` stops trusting it.
 pub(crate) const TRUST: &str = "/v1/trust";
 
+/// `GET /v1/quit` lists what quitting the host stops.
+pub(crate) const QUIT: &str = "/v1/quit";
+
 /// `GET /v1/sessions` lists sessions; `POST` creates one.
 pub(crate) const SESSIONS: &str = "/v1/sessions";
 
@@ -195,6 +198,7 @@ async fn handle(request: Request<Incoming>, token: &Token, core: &Core) -> Respo
         }
         (&Method::POST, ["v1", "trust"]) => reply(StatusCode::OK, core.trust().await),
         (&Method::DELETE, ["v1", "trust"]) => reply(StatusCode::OK, core.untrust().await),
+        (&Method::GET, ["v1", "quit"]) => reply(StatusCode::OK, core.quit_stops().await),
         (&Method::GET, ["v1", "sessions"]) => reply(StatusCode::OK, core.sessions().await),
         (&Method::POST, ["v1", "sessions"]) => match read_json::<CreateSession>(body).await {
             Ok(create) => reply(

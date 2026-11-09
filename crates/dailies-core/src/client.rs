@@ -25,7 +25,7 @@ use crate::host::lock::HostInfo;
 use crate::proxy::auth::Token;
 use crate::proxy::control::{self, AddProject, CreateSession, Cut, LogsQuery, Restart};
 use crate::view_models::{
-    ConfigView, CutView, LogsView, LossesView, ProjectView, SessionView, TrustView,
+    ConfigView, CutView, LogsView, LossesView, ProjectView, QuitView, SessionView, TrustView,
 };
 
 /// A connection to the host that runs on a `DAILIES_HOME`.
@@ -81,6 +81,12 @@ impl ControlClient {
     /// Stops the OS trusting the certificate authority, or says how to.
     pub fn untrust(&self) -> Result<TrustView, ClientError> {
         self.call(Method::DELETE, control::TRUST, None::<&()>)
+    }
+
+    /// What quitting the host stops: each session whose environment has processes up, and
+    /// each session whose setup is running.
+    pub fn quit_stops(&self) -> Result<QuitView, ClientError> {
+        self.call(Method::GET, control::QUIT, None::<&()>)
     }
 
     /// Creates a worktree session of `project` on the new branch `branch`.
@@ -259,7 +265,7 @@ fn invalid_name(error: NameError) -> ClientError {
 /// Why a call to the host failed.
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
-    #[error("no Dailies host is running: run `dailies serve` first")]
+    #[error("no Dailies host is running: open the Dailies app or run `dailies serve`")]
     NoHost,
     /// The host carried the call out and it failed.
     #[error(transparent)]
