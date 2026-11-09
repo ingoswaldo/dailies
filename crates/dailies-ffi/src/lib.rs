@@ -8,6 +8,7 @@
 //! [`RUNTIME`], a tokio runtime this crate owns: every export hands its work to it and
 //! awaits the result, so it doesn't matter which executor polls the export's future.
 
+mod listener;
 mod records;
 
 use std::future::Future;
@@ -22,6 +23,7 @@ use tokio::sync::RwLock;
 use tokio::task::AbortHandle;
 use tracing::error;
 
+pub use listener::{EventListener, Subscription};
 pub use records::{
     CoreError, ErrorKind, EventView, HostError, OwnedView, ProcessView, ProjectView, SessionStatus,
     SessionView,
@@ -138,25 +140,6 @@ pub struct DailiesCore {
     shared: Arc<Shared>,
 }
 
-/// Receives the host's events.
-#[uniffi::export(with_foreign)]
-pub trait EventListener: Send + Sync {
-    fn on_event(&self, event: EventView);
-}
-
-/// A registered [`EventListener`]; events stop once it is cancelled or the host shuts down.
-#[derive(Debug, uniffi::Object)]
-pub struct Subscription {
-    task: AbortHandle,
-}
-
-#[uniffi::export]
-impl Subscription {
-    pub fn cancel(&self) {
-        self.task.abort();
-    }
-}
-
 /// Runs `$body` on [`RUNTIME`] with `$core`, the running host's core, or fails if the host
 /// has shut down. The host stays read-locked while `$body` runs, so shutdown waits for it.
 macro_rules! core_call {
@@ -228,17 +211,10 @@ impl DailiesCore {
         &self,
         listener: Arc<dyn EventListener>,
     ) -> Result<Arc<Subscription>, CoreError> {
-        let task = core_call!(self, |core| {
-            let mut events = core.subscribe();
-            Ok::<_, CoreError>(
-                tokio::spawn(async move {
-                    while let Some(event) = events.next().await {
-                        listener.on_event(event.into());
-                    }
-                })
-                .abort_handle(),
-            )
-        })?;
+        let task = core_call!(self, |core| Ok::<_, CoreError>(listener::forward(
+            core.subscribe(),
+            listener
+        )))?;
         let mut listeners = self
             .shared
             .listeners
