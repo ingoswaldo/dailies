@@ -25,6 +25,7 @@ cli = ["uniffi/cli"]
 dailies-core.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tracing.workspace = true
 uniffi.workspace = true
 
 [dev-dependencies]

@@ -11,6 +11,7 @@
 mod records;
 
 use std::future::Future;
+use std::io;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use dailies_core::DailiesHome;
@@ -18,6 +19,7 @@ use dailies_core::host::{DEFAULT_HTTP_PORT, DEFAULT_PROXY_PORT, Host, HostOption
 use tokio::runtime::Runtime;
 use tokio::sync::RwLock;
 use tokio::task::AbortHandle;
+use tracing::error;
 
 pub use records::{
     CoreError, ErrorKind, EventView, HostError, OwnedView, ProcessView, ProjectView, SessionStatus,
@@ -26,20 +28,27 @@ pub use records::{
 
 uniffi::setup_scaffolding!();
 
-/// The runtime the core runs on, for as long as the process lives.
-static RUNTIME: LazyLock<Runtime> = LazyLock::new(|| {
+/// The runtime the core runs on, for as long as the process lives. Kept as a result so a
+/// runtime that can't start fails each call instead of panicking across the FFI boundary.
+static RUNTIME: LazyLock<io::Result<Runtime>> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("dailies-core")
         .build()
-        .expect("could not start the async runtime")
 });
 
-/// Runs `future` on [`RUNTIME`] and waits for it.
+/// Runs `future` on [`RUNTIME`] and waits for it. Fails, with why, if the runtime couldn't
+/// start or `future` panicked.
 async fn on_runtime<T: Send + 'static>(
     future: impl Future<Output = T> + Send + 'static,
-) -> Result<T, tokio::task::JoinError> {
-    RUNTIME.spawn(future).await
+) -> Result<T, String> {
+    let runtime = RUNTIME
+        .as_ref()
+        .map_err(|error| format!("could not start the async runtime: {error}"))?;
+    runtime
+        .spawn(future)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 /// What a running host shares with its core and its listeners.
@@ -101,8 +110,7 @@ impl DailiesHost {
     /// host lock. Calling it again does nothing.
     pub async fn shutdown(&self) {
         let shared = Arc::clone(&self.shared);
-        // A join error means the shutdown panicked; there is nothing left to stop.
-        let _ = on_runtime(async move {
+        let stopped = on_runtime(async move {
             for listener in shared
                 .listeners
                 .lock()
@@ -117,6 +125,9 @@ impl DailiesHost {
             }
         })
         .await;
+        if let Err(error) = stopped {
+            error!(%error, "the Dailies host failed to shut down");
+        }
     }
 }
 
@@ -145,57 +156,44 @@ impl Subscription {
     }
 }
 
-/// Calls `call` with the host's core on [`RUNTIME`], converting its result.
-async fn with_core<T, F>(
-    shared: &Arc<Shared>,
-    call: impl FnOnce(Arc<Shared>) -> F + Send + 'static,
-) -> Result<T, CoreError>
-where
-    T: Send + 'static,
-    F: Future<Output = Result<T, CoreError>> + Send + 'static,
-{
-    on_runtime(call(Arc::clone(shared)))
-        .await
-        .map_err(|error| CoreError::failed(&error))?
-}
-
-/// Runs `$body` with `$core`, the running host's core, or fails if the host stopped.
+/// Runs `$body` on [`RUNTIME`] with `$core`, the running host's core, or fails if the host
+/// has shut down. The host stays read-locked while `$body` runs, so shutdown waits for it.
 macro_rules! core_call {
-    ($self:ident, |$core:ident| $body:expr) => {
-        with_core(&$self.shared, move |shared| async move {
+    ($self:ident, |$core:ident| $body:expr) => {{
+        let shared = Arc::clone(&$self.shared);
+        on_runtime(async move {
             let host = shared.host.read().await;
             let $core = host.as_ref().ok_or_else(CoreError::stopped)?.core();
-            Ok($body.await?.into())
+            $body
         })
         .await
-    };
+        .map_err(|error| CoreError::failed(&error))?
+    }};
 }
 
 #[uniffi::export]
 impl DailiesCore {
     /// Every session.
     pub async fn sessions(&self) -> Result<Vec<SessionView>, CoreError> {
-        with_core(&self.shared, |shared| async move {
-            let host = shared.host.read().await;
-            let core = host.as_ref().ok_or_else(CoreError::stopped)?.core();
-            Ok(core
-                .sessions()
-                .await?
-                .into_iter()
-                .map(SessionView::from)
-                .collect())
-        })
-        .await
+        core_call!(self, |core| Ok(core
+            .sessions()
+            .await?
+            .into_iter()
+            .map(SessionView::from)
+            .collect()))
     }
 
     /// The session `reference` (`<project>/<slug>`) names.
     pub async fn session(&self, reference: String) -> Result<SessionView, CoreError> {
-        core_call!(self, |core| core.session(&reference))
+        core_call!(self, |core| Ok(core.session(&reference).await?.into()))
     }
 
     /// Adds the git repository at `path` as a project.
     pub async fn add_project(&self, path: String) -> Result<ProjectView, CoreError> {
-        core_call!(self, |core| core.add_project(path.as_ref()))
+        core_call!(self, |core| Ok(core
+            .add_project(path.as_ref())
+            .await?
+            .into()))
     }
 
     /// Creates a worktree session of `project` on the new branch `branch`.
@@ -204,17 +202,23 @@ impl DailiesCore {
         project: String,
         branch: String,
     ) -> Result<SessionView, CoreError> {
-        core_call!(self, |core| core.create_session(&project, &branch))
+        core_call!(self, |core| Ok(core
+            .create_session(&project, &branch)
+            .await?
+            .into()))
     }
 
     /// Stops the session's environment.
     pub async fn stop_session(&self, reference: String) -> Result<SessionView, CoreError> {
-        core_call!(self, |core| core.stop_session(&reference))
+        core_call!(self, |core| Ok(core.stop_session(&reference).await?.into()))
     }
 
     /// Starts the session's environment again.
     pub async fn start_session(&self, reference: String) -> Result<SessionView, CoreError> {
-        core_call!(self, |core| core.start_session(&reference))
+        core_call!(self, |core| Ok(core
+            .start_session(&reference)
+            .await?
+            .into()))
     }
 
     /// Forwards every event from now on to `listener`, until the subscription is cancelled
@@ -223,29 +227,25 @@ impl DailiesCore {
         &self,
         listener: Arc<dyn EventListener>,
     ) -> Result<Arc<Subscription>, CoreError> {
-        let shared = Arc::clone(&self.shared);
-        let task = with_core(&self.shared, move |shared| async move {
-            let mut events = shared
-                .host
-                .read()
-                .await
-                .as_ref()
-                .ok_or_else(CoreError::stopped)?
-                .core()
-                .subscribe();
-            Ok(tokio::spawn(async move {
-                while let Some(event) = events.next().await {
-                    listener.on_event(event.into());
-                }
-            })
-            .abort_handle())
-        })
-        .await?;
-        shared
+        let task = core_call!(self, |core| {
+            let mut events = core.subscribe();
+            Ok::<_, CoreError>(
+                tokio::spawn(async move {
+                    while let Some(event) = events.next().await {
+                        listener.on_event(event.into());
+                    }
+                })
+                .abort_handle(),
+            )
+        })?;
+        let mut listeners = self
+            .shared
             .listeners
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(task.clone());
+            .unwrap_or_else(PoisonError::into_inner);
+        // Drop the cancelled ones, so subscribing and cancelling doesn't grow the list.
+        listeners.retain(|listener| !listener.is_finished());
+        listeners.push(task.clone());
         Ok(Arc::new(Subscription { task }))
     }
 }
