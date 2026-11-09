@@ -214,7 +214,7 @@ impl DailiesCore {
     }
 
     /// Forwards every event from now on to `listener`, until the subscription is cancelled
-    /// or the host shuts down.
+    /// or dropped, or the host shuts down.
     pub async fn subscribe(
         &self,
         listener: Arc<dyn EventListener>,
@@ -296,6 +296,19 @@ mod tests {
         let _subscription = core.subscribe(Arc::new(Ignore)).await.unwrap();
 
         assert_eq!(listeners(&host), 1);
+        host.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn dropping_a_subscription_stops_its_listener() {
+        let dir = TempDir::new().unwrap();
+        let host = start(&dir).await;
+        let subscription = host.core().subscribe(Arc::new(Ignore)).await.unwrap();
+        let task = subscription.task.clone();
+
+        drop(subscription);
+
+        assert!(ended(&task).await);
         host.shutdown().await;
     }
 

@@ -13,7 +13,8 @@ pub trait EventListener: Send + Sync {
     fn on_event(&self, event: EventView);
 }
 
-/// A registered [`EventListener`]; events stop once it is cancelled or the host shuts down.
+/// A registered [`EventListener`]. Events stop once it is cancelled or dropped, or the host
+/// shuts down.
 #[derive(Debug, uniffi::Object)]
 pub struct Subscription {
     pub(crate) task: AbortHandle,
@@ -22,6 +23,12 @@ pub struct Subscription {
 #[uniffi::export]
 impl Subscription {
     pub fn cancel(&self) {
+        self.task.abort();
+    }
+}
+
+impl Drop for Subscription {
+    fn drop(&mut self) {
         self.task.abort();
     }
 }
