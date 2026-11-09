@@ -103,8 +103,12 @@ A coding-agent command-line tool the user has installed and logged in to, such a
 _Avoid_: model, assistant, bot
 
 **Agent definition**:
-The data that tells Dailies how to launch an agent: name, command, arguments, and how to pass it a first prompt.
+The data that tells Dailies how to launch an agent: name, command, arguments, and how to pass it a first prompt. Each is built in (Claude Code, Codex, Gemini CLI, OpenCode) or custom (added by the user).
 _Avoid_: agent config, agent profile
+
+**Detected**:
+An agent whose command is found on the host's `PATH`.
+_Avoid_: installed, available
 
 **Agent state**:
 What a session's agent is doing right now: working, needs input, done, or error.
