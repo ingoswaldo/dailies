@@ -59,6 +59,8 @@ tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring
 toml = "1.1.8"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+# The Swift bindings for the macOS app (dailies-ffi, architecture §4.11).
+uniffi = "0.32.2"
 
 # Members opt in with `[lints] workspace = true`. Warnings fail CI (`-D warnings`).
 [workspace.lints.rust]
