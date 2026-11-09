@@ -84,7 +84,7 @@ if listed=$("$dailies" session list 2>&1); then
   fail "the host lock is still held after the app quit: $listed"
 fi
 case "$listed" in
-  *"run \`dailies serve\` first"*) ;;
+  *"open the Dailies app or run \`dailies serve\`"*) ;;
   *) fail "unexpected answer once the app quit: $listed" ;;
 esac
 

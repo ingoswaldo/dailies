@@ -274,7 +274,8 @@ fn prepare(home: &DailiesHome) -> Result<Prepared, HostError> {
 #[derive(Debug, thiserror::Error)]
 pub enum HostError {
     #[error(
-        "another Dailies host is already running{}; stop it before starting a new one",
+        "another Dailies host is already running{}; quit the Dailies app or stop `dailies \
+         serve` before starting a new one",
         pid.map(|pid| format!(" (pid {pid})")).unwrap_or_default()
     )]
     AlreadyRunning { pid: Option<u32> },

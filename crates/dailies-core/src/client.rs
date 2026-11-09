@@ -265,7 +265,7 @@ fn invalid_name(error: NameError) -> ClientError {
 /// Why a call to the host failed.
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
-    #[error("no Dailies host is running: run `dailies serve` first")]
+    #[error("no Dailies host is running: open the Dailies app or run `dailies serve`")]
     NoHost,
     /// The host carried the call out and it failed.
     #[error(transparent)]

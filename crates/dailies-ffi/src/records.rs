@@ -9,7 +9,7 @@ use dailies_core::{api, host, view_models};
 /// Why the host couldn't start or shut down.
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum HostError {
-    /// Another host, such as `dailies serve` or another copy of the app, holds the host lock.
+    /// Another host, `dailies serve` or another copy of the app, holds the host lock.
     #[error("{message}")]
     AlreadyRunning { pid: Option<u32>, message: String },
     #[error("{message}")]

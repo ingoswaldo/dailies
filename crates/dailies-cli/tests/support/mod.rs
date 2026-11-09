@@ -377,6 +377,9 @@ pub fn assert_signal_stops_serve_and_its_sessions(signal: Signal) {
         );
         thread::sleep(Duration::from_millis(50));
     }
-    assert!(stderr(&sandbox.dailies(&["session", "list"])).contains("run `dailies serve` first"));
+    assert!(
+        stderr(&sandbox.dailies(&["session", "list"]))
+            .contains("open the Dailies app or run `dailies serve`")
+    );
     let _restarted = sandbox.serve();
 }
