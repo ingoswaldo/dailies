@@ -44,6 +44,17 @@ impl TestHost {
         Self { host, dir }
     }
 
+    /// Shuts the host down and starts a new one on the same `DAILIES_HOME`, so it reopens
+    /// the store.
+    pub async fn restart(self) -> Self {
+        let Self { host, dir } = self;
+        host.shutdown().await;
+        let host = Host::start(options(&dir.path().join("home")))
+            .await
+            .unwrap();
+        Self { host, dir }
+    }
+
     pub fn core(&self) -> &dailies_core::api::Core {
         self.host.core()
     }

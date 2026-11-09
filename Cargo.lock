@@ -449,6 +449,7 @@ name = "dailies-core"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "dailies-agents",
  "dailies-domain",
  "getrandom 0.4.3",
  "http-body-util",

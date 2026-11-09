@@ -1,6 +1,8 @@
-//! SQLite persistence for projects, sessions, owned resources and port allocations
-//! (architecture §4.9). The host opens the store at `$DAILIES_HOME/dailies.db`.
+//! SQLite persistence for projects, sessions, owned resources, port allocations and custom
+//! agent definitions (architecture §4.9). The host opens the store at
+//! `$DAILIES_HOME/dailies.db`.
 
+mod agents;
 mod migrations;
 mod ownership;
 mod ports;

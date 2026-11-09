@@ -7,6 +7,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 
 use bytes::Bytes;
+use dailies_domain::agent::AgentKey;
 use dailies_domain::environment::ProcessName;
 use dailies_domain::naming::{NameError, ProjectName, SessionRef};
 use http_body_util::{BodyExt, Full};
@@ -20,12 +21,13 @@ use tokio::runtime::Runtime;
 use tracing::debug;
 
 use crate::DailiesHome;
-use crate::api::{ApiError, BeforeDelete};
+use crate::api::{AgentEdit, ApiError, BeforeDelete, NewAgent};
 use crate::host::lock::HostInfo;
 use crate::proxy::auth::Token;
 use crate::proxy::control::{self, AddProject, CreateSession, Cut, LogsQuery, Restart};
 use crate::view_models::{
-    ConfigView, CutView, LogsView, LossesView, ProjectView, QuitView, SessionView, TrustView,
+    AgentView, ConfigView, CutView, LogsView, LossesView, ProjectView, QuitView, SessionView,
+    TrustView,
 };
 
 /// A connection to the host that runs on a `DAILIES_HOME`.
@@ -87,6 +89,27 @@ impl ControlClient {
     /// each session whose setup is running.
     pub fn quit_stops(&self) -> Result<QuitView, ClientError> {
         self.call(Method::GET, control::QUIT, None::<&()>)
+    }
+
+    /// Every agent definition, built in first, each with where its command was found on
+    /// the host's `PATH` (AG-1, AG-3).
+    pub fn agents(&self) -> Result<Vec<AgentView>, ClientError> {
+        self.call(Method::GET, control::AGENTS, None::<&()>)
+    }
+
+    /// Adds a custom agent.
+    pub fn add_agent(&self, agent: &NewAgent) -> Result<AgentView, ClientError> {
+        self.call(Method::POST, control::AGENTS, Some(agent))
+    }
+
+    /// Changes the custom agent `key` names.
+    pub fn edit_agent(&self, key: &str, edit: &AgentEdit) -> Result<AgentView, ClientError> {
+        self.call(Method::PATCH, &agent_path(key)?, Some(edit))
+    }
+
+    /// Removes the custom agent `key` names, and returns it.
+    pub fn remove_agent(&self, key: &str) -> Result<AgentView, ClientError> {
+        self.call(Method::DELETE, &agent_path(key)?, None::<&()>)
     }
 
     /// Creates a worktree session of `project` on the new branch `branch`.
@@ -235,6 +258,13 @@ impl ControlClient {
             }
         })
     }
+}
+
+/// The path of the agent `key` names, refused before it is sent when Dailies could not
+/// have given that key, so it never needs escaping in a URL.
+fn agent_path(key: &str) -> Result<String, ClientError> {
+    let key: AgentKey = key.parse().map_err(invalid_name)?;
+    Ok(control::agent_path(key.as_str()))
 }
 
 fn session_path(reference: &str) -> Result<String, ClientError> {
