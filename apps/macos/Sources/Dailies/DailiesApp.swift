@@ -27,9 +27,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // As Rust programs such as `dailies serve` do: the core writing to a closed pipe gets
         // an error instead of killing the app. The processes it starts get the default back.
         signal(SIGPIPE, SIG_IGN)
+        quitOnSigterm()
         Task { await model.start() }
-        // SIGTERM (`kill`) quits like ⌘Q, so the host still shuts down and frees its lock.
-        signal(SIGTERM, SIG_IGN)
+    }
+
+    /// SIGTERM (`kill`) quits like ⌘Q, so the host still shuts down and frees its lock.
+    private func quitOnSigterm() {
+        // A handler that does nothing, not SIG_IGN, stops SIGTERM from killing the app at
+        // once: the session processes the host starts would inherit SIG_IGN and ignore the
+        // SIGTERM that stops them, but a handler resets to the default when they start.
+        signal(SIGTERM) { _ in }
         let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         source.setEventHandler { NSApp.terminate(nil) }
         source.resume()
