@@ -15,6 +15,7 @@ use std::io;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use dailies_core::DailiesHome;
+use dailies_core::api::Chain;
 use dailies_core::host::{DEFAULT_HTTP_PORT, DEFAULT_PROXY_PORT, Host, HostOptions};
 use tokio::runtime::Runtime;
 use tokio::sync::RwLock;
@@ -80,7 +81,7 @@ impl DailiesHost {
     ) -> Result<Arc<Self>, HostError> {
         let home = match home {
             Some(home) => DailiesHome::new(home),
-            None => DailiesHome::from_env().map_err(|error| HostError::from_display(&error))?,
+            None => DailiesHome::from_env().map_err(|error| HostError::failed(&Chain(&error)))?,
         };
         let options = HostOptions {
             home,
@@ -89,7 +90,7 @@ impl DailiesHost {
         };
         let host = on_runtime(Host::start(options))
             .await
-            .map_err(|error| HostError::from_display(&error))??;
+            .map_err(|error| HostError::failed(&error))??;
         let shared = Shared {
             host: RwLock::new(Some(host)),
             listeners: Mutex::default(),
