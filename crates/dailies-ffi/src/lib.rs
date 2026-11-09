@@ -186,11 +186,6 @@ impl DailiesCore {
             .collect()))
     }
 
-    /// The session `reference` (`<project>/<slug>`) names.
-    pub async fn session(&self, reference: String) -> Result<SessionView, CoreError> {
-        core_call!(self, |core| Ok(core.session(&reference).await?.into()))
-    }
-
     /// Adds the git repository at `path` as a project.
     pub async fn add_project(&self, path: String) -> Result<ProjectView, CoreError> {
         core_call!(self, |core| Ok(core
@@ -207,19 +202,6 @@ impl DailiesCore {
     ) -> Result<SessionView, CoreError> {
         core_call!(self, |core| Ok(core
             .create_session(&project, &branch)
-            .await?
-            .into()))
-    }
-
-    /// Stops the session's environment.
-    pub async fn stop_session(&self, reference: String) -> Result<SessionView, CoreError> {
-        core_call!(self, |core| Ok(core.stop_session(&reference).await?.into()))
-    }
-
-    /// Starts the session's environment again.
-    pub async fn start_session(&self, reference: String) -> Result<SessionView, CoreError> {
-        core_call!(self, |core| Ok(core
-            .start_session(&reference)
             .await?
             .into()))
     }
