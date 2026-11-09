@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 bytes.workspace = true
+dailies-agents.workspace = true
 dailies-domain.workspace = true
 getrandom.workspace = true
 http-body-util.workspace = true

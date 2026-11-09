@@ -1,5 +1,6 @@
 //! One module per command group (architecture §4.12).
 
+pub(crate) mod agent;
 pub(crate) mod config;
 pub(crate) mod logs;
 pub(crate) mod open;

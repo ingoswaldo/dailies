@@ -3,6 +3,7 @@
 //! serves it to clients over the control endpoint; nothing outside the core reaches the
 //! feature modules directly.
 
+mod agents;
 mod environments;
 mod host;
 mod launch;
@@ -16,6 +17,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
+pub use agents::{AgentEdit, NewAgent};
 pub use environments::Events;
 pub(crate) use environments::{no_process, not_running};
 pub use sessions::BeforeDelete;

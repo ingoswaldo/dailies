@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use dailies_domain::agent::{AgentDefinition, AgentOrigin, PromptArgument};
 use dailies_domain::database::DbRef;
 use dailies_domain::environment::ProcessName;
 use dailies_domain::events::{ProcessChange, ProcessEvent};
@@ -500,4 +501,68 @@ pub enum TrustOutcome {
     NotTrusted,
     /// Dailies can't do it on this system; these are the steps to do by hand.
     Manual { steps: Vec<String> },
+}
+
+/// An agent definition (AG-3), with whether its command is on the host's `PATH` (AG-1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentView {
+    /// How commands name the agent.
+    pub key: String,
+    pub name: String,
+    /// One program: a bare name looked up on `PATH`, or an absolute path.
+    pub command: String,
+    pub arguments: Vec<String>,
+    /// How the agent takes a first prompt.
+    pub prompt: PromptArgumentView,
+    /// Defined by Dailies and read-only, rather than added by the user.
+    pub built_in: bool,
+    /// Where the command was found when the agents were listed; `None` when it wasn't, so
+    /// the agent isn't detected.
+    pub found: Option<PathBuf>,
+}
+
+impl AgentView {
+    pub(crate) fn new(agent: &AgentDefinition, found: Option<PathBuf>) -> Self {
+        Self {
+            key: agent.key.to_string(),
+            name: agent.name.clone(),
+            command: agent.command.clone(),
+            arguments: agent.arguments.clone(),
+            prompt: PromptArgumentView::from(agent.prompt.as_ref()),
+            built_in: agent.origin == AgentOrigin::BuiltIn,
+            found,
+        }
+    }
+}
+
+/// How an agent takes its first prompt on the command line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PromptArgumentView {
+    /// It takes none: the agent starts without one.
+    None,
+    /// As its last argument.
+    Positional,
+    /// After `flag`.
+    Flag { flag: String },
+}
+
+impl From<Option<&PromptArgument>> for PromptArgumentView {
+    fn from(prompt: Option<&PromptArgument>) -> Self {
+        match prompt {
+            None => Self::None,
+            Some(PromptArgument::Positional) => Self::Positional,
+            Some(PromptArgument::Flag(flag)) => Self::Flag { flag: flag.clone() },
+        }
+    }
+}
+
+impl From<PromptArgumentView> for Option<PromptArgument> {
+    fn from(prompt: PromptArgumentView) -> Self {
+        match prompt {
+            PromptArgumentView::None => None,
+            PromptArgumentView::Positional => Some(PromptArgument::Positional),
+            PromptArgumentView::Flag { flag } => Some(PromptArgument::Flag(flag)),
+        }
+    }
 }

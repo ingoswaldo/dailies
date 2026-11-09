@@ -22,7 +22,7 @@ use tokio::net::TcpListener;
 use tracing::{debug, warn};
 
 use super::auth::Token;
-use crate::api::{ApiError, BeforeDelete, Core, ErrorKind};
+use crate::api::{AgentEdit, ApiError, BeforeDelete, Core, ErrorKind, NewAgent};
 
 /// The largest request body the endpoint reads.
 const MAX_BODY_BYTES: usize = 64 * 1024;
@@ -39,6 +39,14 @@ pub(crate) const TRUST: &str = "/v1/trust";
 
 /// `GET /v1/quit` lists what quitting the host stops.
 pub(crate) const QUIT: &str = "/v1/quit";
+
+/// `GET /v1/agents` lists agent definitions; `POST` adds a custom one.
+pub(crate) const AGENTS: &str = "/v1/agents";
+
+/// `PATCH` edits one custom agent; `DELETE` removes it.
+pub(crate) fn agent_path(key: &str) -> String {
+    format!("{AGENTS}/{key}")
+}
 
 /// `GET /v1/sessions` lists sessions; `POST` creates one.
 pub(crate) const SESSIONS: &str = "/v1/sessions";
@@ -199,6 +207,9 @@ async fn handle(request: Request<Incoming>, token: &Token, core: &Core) -> Respo
         (&Method::POST, ["v1", "trust"]) => reply(StatusCode::OK, core.trust().await),
         (&Method::DELETE, ["v1", "trust"]) => reply(StatusCode::OK, core.untrust().await),
         (&Method::GET, ["v1", "quit"]) => reply(StatusCode::OK, core.quit_stops().await),
+        (method, ["v1", "agents", key @ ..]) if key.len() <= 1 => {
+            agents(method, key.first().copied(), body, core).await
+        }
         (&Method::GET, ["v1", "sessions"]) => reply(StatusCode::OK, core.sessions().await),
         (&Method::POST, ["v1", "sessions"]) => match read_json::<CreateSession>(body).await {
             Ok(create) => reply(
@@ -264,6 +275,31 @@ async fn handle(request: Request<Incoming>, token: &Token, core: &Core) -> Respo
         _ => error(&ApiError::not_found(format!(
             "the control endpoint has no {} {path}",
             parts.method
+        ))),
+    }
+}
+
+/// `/v1/agents` and `/v1/agents/<key>`.
+async fn agents(
+    method: &Method,
+    key: Option<&str>,
+    body: Incoming,
+    core: &Core,
+) -> Response<Full<Bytes>> {
+    match (method, key) {
+        (&Method::GET, None) => reply(StatusCode::OK, core.agents().await),
+        (&Method::POST, None) => match read_json::<NewAgent>(body).await {
+            Ok(agent) => reply(StatusCode::CREATED, core.add_agent(agent).await),
+            Err(failure) => error(&failure),
+        },
+        (&Method::PATCH, Some(key)) => match read_json::<AgentEdit>(body).await {
+            Ok(edit) => reply(StatusCode::OK, core.edit_agent(key, edit).await),
+            Err(failure) => error(&failure),
+        },
+        (&Method::DELETE, Some(key)) => reply(StatusCode::OK, core.remove_agent(key).await),
+        _ => error(&ApiError::not_found(format!(
+            "the control endpoint has no {method} {AGENTS}{}",
+            key.map(|key| format!("/{key}")).unwrap_or_default()
         ))),
     }
 }

@@ -162,7 +162,7 @@ impl fmt::Display for NameError {
 impl Error for NameError {}
 
 /// `text` if slugging would leave it as it is.
-fn check_slug(text: &str, what: &'static str) -> Result<String, NameError> {
+pub(crate) fn check_slug(text: &str, what: &'static str) -> Result<String, NameError> {
     if !text.is_empty() && text.len() <= MAX_SLUG_LEN && slugify(text) == text {
         Ok(text.to_owned())
     } else {
@@ -176,7 +176,7 @@ fn check_slug(text: &str, what: &'static str) -> Result<String, NameError> {
 /// The slug of `text`, at most [`MAX_SLUG_LEN`] characters and not taken. A slug that had to
 /// be cut, was taken, or had nothing left (then it starts from `fallback`) gets a `-xxxx`
 /// suffix derived from `text`, so the same `text` gets the same slug again.
-fn unique_slug(text: &str, fallback: &str, is_taken: impl Fn(&str) -> bool) -> String {
+pub(crate) fn unique_slug(text: &str, fallback: &str, is_taken: impl Fn(&str) -> bool) -> String {
     let slug = slugify(text);
     if !slug.is_empty() && slug.len() <= MAX_SLUG_LEN && !is_taken(&slug) {
         return slug;

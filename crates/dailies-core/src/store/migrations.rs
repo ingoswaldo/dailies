@@ -72,6 +72,22 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE sessions ADD COLUMN stopped INTEGER NOT NULL DEFAULT 0 CHECK (stopped IN (0, 1));
     ALTER TABLE sessions ADD COLUMN broken TEXT;
     ",
+    // 5: custom agent definitions (AG-3); the built-in ones live in code. `key` is fixed
+    // when the agent is added. `arguments` is a JSON array of strings. `prompt_flag` is set
+    // exactly when the prompt argument is a flag; no prompt argument leaves both NULL.
+    "
+    CREATE TABLE agents (
+        id              INTEGER PRIMARY KEY,
+        key             TEXT NOT NULL UNIQUE,
+        name            TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        command         TEXT NOT NULL,
+        arguments       TEXT NOT NULL DEFAULT '[]',
+        prompt_argument TEXT CHECK (prompt_argument IN ('positional', 'flag')),
+        prompt_flag     TEXT,
+        created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        CHECK ((prompt_argument IS 'flag') = (prompt_flag IS NOT NULL))
+    );
+    ",
 ];
 
 /// Runs the migrations `connection` hasn't run yet, all in one transaction.
@@ -95,4 +111,63 @@ fn applied(transaction: &Transaction<'_>) -> Result<usize, StoreError> {
         return Err(StoreError::NewerSchema(version));
     }
     Ok(version)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A store as the M0 migrations (1 to 4) left it, holding a project and a session.
+    fn m0_store() -> Connection {
+        let connection = Connection::open_in_memory().unwrap();
+        for migration in &MIGRATIONS[..4] {
+            connection.execute_batch(migration).unwrap();
+        }
+        connection.pragma_update(None, "user_version", 4).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO projects (name, path) VALUES ('shop', '/repos/shop');
+                 INSERT INTO sessions (project_id, slug, branch, base_branch, worktree, setup)
+                     VALUES (1, 'feat-x', 'feat-x', 'main', '/w/shop/feat-x', 'ready');",
+            )
+            .unwrap();
+        connection
+    }
+
+    #[test]
+    fn the_agents_migration_runs_on_a_store_the_m0_migrations_made_and_keeps_its_rows() {
+        let mut connection = m0_store();
+
+        migrate(&mut connection).unwrap();
+
+        let version: i64 = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, i64::try_from(MIGRATIONS.len()).unwrap());
+        let slug: String = connection
+            .query_row("SELECT slug FROM sessions", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(slug, "feat-x");
+        connection
+            .execute(
+                "INSERT INTO agents (key, name, command, prompt_argument, prompt_flag)
+                     VALUES ('aider', 'Aider', 'aider', 'flag', '--message')",
+                [],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn the_agents_table_refuses_a_flag_prompt_without_its_flag() {
+        let mut connection = m0_store();
+        migrate(&mut connection).unwrap();
+
+        let refused = connection.execute(
+            "INSERT INTO agents (key, name, command, prompt_argument) \
+             VALUES ('aider', 'Aider', 'aider', 'flag')",
+            [],
+        );
+
+        assert!(refused.is_err());
+    }
 }
