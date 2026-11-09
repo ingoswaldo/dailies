@@ -33,10 +33,10 @@ async fn a_second_host_fails_while_the_first_runs_and_starts_once_it_shut_down()
     );
 
     assert_eq!(first.core().sessions().await.unwrap(), []);
-    first.shutdown().await;
-    first.shutdown().await;
+    first.shutdown().await.unwrap();
+    first.shutdown().await.unwrap();
     let third = start(&home).await.unwrap();
-    third.shutdown().await;
+    third.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -44,7 +44,7 @@ async fn the_core_fails_once_the_host_shut_down() {
     let dir = TempDir::new().unwrap();
     let host = start(&dir.path().join("home")).await.unwrap();
     let core = host.core();
-    host.shutdown().await;
+    host.shutdown().await.unwrap();
     assert!(core.sessions().await.is_err());
 }
 
@@ -92,7 +92,7 @@ async fn a_listener_receives_the_events_of_a_session_whose_process_prints_and_ex
         ("worker/feat-x", "worker")
     );
     subscription.cancel();
-    host.shutdown().await;
+    host.shutdown().await.unwrap();
 }
 
 /// A git repository at `path` whose only process, `worker`, prints a line and exits.

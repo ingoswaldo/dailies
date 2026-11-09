@@ -21,7 +21,6 @@ use dailies_core::host::{DEFAULT_HTTP_PORT, DEFAULT_PROXY_PORT, Host, HostOption
 use tokio::runtime::Runtime;
 use tokio::sync::RwLock;
 use tokio::task::AbortHandle;
-use tracing::error;
 
 pub use listener::{EventListener, Subscription};
 pub use records::{
@@ -117,10 +116,10 @@ impl DailiesHost {
     }
 
     /// Stops every listener, every session's processes and the host, then releases the
-    /// host lock. Calling it again does nothing.
-    pub async fn shutdown(&self) {
+    /// host lock. Calling it again does nothing. Fails only if the shutdown couldn't run.
+    pub async fn shutdown(&self) -> Result<(), HostError> {
         let shared = Arc::clone(&self.shared);
-        let stopped = on_runtime(async move {
+        on_runtime(async move {
             // Write-locked first: a subscribe still registering its listener finishes first.
             let mut host = shared.host.write().await;
             for listener in shared
@@ -135,10 +134,8 @@ impl DailiesHost {
                 host.shutdown().await;
             }
         })
-        .await;
-        if let Err(error) = stopped {
-            error!(%error, "the Dailies host failed to shut down");
-        }
+        .await
+        .map_err(|error| HostError::failed(&error))
     }
 }
 
@@ -296,7 +293,7 @@ mod tests {
         let _subscription = core.subscribe(Arc::new(Ignore)).await.unwrap();
 
         assert_eq!(listeners(&host), 1);
-        host.shutdown().await;
+        host.shutdown().await.unwrap();
     }
 
     #[tokio::test]
@@ -309,7 +306,7 @@ mod tests {
         drop(subscription);
 
         assert!(ended(&task).await);
-        host.shutdown().await;
+        host.shutdown().await.unwrap();
     }
 
     /// A subscribe racing the shutdown either fails or registers its listener before the
@@ -326,7 +323,7 @@ mod tests {
             })
             .collect();
 
-        host.shutdown().await;
+        host.shutdown().await.unwrap();
 
         let mut subscriptions = Vec::new();
         for subscribe in subscribing {

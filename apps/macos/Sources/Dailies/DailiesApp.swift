@@ -39,7 +39,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // mode, where neither main-actor tasks nor the main queue run: shut down off the
         // main actor, and reply in that mode.
         Task.detached {
-            await host.shutdown()
+            do {
+                try await host.shutdown()
+            } catch {
+                NSLog("Dailies: the host failed to shut down: %@", String(describing: error))
+            }
             RunLoop.main.perform(inModes: [.modalPanel, .default]) {
                 MainActor.assumeIsolated { NSApp.reply(toApplicationShouldTerminate: true) }
             }
