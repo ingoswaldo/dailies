@@ -65,7 +65,8 @@ async fn run_on<T: Send + 'static>(
 struct Shared {
     /// `None` once shut down.
     host: RwLock<Option<Host>>,
-    /// The tasks forwarding events to listeners, stopped on shutdown.
+    /// The tasks forwarding events to listeners, stopped on shutdown. Added to only while
+    /// the host is read-locked, so shutdown, which write-locks it, sees every one.
     listeners: Mutex<Vec<AbortHandle>>,
 }
 
@@ -120,6 +121,8 @@ impl DailiesHost {
     pub async fn shutdown(&self) {
         let shared = Arc::clone(&self.shared);
         let stopped = on_runtime(async move {
+            // Write-locked first: a subscribe still registering its listener finishes first.
+            let mut host = shared.host.write().await;
             for listener in shared
                 .listeners
                 .lock()
@@ -128,8 +131,7 @@ impl DailiesHost {
             {
                 listener.abort();
             }
-            let host = shared.host.write().await.take();
-            if let Some(host) = host {
+            if let Some(host) = host.take() {
                 host.shutdown().await;
             }
         })
@@ -217,18 +219,18 @@ impl DailiesCore {
         &self,
         listener: Arc<dyn EventListener>,
     ) -> Result<Arc<Subscription>, CoreError> {
-        let task = core_call!(self, |core| Ok::<_, CoreError>(listener::forward(
-            core.subscribe(),
-            listener
-        )))?;
-        let mut listeners = self
-            .shared
-            .listeners
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        // Drop the cancelled ones, so subscribing and cancelling doesn't grow the list.
-        listeners.retain(|listener| !listener.is_finished());
-        listeners.push(task.clone());
+        let shared = Arc::clone(&self.shared);
+        let task = core_call!(self, |core| {
+            let task = listener::forward(core.subscribe(), listener);
+            let mut listeners = shared
+                .listeners
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            // Drop the cancelled ones, so subscribing and cancelling doesn't grow the list.
+            listeners.retain(|forwarding| !forwarding.is_finished());
+            listeners.push(task.clone());
+            Ok::<_, CoreError>(task)
+        })?;
         Ok(Arc::new(Subscription { task }))
     }
 }
@@ -295,5 +297,31 @@ mod tests {
 
         assert_eq!(listeners(&host), 1);
         host.shutdown().await;
+    }
+
+    /// A subscribe racing the shutdown either fails or registers its listener before the
+    /// shutdown stops them all; none is left registered after it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn shutdown_stops_the_listeners_subscribed_while_it_runs() {
+        let dir = TempDir::new().unwrap();
+        let host = start(&dir).await;
+        let core = host.core();
+        let subscribing: Vec<_> = (0..50)
+            .map(|_| {
+                let core = Arc::clone(&core);
+                tokio::spawn(async move { core.subscribe(Arc::new(Ignore)).await })
+            })
+            .collect();
+
+        host.shutdown().await;
+
+        let mut subscriptions = Vec::new();
+        for subscribe in subscribing {
+            subscriptions.push(subscribe.await.unwrap());
+        }
+        assert_eq!(listeners(&host), 0);
+        for subscription in subscriptions.iter().flatten() {
+            assert!(ended(&subscription.task).await);
+        }
     }
 }
