@@ -12,7 +12,8 @@ cd "$(dirname "$0")/.."
 run_check() {
   case "$1" in
     fmt) cargo fmt --all --check ;;
-    clippy) cargo clippy --workspace --all-targets --locked -- -D warnings ;;
+    # --all-features: also the uniffi-bindgen binary, which needs dailies-ffi's `cli`.
+    clippy) cargo clippy --workspace --all-targets --all-features --locked -- -D warnings ;;
     test) cargo test --workspace --locked ;;
     *)
       echo "scripts/check: unknown check '$1' (expected fmt, clippy or test)" >&2

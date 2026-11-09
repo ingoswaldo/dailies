@@ -91,8 +91,10 @@ impl From<StoreError> for ApiError {
     }
 }
 
-/// Shows an error followed by each of its sources, separated by `: `.
-pub(crate) struct Chain<'a>(pub(crate) &'a (dyn Error + 'static));
+/// Shows an error followed by each of its sources, separated by `: `. Public so the shells
+/// show errors the way the core does.
+#[derive(Debug)]
+pub struct Chain<'a>(pub &'a (dyn Error + 'static));
 
 impl Display for Chain<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

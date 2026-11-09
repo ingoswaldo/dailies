@@ -8,6 +8,7 @@
 //! [`RUNTIME`], a tokio runtime this crate owns: every export hands its work to it and
 //! awaits the result, so it doesn't matter which executor polls the export's future.
 
+mod listener;
 mod records;
 
 use std::future::Future;
@@ -15,12 +16,14 @@ use std::io;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use dailies_core::DailiesHome;
+use dailies_core::api::Chain;
 use dailies_core::host::{DEFAULT_HTTP_PORT, DEFAULT_PROXY_PORT, Host, HostOptions};
+use nix::sys::signal::{SigSet, SigmaskHow, pthread_sigmask};
 use tokio::runtime::Runtime;
 use tokio::sync::RwLock;
 use tokio::task::AbortHandle;
-use tracing::error;
 
+pub use listener::{EventListener, Subscription};
 pub use records::{
     CoreError, ErrorKind, EventView, HostError, OwnedView, ProcessView, ProjectView, SessionStatus,
     SessionView,
@@ -30,21 +33,40 @@ uniffi::setup_scaffolding!();
 
 /// The runtime the core runs on, for as long as the process lives. Kept as a result so a
 /// runtime that can't start fails each call instead of panicking across the FFI boundary.
-static RUNTIME: LazyLock<io::Result<Runtime>> = LazyLock::new(|| {
+static RUNTIME: LazyLock<io::Result<Runtime>> = LazyLock::new(build_runtime);
+
+fn build_runtime() -> io::Result<Runtime> {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("dailies-core")
+        .on_thread_start(unblock_signals)
         .build()
-});
+}
+
+/// Clears the calling thread's signal mask. A new thread copies the mask of the thread that
+/// made it, and the runtime is made by whichever thread first calls an export: in the app,
+/// a Swift concurrency thread, which blocks signals. A process the core starts copies the
+/// mask too, so without this a session's processes would never get the SIGTERM that stops
+/// them.
+fn unblock_signals() {
+    // SIG_SETMASK with a valid set can't fail.
+    let _ = pthread_sigmask(SigmaskHow::SIG_SETMASK, Some(&SigSet::empty()), None);
+}
 
 /// Runs `future` on [`RUNTIME`] and waits for it. Fails, with why, if the runtime couldn't
 /// start or `future` panicked.
 async fn on_runtime<T: Send + 'static>(
     future: impl Future<Output = T> + Send + 'static,
 ) -> Result<T, String> {
-    let runtime = RUNTIME
-        .as_ref()
-        .map_err(|error| format!("could not start the async runtime: {error}"))?;
+    run_on(RUNTIME.as_ref(), future).await
+}
+
+/// [`on_runtime`] on `runtime`, which may have failed to start.
+async fn run_on<T: Send + 'static>(
+    runtime: Result<&Runtime, &io::Error>,
+    future: impl Future<Output = T> + Send + 'static,
+) -> Result<T, String> {
+    let runtime = runtime.map_err(|error| format!("could not start the async runtime: {error}"))?;
     runtime
         .spawn(future)
         .await
@@ -56,7 +78,8 @@ async fn on_runtime<T: Send + 'static>(
 struct Shared {
     /// `None` once shut down.
     host: RwLock<Option<Host>>,
-    /// The tasks forwarding events to listeners, stopped on shutdown.
+    /// The tasks forwarding events to listeners, stopped on shutdown. Added to only while
+    /// the host is read-locked, so shutdown, which write-locks it, sees every one.
     listeners: Mutex<Vec<AbortHandle>>,
 }
 
@@ -80,7 +103,7 @@ impl DailiesHost {
     ) -> Result<Arc<Self>, HostError> {
         let home = match home {
             Some(home) => DailiesHome::new(home),
-            None => DailiesHome::from_env().map_err(|error| HostError::from_display(&error))?,
+            None => DailiesHome::from_env().map_err(|error| HostError::failed(&Chain(&error)))?,
         };
         let options = HostOptions {
             home,
@@ -89,7 +112,7 @@ impl DailiesHost {
         };
         let host = on_runtime(Host::start(options))
             .await
-            .map_err(|error| HostError::from_display(&error))??;
+            .map_err(|error| HostError::failed(&error))??;
         let shared = Shared {
             host: RwLock::new(Some(host)),
             listeners: Mutex::default(),
@@ -107,10 +130,12 @@ impl DailiesHost {
     }
 
     /// Stops every listener, every session's processes and the host, then releases the
-    /// host lock. Calling it again does nothing.
-    pub async fn shutdown(&self) {
+    /// host lock. Calling it again does nothing. Fails only if the shutdown couldn't run.
+    pub async fn shutdown(&self) -> Result<(), HostError> {
         let shared = Arc::clone(&self.shared);
-        let stopped = on_runtime(async move {
+        on_runtime(async move {
+            // Write-locked first: a subscribe still registering its listener finishes first.
+            let mut host = shared.host.write().await;
             for listener in shared
                 .listeners
                 .lock()
@@ -119,15 +144,12 @@ impl DailiesHost {
             {
                 listener.abort();
             }
-            let host = shared.host.write().await.take();
-            if let Some(host) = host {
+            if let Some(host) = host.take() {
                 host.shutdown().await;
             }
         })
-        .await;
-        if let Err(error) = stopped {
-            error!(%error, "the Dailies host failed to shut down");
-        }
+        .await
+        .map_err(|error| HostError::failed(&error))
     }
 }
 
@@ -135,25 +157,6 @@ impl DailiesHost {
 #[derive(Debug, uniffi::Object)]
 pub struct DailiesCore {
     shared: Arc<Shared>,
-}
-
-/// Receives the host's events.
-#[uniffi::export(with_foreign)]
-pub trait EventListener: Send + Sync {
-    fn on_event(&self, event: EventView);
-}
-
-/// A registered [`EventListener`]; events stop once it is cancelled or the host shuts down.
-#[derive(Debug, uniffi::Object)]
-pub struct Subscription {
-    task: AbortHandle,
-}
-
-#[uniffi::export]
-impl Subscription {
-    pub fn cancel(&self) {
-        self.task.abort();
-    }
 }
 
 /// Runs `$body` on [`RUNTIME`] with `$core`, the running host's core, or fails if the host
@@ -183,11 +186,6 @@ impl DailiesCore {
             .collect()))
     }
 
-    /// The session `reference` (`<project>/<slug>`) names.
-    pub async fn session(&self, reference: String) -> Result<SessionView, CoreError> {
-        core_call!(self, |core| Ok(core.session(&reference).await?.into()))
-    }
-
     /// Adds the git repository at `path` as a project.
     pub async fn add_project(&self, path: String) -> Result<ProjectView, CoreError> {
         core_call!(self, |core| Ok(core
@@ -208,44 +206,160 @@ impl DailiesCore {
             .into()))
     }
 
-    /// Stops the session's environment.
-    pub async fn stop_session(&self, reference: String) -> Result<SessionView, CoreError> {
-        core_call!(self, |core| Ok(core.stop_session(&reference).await?.into()))
-    }
-
-    /// Starts the session's environment again.
-    pub async fn start_session(&self, reference: String) -> Result<SessionView, CoreError> {
-        core_call!(self, |core| Ok(core
-            .start_session(&reference)
-            .await?
-            .into()))
-    }
-
     /// Forwards every event from now on to `listener`, until the subscription is cancelled
-    /// or the host shuts down.
+    /// or dropped, or the host shuts down.
     pub async fn subscribe(
         &self,
         listener: Arc<dyn EventListener>,
     ) -> Result<Arc<Subscription>, CoreError> {
+        let shared = Arc::clone(&self.shared);
         let task = core_call!(self, |core| {
-            let mut events = core.subscribe();
-            Ok::<_, CoreError>(
-                tokio::spawn(async move {
-                    while let Some(event) = events.next().await {
-                        listener.on_event(event.into());
-                    }
-                })
-                .abort_handle(),
-            )
+            let task = listener::forward(core.subscribe(), listener);
+            let mut listeners = shared
+                .listeners
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            // Drop the cancelled ones, so subscribing and cancelling doesn't grow the list.
+            listeners.retain(|forwarding| !forwarding.is_finished());
+            listeners.push(task.clone());
+            Ok::<_, CoreError>(task)
         })?;
-        let mut listeners = self
-            .shared
-            .listeners
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        // Drop the cancelled ones, so subscribing and cancelling doesn't grow the list.
-        listeners.retain(|listener| !listener.is_finished());
-        listeners.push(task.clone());
         Ok(Arc::new(Subscription { task }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::process::ExitStatusExt;
+    use std::time::Duration;
+
+    use nix::sys::signal::{Signal, kill};
+    use nix::unistd::Pid;
+    use tempfile::TempDir;
+
+    use super::*;
+
+    /// Ignores every event.
+    struct Ignore;
+
+    impl EventListener for Ignore {
+        fn on_event(&self, _event: EventView) {}
+    }
+
+    async fn start(dir: &TempDir) -> Arc<DailiesHost> {
+        let home = dir.path().join("home").display().to_string();
+        DailiesHost::start(Some(home), Some(0), Some(0))
+            .await
+            .unwrap()
+    }
+
+    /// Waits up to five seconds for `task` to end.
+    async fn ended(task: &AbortHandle) -> bool {
+        for _ in 0..500 {
+            if task.is_finished() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        false
+    }
+
+    fn listeners(host: &DailiesHost) -> usize {
+        host.shared.listeners.lock().unwrap().len()
+    }
+
+    /// Built from a thread that blocks every signal, as Swift's threads block them, the
+    /// runtime still starts processes that SIGTERM stops.
+    #[test]
+    fn processes_the_runtime_starts_get_sigterm_whichever_thread_made_it() {
+        std::thread::spawn(|| {
+            pthread_sigmask(SigmaskHow::SIG_BLOCK, Some(&SigSet::all()), None).unwrap();
+            let runtime = build_runtime().unwrap();
+            let stopped = runtime.block_on(async {
+                // Spawned, so it runs on one of the runtime's threads, not this one.
+                tokio::spawn(async {
+                    let mut child = tokio::process::Command::new("sleep")
+                        .arg("30")
+                        .kill_on_drop(true)
+                        .spawn()
+                        .unwrap();
+                    let pid = Pid::from_raw(i32::try_from(child.id().unwrap()).unwrap());
+                    kill(pid, Signal::SIGTERM).unwrap();
+                    tokio::time::timeout(Duration::from_secs(5), child.wait()).await
+                })
+                .await
+                .unwrap()
+            });
+            let status = stopped.expect("SIGTERM didn't stop the process").unwrap();
+            assert_eq!(status.signal(), Some(Signal::SIGTERM as i32));
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_runtime_that_could_not_start_fails_the_call_instead_of_panicking() {
+        let failed = io::Error::other("no threads left");
+
+        let result = run_on(Err(&failed), async {}).await;
+
+        assert_eq!(
+            result,
+            Err("could not start the async runtime: no threads left".to_owned())
+        );
+    }
+
+    #[tokio::test]
+    async fn subscribing_again_forgets_the_cancelled_listeners() {
+        let dir = TempDir::new().unwrap();
+        let host = start(&dir).await;
+        let core = host.core();
+        let cancelled = core.subscribe(Arc::new(Ignore)).await.unwrap();
+        cancelled.cancel();
+        assert!(ended(&cancelled.task).await);
+
+        let _subscription = core.subscribe(Arc::new(Ignore)).await.unwrap();
+
+        assert_eq!(listeners(&host), 1);
+        host.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn dropping_a_subscription_stops_its_listener() {
+        let dir = TempDir::new().unwrap();
+        let host = start(&dir).await;
+        let subscription = host.core().subscribe(Arc::new(Ignore)).await.unwrap();
+        let task = subscription.task.clone();
+
+        drop(subscription);
+
+        assert!(ended(&task).await);
+        host.shutdown().await.unwrap();
+    }
+
+    /// A subscribe racing the shutdown either fails or registers its listener before the
+    /// shutdown stops them all; none is left registered after it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn shutdown_stops_the_listeners_subscribed_while_it_runs() {
+        let dir = TempDir::new().unwrap();
+        let host = start(&dir).await;
+        let core = host.core();
+        let subscribing: Vec<_> = (0..50)
+            .map(|_| {
+                let core = Arc::clone(&core);
+                tokio::spawn(async move { core.subscribe(Arc::new(Ignore)).await })
+            })
+            .collect();
+
+        host.shutdown().await.unwrap();
+
+        let mut subscriptions = Vec::new();
+        for subscribe in subscribing {
+            subscriptions.push(subscribe.await.unwrap());
+        }
+        assert_eq!(listeners(&host), 0);
+        for subscription in subscriptions.iter().flatten() {
+            assert!(ended(&subscription.task).await);
+        }
     }
 }

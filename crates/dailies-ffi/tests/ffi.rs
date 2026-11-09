@@ -9,7 +9,7 @@
 use std::fs;
 use std::path::Path;
 use std::process::Command;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use dailies_ffi::{DailiesHost, EventListener, EventView, HostError};
@@ -33,10 +33,10 @@ async fn a_second_host_fails_while_the_first_runs_and_starts_once_it_shut_down()
     );
 
     assert_eq!(first.core().sessions().await.unwrap(), []);
-    first.shutdown().await;
-    first.shutdown().await;
+    first.shutdown().await.unwrap();
+    first.shutdown().await.unwrap();
     let third = start(&home).await.unwrap();
-    third.shutdown().await;
+    third.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -44,16 +44,16 @@ async fn the_core_fails_once_the_host_shut_down() {
     let dir = TempDir::new().unwrap();
     let host = start(&dir.path().join("home")).await.unwrap();
     let core = host.core();
-    host.shutdown().await;
+    host.shutdown().await.unwrap();
     assert!(core.sessions().await.is_err());
 }
 
 /// Sends what it receives down a channel.
-struct Forward(Mutex<mpsc::Sender<EventView>>);
+struct Forward(mpsc::Sender<EventView>);
 
 impl EventListener for Forward {
     fn on_event(&self, event: EventView) {
-        let _ = self.0.lock().unwrap().send(event);
+        let _ = self.0.send(event);
     }
 }
 
@@ -65,10 +65,7 @@ async fn a_listener_receives_the_events_of_a_session_whose_process_prints_and_ex
     let repo = repo(&dir.path().join("worker"));
     core.add_project(repo.display().to_string()).await.unwrap();
     let (sender, events) = mpsc::channel();
-    let subscription = core
-        .subscribe(Arc::new(Forward(Mutex::new(sender))))
-        .await
-        .unwrap();
+    let subscription = core.subscribe(Arc::new(Forward(sender))).await.unwrap();
 
     core.create_session("worker".to_owned(), "feat-x".to_owned())
         .await
@@ -92,7 +89,7 @@ async fn a_listener_receives_the_events_of_a_session_whose_process_prints_and_ex
         ("worker/feat-x", "worker")
     );
     subscription.cancel();
-    host.shutdown().await;
+    host.shutdown().await.unwrap();
 }
 
 /// A git repository at `path` whose only process, `worker`, prints a line and exits.

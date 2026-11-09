@@ -82,6 +82,8 @@ jobs:
         run: scripts/build-apple --debug
       - name: Build the app
         run: swift build --package-path apps/macos
+      - name: Run the app as the host
+        run: scripts/smoke-macos-app
 
   msrv:
     name: MSRV
@@ -103,4 +105,4 @@ jobs:
           toolchain: ${{ steps.msrv.outputs.version }}
       - uses: Swatinem/rust-cache@v2
       - name: Check
-        run: cargo check --workspace --all-targets --locked
+        run: cargo check --workspace --all-targets --all-features --locked

@@ -3,9 +3,10 @@
 
 use std::fmt::Display;
 
+use dailies_core::api::Chain;
 use dailies_core::{api, host, view_models};
 
-/// Why the host couldn't start.
+/// Why the host couldn't start or shut down.
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum HostError {
     /// Another host, such as `dailies serve` or another copy of the app, holds the host lock.
@@ -16,7 +17,8 @@ pub enum HostError {
 }
 
 impl HostError {
-    pub(crate) fn from_display(error: &impl Display) -> Self {
+    /// Pass a [`Chain`] for an error with sources, so they aren't lost.
+    pub(crate) fn failed(error: &impl Display) -> Self {
         Self::Failed {
             message: error.to_string(),
         }
@@ -25,23 +27,18 @@ impl HostError {
 
 impl From<host::HostError> for HostError {
     fn from(error: host::HostError) -> Self {
-        let message = chain(&error);
+        let message = Chain(&error).to_string();
         match error {
             host::HostError::AlreadyRunning { pid } => Self::AlreadyRunning { pid, message },
-            _ => Self::Failed { message },
+            host::HostError::Home { .. }
+            | host::HostError::Store(_)
+            | host::HostError::CertificateAuthority(_)
+            | host::HostError::Prepare(_)
+            | host::HostError::Bind { .. }
+            | host::HostError::Runtime(_)
+            | host::HostError::Signal(_) => Self::Failed { message },
         }
     }
-}
-
-/// `error: its source: …`, as the CLI shows host errors.
-fn chain(error: &(dyn std::error::Error + 'static)) -> String {
-    let mut text = error.to_string();
-    let mut source = error.source();
-    while let Some(next) = source {
-        text = format!("{text}: {next}");
-        source = next.source();
-    }
-    text
 }
 
 /// Why a core call failed: the core's `ApiError`.
@@ -60,6 +57,7 @@ impl CoreError {
         }
     }
 
+    /// Pass a [`Chain`] for an error with sources, so they aren't lost.
     pub(crate) fn failed(error: &impl Display) -> Self {
         Self::Api {
             kind: ErrorKind::Failed,
