@@ -138,9 +138,9 @@ struct SessionsView: View {
             case .running(let sessions) where sessions.isEmpty:
                 Text("No sessions yet.")
             case .running(let sessions):
-                List(sessions, id: \.slug) { session in
+                List(sessions, id: \.reference) { session in
                     VStack(alignment: .leading) {
-                        Text("\(session.project)/\(session.slug)").font(.headline)
+                        Text(session.reference).font(.headline)
                         Text("\(session.branch) · \(String(describing: session.status))")
                             .foregroundStyle(.secondary)
                     }
@@ -155,4 +155,9 @@ struct SessionsView: View {
         .padding()
         .frame(minWidth: 480, minHeight: 320)
     }
+}
+
+extension SessionView {
+    /// `<project>/<slug>`: unique, where a slug is unique only within its project.
+    var reference: String { "\(project)/\(slug)" }
 }
