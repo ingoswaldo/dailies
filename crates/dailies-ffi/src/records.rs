@@ -131,6 +131,20 @@ impl From<view_models::SessionView> for SessionView {
     }
 }
 
+/// What quitting the host stops.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct QuitView {
+    pub sessions: Vec<SessionView>,
+}
+
+impl From<view_models::QuitView> for QuitView {
+    fn from(view: view_models::QuitView) -> Self {
+        Self {
+            sessions: view.sessions.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
 /// Where a session is in its life.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum SessionStatus {

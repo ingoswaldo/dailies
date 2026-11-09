@@ -48,6 +48,29 @@ async fn the_core_fails_once_the_host_shut_down() {
     assert!(core.sessions().await.is_err());
 }
 
+#[tokio::test]
+async fn the_core_lists_what_quitting_stops() {
+    let dir = TempDir::new().unwrap();
+    let host = start(&dir.path().join("home")).await.unwrap();
+    let core = host.core();
+    let repo = repo(&dir.path().join("worker"));
+    core.add_project(repo.display().to_string()).await.unwrap();
+    core.create_session("worker".to_owned(), "feat-x".to_owned())
+        .await
+        .unwrap();
+
+    let stops = core.quit_stops().await.unwrap();
+
+    let listed: Vec<_> = stops
+        .sessions
+        .iter()
+        .map(|session| (session.project.as_str(), session.slug.as_str()))
+        .collect();
+    assert_eq!(listed, [("worker", "feat-x")]);
+    assert_eq!(stops.sessions[0].processes[0].name, "worker");
+    host.shutdown().await.unwrap();
+}
+
 /// Sends what it receives down a channel.
 struct Forward(mpsc::Sender<EventView>);
 

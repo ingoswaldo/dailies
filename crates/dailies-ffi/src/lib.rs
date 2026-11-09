@@ -25,8 +25,8 @@ use tokio::task::AbortHandle;
 
 pub use listener::{EventListener, Subscription};
 pub use records::{
-    CoreError, ErrorKind, EventView, HostError, OwnedView, ProcessView, ProjectView, SessionStatus,
-    SessionView,
+    CoreError, ErrorKind, EventView, HostError, OwnedView, ProcessView, ProjectView, QuitView,
+    SessionStatus, SessionView,
 };
 
 uniffi::setup_scaffolding!();
@@ -184,6 +184,13 @@ impl DailiesCore {
             .into_iter()
             .map(SessionView::from)
             .collect()))
+    }
+
+    /// What quitting the host stops, for the user to confirm: each session whose
+    /// environment has processes up, with its processes, and each session whose setup is
+    /// running. Empty when nothing runs.
+    pub async fn quit_stops(&self) -> Result<QuitView, CoreError> {
+        core_call!(self, |core| Ok(core.quit_stops().await?.into()))
     }
 
     /// Adds the git repository at `path` as a project.
