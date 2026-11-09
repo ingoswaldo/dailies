@@ -10,10 +10,17 @@ cd "$(dirname "$0")/.."
 
 profile=release
 cargo_profile=(--release)
-if [ "${1:-}" = "--debug" ]; then
-  profile=debug
-  cargo_profile=()
-fi
+case "$*" in
+  "") ;;
+  --debug)
+    profile=debug
+    cargo_profile=()
+    ;;
+  *)
+    echo "scripts/build-apple: unknown arguments '$*' (expected none or --debug)" >&2
+    exit 2
+    ;;
+esac
 
 targets=(aarch64-apple-darwin x86_64-apple-darwin)
 out=target/apple
