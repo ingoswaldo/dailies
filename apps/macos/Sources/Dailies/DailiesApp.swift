@@ -18,7 +18,7 @@ struct DailiesApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = HostModel()
-    private var terminate: DispatchSourceSignal?
+    private var sigtermSource: DispatchSourceSignal?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Run from `swift run`, the executable isn't in an .app bundle; show it as an app.
@@ -30,7 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         source.setEventHandler { NSApp.terminate(nil) }
         source.resume()
-        terminate = source
+        sigtermSource = source
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
