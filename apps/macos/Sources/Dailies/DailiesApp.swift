@@ -24,6 +24,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Run from `swift run`, the executable isn't in an .app bundle; show it as an app.
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+        // As Rust programs such as `dailies serve` do: the core writing to a closed pipe gets
+        // an error instead of killing the app. The processes it starts get the default back.
+        signal(SIGPIPE, SIG_IGN)
         Task { await model.start() }
         // SIGTERM (`kill`) quits like ⌘Q, so the host still shuts down and frees its lock.
         signal(SIGTERM, SIG_IGN)

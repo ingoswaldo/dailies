@@ -480,6 +480,7 @@ name = "dailies-ffi"
 version = "0.1.0"
 dependencies = [
  "dailies-core",
+ "nix",
  "tempfile",
  "thiserror",
  "tokio",

@@ -18,6 +18,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use dailies_core::DailiesHome;
 use dailies_core::api::Chain;
 use dailies_core::host::{DEFAULT_HTTP_PORT, DEFAULT_PROXY_PORT, Host, HostOptions};
+use nix::sys::signal::{SigSet, SigmaskHow, pthread_sigmask};
 use tokio::runtime::Runtime;
 use tokio::sync::RwLock;
 use tokio::task::AbortHandle;
@@ -32,12 +33,25 @@ uniffi::setup_scaffolding!();
 
 /// The runtime the core runs on, for as long as the process lives. Kept as a result so a
 /// runtime that can't start fails each call instead of panicking across the FFI boundary.
-static RUNTIME: LazyLock<io::Result<Runtime>> = LazyLock::new(|| {
+static RUNTIME: LazyLock<io::Result<Runtime>> = LazyLock::new(build_runtime);
+
+fn build_runtime() -> io::Result<Runtime> {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("dailies-core")
+        .on_thread_start(unblock_signals)
         .build()
-});
+}
+
+/// Clears the calling thread's signal mask. A new thread copies the mask of the thread that
+/// made it, and the runtime is made by whichever thread first calls an export: in the app,
+/// a Swift concurrency thread, which blocks signals. A process the core starts copies the
+/// mask too, so without this a session's processes would never get the SIGTERM that stops
+/// them.
+fn unblock_signals() {
+    // SIG_SETMASK with a valid set can't fail.
+    let _ = pthread_sigmask(SigmaskHow::SIG_SETMASK, Some(&SigSet::empty()), None);
+}
 
 /// Runs `future` on [`RUNTIME`] and waits for it. Fails, with why, if the runtime couldn't
 /// start or `future` panicked.
@@ -234,8 +248,11 @@ impl DailiesCore {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::process::ExitStatusExt;
     use std::time::Duration;
 
+    use nix::sys::signal::{Signal, kill};
+    use nix::unistd::Pid;
     use tempfile::TempDir;
 
     use super::*;
@@ -267,6 +284,35 @@ mod tests {
 
     fn listeners(host: &DailiesHost) -> usize {
         host.shared.listeners.lock().unwrap().len()
+    }
+
+    /// Built from a thread that blocks every signal, as Swift's threads block them, the
+    /// runtime still starts processes that SIGTERM stops.
+    #[test]
+    fn processes_the_runtime_starts_get_sigterm_whichever_thread_made_it() {
+        std::thread::spawn(|| {
+            pthread_sigmask(SigmaskHow::SIG_BLOCK, Some(&SigSet::all()), None).unwrap();
+            let runtime = build_runtime().unwrap();
+            let stopped = runtime.block_on(async {
+                // Spawned, so it runs on one of the runtime's threads, not this one.
+                tokio::spawn(async {
+                    let mut child = tokio::process::Command::new("sleep")
+                        .arg("30")
+                        .kill_on_drop(true)
+                        .spawn()
+                        .unwrap();
+                    let pid = Pid::from_raw(i32::try_from(child.id().unwrap()).unwrap());
+                    kill(pid, Signal::SIGTERM).unwrap();
+                    tokio::time::timeout(Duration::from_secs(5), child.wait()).await
+                })
+                .await
+                .unwrap()
+            });
+            let status = stopped.expect("SIGTERM didn't stop the process").unwrap();
+            assert_eq!(status.signal(), Some(Signal::SIGTERM as i32));
+        })
+        .join()
+        .unwrap();
     }
 
     #[tokio::test]
