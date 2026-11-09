@@ -99,19 +99,12 @@ pub(crate) fn list() -> anyhow::Result<()> {
             ]
         })
         .collect();
-    let header = ["SESSION", "STATUS", "URL", "BRANCH"].map(str::to_owned);
-    let widths: Vec<usize> = (0..header.len())
-        .map(|column| {
-            rows.iter()
-                .chain([&header])
-                .map(|row| row[column].len())
-                .max()
-                .unwrap_or_default()
-        })
-        .collect();
-    output::line(&table_row(&header, &widths))?;
-    for (row, session) in rows.iter().zip(&sessions) {
-        output::line(&table_row(row, &widths))?;
+    let mut lines = output::table(["SESSION", "STATUS", "URL", "BRANCH"], &rows).into_iter();
+    if let Some(header) = lines.next() {
+        output::line(&header)?;
+    }
+    for (row, session) in lines.zip(&sessions) {
+        output::line(&row)?;
         if matches!(
             session.status,
             SessionStatus::Failed | SessionStatus::Broken | SessionStatus::Crashing
@@ -123,17 +116,6 @@ pub(crate) fn list() -> anyhow::Result<()> {
         }
     }
     Ok(())
-}
-
-fn table_row(cells: &[String; 4], widths: &[usize]) -> String {
-    cells
-        .iter()
-        .zip(widths)
-        .map(|(cell, width)| format!("{cell:<width$}"))
-        .collect::<Vec<_>>()
-        .join("  ")
-        .trim_end()
-        .to_owned()
 }
 
 /// `dailies session restart <project>/<slug> [process]`.
