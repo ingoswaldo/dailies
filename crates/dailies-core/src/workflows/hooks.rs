@@ -44,7 +44,7 @@ pub(super) async fn run(
         };
         let worktree = &values.session.worktree;
         tokio::select! {
-            ran = procs::run_to_end(&command, worktree, &variables, OUTPUT_SHOWN, output) => {
+            ran = procs::run_to_end(&core.host_env, &command, worktree, &variables, OUTPUT_SHOWN, output) => {
                 ran.map_err(|source| HookError::Failed {
                     hook,
                     command: as_written(),

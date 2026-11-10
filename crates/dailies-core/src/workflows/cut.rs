@@ -21,6 +21,7 @@ use crate::config::{self, ConfigError};
 use crate::db::{self, MysqlAdmin, MysqlError, SqliteError};
 use crate::env;
 use crate::git::{self, GitError};
+use crate::host::env::HostEnv;
 use crate::proxy::ca::CaError;
 use crate::store::{SessionRecord, SessionRow, StoreError};
 use crate::workflows::database::{self, ReadConnectionError};
@@ -41,12 +42,12 @@ pub(crate) async fn losses(core: &Core, reference: &SessionRef) -> Result<Vec<Lo
             .any(|resource| resource.kind == kind && resource.name == name)
     };
     let unmerged = if owned(ResourceKind::Branch, &session.branch) {
-        listing(unmerged(session).await)
+        listing(unmerged(&core.host_env, session).await)
     } else {
         Listing::default()
     };
     let uncommitted = if owned(ResourceKind::Worktree, &session.worktree.to_string_lossy()) {
-        listing(uncommitted(&session.worktree).await)
+        listing(uncommitted(&core.host_env, &session.worktree).await)
     } else {
         Listing::default()
     };
@@ -68,16 +69,16 @@ fn listing<T>(listed: Result<Vec<T>, WorkError>) -> Listing<T> {
 
 /// The commits on the session's branch that its base branch doesn't have; none once the
 /// branch is gone.
-async fn unmerged(session: &SessionRow) -> Result<Vec<Commit>, WorkError> {
+async fn unmerged(host_env: &HostEnv, session: &SessionRow) -> Result<Vec<Commit>, WorkError> {
     let repo = &session.project.path;
-    if !git::branch_exists(repo, &session.branch).await? {
+    if !git::branch_exists(host_env, repo, &session.branch).await? {
         return Ok(Vec::new());
     }
-    Ok(git::unmerged_commits(repo, &session.branch, &session.base_branch).await?)
+    Ok(git::unmerged_commits(host_env, repo, &session.branch, &session.base_branch).await?)
 }
 
 /// The files in `worktree` whose changes aren't committed; none once the worktree is gone.
-async fn uncommitted(worktree: &Path) -> Result<Vec<String>, WorkError> {
+async fn uncommitted(host_env: &HostEnv, worktree: &Path) -> Result<Vec<String>, WorkError> {
     if !tokio::fs::try_exists(worktree).await? {
         return Ok(Vec::new());
     }
@@ -85,7 +86,7 @@ async fn uncommitted(worktree: &Path) -> Result<Vec<String>, WorkError> {
     if !tokio::fs::try_exists(worktree.join(".git")).await? {
         return Err(WorkError::NoGitLink);
     }
-    Ok(git::uncommitted_files(worktree).await?)
+    Ok(git::uncommitted_files(host_env, worktree).await?)
 }
 
 /// Why git couldn't list part of a session's work.
@@ -263,8 +264,10 @@ async fn remove(
             core.routes.remove(&resource.name);
             Ok(core.certificates.remove(&resource.name).await?)
         }
-        ResourceKind::Worktree => Ok(git::remove_worktree(repo, Path::new(&resource.name)).await?),
-        ResourceKind::Branch => Ok(git::delete_branch(repo, &resource.name).await?),
+        ResourceKind::Worktree => {
+            Ok(git::remove_worktree(&core.host_env, repo, Path::new(&resource.name)).await?)
+        }
+        ResourceKind::Branch => Ok(git::delete_branch(&core.host_env, repo, &resource.name).await?),
         ResourceKind::Database => match resource.name.parse::<DbRef>()? {
             DbRef::SqliteFile(file) => Ok(db::remove_sqlite(&session.worktree, &file).await?),
             DbRef::Mysql { server, name } => drop_mysql(session, &server, &name).await,

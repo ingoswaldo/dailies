@@ -70,7 +70,7 @@ pub(crate) async fn run(
             .ok_or_else(|| ApiError::not_found(format!("there is no project {name}")))?
     };
     let repo = &project.path;
-    if !git::is_valid_branch_name(repo, branch)
+    if !git::is_valid_branch_name(&core.host_env, repo, branch)
         .await
         .map_err(|error| git_failed(&error))?
     {
@@ -78,7 +78,7 @@ pub(crate) async fn run(
             "`{branch}` is not a valid branch name"
         )));
     }
-    if git::branch_exists(repo, branch)
+    if git::branch_exists(&core.host_env, repo, branch)
         .await
         .map_err(|error| git_failed(&error))?
     {
@@ -87,7 +87,7 @@ pub(crate) async fn run(
              branches only, so it created and adopted nothing"
         )));
     }
-    let base = git::current_branch(repo)
+    let base = git::current_branch(&core.host_env, repo)
         .await
         .map_err(|error| git_failed(&error))?
         .ok_or_else(|| {
@@ -161,7 +161,7 @@ async fn set_up(
     reference: &SessionRef,
 ) -> Result<ProcessGroup, SetupError> {
     let repo = &session.project.path;
-    git::create_branch(repo, &session.branch, &session.base_branch)
+    git::create_branch(&core.host_env, repo, &session.branch, &session.base_branch)
         .await
         .map_err(SetupError::Branch)?;
     record_owned(
@@ -180,7 +180,7 @@ async fn set_up(
                 source,
             })?;
     }
-    git::add_worktree(repo, &session.worktree, &session.branch)
+    git::add_worktree(&core.host_env, repo, &session.worktree, &session.branch)
         .await
         .map_err(SetupError::Worktree)?;
     record_owned(
@@ -345,7 +345,7 @@ pub(super) async fn list_specs(
     };
     let kind = source.value;
     let listed = tokio::select! {
-        listed = procs::list(kind, &session.worktree) => {
+        listed = procs::list(&core.host_env, kind, &session.worktree) => {
             listed.map_err(|error| SetupError::ListProcesses { kind, source: error })?
         }
         () = core.stopped() => return Err(SetupError::HostStopping),
@@ -776,7 +776,7 @@ async fn run_in_worktree(
     let no_variables = BTreeMap::new();
     let worktree = &session.worktree;
     tokio::select! {
-        ran = procs::run_to_end(command, worktree, &no_variables, OUTPUT_SHOWN, output) => {
+        ran = procs::run_to_end(&core.host_env, command, worktree, &no_variables, OUTPUT_SHOWN, output) => {
             ran.map_err(failed)
         }
         () = core.stopped() => Err(SetupError::HostStopping),
@@ -903,7 +903,11 @@ async fn start_processes(
         commands.push((spec.name.clone(), command, values.ports[&spec.name]));
     }
 
-    let mut processes = ProcessGroup::new(reference.clone(), core.events.clone());
+    let mut processes = ProcessGroup::new(
+        reference.clone(),
+        core.events.clone(),
+        core.host_env.clone(),
+    );
     for (name, command, port) in commands {
         let worktree = &values.session.worktree;
         let mut variables = variables.clone();

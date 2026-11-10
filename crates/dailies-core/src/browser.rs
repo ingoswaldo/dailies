@@ -5,25 +5,29 @@ use std::io;
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
-use tokio::process::Command;
+use crate::host::env::HostEnv;
 
 /// How long the browser command gets to fail. One still running after this is a browser
 /// that stays open, such as `BROWSER=firefox`, and is left to run.
 const FAILS_WITHIN: Duration = Duration::from_secs(5);
 
-/// Opens `url`, returning once the browser command has handed it over.
-pub(crate) async fn open(url: &str) -> Result<(), BrowserError> {
-    let mut command = if std::env::var_os("BROWSER").is_some_and(|browser| !browser.is_empty()) {
+/// Opens `url`, with the host's variables, returning once the browser command has handed
+/// it over.
+pub(crate) async fn open(host_env: &HostEnv, url: &str) -> Result<(), BrowserError> {
+    let mut command = if host_env
+        .var("BROWSER")
+        .is_some_and(|browser| !browser.is_empty())
+    {
         // Unquoted, so `BROWSER="open -a Firefox"` splits into its words.
-        let mut command = Command::new("sh");
+        let mut command = host_env.command("sh");
         command.args(["-c", "exec $BROWSER \"$1\"", "sh", url]);
         command
     } else if cfg!(target_os = "macos") {
-        let mut command = Command::new("open");
+        let mut command = host_env.command("open");
         command.arg(url);
         command
     } else {
-        let mut command = Command::new("xdg-open");
+        let mut command = host_env.command("xdg-open");
         command.arg(url);
         command
     };

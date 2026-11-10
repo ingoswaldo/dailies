@@ -2,7 +2,9 @@
 //! the store, restores the sessions that were running when the last host stopped (SE-7),
 //! and runs the proxy and the control endpoint until it is told to stop.
 
+pub(crate) mod env;
 pub(crate) mod lock;
+mod login_shell;
 
 use std::error::Error;
 use std::io;
@@ -14,8 +16,9 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
+use self::env::HostEnv;
 use self::lock::{HostInfo, HostLock, LockError};
-use crate::DailiesHome;
+pub use self::login_shell::LoginShell;
 use crate::app::Core;
 use crate::procs;
 use crate::proxy::auth::Token;
@@ -24,6 +27,7 @@ use crate::proxy::control::ControlServer;
 use crate::proxy::{Proxy, Redirect, Routes};
 use crate::store::{SharedStore, Store, StoreError};
 use crate::workflows::restore;
+use crate::{DailiesHome, HomeError};
 
 /// The port the proxy serves session URLs on over HTTPS, unless told otherwise (EN-6).
 pub const DEFAULT_PROXY_PORT: u16 = 7443;
@@ -34,12 +38,19 @@ pub const DEFAULT_HTTP_PORT: u16 = 7080;
 /// How to run a host.
 #[derive(Debug, Clone)]
 pub struct HostOptions {
-    pub home: DailiesHome,
+    /// `None` for `$DAILIES_HOME` from the host's variables, or `~/.dailies` (see
+    /// [`DailiesHome::from_env`]).
+    pub home: Option<DailiesHome>,
     /// The proxy's HTTPS port on 127.0.0.1, the port in every session URL; 0 picks a free
     /// one.
     pub proxy_port: u16,
     /// The port on 127.0.0.1 whose plain HTTP redirects to the proxy; 0 picks a free one.
     pub http_port: u16,
+    /// The login shell whose variables the host starts every program with, read once as it
+    /// starts, `DAILIES_HOME` included; the app's. `None` keeps the variables the host
+    /// inherited, as `dailies serve` does. A shell that fails or doesn't answer in time
+    /// leaves the inherited ones, with a warning.
+    pub login_shell: Option<LoginShell>,
 }
 
 /// A running host.
@@ -64,7 +75,16 @@ impl Host {
             home,
             proxy_port,
             http_port,
+            login_shell,
         } = options;
+        let host_env = match login_shell {
+            Some(shell) => login_shell_env(&shell).await,
+            None => HostEnv::inherited(),
+        };
+        let home = match home {
+            Some(home) => home,
+            None => DailiesHome::from_vars(|name| host_env.var(name)).map_err(HostError::NoHome)?,
+        };
         let Prepared {
             home,
             mut lock,
@@ -99,6 +119,7 @@ impl Host {
             routes,
             certificates,
             proxy_addr.port(),
+            host_env,
         ));
 
         // On a free port; clients find it in the lock file.
@@ -141,6 +162,11 @@ impl Host {
         &self.core
     }
 
+    /// `$DAILIES_HOME`, canonical.
+    pub fn home(&self) -> &DailiesHome {
+        &self.core.home
+    }
+
     /// Where the proxy serves HTTPS.
     pub fn proxy_addr(&self) -> SocketAddr {
         self.proxy_addr
@@ -175,6 +201,24 @@ impl Host {
         self.core.stop().await;
         self.restored().await;
         info!("the Dailies host stopped");
+    }
+}
+
+/// The variables `shell` sets, or the inherited ones, with a warning, when it can't say.
+async fn login_shell_env(shell: &LoginShell) -> HostEnv {
+    match shell.vars().await {
+        Ok(vars) => {
+            info!(shell = %shell.program().display(), "running with the login shell's environment");
+            HostEnv::resolved(vars)
+        }
+        Err(error) => {
+            warn!(
+                shell = %shell.program().display(),
+                error = %crate::api::Chain(&error),
+                "could not read the login shell's environment; running with the inherited one"
+            );
+            HostEnv::inherited()
+        }
     }
 }
 
@@ -279,6 +323,8 @@ pub enum HostError {
         pid.map(|pid| format!(" (pid {pid})")).unwrap_or_default()
     )]
     AlreadyRunning { pid: Option<u32> },
+    #[error("could not work out the Dailies home")]
+    NoHome(#[source] HomeError),
     #[error("could not prepare {}", path.display())]
     Home {
         path: PathBuf,

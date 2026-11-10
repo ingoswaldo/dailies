@@ -6,9 +6,10 @@ use dailies_core::host::{self, HostOptions};
 pub(crate) fn run(proxy_port: u16, http_port: u16) -> anyhow::Result<()> {
     let home = DailiesHome::from_env()?;
     host::serve(HostOptions {
-        home,
+        home: Some(home),
         proxy_port,
         http_port,
+        login_shell: None,
     })?;
     Ok(())
 }

@@ -17,7 +17,7 @@ use tempfile::TempDir;
 
 /// Starts a host on `home` with every port picked free.
 async fn start(home: &Path) -> Result<Arc<DailiesHost>, HostError> {
-    DailiesHost::start(Some(home.display().to_string()), Some(0), Some(0)).await
+    DailiesHost::start(Some(home.display().to_string()), Some(0), Some(0), false).await
 }
 
 #[tokio::test]

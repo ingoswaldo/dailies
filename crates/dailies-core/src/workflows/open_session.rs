@@ -36,7 +36,7 @@ pub(crate) async fn run(core: &Core, reference: &SessionRef) -> Result<SessionRe
             "{reference} isn't running, so nothing serves {url}"
         )));
     }
-    browser::open(&url)
+    browser::open(&core.host_env, &url)
         .await
         .map_err(|error| ApiError::failed(format!("could not open {url}"), &error))?;
     Ok(record)
