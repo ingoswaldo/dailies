@@ -110,6 +110,10 @@ _Avoid_: agent config, agent profile
 An agent whose command is found on the host's `PATH`.
 _Avoid_: installed, available
 
+**Agent terminal**:
+The terminal a session's agent runs in, showing the agent's own interface.
+_Avoid_: agent console, agent view (the Agent tab, which shows the agent terminal until ACP)
+
 **Agent state**:
 What a session's agent is doing right now: working, needs input, done, or error.
 _Avoid_: agent status
