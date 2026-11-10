@@ -17,10 +17,15 @@ use crate::output;
 /// about instead of found later.
 const STARTUP_WATCH: Duration = Duration::from_secs(2);
 
-/// `dailies session create <project> <branch>`.
-pub(crate) fn create(project: &str, branch: &str) -> anyhow::Result<()> {
+/// `dailies session create <project> <branch> [--agent <key> [--prompt <text>]]`.
+pub(crate) fn create(
+    project: &str,
+    branch: &str,
+    agent: Option<&str>,
+    prompt: Option<&str>,
+) -> anyhow::Result<()> {
     let client = super::client()?;
-    let created = client.create_session(project, branch, None, None)?;
+    let created = client.create_session(project, branch, agent, prompt)?;
     let session = watch_startup(&client, created)?;
     output::line(&format!(
         "Created the session {} on the new branch {}, from {}",
@@ -29,6 +34,20 @@ pub(crate) fn create(project: &str, branch: &str) -> anyhow::Result<()> {
         session.base_branch
     ))?;
     details(&session)
+}
+
+/// `dailies session agent start <project>/<slug>`.
+pub(crate) fn start_agent(reference: &str) -> anyhow::Result<()> {
+    let session = super::client()?.start_agent(reference)?;
+    output::line(&format!("Started the agent of {}", session.reference()))?;
+    Ok(())
+}
+
+/// `dailies session agent stop <project>/<slug>`.
+pub(crate) fn stop_agent(reference: &str) -> anyhow::Result<()> {
+    let session = super::client()?.stop_agent(reference)?;
+    output::line(&format!("Stopped the agent of {}", session.reference()))?;
+    Ok(())
 }
 
 /// `dailies session stop <project>/<slug>`.
@@ -76,6 +95,13 @@ fn details(session: &SessionView) -> anyhow::Result<()> {
         .unwrap_or_else(|| "none: no process of the session receives it".to_owned());
     output::line(&format!("  url       {url}"))?;
     output::line(&format!("  worktree  {}", session.worktree.display()))?;
+    if let Some(agent) = &session.agent {
+        output::line(&format!(
+            "  agent     {} ({})",
+            agent.name,
+            agent.run.describe()
+        ))?;
+    }
     for process in &session.processes {
         output::line(&format!("  {:<9} port {}", process.name, process.port))?;
     }
@@ -89,18 +115,23 @@ pub(crate) fn list() -> anyhow::Result<()> {
         output::line("No sessions.")?;
         return Ok(());
     }
-    let rows: Vec<[String; 4]> = sessions
+    let rows: Vec<[String; 5]> = sessions
         .iter()
         .map(|session| {
             [
                 session.reference(),
                 session.status.as_str().to_owned(),
+                session.agent.as_ref().map_or_else(
+                    || "-".to_owned(),
+                    |agent| format!("{} {}", agent.key, agent.run.describe()),
+                ),
                 session.url.clone().unwrap_or_else(|| "-".to_owned()),
                 session.branch.clone(),
             ]
         })
         .collect();
-    let mut lines = output::table(["SESSION", "STATUS", "URL", "BRANCH"], &rows).into_iter();
+    let mut lines =
+        output::table(["SESSION", "STATUS", "AGENT", "URL", "BRANCH"], &rows).into_iter();
     if let Some(header) = lines.next() {
         output::line(&header)?;
     }
