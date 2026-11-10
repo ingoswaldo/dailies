@@ -16,8 +16,7 @@ use std::io;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use dailies_core::DailiesHome;
-use dailies_core::api::Chain;
-use dailies_core::host::{DEFAULT_HTTP_PORT, DEFAULT_PROXY_PORT, Host, HostOptions};
+use dailies_core::host::{DEFAULT_HTTP_PORT, DEFAULT_PROXY_PORT, Host, HostOptions, LoginShell};
 use nix::sys::signal::{SigSet, SigmaskHow, pthread_sigmask};
 use tokio::runtime::Runtime;
 use tokio::sync::RwLock;
@@ -93,23 +92,23 @@ pub struct DailiesHost {
 impl DailiesHost {
     /// Becomes the host for `home` (`$DAILIES_HOME` or `~/.dailies` when `None`), with the
     /// proxy on `proxy_port` and its HTTP redirect on `http_port` (the defaults when `None`,
-    /// a free port when 0). Fails with [`HostError::AlreadyRunning`] while another host,
-    /// such as `dailies serve`, is running.
+    /// a free port when 0). With `login_shell`, the host runs every program with the
+    /// variables the user's login shell sets, and reads `DAILIES_HOME` from them: an app
+    /// opened from Finder inherits launchd's minimal `PATH`. Fails with
+    /// [`HostError::AlreadyRunning`] while another host, such as `dailies serve`, is
+    /// running.
     #[uniffi::constructor]
     pub async fn start(
         home: Option<String>,
         proxy_port: Option<u16>,
         http_port: Option<u16>,
+        login_shell: bool,
     ) -> Result<Arc<Self>, HostError> {
-        let home = match home {
-            Some(home) => DailiesHome::new(home),
-            None => DailiesHome::from_env().map_err(|error| HostError::failed(&Chain(&error)))?,
-        };
         let options = HostOptions {
-            home: Some(home),
+            home: home.map(DailiesHome::new),
             proxy_port: proxy_port.unwrap_or(DEFAULT_PROXY_PORT),
             http_port: http_port.unwrap_or(DEFAULT_HTTP_PORT),
-            login_shell: None,
+            login_shell: login_shell.then(LoginShell::user),
         };
         let host = on_runtime(Host::start(options))
             .await
@@ -256,7 +255,7 @@ mod tests {
 
     async fn start(dir: &TempDir) -> Arc<DailiesHost> {
         let home = dir.path().join("home").display().to_string();
-        DailiesHost::start(Some(home), Some(0), Some(0))
+        DailiesHost::start(Some(home), Some(0), Some(0), false)
             .await
             .unwrap()
     }

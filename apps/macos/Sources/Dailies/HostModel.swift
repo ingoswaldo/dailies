@@ -31,7 +31,7 @@ final class HostModel: ObservableObject {
     /// background; their statuses change as it does, and as the host's events come in.
     func start() async {
         do {
-            let host = try await DailiesHost.start(home: nil, proxyPort: nil, httpPort: nil)
+            let host = try await DailiesHost.start(home: nil, proxyPort: nil, httpPort: nil, loginShell: true)
             self.host = host
             let core = host.core()
             self.core = core
