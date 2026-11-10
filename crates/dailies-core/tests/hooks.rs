@@ -90,7 +90,11 @@ before_start = ["echo before_start $DAILIES_SESSION >> hooks.log"]
     )
     .await;
 
-    let session = host.core().create_session("order", "feat-x").await.unwrap();
+    let session = host
+        .core()
+        .create_session("order", "feat-x", None, None)
+        .await
+        .unwrap();
 
     let url = format!(
         "https://feat-x.order.localhost:{}",
@@ -127,7 +131,7 @@ before_start = ["echo before_start >> hooks.log"]
 
     let error = host
         .core()
-        .create_session("after-create-fails", "feat-x")
+        .create_session("after-create-fails", "feat-x", None, None)
         .await
         .unwrap_err();
 
@@ -172,7 +176,7 @@ before_start = ["echo cache is cold; false"]
 
     let error = host
         .core()
-        .create_session("before-start-fails", "feat-x")
+        .create_session("before-start-fails", "feat-x", None, None)
         .await
         .unwrap_err();
 
@@ -232,7 +236,7 @@ async fn php_artisan_storage_link_as_an_after_create_hook_links_the_worktrees_ow
 
     let session = host
         .core()
-        .create_session("storage-link", "feat-x")
+        .create_session("storage-link", "feat-x", None, None)
         .await
         .unwrap();
 
@@ -272,7 +276,7 @@ async fn before_delete_hooks_run_before_the_cut_removes_or_stops_anything() {
     let repo = hooks_project(&host, "cut-hooks", &reporting_hook(&out)).await;
     let session = host
         .core()
-        .create_session("cut-hooks", "feat-x")
+        .create_session("cut-hooks", "feat-x", None, None)
         .await
         .unwrap();
     log_through(&session.worktree, "process").await;
@@ -312,7 +316,7 @@ async fn a_failing_before_delete_hook_stops_the_cut_until_it_is_told_to_go_on_wi
     .await;
     let created = host
         .core()
-        .create_session("cut-fails", "feat-x")
+        .create_session("cut-fails", "feat-x", None, None)
         .await
         .unwrap();
     log_through(&created.worktree, "process").await;

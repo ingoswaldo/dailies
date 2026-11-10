@@ -2,6 +2,7 @@
 //! combines git, procs, the proxy and the store.
 
 pub(crate) mod add_project;
+pub(crate) mod agent;
 pub(crate) mod create_worktree;
 pub(crate) mod cut;
 mod database;

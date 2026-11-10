@@ -62,7 +62,7 @@ async fn a_session_url_gets_a_certificate_and_key_its_processes_can_use() {
 
     let session = host
         .core()
-        .create_session("tls-files", "feat-x")
+        .create_session("tls-files", "feat-x", None, None)
         .await
         .unwrap();
 
@@ -94,7 +94,7 @@ async fn cutting_a_session_removes_its_certificate_and_key() {
     support::add_php_app(&repo, "");
     host.core().add_project(&repo).await.unwrap();
     host.core()
-        .create_session("tls-cut", "feat-x")
+        .create_session("tls-cut", "feat-x", None, None)
         .await
         .unwrap();
     let certs = host.home().join("certs");
@@ -126,7 +126,7 @@ async fn plain_http_to_a_session_host_redirects_to_the_same_path_on_its_session_
     host.core().add_project(&repo).await.unwrap();
     let session = host
         .core()
-        .create_session("redirect", "feat-x")
+        .create_session("redirect", "feat-x", None, None)
         .await
         .unwrap();
     let http_port = host.host.http_addr().port();

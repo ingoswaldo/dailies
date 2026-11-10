@@ -208,7 +208,7 @@ impl DailiesCore {
         branch: String,
     ) -> Result<SessionView, CoreError> {
         core_call!(self, |core| Ok(core
-            .create_session(&project, &branch)
+            .create_session(&project, &branch, None, None)
             .await?
             .into()))
     }

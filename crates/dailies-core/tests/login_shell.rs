@@ -169,7 +169,11 @@ async fn environment_processes_run_with_the_login_shells_variables() {
     );
     host.core().add_project(&repo).await.unwrap();
 
-    let session = host.core().create_session("shop", "feat-x").await.unwrap();
+    let session = host
+        .core()
+        .create_session("shop", "feat-x", None, None)
+        .await
+        .unwrap();
 
     let path = wait_for_file(&session.worktree.join("path.txt")).await;
     assert!(

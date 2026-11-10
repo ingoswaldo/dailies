@@ -9,6 +9,7 @@ mod host;
 mod launch;
 mod projects;
 mod sessions;
+mod terminals;
 mod trust;
 
 use std::error::Error;
@@ -17,10 +18,12 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
+pub(crate) use agents::all_agents;
 pub use agents::{AgentEdit, NewAgent};
 pub use environments::Events;
 pub(crate) use environments::{no_process, not_running};
 pub use sessions::BeforeDelete;
+pub use terminals::{Terminal, TerminalInput};
 
 pub use crate::app::Core;
 use crate::store::StoreError;

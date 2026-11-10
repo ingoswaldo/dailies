@@ -1,8 +1,8 @@
 //! Create a worktree session (SE-2, architecture §7): branch → worktree → copied files →
 //! dependencies → session database → certificate → env file → `[database] after` →
-//! `after_create` and `before_start` hooks → processes → route. Each step that creates
-//! something records it as owned before the next step runs (principle 10), so a setup that
-//! fails halfway can still be cut cleanly.
+//! `after_create` and `before_start` hooks → processes → route → agent (SE-10). Each step
+//! that creates something records it as owned before the next step runs (principle 10), so
+//! a setup that fails halfway can still be cut cleanly.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
@@ -11,6 +11,7 @@ use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use dailies_domain::agent::AgentKey;
 use dailies_domain::checkout_path::CheckoutPath;
 use dailies_domain::config::merge::{
     Config, DatabaseConfig, EnvConfig, Origin, ProcessesConfig, Sourced,
@@ -42,6 +43,7 @@ use crate::procs::{self, CommandError, Listed, Process, ProcessGroup, SourceErro
 use crate::proxy::ca::{CaError, TlsFiles};
 use crate::store::{NewSession, SessionRecord, SessionRow, StoreError};
 use crate::workflows::OUTPUT_SHOWN;
+use crate::workflows::agent;
 use crate::workflows::database::{self, ReadConnectionError};
 use crate::workflows::hooks::{self, HookError};
 use crate::workflows::values::{SessionValues, path_name};
@@ -55,10 +57,12 @@ pub(super) fn default_routed_process() -> ProcessName {
 /// How long the routed process gets to start accepting connections.
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Creates the session, with `agent`, its key and first prompt, as its agent.
 pub(crate) async fn run(
     core: &Core,
     name: &ProjectName,
     branch: &str,
+    agent: Option<(AgentKey, Option<String>)>,
 ) -> Result<SessionRecord, ApiError> {
     let _workflow = core.begin_workflow().await?;
 
@@ -69,6 +73,9 @@ pub(crate) async fn run(
             .await?
             .ok_or_else(|| ApiError::not_found(format!("there is no project {name}")))?
     };
+    if let Some((key, _)) = &agent {
+        agent::check_detected(core, key).await?;
+    }
     let repo = &project.path;
     if !git::is_valid_branch_name(&core.host_env, repo, branch)
         .await
@@ -99,12 +106,13 @@ pub(crate) async fn run(
     let slug = free_slug(core, &project.name, project.id, branch).await?;
     let worktree = core.home.worktree(&project.name, &slug);
     let session = {
-        let (project, slug, branch, base, worktree) = (
+        let (project, slug, branch, base, worktree, agent) = (
             project.clone(),
             slug.clone(),
             branch.to_owned(),
             base.clone(),
             worktree.clone(),
+            agent.clone(),
         );
         core.store
             .run(move |store| {
@@ -114,6 +122,7 @@ pub(crate) async fn run(
                     branch: &branch,
                     base_branch: &base,
                     worktree: &worktree,
+                    agent: agent.as_ref().map(|(key, prompt)| (key, prompt.as_deref())),
                 })
             })
             .await?
@@ -142,15 +151,19 @@ pub(crate) async fn run(
             ));
         }
     }
-    core.store
-        .run(move |store| store.session_record(&reference))
-        .await?
-        .ok_or_else(|| {
-            ApiError::new(
-                ErrorKind::Failed,
-                "the new session is missing from the store",
-            )
-        })
+    let record = core.record(&reference).await?;
+    start_agent(core, &reference, &record).await;
+    Ok(record)
+}
+
+/// Starts the new session's agent, if it has one (SE-10). The session is set up all the
+/// same when it can't start: its agent can start later.
+async fn start_agent(core: &Core, reference: &SessionRef, record: &SessionRecord) {
+    if record.row.agent.is_some()
+        && let Err(error) = agent::launch(core, reference, record).await
+    {
+        warn!(session = %reference, error = %error, "could not start a new session's agent");
+    }
 }
 
 /// The steps after the session is in the store. Stops at the first failure, leaving what

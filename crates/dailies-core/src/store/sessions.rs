@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use dailies_domain::agent::AgentKey;
 use dailies_domain::environment::ProcessName;
 use dailies_domain::naming::{SessionRef, SessionSlug};
 use dailies_domain::project::ProjectId;
@@ -33,6 +34,21 @@ pub(crate) struct SessionRow {
     /// Why the session is broken: set up, but missing what its environment needs to start,
     /// such as its worktree.
     pub(crate) broken: Option<String>,
+    /// The session's agent, if it has one.
+    pub(crate) agent: Option<SessionAgent>,
+}
+
+/// A session's agent, as the store holds it (SE-10).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SessionAgent {
+    /// The key of the agent definition it launches with.
+    pub(crate) key: AgentKey,
+    /// What its first launch is sent.
+    pub(crate) first_prompt: Option<String>,
+    /// It has launched before, so it launches without the first prompt.
+    pub(crate) launched: bool,
+    /// The name of the custom agent the key names, when there is one.
+    pub(crate) custom_name: Option<String>,
 }
 
 impl SessionRow {
@@ -66,12 +82,16 @@ pub(crate) struct NewSession<'a> {
     pub(crate) branch: &'a str,
     pub(crate) base_branch: &'a str,
     pub(crate) worktree: &'a Path,
+    /// The agent's key and first prompt.
+    pub(crate) agent: Option<(&'a AgentKey, Option<&'a str>)>,
 }
 
 const SELECT_SESSIONS: &str = "
     SELECT s.id, s.slug, s.branch, s.base_branch, s.worktree, s.setup, s.setup_error,
-           s.database, s.stopped, s.broken, p.id, p.name, p.path
-    FROM sessions s JOIN projects p ON p.id = s.project_id";
+           s.database, s.stopped, s.broken, p.id, p.name, p.path,
+           s.agent, s.agent_prompt, s.agent_launched, a.name
+    FROM sessions s JOIN projects p ON p.id = s.project_id
+    LEFT JOIN agents a ON a.key = s.agent";
 
 impl Store {
     pub(crate) fn insert_session(
@@ -79,8 +99,9 @@ impl Store {
         new: &NewSession<'_>,
     ) -> Result<SessionRow, StoreError> {
         self.connection.execute(
-            "INSERT INTO sessions (project_id, slug, branch, base_branch, worktree, setup)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO sessions
+                 (project_id, slug, branch, base_branch, worktree, setup, agent, agent_prompt)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 new.project.id.0,
                 new.slug.as_str(),
@@ -88,6 +109,8 @@ impl Store {
                 new.base_branch,
                 path_text(new.worktree)?,
                 setup_text(SetupState::Creating),
+                new.agent.map(|(key, _)| key.as_str()),
+                new.agent.and_then(|(_, prompt)| prompt),
             ],
         )?;
         Ok(SessionRow {
@@ -102,6 +125,12 @@ impl Store {
             database: None,
             stopped: false,
             broken: None,
+            agent: new.agent.map(|(key, first_prompt)| SessionAgent {
+                key: key.clone(),
+                first_prompt: first_prompt.map(str::to_owned),
+                launched: false,
+                custom_name: None,
+            }),
         })
     }
 
@@ -224,6 +253,16 @@ impl Store {
         Ok(())
     }
 
+    /// Records that `session`'s agent has launched, so it launches without its first prompt
+    /// from now on.
+    pub(crate) fn set_agent_launched(&mut self, session: SessionId) -> Result<(), StoreError> {
+        self.connection.execute(
+            "UPDATE sessions SET agent_launched = 1 WHERE id = ?1",
+            [session.0],
+        )?;
+        Ok(())
+    }
+
     /// Marks sessions whose setup never finished, because the host stopped during it, as
     /// failed. Returns how many there were.
     pub(crate) fn fail_unfinished_setups(&mut self, error: &str) -> Result<usize, StoreError> {
@@ -267,6 +306,10 @@ struct SessionColumns {
     stopped: bool,
     broken: Option<String>,
     project: ProjectColumns,
+    agent: Option<String>,
+    agent_prompt: Option<String>,
+    agent_launched: bool,
+    agent_name: Option<String>,
 }
 
 impl SessionColumns {
@@ -282,6 +325,19 @@ impl SessionColumns {
             "failed" => SetupState::Failed,
             other => return Err(corrupt(format!("unknown setup state `{other}`"))),
         };
+        let agent = self
+            .agent
+            .map(|key| {
+                key.parse()
+                    .map_err(|error| corrupt(format!("agent: {error}")))
+                    .map(|key| SessionAgent {
+                        key,
+                        first_prompt: self.agent_prompt,
+                        launched: self.agent_launched,
+                        custom_name: self.agent_name,
+                    })
+            })
+            .transpose()?;
         Ok(SessionRow {
             id: SessionId(self.id),
             project: self.project.parse()?,
@@ -294,6 +350,7 @@ impl SessionColumns {
             database: self.database,
             stopped: self.stopped,
             broken: self.broken,
+            agent,
         })
     }
 }
@@ -311,5 +368,9 @@ fn session_columns(row: &Row<'_>) -> rusqlite::Result<SessionColumns> {
         stopped: row.get(8)?,
         broken: row.get(9)?,
         project: project_columns_at(row, 10)?,
+        agent: row.get(13)?,
+        agent_prompt: row.get(14)?,
+        agent_launched: row.get(15)?,
+        agent_name: row.get(16)?,
     })
 }

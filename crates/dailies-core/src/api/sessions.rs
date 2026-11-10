@@ -1,23 +1,39 @@
 //! Worktree sessions (SE-2, SE-8, SE-11).
 
+use dailies_domain::agent::AgentKey;
 use dailies_domain::naming::{ProjectName, SessionRef};
 use serde::{Deserialize, Serialize};
 
 use super::{ApiError, Core, parse};
 use crate::store::SessionRecord;
-use crate::view_models::{CutView, LeftView, LossView, LossesView, OwnedView, SessionView};
+use crate::view_models::{
+    CutView, LeftView, LossView, LossesView, OwnedView, SessionStatus, SessionView,
+};
 use crate::workflows::{create_worktree, cut, stop_start};
 
 impl Core {
     /// Creates a worktree session of `project` on the new branch `branch` (SE-2): the
-    /// branch, its worktree, its processes and its route.
+    /// branch, its worktree, its processes and its route, then starts its agent, the one
+    /// `agent` names, if any (SE-10). Only the agent's first launch gets `first_prompt`.
+    /// An agent that doesn't exist or isn't detected, or a first prompt without an agent,
+    /// is refused before anything is created. A setup that fails doesn't start the agent,
+    /// which the session keeps, so it can start anyway.
     pub async fn create_session(
         &self,
         project: &str,
         branch: &str,
+        agent: Option<&str>,
+        first_prompt: Option<&str>,
     ) -> Result<SessionView, ApiError> {
         let project: ProjectName = parse(project)?;
-        let record = create_worktree::run(self, &project, branch).await?;
+        let agent: Option<AgentKey> = agent.map(parse).transpose()?;
+        if agent.is_none() && first_prompt.is_some() {
+            return Err(ApiError::invalid(
+                "a first prompt needs an agent to send it to",
+            ));
+        }
+        let agent = agent.map(|key| (key, first_prompt.map(str::to_owned)));
+        let record = create_worktree::run(self, &project, branch, agent).await?;
         Ok(self.view(&record))
     }
 
@@ -101,9 +117,20 @@ impl Core {
             .ok_or_else(|| ApiError::not_found(format!("there is no session {reference}")))
     }
 
-    pub(super) fn view(&self, record: &SessionRecord) -> SessionView {
+    pub(crate) fn view(&self, record: &SessionRecord) -> SessionView {
         let environments = self.environments();
-        SessionView::new(record, environments.get(&record.row.id), self.proxy_port)
+        let agents = self.agent_runners();
+        SessionView::new(
+            record,
+            environments.get(&record.row.id),
+            agents.get(&record.row.id),
+            self.proxy_port,
+        )
+    }
+
+    /// Where the session `record` holds is in its life.
+    pub(crate) fn status(&self, record: &SessionRecord) -> SessionStatus {
+        self.view(record).status
     }
 }
 

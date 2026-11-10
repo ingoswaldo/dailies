@@ -2,7 +2,7 @@
 //! shell and test that subscribes. A subscriber that falls behind misses the oldest events
 //! instead of holding up the actors that publish them.
 
-use dailies_domain::events::ProcessEvent;
+use dailies_domain::events::Event;
 use tokio::sync::broadcast;
 
 /// Events kept for a subscriber that hasn't read them yet.
@@ -10,19 +10,19 @@ const BACKLOG: usize = 256;
 
 /// Where actors publish what happened.
 #[derive(Debug, Clone)]
-pub(crate) struct EventBus(broadcast::Sender<ProcessEvent>);
+pub(crate) struct EventBus(broadcast::Sender<Event>);
 
 impl EventBus {
     pub(crate) fn new() -> Self {
         Self(broadcast::Sender::new(BACKLOG))
     }
 
-    pub(crate) fn publish(&self, event: ProcessEvent) {
+    pub(crate) fn publish(&self, event: impl Into<Event>) {
         // Fails only when nobody subscribes, and then nobody misses it.
-        let _ = self.0.send(event);
+        let _ = self.0.send(event.into());
     }
 
-    pub(crate) fn subscribe(&self) -> broadcast::Receiver<ProcessEvent> {
+    pub(crate) fn subscribe(&self) -> broadcast::Receiver<Event> {
         self.0.subscribe()
     }
 }

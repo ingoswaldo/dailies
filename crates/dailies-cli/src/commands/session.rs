@@ -20,7 +20,8 @@ const STARTUP_WATCH: Duration = Duration::from_secs(2);
 /// `dailies session create <project> <branch>`.
 pub(crate) fn create(project: &str, branch: &str) -> anyhow::Result<()> {
     let client = super::client()?;
-    let session = watch_startup(&client, client.create_session(project, branch)?)?;
+    let created = client.create_session(project, branch, None, None)?;
+    let session = watch_startup(&client, created)?;
     output::line(&format!(
         "Created the session {} on the new branch {}, from {}",
         session.reference(),

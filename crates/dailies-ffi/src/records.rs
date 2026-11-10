@@ -250,6 +250,15 @@ pub enum EventView {
         process: String,
         status: String,
     },
+    AgentStarted {
+        session: String,
+        pid: u32,
+    },
+    AgentExited {
+        session: String,
+        code: Option<i32>,
+        status: String,
+    },
 }
 
 impl From<view_models::EventView> for EventView {
@@ -294,6 +303,16 @@ impl From<view_models::EventView> for EventView {
             } => Self::ProcessStopped {
                 session,
                 process,
+                status,
+            },
+            Core::AgentStarted { session, pid } => Self::AgentStarted { session, pid },
+            Core::AgentExited {
+                session,
+                code,
+                status,
+            } => Self::AgentExited {
+                session,
+                code,
                 status,
             },
         }

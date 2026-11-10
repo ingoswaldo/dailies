@@ -44,7 +44,7 @@ async fn the_loss_list_names_the_unmerged_commits_and_the_uncommitted_files() {
     host.core().add_project(&repo).await.unwrap();
     let session = host
         .core()
-        .create_session("losses", "feat-x")
+        .create_session("losses", "feat-x", None, None)
         .await
         .unwrap();
     let worktree = &session.worktree;
@@ -107,7 +107,7 @@ async fn a_branch_without_an_ownership_record_is_neither_listed_nor_removed() {
     host.core().add_project(&repo).await.unwrap();
     let session = host
         .core()
-        .create_session("unrecorded", "feat-x")
+        .create_session("unrecorded", "feat-x", None, None)
         .await
         .unwrap();
     fs::write(session.worktree.join("cart.txt"), "a cart\n").unwrap();
@@ -143,7 +143,7 @@ async fn a_half_created_session_lists_and_cuts_only_what_its_setup_made() {
     support::commit_config(&repo, "[processes]\nweb = \"exit 3\"\n");
     host.core().add_project(&repo).await.unwrap();
     host.core()
-        .create_session("half", "feat-x")
+        .create_session("half", "feat-x", None, None)
         .await
         .unwrap_err();
 
@@ -177,7 +177,7 @@ async fn a_worktree_git_cannot_read_is_listed_as_unknown_and_the_session_can_sti
     host.core().add_project(&repo).await.unwrap();
     let session = host
         .core()
-        .create_session("unreadable", "feat-x")
+        .create_session("unreadable", "feat-x", None, None)
         .await
         .unwrap();
     fs::remove_file(session.worktree.join(".git")).unwrap();
