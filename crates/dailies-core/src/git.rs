@@ -1,4 +1,4 @@
-//! Git, by running the `git` binary (architecture §4.2).
+//! Git, by running the `git` binary with the host's variables (architecture §4.2).
 
 mod status;
 
@@ -7,26 +7,40 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
-use tokio::process::Command;
 use tracing::debug;
+
+use crate::host::env::HostEnv;
 
 pub(crate) use status::{uncommitted_files, unmerged_commits};
 
 /// The top-level folder of the work tree that contains `path`.
-pub(crate) async fn toplevel(path: &Path) -> Result<PathBuf, GitError> {
-    git(path, ["rev-parse", "--show-toplevel"])
+pub(crate) async fn toplevel(host_env: &HostEnv, path: &Path) -> Result<PathBuf, GitError> {
+    git(host_env, path, ["rev-parse", "--show-toplevel"])
         .await
         .map(PathBuf::from)
 }
 
 /// The branch the work tree at `repo` has checked out, or `None` when `HEAD` is detached.
-pub(crate) async fn current_branch(repo: &Path) -> Result<Option<String>, GitError> {
-    git_if(repo, ["symbolic-ref", "--quiet", "--short", "HEAD"]).await
+pub(crate) async fn current_branch(
+    host_env: &HostEnv,
+    repo: &Path,
+) -> Result<Option<String>, GitError> {
+    git_if(
+        host_env,
+        repo,
+        ["symbolic-ref", "--quiet", "--short", "HEAD"],
+    )
+    .await
 }
 
-pub(crate) async fn branch_exists(repo: &Path, branch: &str) -> Result<bool, GitError> {
+pub(crate) async fn branch_exists(
+    host_env: &HostEnv,
+    repo: &Path,
+    branch: &str,
+) -> Result<bool, GitError> {
     let reference = format!("refs/heads/{branch}");
     let found = git_if(
+        host_env,
         repo,
         ["show-ref", "--verify", "--quiet", reference.as_str()],
     )
@@ -37,36 +51,66 @@ pub(crate) async fn branch_exists(repo: &Path, branch: &str) -> Result<bool, Git
 /// Whether the commit `HEAD` names in `repo` has the file at `path`, relative to the top
 /// of the work tree. A file that is only staged, untracked or ignored isn't there, nor is
 /// any file before the first commit.
-pub(crate) async fn is_committed(repo: &Path, path: &str) -> Result<bool, GitError> {
+pub(crate) async fn is_committed(
+    host_env: &HostEnv,
+    repo: &Path,
+    path: &str,
+) -> Result<bool, GitError> {
     let object = format!("HEAD:{path}");
-    let found = git_if(repo, ["rev-parse", "--verify", "--quiet", object.as_str()]).await?;
+    let found = git_if(
+        host_env,
+        repo,
+        ["rev-parse", "--verify", "--quiet", object.as_str()],
+    )
+    .await?;
     Ok(found.is_some())
 }
 
 /// Whether git accepts `name` as the name of a new branch.
-pub(crate) async fn is_valid_branch_name(repo: &Path, name: &str) -> Result<bool, GitError> {
+pub(crate) async fn is_valid_branch_name(
+    host_env: &HostEnv,
+    repo: &Path,
+    name: &str,
+) -> Result<bool, GitError> {
     // `git branch` reads a leading `-` as an option and refuses `HEAD`; check-ref-format
     // accepts both as parts of a ref name.
     if name.starts_with('-') || name == "HEAD" {
         return Ok(false);
     }
     let reference = format!("refs/heads/{name}");
-    Ok(git_if(repo, ["check-ref-format", reference.as_str()])
-        .await?
-        .is_some())
+    Ok(
+        git_if(host_env, repo, ["check-ref-format", reference.as_str()])
+            .await?
+            .is_some(),
+    )
 }
 
 /// Creates `branch` at the tip of the local branch `base`, without tracking it.
-pub(crate) async fn create_branch(repo: &Path, branch: &str, base: &str) -> Result<(), GitError> {
+pub(crate) async fn create_branch(
+    host_env: &HostEnv,
+    repo: &Path,
+    branch: &str,
+    base: &str,
+) -> Result<(), GitError> {
     let base = format!("refs/heads/{base}");
-    git(repo, ["branch", "--no-track", branch, base.as_str()])
-        .await
-        .map(drop)
+    git(
+        host_env,
+        repo,
+        ["branch", "--no-track", branch, base.as_str()],
+    )
+    .await
+    .map(drop)
 }
 
 /// Checks the existing `branch` out in a new worktree at `path`.
-pub(crate) async fn add_worktree(repo: &Path, path: &Path, branch: &str) -> Result<(), GitError> {
+pub(crate) async fn add_worktree(
+    host_env: &HostEnv,
+    repo: &Path,
+    path: &Path,
+    branch: &str,
+) -> Result<(), GitError> {
     git(
+        host_env,
         repo,
         [
             OsStr::new("worktree"),
@@ -82,11 +126,16 @@ pub(crate) async fn add_worktree(repo: &Path, path: &Path, branch: &str) -> Resu
 /// Removes the worktree at `path`, uncommitted changes included. A worktree git no longer
 /// knows is already gone. Never `git worktree prune`: that forgets every worktree whose
 /// folder is missing, including ones Dailies didn't create.
-pub(crate) async fn remove_worktree(repo: &Path, path: &Path) -> Result<(), GitError> {
-    if !has_worktree(repo, path).await? {
+pub(crate) async fn remove_worktree(
+    host_env: &HostEnv,
+    repo: &Path,
+    path: &Path,
+) -> Result<(), GitError> {
+    if !has_worktree(host_env, repo, path).await? {
         return Ok(());
     }
     git(
+        host_env,
         repo,
         [
             OsStr::new("worktree"),
@@ -100,8 +149,8 @@ pub(crate) async fn remove_worktree(repo: &Path, path: &Path) -> Result<(), GitE
 }
 
 /// Whether git lists a worktree at `path` for `repo`, folder present or not.
-async fn has_worktree(repo: &Path, path: &Path) -> Result<bool, GitError> {
-    let list = git(repo, ["worktree", "list", "--porcelain"]).await?;
+async fn has_worktree(host_env: &HostEnv, repo: &Path, path: &Path) -> Result<bool, GitError> {
+    let list = git(host_env, repo, ["worktree", "list", "--porcelain"]).await?;
     Ok(list
         .lines()
         .filter_map(|line| line.strip_prefix("worktree "))
@@ -109,34 +158,40 @@ async fn has_worktree(repo: &Path, path: &Path) -> Result<bool, GitError> {
 }
 
 /// Deletes `branch`, merged or not. A branch that is already gone is left that way.
-pub(crate) async fn delete_branch(repo: &Path, branch: &str) -> Result<(), GitError> {
-    if branch_exists(repo, branch).await? {
-        git(repo, ["branch", "-D", branch]).await.map(drop)
+pub(crate) async fn delete_branch(
+    host_env: &HostEnv,
+    repo: &Path,
+    branch: &str,
+) -> Result<(), GitError> {
+    if branch_exists(host_env, repo, branch).await? {
+        git(host_env, repo, ["branch", "-D", branch])
+            .await
+            .map(drop)
     } else {
         Ok(())
     }
 }
 
 /// Runs `git -C <repo> <args>` and returns its trimmed standard output.
-async fn git<I, S>(repo: &Path, args: I) -> Result<String, GitError>
+async fn git<I, S>(host_env: &HostEnv, repo: &Path, args: I) -> Result<String, GitError>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    git_untrimmed(repo, args)
+    git_untrimmed(host_env, repo, args)
         .await
         .map(|output| output.trim().to_owned())
 }
 
 /// Like [`git`], but its standard output exactly as git wrote it, for output whose leading
 /// spaces mean something.
-async fn git_untrimmed<I, S>(repo: &Path, args: I) -> Result<String, GitError>
+async fn git_untrimmed<I, S>(host_env: &HostEnv, repo: &Path, args: I) -> Result<String, GitError>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
     let args: Vec<S> = args.into_iter().collect();
-    let output = run(repo, &args).await?;
+    let output = run(host_env, repo, &args).await?;
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {
@@ -145,13 +200,13 @@ where
 }
 
 /// Like [`git`], but exit status 1 means "no" (`None`) rather than failure.
-async fn git_if<I, S>(repo: &Path, args: I) -> Result<Option<String>, GitError>
+async fn git_if<I, S>(host_env: &HostEnv, repo: &Path, args: I) -> Result<Option<String>, GitError>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
     let args: Vec<S> = args.into_iter().collect();
-    let output = run(repo, &args).await?;
+    let output = run(host_env, repo, &args).await?;
     match output.status.code() {
         Some(0) => Ok(Some(
             String::from_utf8_lossy(&output.stdout).trim().to_owned(),
@@ -161,9 +216,14 @@ where
     }
 }
 
-async fn run<S: AsRef<OsStr>>(repo: &Path, args: &[S]) -> Result<Output, GitError> {
+async fn run<S: AsRef<OsStr>>(
+    host_env: &HostEnv,
+    repo: &Path,
+    args: &[S],
+) -> Result<Output, GitError> {
     debug!(repo = %repo.display(), args = %shown(args), "running git");
-    Command::new("git")
+    host_env
+        .command("git")
         .arg("-C")
         .arg(repo)
         .args(args)

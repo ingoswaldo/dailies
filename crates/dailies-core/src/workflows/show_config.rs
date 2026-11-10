@@ -34,7 +34,7 @@ pub(crate) async fn run(core: &Core, name: &ProjectName) -> Result<Shown, ApiErr
     let is_file_uncommitted = config::has_file(main_checkout)
         .await
         .map_err(|error| config_failed(&error))?
-        && !git::is_committed(main_checkout, FILE)
+        && !git::is_committed(&core.host_env, main_checkout, FILE)
             .await
             .map_err(|error| ApiError::failed("git failed", &error))?;
     Ok(Shown {

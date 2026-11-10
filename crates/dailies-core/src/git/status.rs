@@ -4,24 +4,26 @@ use std::path::Path;
 
 use dailies_domain::policies::destructive::Commit;
 
-use super::{GitError, branch_exists, git, git_untrimmed};
+use super::{GitError, HostEnv, branch_exists, git, git_untrimmed};
 
 /// The commits on `branch` that `base` doesn't have, newest first. When `base` no longer
 /// exists, the commits no other local branch has.
 pub(crate) async fn unmerged_commits(
+    host_env: &HostEnv,
     repo: &Path,
     branch: &str,
     base: &str,
 ) -> Result<Vec<Commit>, GitError> {
     let format = "--format=%h%x00%s";
     let branch_ref = format!("refs/heads/{branch}");
-    let log = if branch_exists(repo, base).await? {
+    let log = if branch_exists(host_env, repo, base).await? {
         let range = format!("refs/heads/{base}..{branch_ref}");
-        git(repo, ["log", format, range.as_str(), "--"]).await?
+        git(host_env, repo, ["log", format, range.as_str(), "--"]).await?
     } else {
         // Relative to refs/heads, as --branches wants it; a branch name has no glob characters.
         let others = format!("--exclude={branch}");
         git(
+            host_env,
             repo,
             [
                 "log",
@@ -47,8 +49,12 @@ pub(crate) async fn unmerged_commits(
 
 /// The files in the worktree at `worktree` whose changes aren't committed, staged or not,
 /// untracked ones included and ignored ones left out, relative to the worktree.
-pub(crate) async fn uncommitted_files(worktree: &Path) -> Result<Vec<String>, GitError> {
+pub(crate) async fn uncommitted_files(
+    host_env: &HostEnv,
+    worktree: &Path,
+) -> Result<Vec<String>, GitError> {
     let status = git_untrimmed(
+        host_env,
         worktree,
         [
             // Leaves the index alone, so an agent using git in the worktree isn't locked out.

@@ -12,6 +12,7 @@ use tokio::task::JoinSet;
 use super::logs::EnvironmentLogs;
 use super::process::{Crash, Owner, Process, Restarter};
 use crate::events::EventBus;
+use crate::host::env::HostEnv;
 
 /// Lines kept per process.
 const LOG_LINES: usize = 2_000;
@@ -20,19 +21,22 @@ const LOG_LINES: usize = 2_000;
 #[derive(Debug)]
 pub(crate) struct ProcessGroup {
     owner: Owner,
+    /// The variables its processes run with, before their own.
+    host_env: HostEnv,
     processes: Vec<Process>,
 }
 
 impl ProcessGroup {
-    /// An environment of `session` with no processes yet, whose processes publish to
-    /// `events`.
-    pub(crate) fn new(session: SessionRef, events: EventBus) -> Self {
+    /// An environment of `session` with no processes yet, whose processes run with
+    /// `host_env` and publish to `events`.
+    pub(crate) fn new(session: SessionRef, events: EventBus, host_env: HostEnv) -> Self {
         Self {
             owner: Owner {
                 session,
                 events,
                 logs: EnvironmentLogs::new(LOG_LINES),
             },
+            host_env,
             processes: Vec::new(),
         }
     }
@@ -47,7 +51,15 @@ impl ProcessGroup {
         port: u16,
         variables: &BTreeMap<String, String>,
     ) -> io::Result<()> {
-        let process = Process::spawn(name, command, dir, port, variables, self.owner.clone())?;
+        let process = Process::spawn(
+            name,
+            command,
+            dir,
+            port,
+            variables,
+            &self.host_env,
+            self.owner.clone(),
+        )?;
         self.processes.push(process);
         Ok(())
     }

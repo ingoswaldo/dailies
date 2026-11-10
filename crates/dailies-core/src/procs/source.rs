@@ -9,6 +9,7 @@ use dailies_domain::environment::{ProcessNameError, ProcessSourceKind, ProcessSp
 use serde::Deserialize;
 
 use super::command::capture;
+use crate::host::env::HostEnv;
 
 /// Output lines shown when listing the processes fails.
 const OUTPUT_SHOWN: usize = 10;
@@ -21,9 +22,14 @@ pub(crate) enum Listed {
     Missing,
 }
 
-/// Runs the source's list command in `checkout` and reads the processes it prints.
-pub(crate) async fn list(kind: ProcessSourceKind, checkout: &Path) -> Result<Listed, SourceError> {
-    let output = capture(kind.list_command(), checkout)
+/// Runs the source's list command in `checkout`, with the host's variables, and reads the
+/// processes it prints.
+pub(crate) async fn list(
+    host_env: &HostEnv,
+    kind: ProcessSourceKind,
+    checkout: &Path,
+) -> Result<Listed, SourceError> {
+    let output = capture(host_env, kind.list_command(), checkout)
         .await
         .map_err(SourceError::Run)?;
     if !output.status.success() {

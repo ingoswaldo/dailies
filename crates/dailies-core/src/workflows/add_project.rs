@@ -17,7 +17,7 @@ pub(crate) async fn run(core: &Core, path: &Path) -> Result<ProjectRow, ApiError
     let path = tokio::fs::canonicalize(path)
         .await
         .map_err(|error| ApiError::invalid(format!("can't add {shown}: {error}")))?;
-    let toplevel = match git::toplevel(&path).await {
+    let toplevel = match git::toplevel(&core.host_env, &path).await {
         Ok(toplevel) => tokio::fs::canonicalize(&toplevel).await.unwrap_or(toplevel),
         Err(GitError::Failed { .. }) => {
             return Err(ApiError::invalid(format!(

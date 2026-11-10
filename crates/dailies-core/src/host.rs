@@ -2,6 +2,7 @@
 //! the store, restores the sessions that were running when the last host stopped (SE-7),
 //! and runs the proxy and the control endpoint until it is told to stop.
 
+pub(crate) mod env;
 pub(crate) mod lock;
 
 use std::error::Error;
@@ -14,6 +15,7 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
+use self::env::HostEnv;
 use self::lock::{HostInfo, HostLock, LockError};
 use crate::DailiesHome;
 use crate::app::Core;
@@ -99,6 +101,7 @@ impl Host {
             routes,
             certificates,
             proxy_addr.port(),
+            HostEnv::inherited(),
         ));
 
         // On a free port; clients find it in the lock file.

@@ -44,7 +44,7 @@ impl Core {
     /// so listing again is a rescan.
     pub async fn agents(&self) -> Result<Vec<AgentView>, ApiError> {
         let agents = self.store.run(|store| all_agents(store)).await?;
-        detect_all(agents).await
+        detect_all(agents, self.host_env.path()).await
     }
 
     /// Adds a custom agent. Its name, trimmed, must not be empty or another agent's,
@@ -68,7 +68,7 @@ impl Core {
                 Ok(Ok(added))
             })
             .await??;
-        detect_one(added).await
+        detect_one(added, self.host_env.path()).await
     }
 
     /// Changes the custom agent `key` names; its key stays. Built-in agents can't be
@@ -97,7 +97,7 @@ impl Core {
                 Ok(Ok(edited))
             })
             .await??;
-        detect_one(edited).await
+        detect_one(edited, self.host_env.path()).await
     }
 
     /// Removes the custom agent `key` names, and returns it. Built-in agents can't be
@@ -119,7 +119,7 @@ impl Core {
                 Ok(Ok(agent))
             })
             .await??;
-        detect_one(removed).await
+        detect_one(removed, self.host_env.path()).await
     }
 }
 
@@ -130,26 +130,20 @@ fn all_agents(store: &Store) -> Result<Vec<AgentDefinition>, StoreError> {
     Ok(agents)
 }
 
-/// The `PATH` the host looks for agents on: for now the one it inherited, the
-/// environment its agents will start with.
-fn host_path() -> OsString {
-    std::env::var_os("PATH").unwrap_or_default()
-}
-
-/// The views of `agents`, each with where its command was found. Detection looks at
-/// files, so it runs on the blocking pool.
-async fn detect_all(agents: Vec<AgentDefinition>) -> Result<Vec<AgentView>, ApiError> {
-    tokio::task::spawn_blocking(move || {
-        let path = host_path();
-        agents.iter().map(|agent| detected(agent, &path)).collect()
-    })
-    .await
-    .map_err(|error| ApiError::failed("could not look for the agents", &error))
+/// The views of `agents`, each with where its command was found on `path`. Detection
+/// looks at files, so it runs on the blocking pool.
+async fn detect_all(
+    agents: Vec<AgentDefinition>,
+    path: OsString,
+) -> Result<Vec<AgentView>, ApiError> {
+    tokio::task::spawn_blocking(move || agents.iter().map(|agent| detected(agent, &path)).collect())
+        .await
+        .map_err(|error| ApiError::failed("could not look for the agents", &error))
 }
 
 /// [`detect_all`] for one agent.
-async fn detect_one(agent: AgentDefinition) -> Result<AgentView, ApiError> {
-    tokio::task::spawn_blocking(move || detected(&agent, &host_path()))
+async fn detect_one(agent: AgentDefinition, path: OsString) -> Result<AgentView, ApiError> {
+    tokio::task::spawn_blocking(move || detected(&agent, &path))
         .await
         .map_err(|error| ApiError::failed("could not look for the agent", &error))
 }

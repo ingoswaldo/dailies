@@ -30,6 +30,7 @@ use tracing::{debug, info, warn};
 
 use super::logs::{EnvironmentLogs, LineSource, LogBuffer};
 use crate::events::EventBus;
+use crate::host::env::HostEnv;
 
 /// Longer lines are cut, so a process that never writes a newline can't fill the memory.
 const MAX_LINE_BYTES: usize = 16 * 1024;
@@ -93,14 +94,15 @@ pub(crate) struct Process {
 }
 
 impl Process {
-    /// Runs `command` with `sh -c` in `dir`, with `variables` added to the environment it
-    /// inherits, and keeps it running. Fails only when the first run can't start.
+    /// Runs `command` with `sh -c` in `dir`, with `variables` added to the host's, and
+    /// keeps it running. Fails only when the first run can't start.
     pub(crate) fn spawn(
         name: ProcessName,
         command: &str,
         dir: &Path,
         port: u16,
         variables: &BTreeMap<String, String>,
+        host_env: &HostEnv,
         owner: Owner,
     ) -> io::Result<Self> {
         let logs = owner.logs.clone();
@@ -109,6 +111,7 @@ impl Process {
             command: command.to_owned(),
             dir: dir.to_owned(),
             variables: variables.clone(),
+            host_env: host_env.clone(),
             owner,
         };
         // Commands can carry secrets (`API_KEY=… php …`), so only debug logs show them.
@@ -248,6 +251,7 @@ struct Launch {
     command: String,
     dir: PathBuf,
     variables: BTreeMap<String, String>,
+    host_env: HostEnv,
     owner: Owner,
 }
 
@@ -264,7 +268,7 @@ struct Running {
 impl Launch {
     /// Starts a run, with its output going to the process's logs.
     fn start(&self) -> io::Result<Running> {
-        let mut child = shell(&self.command, &self.dir)
+        let mut child = shell(&self.host_env, &self.command, &self.dir)
             .envs(&self.variables)
             .spawn()?;
         let pid = child.id().expect("a child that was just spawned has an id");
@@ -329,12 +333,12 @@ impl Launch {
             session = %self.owner.session,
             process = %self.name,
             status,
-            path = std::env::var("PATH").unwrap_or_default(),
+            path = %self.host_env.path().to_string_lossy(),
             "a process's command wasn't found; it won't start again until it is restarted"
         );
         self.note(format!(
             "crashed ({status}): its command wasn't found, so it won't start again on its own; \
-             once the command is on the PATH `dailies serve` runs with, `dailies session \
+             once the command is on the PATH the Dailies host runs with, `dailies session \
              restart {} {}` starts it",
             self.owner.session, self.name
         ));
@@ -544,11 +548,11 @@ fn wait_text(wait: Duration) -> String {
     }
 }
 
-/// `sh -c command` in `dir`, in a process group of its own, with no input and its output
-/// piped. Killed when dropped: a backstop for when the host's runtime goes away without
-/// stopping it.
-pub(super) fn shell(command: &str, dir: &Path) -> Command {
-    let mut shell = Command::new("/bin/sh");
+/// `sh -c command` in `dir` with the host's variables, in a process group of its own, with
+/// no input and its output piped. Killed when dropped: a backstop for when the host's
+/// runtime goes away without stopping it.
+pub(super) fn shell(host_env: &HostEnv, command: &str, dir: &Path) -> Command {
+    let mut shell = host_env.command("/bin/sh");
     shell
         .arg("-c")
         .arg(command)
