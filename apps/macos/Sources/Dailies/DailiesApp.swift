@@ -137,6 +137,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             alert.messageText = "Quit Dailies and stop \(counted(stops.sessions.count, "session"))?"
             var text = "Their processes stop now and start again when you open Dailies."
+            if stops.sessions.contains(where: \.hasAgentRunning) {
+                text += " Their agents stop and don't start again on their own."
+            }
             if stops.sessions.contains(where: { $0.status == .creating }) {
                 text += " A setup still running stops, and its session fails."
             }
