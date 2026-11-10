@@ -98,13 +98,23 @@ enum ConfigCommand {
 #[derive(Debug, Subcommand)]
 enum SessionCommand {
     /// Create a worktree session on a new branch, from the main checkout's current branch,
-    /// and start its processes.
+    /// and start its processes, then its agent, if it has one.
     Create {
         /// The project's name.
         project: String,
         /// The new branch. It must not exist yet.
         branch: String,
+        /// The key of the session's agent (see `dailies agent list`). It must be found on
+        /// the PATH the Dailies host runs with.
+        #[arg(long, value_name = "KEY")]
+        agent: Option<String>,
+        /// The agent's first prompt, sent only on its first launch.
+        #[arg(long, value_name = "TEXT", requires = "agent")]
+        prompt: Option<String>,
     },
+    /// Start or stop a session's agent.
+    #[command(subcommand)]
+    Agent(SessionAgentCommand),
     /// List every session.
     List,
     /// Stop a session's processes, keeping its worktree, branch, session database, ports
@@ -135,6 +145,21 @@ enum SessionCommand {
         /// Don't ask for confirmation, and cut even when a `before_delete` hook fails.
         #[arg(long)]
         yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum SessionAgentCommand {
+    /// Start the session's agent with its agent definition as it is now, without the first
+    /// prompt once it has launched before. A session whose setup failed starts it anyway.
+    Start {
+        /// The session, as <project>/<slug>.
+        session: String,
+    },
+    /// Stop the session's agent, leaving its environment running.
+    Stop {
+        /// The session, as <project>/<slug>.
+        session: String,
     },
 }
 
@@ -218,8 +243,17 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
         } => commands::serve::run(proxy_port, http_port),
         Command::Project(ProjectCommand::Add { path }) => commands::project::add(&path),
         Command::Config(ConfigCommand::Show { project }) => commands::config::show(&project),
-        Command::Session(SessionCommand::Create { project, branch }) => {
-            commands::session::create(&project, &branch)
+        Command::Session(SessionCommand::Create {
+            project,
+            branch,
+            agent,
+            prompt,
+        }) => commands::session::create(&project, &branch, agent.as_deref(), prompt.as_deref()),
+        Command::Session(SessionCommand::Agent(SessionAgentCommand::Start { session })) => {
+            commands::session::start_agent(&session)
+        }
+        Command::Session(SessionCommand::Agent(SessionAgentCommand::Stop { session })) => {
+            commands::session::stop_agent(&session)
         }
         Command::Session(SessionCommand::List) => commands::session::list(),
         Command::Session(SessionCommand::Stop { session }) => commands::session::stop(&session),

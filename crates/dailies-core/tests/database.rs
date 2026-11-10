@@ -96,7 +96,11 @@ async fn a_cloned_session_database_has_the_main_checkouts_data_and_keeps_its_wri
     let host = TestHost::start().await;
     let repo = sqlite_project(&host, "clone", "clone", "").await;
 
-    let session = host.core().create_session("clone", "feat-x").await.unwrap();
+    let session = host
+        .core()
+        .create_session("clone", "feat-x", None, None)
+        .await
+        .unwrap();
 
     let file = session.worktree.join("database/database.sqlite");
     assert_eq!(
@@ -137,7 +141,11 @@ async fn after_runs_against_the_session_database_once_the_env_file_names_it() {
     let host = TestHost::start().await;
     let repo = sqlite_project(&host, "after", "clone", MIGRATE).await;
 
-    let session = host.core().create_session("after", "feat-x").await.unwrap();
+    let session = host
+        .core()
+        .create_session("after", "feat-x", None, None)
+        .await
+        .unwrap();
 
     assert_eq!(
         tables(&session.worktree.join("database/database.sqlite")),
@@ -152,7 +160,11 @@ async fn an_empty_session_database_starts_with_no_tables_and_after_migrates_it()
     let host = TestHost::start().await;
     let repo = sqlite_project(&host, "empty", "empty", MIGRATE).await;
 
-    let session = host.core().create_session("empty", "feat-x").await.unwrap();
+    let session = host
+        .core()
+        .create_session("empty", "feat-x", None, None)
+        .await
+        .unwrap();
 
     let file = session.worktree.join("database/database.sqlite");
     assert_eq!(tables(&file), ["migrations"]);
@@ -167,7 +179,7 @@ async fn a_shared_session_uses_the_main_checkouts_file_owns_no_database_and_skip
 
     let session = host
         .core()
-        .create_session("shared", "feat-x")
+        .create_session("shared", "feat-x", None, None)
         .await
         .unwrap();
 
@@ -199,7 +211,11 @@ async fn a_shared_session_uses_the_main_checkouts_file_owns_no_database_and_skip
 async fn cutting_removes_the_session_database_and_leaves_the_main_checkouts() {
     let host = TestHost::start().await;
     let repo = sqlite_project(&host, "cut", "clone", "").await;
-    let session = host.core().create_session("cut", "feat-x").await.unwrap();
+    let session = host
+        .core()
+        .create_session("cut", "feat-x", None, None)
+        .await
+        .unwrap();
     let file = session.worktree.join("database/database.sqlite");
 
     let cut = host
@@ -219,7 +235,7 @@ async fn cutting_never_deletes_the_main_checkouts_file_when_the_sessions_path_no
     let repo = sqlite_project(&host, "relinked", "clone", "").await;
     let session = host
         .core()
-        .create_session("relinked", "feat-x")
+        .create_session("relinked", "feat-x", None, None)
         .await
         .unwrap();
     // Something in the session swaps its database folder for a link to the main checkout's.
@@ -250,7 +266,7 @@ async fn a_worktree_that_already_has_the_database_file_fails_setup_and_main_stay
 
     let error = host
         .core()
-        .create_session("linked", "feat-x")
+        .create_session("linked", "feat-x", None, None)
         .await
         .unwrap_err();
 
@@ -284,7 +300,7 @@ async fn a_session_database_no_env_value_names_fails_setup_before_after_could_re
 
     let error = host
         .core()
-        .create_session("unnamed", "feat-x")
+        .create_session("unnamed", "feat-x", None, None)
         .await
         .unwrap_err();
 
@@ -297,7 +313,11 @@ async fn a_session_database_no_env_value_names_fails_setup_before_after_could_re
 async fn a_database_that_cannot_be_removed_is_reported_and_the_rest_of_the_cut_still_runs() {
     let host = TestHost::start().await;
     let repo = sqlite_project(&host, "stuck", "clone", "").await;
-    let session = host.core().create_session("stuck", "feat-x").await.unwrap();
+    let session = host
+        .core()
+        .create_session("stuck", "feat-x", None, None)
+        .await
+        .unwrap();
     let file = session.worktree.join("database/database.sqlite");
     // Something in the session swaps its database file for a folder, which a file
     // deletion can't remove.
@@ -351,7 +371,7 @@ async fn cutting_leaves_the_main_checkouts_files_branch_and_database_as_they_wer
     write(&repo.join("README.md"), "# changed in main\n");
     let session = host
         .core()
-        .create_session("untouched", "feat-x")
+        .create_session("untouched", "feat-x", None, None)
         .await
         .unwrap();
     write(

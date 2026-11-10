@@ -1,7 +1,7 @@
 //! Cut a worktree session (SE-8, NF-6): run its `before_delete` hooks (EN-8), stop its
-//! processes, then remove what it owns, newest first, and nothing else. Each ownership
-//! record is dropped only once its resource is gone, so a cut that stops halfway can simply
-//! be run again.
+//! agent and its processes, then remove what it owns, newest first, and nothing else. Each
+//! ownership record is dropped only once its resource is gone, so a cut that stops halfway
+//! can simply be run again.
 
 use std::path::Path;
 
@@ -148,6 +148,7 @@ pub(crate) async fn run(
             })?;
     }
 
+    core.stop_agent_of(session.id).await;
     let processes = core.environments().remove(&session.id);
     if let Some(processes) = processes {
         processes.stop().await;

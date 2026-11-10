@@ -2,7 +2,7 @@
 //! logs, and the events they publish.
 
 use dailies_domain::environment::ProcessName;
-use dailies_domain::events::ProcessEvent;
+use dailies_domain::events::Event;
 use dailies_domain::naming::SessionRef;
 use tokio::sync::broadcast;
 use tracing::warn;
@@ -59,7 +59,7 @@ impl Core {
     }
 
     /// Everything that happens in the host from now on, such as processes crashing and
-    /// starting again.
+    /// starting again, and agents starting and exiting.
     pub fn subscribe(&self) -> Events {
         Events(self.events.subscribe())
     }
@@ -77,7 +77,7 @@ pub(crate) fn not_running(reference: &SessionRef) -> ApiError {
 
 /// The host's events, from when [`Core::subscribe`] was called.
 #[derive(Debug)]
-pub struct Events(broadcast::Receiver<ProcessEvent>);
+pub struct Events(broadcast::Receiver<Event>);
 
 impl Events {
     /// The next event. A subscriber that fell behind skips the events it missed. `None`

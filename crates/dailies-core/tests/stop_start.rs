@@ -108,7 +108,11 @@ async fn worker_runs(session: &SessionView, count: usize) -> Vec<String> {
 async fn stopping_a_session_stops_its_processes_and_keeps_everything_else() {
     let host = TestHost::start().await;
     worker_project(&host, "stop").await;
-    let created = host.core().create_session("stop", "feat-x").await.unwrap();
+    let created = host
+        .core()
+        .create_session("stop", "feat-x", None, None)
+        .await
+        .unwrap();
     let worker = pid_of(&created, "worker");
 
     let stopped = host.core().stop_session("stop/feat-x").await.unwrap();
@@ -137,7 +141,11 @@ async fn starting_a_stopped_session_runs_its_before_start_hooks_and_its_processe
          [hooks]\nbefore_start = [\"echo before_start $DAILIES_PORT_WORKER >> hooks.log\"]\n",
     );
     host.core().add_project(&repo).await.unwrap();
-    let created = host.core().create_session("start", "feat-x").await.unwrap();
+    let created = host
+        .core()
+        .create_session("start", "feat-x", None, None)
+        .await
+        .unwrap();
     let port = created.processes[0].port;
     worker_runs(&created, 1).await;
     host.core().stop_session("start/feat-x").await.unwrap();
@@ -166,7 +174,7 @@ async fn the_session_url_stops_serving_while_stopped_and_serves_again_once_start
     host.core().add_project(&repo).await.unwrap();
     let created = host
         .core()
-        .create_session("routed", "feat-x")
+        .create_session("routed", "feat-x", None, None)
         .await
         .unwrap();
 
@@ -196,7 +204,7 @@ async fn a_new_host_brings_back_the_sessions_that_were_running_on_the_same_ports
     host.core().add_project(&repo).await.unwrap();
     let created = host
         .core()
-        .create_session("restored", "feat-x")
+        .create_session("restored", "feat-x", None, None)
         .await
         .unwrap();
     worker_runs(&created, 1).await;
@@ -231,7 +239,7 @@ async fn a_session_stopped_before_the_host_stopped_stays_stopped() {
     let host = TestHost::start().await;
     worker_project(&host, "kept-stopped").await;
     host.core()
-        .create_session("kept-stopped", "feat-x")
+        .create_session("kept-stopped", "feat-x", None, None)
         .await
         .unwrap();
     host.core()
@@ -252,7 +260,7 @@ async fn a_session_whose_worktree_was_deleted_by_hand_is_broken_after_a_restore(
     worker_project(&host, "deleted").await;
     let created = host
         .core()
-        .create_session("deleted", "feat-x")
+        .create_session("deleted", "feat-x", None, None)
         .await
         .unwrap();
     let TestHost { host, dir } = host;
@@ -283,7 +291,7 @@ async fn stopping_the_host_stops_the_processes_it_restored() {
     let host = TestHost::start().await;
     worker_project(&host, "restored-stops").await;
     host.core()
-        .create_session("restored-stops", "feat-x")
+        .create_session("restored-stops", "feat-x", None, None)
         .await
         .unwrap();
     let host = restart_host(host).await;
@@ -307,7 +315,7 @@ async fn stopping_the_host_while_it_restores_a_session_does_not_wait_for_it() {
     host.core().add_project(&repo).await.unwrap();
     let created = host
         .core()
-        .create_session("slow-restore", "feat-x")
+        .create_session("slow-restore", "feat-x", None, None)
         .await
         .unwrap();
     let TestHost { host, dir } = host;
@@ -340,12 +348,12 @@ async fn a_session_stopped_while_the_host_restores_another_stays_stopped() {
     host.core().add_project(&slow).await.unwrap();
     let slow = host
         .core()
-        .create_session("a-slow", "feat-x")
+        .create_session("a-slow", "feat-x", None, None)
         .await
         .unwrap();
     worker_project(&host, "b-stopped").await;
     host.core()
-        .create_session("b-stopped", "feat-x")
+        .create_session("b-stopped", "feat-x", None, None)
         .await
         .unwrap();
     let TestHost { host, dir } = host;
@@ -384,7 +392,7 @@ async fn a_start_whose_web_process_fails_leaves_the_session_url_without_a_route(
     host.core().add_project(&repo).await.unwrap();
     let created = host
         .core()
-        .create_session("failed-start", "feat-x")
+        .create_session("failed-start", "feat-x", None, None)
         .await
         .unwrap();
     host.core()

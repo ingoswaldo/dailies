@@ -1,10 +1,47 @@
 //! What happens in the host as it runs, which shells show as it happens (architecture §4.1,
-//! §6): for now, an environment's processes starting, crashing and stopping (EN-9).
+//! §6): an environment's processes starting, crashing and stopping (EN-9), and a session's
+//! agent starting and exiting (AG-2). An agent terminal's output is never an event.
 
 use std::time::Duration;
 
+use crate::agent::AgentExit;
 use crate::environment::ProcessName;
 use crate::naming::SessionRef;
+
+/// Something that happened in the host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    Process(ProcessEvent),
+    Agent(AgentEvent),
+}
+
+impl From<ProcessEvent> for Event {
+    fn from(event: ProcessEvent) -> Self {
+        Self::Process(event)
+    }
+}
+
+impl From<AgentEvent> for Event {
+    fn from(event: AgentEvent) -> Self {
+        Self::Agent(event)
+    }
+}
+
+/// Something that happened to a session's agent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentEvent {
+    pub session: SessionRef,
+    pub change: AgentChange,
+}
+
+/// What happened to the agent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentChange {
+    /// It started in its agent terminal.
+    Started { pid: u32 },
+    /// It exited: on its own, or because Dailies stopped it.
+    Exited(AgentExit),
+}
 
 /// Something that happened to one of a session's processes.
 #[derive(Debug, Clone, PartialEq, Eq)]

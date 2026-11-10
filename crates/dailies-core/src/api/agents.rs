@@ -124,7 +124,7 @@ impl Core {
 }
 
 /// The built-in agents, then the custom ones.
-fn all_agents(store: &Store) -> Result<Vec<AgentDefinition>, StoreError> {
+pub(crate) fn all_agents(store: &Store) -> Result<Vec<AgentDefinition>, StoreError> {
     let mut agents = built_ins();
     agents.extend(store.custom_agents()?);
     Ok(agents)

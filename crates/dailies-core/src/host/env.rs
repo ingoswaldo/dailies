@@ -39,6 +39,14 @@ impl HostEnv {
         }
     }
 
+    /// Every variable programs run with.
+    pub(crate) fn vars(&self) -> BTreeMap<OsString, OsString> {
+        match &self.vars {
+            Some(vars) => vars.as_ref().clone(),
+            None => std::env::vars_os().collect(),
+        }
+    }
+
     /// The `PATH` programs run with, empty when it isn't set.
     pub(crate) fn path(&self) -> OsString {
         self.var("PATH").unwrap_or_default()

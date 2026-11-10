@@ -342,7 +342,11 @@ pub async fn worker_port_while_listening_on(
     );
     let _listener = std::net::TcpListener::bind((occupied, preferred)).unwrap();
 
-    let session = host.core().create_session(project, "feat-x").await.unwrap();
+    let session = host
+        .core()
+        .create_session(project, "feat-x", None, None)
+        .await
+        .unwrap();
 
     (preferred, session.processes[0].port)
 }

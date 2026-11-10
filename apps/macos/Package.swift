@@ -7,11 +7,18 @@ import PackageDescription
 let package = Package(
     name: "Dailies",
     platforms: [.macOS(.v14)],
+    dependencies: [
+        // The terminal view the Agent tab shows a session's agent terminal in (AG-2).
+        .package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.20.0"),
+    ],
     targets: [
         .binaryTarget(name: "DailiesFFI", path: "Frameworks/DailiesFFI.xcframework"),
         // The generated bindings, kept apart so the app's own code doesn't mix with them.
         .target(name: "DailiesBindings", dependencies: ["DailiesFFI"]),
-        .executableTarget(name: "Dailies", dependencies: ["DailiesBindings"]),
+        .executableTarget(
+            name: "Dailies",
+            dependencies: ["DailiesBindings", .product(name: "SwiftTerm", package: "SwiftTerm")]
+        ),
     ],
     swiftLanguageVersions: [.v5]
 )

@@ -389,7 +389,7 @@ async fn a_server_that_isnt_running_stops_setup_and_says_the_shared_services_are
 
     let error = host
         .core()
-        .create_session("down", "feat-x")
+        .create_session("down", "feat-x", None, None)
         .await
         .unwrap_err();
 
@@ -420,7 +420,7 @@ async fn a_cloned_session_database_keeps_rows_indexes_auto_increment_and_foreign
 
     let session = host
         .core()
-        .create_session(&shop.name, "feat-x")
+        .create_session(&shop.name, "feat-x", None, None)
         .await
         .unwrap();
 
@@ -493,7 +493,7 @@ async fn a_cloned_session_databases_views_triggers_and_routines_work_on_its_own_
     let shop = MysqlProject::new(&host, &server, "clone", "", SHOP).await;
 
     host.core()
-        .create_session(&shop.name, "feat-x")
+        .create_session(&shop.name, "feat-x", None, None)
         .await
         .unwrap();
 
@@ -563,7 +563,7 @@ async fn the_app_user_can_use_the_session_database_and_main_stays_as_it_was() {
 
     let session = host
         .core()
-        .create_session(&shop.name, "feat-x")
+        .create_session(&shop.name, "feat-x", None, None)
         .await
         .unwrap();
 
@@ -619,7 +619,7 @@ async fn an_empty_session_database_has_no_tables_and_after_runs_once_the_env_nam
 
     let session = host
         .core()
-        .create_session(&shop.name, "feat-x")
+        .create_session(&shop.name, "feat-x", None, None)
         .await
         .unwrap();
 
@@ -654,7 +654,7 @@ async fn a_shared_session_uses_the_main_database_owns_none_and_cut_leaves_it() {
 
     let session = host
         .core()
-        .create_session(&shop.name, "feat-x")
+        .create_session(&shop.name, "feat-x", None, None)
         .await
         .unwrap();
 
@@ -701,7 +701,7 @@ async fn a_sail_container_host_is_reached_on_loopback_at_the_forwarded_port() {
 
     let session = host
         .core()
-        .create_session(&shop.name, "feat-x")
+        .create_session(&shop.name, "feat-x", None, None)
         .await
         .unwrap();
 
@@ -721,7 +721,7 @@ async fn cutting_drops_the_session_database_and_leaves_main() {
     let host = TestHost::start().await;
     let shop = MysqlProject::new(&host, &server, "clone", "", SHOP).await;
     host.core()
-        .create_session(&shop.name, "feat-x")
+        .create_session(&shop.name, "feat-x", None, None)
         .await
         .unwrap();
     let before = checksums(&shop, &shop.main).await;
@@ -766,7 +766,7 @@ async fn cutting_never_drops_a_database_that_has_no_ownership_record() {
 
     let error = host
         .core()
-        .create_session(&shop.name, "feat-x")
+        .create_session(&shop.name, "feat-x", None, None)
         .await
         .unwrap_err();
     host.core()

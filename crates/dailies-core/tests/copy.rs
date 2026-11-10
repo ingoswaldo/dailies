@@ -24,7 +24,7 @@ async fn a_copied_file_has_the_main_checkouts_content_and_editing_it_leaves_main
 
     let session = host
         .core()
-        .create_session("copy-file", "feat-x")
+        .create_session("copy-file", "feat-x", None, None)
         .await
         .unwrap();
 
@@ -52,7 +52,7 @@ async fn a_linked_folder_is_a_symlink_to_the_main_checkouts_folder() {
 
     let session = host
         .core()
-        .create_session("link-folder", "feat-x")
+        .create_session("link-folder", "feat-x", None, None)
         .await
         .unwrap();
 
@@ -88,7 +88,7 @@ async fn a_copied_folder_brings_its_files_and_keeps_its_symlinks() {
 
     let session = host
         .core()
-        .create_session("copy-folder", "feat-x")
+        .create_session("copy-folder", "feat-x", None, None)
         .await
         .unwrap();
 
@@ -127,7 +127,7 @@ async fn a_missing_source_is_left_out_and_the_session_is_still_set_up() {
 
     let session = host
         .core()
-        .create_session("missing", "feat-x")
+        .create_session("missing", "feat-x", None, None)
         .await
         .unwrap();
 
@@ -157,7 +157,7 @@ async fn a_path_the_branch_already_has_is_left_as_the_branch_has_it() {
 
     let session = host
         .core()
-        .create_session("existing-target", "feat-x")
+        .create_session("existing-target", "feat-x", None, None)
         .await
         .unwrap();
 
@@ -185,7 +185,7 @@ async fn cutting_a_session_removes_its_link_and_leaves_the_main_checkouts_folder
     write(&repo.join("storage/app/public/avatar.png"), "png\n");
     let session = host
         .core()
-        .create_session("cut-link", "feat-x")
+        .create_session("cut-link", "feat-x", None, None)
         .await
         .unwrap();
 
@@ -218,7 +218,7 @@ async fn a_copied_read_only_folder_stays_private_and_its_session_can_still_be_cu
     fs::set_permissions(&secrets, fs::Permissions::from_mode(0o500)).unwrap();
     let session = host
         .core()
-        .create_session("read-only", "feat-x")
+        .create_session("read-only", "feat-x", None, None)
         .await
         .unwrap();
     let copy = session.worktree.join("secrets");
@@ -250,7 +250,7 @@ async fn a_path_written_with_a_trailing_slash_is_brought_in_too() {
 
     let session = host
         .core()
-        .create_session("trailing-slash", "feat-x")
+        .create_session("trailing-slash", "feat-x", None, None)
         .await
         .unwrap();
 
@@ -274,7 +274,7 @@ async fn a_path_whose_folder_the_branch_has_as_a_file_is_left_as_the_branch_has_
 
     let session = host
         .core()
-        .create_session("file-in-the-way", "feat-x")
+        .create_session("file-in-the-way", "feat-x", None, None)
         .await
         .unwrap();
 
@@ -300,7 +300,7 @@ async fn a_path_that_leads_out_of_the_worktree_through_a_symlink_on_the_branch_i
 
     let error = host
         .core()
-        .create_session("escape", "feat-x")
+        .create_session("escape", "feat-x", None, None)
         .await
         .unwrap_err();
 

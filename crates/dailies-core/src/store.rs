@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use rusqlite::Connection;
 
 pub(crate) use projects::ProjectRow;
-pub(crate) use sessions::{NewSession, SessionRecord, SessionRow};
+pub(crate) use sessions::{NewSession, SessionAgent, SessionRecord, SessionRow};
 
 /// An open store. Calls are synchronous; async code goes through [`SharedStore`].
 #[derive(Debug)]

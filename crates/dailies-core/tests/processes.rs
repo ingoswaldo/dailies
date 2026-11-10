@@ -177,7 +177,11 @@ async fn the_processes_come_from_artisan_dev_list_run_after_the_env_file_names_t
     )
     .await;
 
-    let session = host.core().create_session("shop", "feat-x").await.unwrap();
+    let session = host
+        .core()
+        .create_session("shop", "feat-x", None, None)
+        .await
+        .unwrap();
 
     // `server` is listed because the session's APP_URL isn't a `.test` domain.
     assert_eq!(
@@ -217,7 +221,11 @@ async fn a_laravel_session_starts_from_the_main_checkouts_env_file_without_a_cop
         "APP_NAME=plain\nAPP_URL=http://plain.test\nDB_CONNECTION=sqlite\n",
     );
 
-    let session = host.core().create_session("plain", "feat-x").await.unwrap();
+    let session = host
+        .core()
+        .create_session("plain", "feat-x", None, None)
+        .await
+        .unwrap();
 
     let env = session.worktree.join(".env");
     assert!(!support::is_symlink(&env), "{} is a symlink", env.display());
@@ -240,7 +248,11 @@ async fn without_artisan_dev_the_laravel_presets_fallback_processes_run() {
     )
     .await;
 
-    let session = host.core().create_session("older", "feat-x").await.unwrap();
+    let session = host
+        .core()
+        .create_session("older", "feat-x", None, None)
+        .await
+        .unwrap();
 
     assert_eq!(names(&session), ["queue", "server", "vite"]);
     let page = host.get("feat-x.older.localhost").await;
@@ -263,7 +275,7 @@ async fn the_laravel_server_tells_the_app_its_requests_are_https_and_serves_stat
     .await;
     let session = host
         .core()
-        .create_session("secure", "feat-x")
+        .create_session("secure", "feat-x", None, None)
         .await
         .unwrap();
 
@@ -295,7 +307,7 @@ async fn a_dev_list_that_fails_fails_setup_with_its_output_instead_of_falling_ba
 
     let error = host
         .core()
-        .create_session("broken", "feat-x")
+        .create_session("broken", "feat-x", None, None)
         .await
         .unwrap_err();
 
@@ -325,7 +337,7 @@ async fn a_process_dev_list_names_in_a_way_dailies_cannot_use_fails_setup_naming
 
     let error = host
         .core()
-        .create_session("bad-name", "feat-x")
+        .create_session("bad-name", "feat-x", None, None)
         .await
         .unwrap_err();
 
@@ -347,7 +359,7 @@ async fn each_process_gets_its_port_as_port_and_the_routed_one_also_as_server_po
 
     let session = host
         .core()
-        .create_session("own-ports", "feat-x")
+        .create_session("own-ports", "feat-x", None, None)
         .await
         .unwrap();
 
@@ -386,7 +398,7 @@ async fn a_process_killed_from_outside_starts_again_and_both_are_events() {
     worker_project(&host, "killed", "exec sleep 60").await;
     let session = host
         .core()
-        .create_session("killed", "feat-x")
+        .create_session("killed", "feat-x", None, None)
         .await
         .unwrap();
     let mut events = host.core().subscribe();
@@ -435,7 +447,7 @@ async fn a_process_that_keeps_crashing_waits_twice_as_long_before_each_restart()
     worker_project(&host, "crashing", "echo starting; exit 1").await;
 
     host.core()
-        .create_session("crashing", "feat-x")
+        .create_session("crashing", "feat-x", None, None)
         .await
         .unwrap();
 
@@ -471,7 +483,10 @@ async fn a_crashing_process_makes_the_session_crashing_with_its_last_line_as_the
     let mut events = host.core().subscribe();
     worker_project(&host, "flaky", "echo boom; exit 1").await;
 
-    host.core().create_session("flaky", "feat-x").await.unwrap();
+    host.core()
+        .create_session("flaky", "feat-x", None, None)
+        .await
+        .unwrap();
     next_event(&mut events, |event| {
         matches!(event, EventView::ProcessCrashed { .. }).then_some(())
     })
@@ -493,7 +508,7 @@ async fn a_process_whose_command_is_not_found_is_given_up_on_until_it_is_restart
 
     let session = host
         .core()
-        .create_session("missing", "feat-x")
+        .create_session("missing", "feat-x", None, None)
         .await
         .unwrap();
     let gave_up = next_event(&mut events, |event| match event {
@@ -633,7 +648,7 @@ async fn cutting_a_session_leaves_none_of_its_processes_or_their_children_runnin
     host.core().add_project(&repo).await.unwrap();
     let session = host
         .core()
-        .create_session("tree-cut", "feat-x")
+        .create_session("tree-cut", "feat-x", None, None)
         .await
         .unwrap();
     let tree = process_tree(&session, &["one", "two"], 3).await;
@@ -654,7 +669,7 @@ async fn stopping_the_host_leaves_none_of_its_processes_or_their_children_runnin
     host.core().add_project(&repo).await.unwrap();
     let session = host
         .core()
-        .create_session("tree-host", "feat-x")
+        .create_session("tree-host", "feat-x", None, None)
         .await
         .unwrap();
     let tree = process_tree(&session, &["one", "two"], 3).await;
@@ -677,7 +692,7 @@ async fn restarting_a_process_starts_it_again_on_its_port_and_ends_what_its_last
     host.core().add_project(&repo).await.unwrap();
     let session = host
         .core()
-        .create_session("restart-one", "feat-x")
+        .create_session("restart-one", "feat-x", None, None)
         .await
         .unwrap();
     let before = process_tree(&session, &["one"], 3).await;
@@ -713,7 +728,7 @@ async fn restarting_a_session_restarts_every_process() {
     host.core().add_project(&repo).await.unwrap();
     let session = host
         .core()
-        .create_session("restart-all", "feat-x")
+        .create_session("restart-all", "feat-x", None, None)
         .await
         .unwrap();
 
@@ -733,7 +748,7 @@ async fn restarting_a_process_the_session_does_not_have_is_refused() {
     let host = TestHost::start().await;
     worker_project(&host, "restart-none", "exec sleep 60").await;
     host.core()
-        .create_session("restart-none", "feat-x")
+        .create_session("restart-none", "feat-x", None, None)
         .await
         .unwrap();
 
@@ -759,7 +774,10 @@ async fn the_logs_hold_each_processs_output_and_dailies_notes_in_the_order_they_
     );
     host.core().add_project(&repo).await.unwrap();
     let mut events = host.core().subscribe();
-    host.core().create_session("logs", "feat-x").await.unwrap();
+    host.core()
+        .create_session("logs", "feat-x", None, None)
+        .await
+        .unwrap();
     next_event(&mut events, |event| {
         matches!(event, EventView::ProcessCrashed { .. }).then_some(())
     })
@@ -815,7 +833,7 @@ async fn the_logs_of_a_process_the_session_does_not_have_are_refused() {
     let host = TestHost::start().await;
     worker_project(&host, "logs-none", "exec sleep 60").await;
     host.core()
-        .create_session("logs-none", "feat-x")
+        .create_session("logs-none", "feat-x", None, None)
         .await
         .unwrap();
 

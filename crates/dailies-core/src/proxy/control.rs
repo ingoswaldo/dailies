@@ -70,6 +70,12 @@ pub(crate) struct AddProject {
 pub(crate) struct CreateSession {
     pub(crate) project: String,
     pub(crate) branch: String,
+    /// The key of the session's agent.
+    #[serde(default)]
+    pub(crate) agent: Option<String>,
+    /// The agent's first prompt.
+    #[serde(default)]
+    pub(crate) prompt: Option<String>,
 }
 
 /// The body of `POST …/cut`.
@@ -214,7 +220,13 @@ async fn handle(request: Request<Incoming>, token: &Token, core: &Core) -> Respo
         (&Method::POST, ["v1", "sessions"]) => match read_json::<CreateSession>(body).await {
             Ok(create) => reply(
                 StatusCode::CREATED,
-                core.create_session(&create.project, &create.branch).await,
+                core.create_session(
+                    &create.project,
+                    &create.branch,
+                    create.agent.as_deref(),
+                    create.prompt.as_deref(),
+                )
+                .await,
             ),
             Err(failure) => error(&failure),
         },
@@ -236,18 +248,6 @@ async fn handle(request: Request<Incoming>, token: &Token, core: &Core) -> Respo
                 Err(failure) => error(&failure),
             }
         }
-        (&Method::POST, ["v1", "sessions", project, slug, "stop"]) => reply(
-            StatusCode::OK,
-            core.stop_session(&format!("{project}/{slug}")).await,
-        ),
-        (&Method::POST, ["v1", "sessions", project, slug, "start"]) => reply(
-            StatusCode::OK,
-            core.start_session(&format!("{project}/{slug}")).await,
-        ),
-        (&Method::POST, ["v1", "sessions", project, slug, "open"]) => reply(
-            StatusCode::OK,
-            core.open_session(&format!("{project}/{slug}")).await,
-        ),
         (&Method::POST, ["v1", "sessions", project, slug, "restart"]) => {
             match read_json::<Restart>(body).await {
                 Ok(restart) => reply(
@@ -257,6 +257,9 @@ async fn handle(request: Request<Incoming>, token: &Token, core: &Core) -> Respo
                 ),
                 Err(failure) => error(&failure),
             }
+        }
+        (&Method::POST, ["v1", "sessions", project, slug, action @ ..]) => {
+            session_action(action, &format!("{project}/{slug}"), core).await
         }
         (&Method::GET, ["v1", "sessions", project, slug, "logs"]) => {
             match LogsQuery::parse(parts.uri.query()) {
@@ -277,6 +280,23 @@ async fn handle(request: Request<Incoming>, token: &Token, core: &Core) -> Respo
             parts.method
         ))),
     }
+}
+
+/// `POST /v1/sessions/<project>/<slug>/<action…>`, for the actions on a session that take
+/// no body.
+async fn session_action(action: &[&str], reference: &str, core: &Core) -> Response<Full<Bytes>> {
+    let result = match action {
+        ["stop"] => core.stop_session(reference).await,
+        ["start"] => core.start_session(reference).await,
+        ["open"] => core.open_session(reference).await,
+        ["agent", "start"] => core.start_agent(reference).await,
+        ["agent", "stop"] => core.stop_agent(reference).await,
+        _ => Err(ApiError::not_found(format!(
+            "the control endpoint has no POST {SESSIONS}/{reference}/{}",
+            action.join("/")
+        ))),
+    };
+    reply(StatusCode::OK, result)
 }
 
 /// `/v1/agents` and `/v1/agents/<key>`.

@@ -1,10 +1,11 @@
 //! Wiring (architecture §4.10): the [`Core`] the host builds at startup, holding the store,
-//! the proxy's routes and certificates, and the running environments. Its public methods live in `api/`;
-//! `workflows/` use its parts.
+//! the proxy's routes and certificates, the running environments and the sessions' agents.
+//! Its public methods live in `api/`; `workflows/` use its parts.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
+use dailies_agents::runner::AgentRunner;
 use dailies_domain::session::SessionId;
 use tokio::sync::{MutexGuard, watch};
 
@@ -39,6 +40,9 @@ pub struct Core {
     /// The running processes of each session whose environment is up. Never held across
     /// an `.await`.
     environments: Mutex<HashMap<SessionId, ProcessGroup>>,
+    /// Each session's agent since it last started, running or exited, with its agent
+    /// terminal's scrollback. Never held across an `.await`.
+    agents: Mutex<HashMap<SessionId, AgentRunner>>,
     /// True once the host has started to stop.
     stopping: watch::Sender<bool>,
 }
@@ -62,6 +66,7 @@ impl Core {
             events: EventBus::new(),
             workflows: tokio::sync::Mutex::new(()),
             environments: Mutex::new(HashMap::new()),
+            agents: Mutex::new(HashMap::new()),
             stopping: watch::Sender::new(false),
         }
     }
@@ -100,11 +105,39 @@ impl Core {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Each session's agent, running or exited, by session.
+    pub(crate) fn agent_runners(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<SessionId, AgentRunner>> {
+        self.agents.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Stops the agent of `session`, if it runs, and forgets it with its scrollback.
+    pub(crate) async fn stop_agent_of(&self, session: SessionId) {
+        let agent = self.agent_runners().remove(&session);
+        if let Some(agent) = agent {
+            agent.stop().await;
+        }
+    }
+
     /// Stops the core for the host's shutdown: a setup in progress gives up and stops what
-    /// it started, then every session's processes stop at once.
+    /// it started, then every session's agent stops, then every session's processes, each
+    /// all at once.
     pub(crate) async fn stop(&self) {
         self.stopping.send_replace(true);
         let _workflow = self.workflows.lock().await;
+        let agents: Vec<AgentRunner> = self
+            .agent_runners()
+            .drain()
+            .map(|(_, agent)| agent)
+            .collect();
+        let mut stopping = tokio::task::JoinSet::new();
+        for agent in agents {
+            stopping.spawn(async move {
+                agent.stop().await;
+            });
+        }
+        stopping.join_all().await;
         let environments: Vec<ProcessGroup> = self
             .environments()
             .drain()

@@ -28,7 +28,10 @@ async fn sleeping_project(host: &TestHost, name: &str) {
 async fn quitting_stops_each_running_session_with_its_processes() {
     let host = TestHost::start().await;
     sleeping_project(&host, "shop").await;
-    host.core().create_session("shop", "feat-x").await.unwrap();
+    host.core()
+        .create_session("shop", "feat-x", None, None)
+        .await
+        .unwrap();
 
     let stops = host.core().quit_stops().await.unwrap();
 
@@ -59,7 +62,10 @@ async fn quitting_stops_nothing_on_a_host_without_sessions() {
 async fn quitting_leaves_out_a_stopped_session() {
     let host = TestHost::start().await;
     sleeping_project(&host, "shop").await;
-    host.core().create_session("shop", "feat-x").await.unwrap();
+    host.core()
+        .create_session("shop", "feat-x", None, None)
+        .await
+        .unwrap();
     host.core().stop_session("shop/feat-x").await.unwrap();
 
     let stops = host.core().quit_stops().await.unwrap();
@@ -73,7 +79,10 @@ async fn quitting_leaves_out_a_session_whose_environment_has_no_processes() {
     // No `.dailies.toml` and no stack preset: an environment with no processes.
     let bare = host.repo("bare");
     host.core().add_project(&bare).await.unwrap();
-    host.core().create_session("bare", "feat-x").await.unwrap();
+    host.core()
+        .create_session("bare", "feat-x", None, None)
+        .await
+        .unwrap();
 
     let stops = host.core().quit_stops().await.unwrap();
 
@@ -95,7 +104,7 @@ async fn quitting_stops_a_session_whose_setup_is_running() {
     let _create = tokio::task::spawn_blocking(move || {
         ControlClient::connect(&home)
             .unwrap()
-            .create_session("slow", "feat-x")
+            .create_session("slow", "feat-x", None, None)
     });
     support::wait_for_file(&host.home().join("worktrees/slow/feat-x/worker.pid")).await;
 
@@ -117,7 +126,11 @@ async fn quitting_stops_a_session_whose_setup_is_running() {
 async fn a_client_sees_what_quitting_the_host_stops() {
     let host = TestHost::start().await;
     sleeping_project(&host, "shop").await;
-    let created = host.core().create_session("shop", "feat-x").await.unwrap();
+    let created = host
+        .core()
+        .create_session("shop", "feat-x", None, None)
+        .await
+        .unwrap();
     let home = DailiesHome::new(host.home());
 
     let stops = tokio::task::spawn_blocking(move || {

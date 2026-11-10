@@ -112,11 +112,20 @@ impl ControlClient {
         self.call(Method::DELETE, &agent_path(key)?, None::<&()>)
     }
 
-    /// Creates a worktree session of `project` on the new branch `branch`.
-    pub fn create_session(&self, project: &str, branch: &str) -> Result<SessionView, ClientError> {
+    /// Creates a worktree session of `project` on the new branch `branch`, then starts
+    /// its agent, the one `agent` names, with `first_prompt`, if any (SE-10).
+    pub fn create_session(
+        &self,
+        project: &str,
+        branch: &str,
+        agent: Option<&str>,
+        first_prompt: Option<&str>,
+    ) -> Result<SessionView, ClientError> {
         let body = CreateSession {
             project: project.to_owned(),
             branch: branch.to_owned(),
+            agent: agent.map(str::to_owned),
+            prompt: first_prompt.map(str::to_owned),
         };
         self.call(Method::POST, control::SESSIONS, Some(&body))
     }
@@ -160,6 +169,19 @@ impl ControlClient {
     /// (SE-8).
     pub fn start_session(&self, reference: &str) -> Result<SessionView, ClientError> {
         let path = format!("{}/start", session_path(reference)?);
+        self.call(Method::POST, &path, None::<&()>)
+    }
+
+    /// Starts the agent of the session `reference` (`<project>/<slug>`) names (SE-10).
+    pub fn start_agent(&self, reference: &str) -> Result<SessionView, ClientError> {
+        let path = format!("{}/agent/start", session_path(reference)?);
+        self.call(Method::POST, &path, None::<&()>)
+    }
+
+    /// Stops the agent of the session `reference` (`<project>/<slug>`) names, leaving its
+    /// environment running.
+    pub fn stop_agent(&self, reference: &str) -> Result<SessionView, ClientError> {
+        let path = format!("{}/agent/stop", session_path(reference)?);
         self.call(Method::POST, &path, None::<&()>)
     }
 

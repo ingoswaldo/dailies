@@ -3,17 +3,18 @@
 
 use std::path::PathBuf;
 
-use dailies_domain::agent::{AgentDefinition, AgentOrigin, PromptArgument};
+use dailies_agents::runner::AgentRunner;
+use dailies_domain::agent::{AgentDefinition, AgentExit, AgentOrigin, PromptArgument, built_ins};
 use dailies_domain::database::DbRef;
 use dailies_domain::environment::ProcessName;
-use dailies_domain::events::{ProcessChange, ProcessEvent};
+use dailies_domain::events::{AgentChange, AgentEvent, Event, ProcessChange, ProcessEvent};
 use dailies_domain::policies::destructive::{Commit, Listing, Loss};
 use dailies_domain::session::{OwnedResource, ResourceKind, SetupState};
 use dailies_domain::session_url::SessionHost;
 use serde::{Deserialize, Serialize};
 
 use crate::procs::{Crash, LineSource, LogLine, ProcessGroup};
-use crate::store::{ProjectRow, SessionRecord};
+use crate::store::{ProjectRow, SessionAgent, SessionRecord};
 
 /// A worktree session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,14 +33,18 @@ pub struct SessionView {
     pub processes: Vec<ProcessView>,
     /// What Dailies created for the session, and what cutting it removes.
     pub owned: Vec<OwnedView>,
+    /// The session's agent, if it has one.
+    #[serde(default)]
+    pub agent: Option<SessionAgentView>,
 }
 
 impl SessionView {
     /// The view of `record`, whose processes run in `environment` when its environment is
-    /// up, served by a proxy on `proxy_port`.
+    /// up and whose agent ran last in `agent`, served by a proxy on `proxy_port`.
     pub(crate) fn new(
         record: &SessionRecord,
         environment: Option<&ProcessGroup>,
+        agent: Option<&AgentRunner>,
         proxy_port: u16,
     ) -> Self {
         let SessionRecord { row, owned, ports } = record;
@@ -80,6 +85,10 @@ impl SessionView {
                 })
                 .collect(),
             owned: owned.iter().map(OwnedView::from).collect(),
+            agent: row
+                .agent
+                .as_ref()
+                .map(|session_agent| SessionAgentView::new(session_agent, agent)),
         }
     }
 
@@ -108,6 +117,88 @@ fn crash_report(crashes: &[(&ProcessName, Crash, Option<String>)]) -> Option<Str
         }
     }
     Some(lines.join("\n"))
+}
+
+/// A session's agent (SE-10, AG-2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionAgentView {
+    /// The key of its agent definition.
+    pub key: String,
+    /// The agent definition's name, or its key once the definition was removed.
+    pub name: String,
+    pub run: AgentRunView,
+}
+
+impl SessionAgentView {
+    fn new(agent: &SessionAgent, runner: Option<&AgentRunner>) -> Self {
+        let name = agent.custom_name.clone().unwrap_or_else(|| {
+            built_ins()
+                .into_iter()
+                .find(|built_in| built_in.key == agent.key)
+                .map_or_else(|| agent.key.to_string(), |built_in| built_in.name)
+        });
+        let run = match runner {
+            None => AgentRunView::NotStarted,
+            Some(runner) => match runner.exit() {
+                None => AgentRunView::Running { pid: runner.pid() },
+                Some(exit) => AgentRunView::exited(&exit),
+            },
+        };
+        Self {
+            key: agent.key.to_string(),
+            name,
+            run,
+        }
+    }
+}
+
+/// Whether a session's agent runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum AgentRunView {
+    /// It hasn't started since the session's environment last started, or the host did.
+    NotStarted,
+    Running {
+        pid: u32,
+    },
+    /// It exited, on its own or because it was stopped. `code` is `None` when a signal
+    /// killed it; `status` says how it ended.
+    Exited {
+        code: Option<i32>,
+        status: String,
+    },
+}
+
+impl AgentRunView {
+    fn exited(exit: &AgentExit) -> Self {
+        Self::Exited {
+            code: exit.code,
+            status: exit.to_string(),
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        matches!(self, Self::Running { .. })
+    }
+
+    /// `running`, `exited (exit code 0)`, `not started`.
+    pub fn describe(&self) -> String {
+        match self {
+            Self::NotStarted => "not started".to_owned(),
+            Self::Running { .. } => "running".to_owned(),
+            Self::Exited { status, .. } => format!("exited ({status})"),
+        }
+    }
+}
+
+/// What a viewer reads from an agent terminal, as
+/// [`Terminal::next`](crate::api::Terminal::next) delivers it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TerminalOutputView {
+    /// Output, as the agent wrote it.
+    Bytes(Vec<u8>),
+    /// The agent exited; nothing follows. `code` is `None` when a signal killed it.
+    Exited { code: Option<i32>, status: String },
 }
 
 /// Where a session is in its life.
@@ -199,6 +290,34 @@ pub enum EventView {
         process: String,
         status: String,
     },
+    /// The agent of `session` started in its agent terminal.
+    AgentStarted { session: String, pid: u32 },
+    /// The agent of `session` exited, on its own or because it was stopped. `code` is
+    /// `None` when a signal killed it; `status` says how it ended.
+    AgentExited {
+        session: String,
+        code: Option<i32>,
+        status: String,
+    },
+}
+
+impl From<Event> for EventView {
+    fn from(event: Event) -> Self {
+        match event {
+            Event::Process(event) => event.into(),
+            Event::Agent(AgentEvent { session, change }) => {
+                let session = session.to_string();
+                match change {
+                    AgentChange::Started { pid } => Self::AgentStarted { session, pid },
+                    AgentChange::Exited(exit) => Self::AgentExited {
+                        session,
+                        code: exit.code,
+                        status: exit.to_string(),
+                    },
+                }
+            }
+        }
+    }
 }
 
 impl From<ProcessEvent> for EventView {

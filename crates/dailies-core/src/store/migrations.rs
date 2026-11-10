@@ -88,6 +88,17 @@ const MIGRATIONS: &[&str] = &[
         CHECK ((prompt_argument IS 'flag') = (prompt_flag IS NOT NULL))
     );
     ",
+    // 6: a session's agent (SE-10, AG-2): its definition's key, its first prompt, and
+    // whether it has launched yet, as only its first launch gets the first prompt. Sessions
+    // made before have no agent. Not a reference to `agents`: built-in keys aren't there,
+    // and a removed custom agent leaves its sessions' key in place.
+    "
+    ALTER TABLE sessions ADD COLUMN agent TEXT;
+    ALTER TABLE sessions ADD COLUMN agent_prompt TEXT
+        CHECK (agent_prompt IS NULL OR agent IS NOT NULL);
+    ALTER TABLE sessions ADD COLUMN agent_launched INTEGER NOT NULL DEFAULT 0
+        CHECK (agent_launched IN (0, 1));
+    ",
 ];
 
 /// Runs the migrations `connection` hasn't run yet, all in one transaction.
@@ -155,6 +166,26 @@ mod tests {
                 [],
             )
             .unwrap();
+    }
+
+    #[test]
+    fn the_session_agent_migration_runs_on_a_store_the_earlier_migrations_made() {
+        let mut connection = m0_store();
+        for migration in &MIGRATIONS[4..5] {
+            connection.execute_batch(migration).unwrap();
+        }
+        connection.pragma_update(None, "user_version", 5).unwrap();
+
+        migrate(&mut connection).unwrap();
+
+        let (agent, launched): (Option<String>, bool) = connection
+            .query_row("SELECT agent, agent_launched FROM sessions", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap();
+        assert_eq!((agent, launched), (None, false));
+        let refused = connection.execute("UPDATE sessions SET agent_prompt = 'hi'", []);
+        assert!(refused.is_err(), "a first prompt without an agent was kept");
     }
 
     #[test]

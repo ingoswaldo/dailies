@@ -69,7 +69,7 @@ async fn the_worktrees_env_file_gets_the_sessions_values_and_keeps_its_other_lin
 
     let session = host
         .core()
-        .create_session("rewrite", "feat-x")
+        .create_session("rewrite", "feat-x", None, None)
         .await
         .unwrap();
 
@@ -103,7 +103,7 @@ async fn a_linked_env_file_becomes_a_rewritten_copy_and_the_main_checkouts_is_ne
 
     let session = host
         .core()
-        .create_session("linked", "feat-x")
+        .create_session("linked", "feat-x", None, None)
         .await
         .unwrap();
 
@@ -134,7 +134,7 @@ async fn a_value_with_no_value_for_its_placeholder_fails_setup_and_leaves_the_en
 
     let error = host
         .core()
-        .create_session("no-database", "feat-x")
+        .create_session("no-database", "feat-x", None, None)
         .await
         .unwrap_err();
 
@@ -164,7 +164,7 @@ async fn an_env_file_whose_folder_leads_out_of_the_worktree_is_refused_and_left_
 
     let error = host
         .core()
-        .create_session("escape", "feat-x")
+        .create_session("escape", "feat-x", None, None)
         .await
         .unwrap_err();
 
@@ -198,7 +198,7 @@ async fn a_worktree_without_an_env_file_gets_one_with_the_values() {
 
     let session = host
         .core()
-        .create_session("no-env", "feat-x")
+        .create_session("no-env", "feat-x", None, None)
         .await
         .unwrap();
 
@@ -215,7 +215,7 @@ async fn without_env_values_no_env_file_is_made() {
 
     let session = host
         .core()
-        .create_session("nothing-set", "feat-x")
+        .create_session("nothing-set", "feat-x", None, None)
         .await
         .unwrap();
 
@@ -238,7 +238,7 @@ async fn every_process_gets_the_sessions_url_slug_and_every_processs_port() {
 
     let session = host
         .core()
-        .create_session("variables", "feat-x")
+        .create_session("variables", "feat-x", None, None)
         .await
         .unwrap();
 

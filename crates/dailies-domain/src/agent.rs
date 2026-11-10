@@ -187,6 +187,25 @@ impl AgentDefinition {
     }
 }
 
+/// How a session's agent ended.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct AgentExit {
+    /// Its exit code; `None` when a signal killed it.
+    pub code: Option<i32>,
+    /// The signal that killed it, by name.
+    pub signal: Option<String>,
+}
+
+impl fmt::Display for AgentExit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (&self.signal, self.code) {
+            (Some(signal), _) => write!(f, "killed by {signal}"),
+            (None, Some(code)) => write!(f, "exit code {code}"),
+            (None, None) => f.write_str("unknown exit"),
+        }
+    }
+}
+
 /// `name` trimmed, unless nothing is left.
 fn check_name(name: &str) -> Result<String, AgentError> {
     let name = name.trim();
