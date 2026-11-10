@@ -1,11 +1,19 @@
 [package]
 name = "dailies-agents"
-description = "Dailies' agents: finding them on the host's PATH"
+description = "Dailies' agents: finding them on the host's PATH and running them in a terminal"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 publish.workspace = true
+
+[dependencies]
+dailies-domain.workspace = true
+nix.workspace = true
+portable-pty.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
