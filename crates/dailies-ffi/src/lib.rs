@@ -10,6 +10,7 @@
 
 mod listener;
 mod records;
+mod terminal_stream;
 
 use std::future::Future;
 use std::io;
@@ -24,9 +25,10 @@ use tokio::task::AbortHandle;
 
 pub use listener::{EventListener, Subscription};
 pub use records::{
-    CoreError, ErrorKind, EventView, HostError, OwnedView, ProcessView, ProjectView, QuitView,
-    SessionStatus, SessionView,
+    AgentRunView, CoreError, ErrorKind, EventView, HostError, OwnedView, ProcessView, ProjectView,
+    QuitView, SessionAgentView, SessionStatus, SessionView,
 };
+pub use terminal_stream::{TerminalListener, TerminalStream};
 
 uniffi::setup_scaffolding!();
 
@@ -77,8 +79,9 @@ async fn run_on<T: Send + 'static>(
 struct Shared {
     /// `None` once shut down.
     host: RwLock<Option<Host>>,
-    /// The tasks forwarding events to listeners, stopped on shutdown. Added to only while
-    /// the host is read-locked, so shutdown, which write-locks it, sees every one.
+    /// The tasks forwarding events and agent terminals to listeners, stopped on shutdown.
+    /// Added to only while the host is read-locked, so shutdown, which write-locks it, sees
+    /// every one.
     listeners: Mutex<Vec<AbortHandle>>,
 }
 
@@ -201,16 +204,45 @@ impl DailiesCore {
             .into()))
     }
 
-    /// Creates a worktree session of `project` on the new branch `branch`.
+    /// Creates a worktree session of `project` on the new branch `branch`, then starts its
+    /// agent, the one `agent` names, with `first_prompt`, if any.
     pub async fn create_session(
         &self,
         project: String,
         branch: String,
+        agent: Option<String>,
+        first_prompt: Option<String>,
     ) -> Result<SessionView, CoreError> {
         core_call!(self, |core| Ok(core
-            .create_session(&project, &branch, None, None)
+            .create_session(&project, &branch, agent.as_deref(), first_prompt.as_deref())
             .await?
             .into()))
+    }
+
+    /// Starts the agent of `session` (`<project>/<slug>`).
+    pub async fn start_agent(&self, session: String) -> Result<SessionView, CoreError> {
+        core_call!(self, |core| Ok(core.start_agent(&session).await?.into()))
+    }
+
+    /// Stops the agent of `session`, leaving its environment running.
+    pub async fn stop_agent(&self, session: String) -> Result<SessionView, CoreError> {
+        core_call!(self, |core| Ok(core.stop_agent(&session).await?.into()))
+    }
+
+    /// Attaches `listener` to the agent terminal of `session`: it gets the output kept so
+    /// far, then the live output, then the agent's exit.
+    pub async fn attach_terminal(
+        &self,
+        session: String,
+        listener: Arc<dyn TerminalListener>,
+    ) -> Result<Arc<TerminalStream>, CoreError> {
+        let shared = Arc::clone(&self.shared);
+        let stream = core_call!(self, |core| {
+            let stream = terminal_stream::forward(core.attach_terminal(&session).await?, listener);
+            track(&shared, stream.task.clone());
+            Ok::<_, CoreError>(stream)
+        })?;
+        Ok(Arc::new(stream))
     }
 
     /// Forwards every event from now on to `listener`, until the subscription is cancelled
@@ -222,17 +254,23 @@ impl DailiesCore {
         let shared = Arc::clone(&self.shared);
         let task = core_call!(self, |core| {
             let task = listener::forward(core.subscribe(), listener);
-            let mut listeners = shared
-                .listeners
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            // Drop the cancelled ones, so subscribing and cancelling doesn't grow the list.
-            listeners.retain(|forwarding| !forwarding.is_finished());
-            listeners.push(task.clone());
+            track(&shared, task.clone());
             Ok::<_, CoreError>(task)
         })?;
         Ok(Arc::new(Subscription { task }))
     }
+}
+
+/// Registers `task`, which forwards to a listener, so shutdown stops it. Call it while the
+/// host is read-locked.
+fn track(shared: &Shared, task: AbortHandle) {
+    let mut listeners = shared
+        .listeners
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    // Drop the finished ones, so attaching and detaching doesn't grow the list.
+    listeners.retain(|forwarding| !forwarding.is_finished());
+    listeners.push(task);
 }
 
 #[cfg(test)]

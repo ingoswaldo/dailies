@@ -113,6 +113,7 @@ pub struct SessionView {
     pub url: Option<String>,
     pub processes: Vec<ProcessView>,
     pub owned: Vec<OwnedView>,
+    pub agent: Option<SessionAgentView>,
 }
 
 impl From<view_models::SessionView> for SessionView {
@@ -128,6 +129,44 @@ impl From<view_models::SessionView> for SessionView {
             url: view.url,
             processes: view.processes.into_iter().map(Into::into).collect(),
             owned: view.owned.into_iter().map(Into::into).collect(),
+            agent: view.agent.map(Into::into),
+        }
+    }
+}
+
+/// A session's agent.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SessionAgentView {
+    pub key: String,
+    pub name: String,
+    pub run: AgentRunView,
+}
+
+impl From<view_models::SessionAgentView> for SessionAgentView {
+    fn from(view: view_models::SessionAgentView) -> Self {
+        Self {
+            key: view.key,
+            name: view.name,
+            run: view.run.into(),
+        }
+    }
+}
+
+/// Whether a session's agent runs.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum AgentRunView {
+    NotStarted,
+    Running { pid: u32 },
+    Exited { code: Option<i32>, status: String },
+}
+
+impl From<view_models::AgentRunView> for AgentRunView {
+    fn from(view: view_models::AgentRunView) -> Self {
+        use view_models::AgentRunView as Core;
+        match view {
+            Core::NotStarted => Self::NotStarted,
+            Core::Running { pid } => Self::Running { pid },
+            Core::Exited { code, status } => Self::Exited { code, status },
         }
     }
 }

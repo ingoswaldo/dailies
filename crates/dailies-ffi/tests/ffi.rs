@@ -7,12 +7,17 @@
 )]
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use dailies_ffi::{DailiesHost, EventListener, EventView, HostError};
+use dailies_core::DailiesHome;
+use dailies_core::api::NewAgent;
+use dailies_core::client::ControlClient;
+use dailies_core::view_models::PromptArgumentView;
+use dailies_ffi::{DailiesHost, EventListener, EventView, HostError, TerminalListener};
 use tempfile::TempDir;
 
 /// Starts a host on `home` with every port picked free.
@@ -55,7 +60,7 @@ async fn the_core_lists_what_quitting_stops() {
     let core = host.core();
     let repo = repo(&dir.path().join("worker"));
     core.add_project(repo.display().to_string()).await.unwrap();
-    core.create_session("worker".to_owned(), "feat-x".to_owned())
+    core.create_session("worker".to_owned(), "feat-x".to_owned(), None, None)
         .await
         .unwrap();
 
@@ -90,7 +95,7 @@ async fn a_listener_receives_the_events_of_a_session_whose_process_prints_and_ex
     let (sender, events) = mpsc::channel();
     let subscription = core.subscribe(Arc::new(Forward(sender))).await.unwrap();
 
-    core.create_session("worker".to_owned(), "feat-x".to_owned())
+    core.create_session("worker".to_owned(), "feat-x".to_owned(), None, None)
         .await
         .unwrap();
 
@@ -112,6 +117,114 @@ async fn a_listener_receives_the_events_of_a_session_whose_process_prints_and_ex
         ("worker/feat-x", "worker")
     );
     subscription.cancel();
+    host.shutdown().await.unwrap();
+}
+
+/// What a terminal listener received.
+#[derive(Debug, PartialEq, Eq)]
+enum Received {
+    Output(Vec<u8>),
+    Exit(Option<i32>),
+}
+
+/// Sends what it receives down a channel.
+struct ForwardTerminal(mpsc::Sender<Received>);
+
+impl TerminalListener for ForwardTerminal {
+    fn on_output(&self, bytes: Vec<u8>) {
+        let _ = self.0.send(Received::Output(bytes));
+    }
+
+    fn on_exit(&self, code: Option<i32>) {
+        let _ = self.0.send(Received::Exit(code));
+    }
+}
+
+/// Reads from `received` until `done` says so, for up to ten seconds, and returns the
+/// output so far and the exit, if one came.
+async fn receive_until(
+    received: mpsc::Receiver<Received>,
+    done: impl Fn(&str, Option<Option<i32>>) -> bool + Send + 'static,
+) -> (mpsc::Receiver<Received>, String, Option<Option<i32>>) {
+    tokio::task::spawn_blocking(move || {
+        let (mut output, mut exit) = (Vec::new(), None);
+        while !done(&String::from_utf8_lossy(&output), exit) {
+            match received.recv_timeout(Duration::from_secs(10)) {
+                Ok(Received::Output(bytes)) => output.extend(bytes),
+                Ok(Received::Exit(code)) => exit = Some(code),
+                Err(error) => panic!(
+                    "nothing more within ten seconds ({error}); got {:?}",
+                    String::from_utf8_lossy(&output)
+                ),
+            }
+        }
+        (
+            received,
+            String::from_utf8_lossy(&output).into_owned(),
+            exit,
+        )
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_terminal_listener_receives_the_agents_output_and_its_exit() {
+    let dir = TempDir::new().unwrap();
+    let home = dir.path().join("home");
+    let host = start(&home).await.unwrap();
+    let core = host.core();
+    let repo = repo(&dir.path().join("worker"));
+    core.add_project(repo.display().to_string()).await.unwrap();
+    let agent = dir.path().join("fake-agent");
+    fs::write(
+        &agent,
+        "#!/bin/sh\nprintf 'hello from %s\\n' \"$1\"\nread line\nexit 7\n",
+    )
+    .unwrap();
+    fs::set_permissions(&agent, fs::Permissions::from_mode(0o755)).unwrap();
+    let new_agent = NewAgent {
+        name: "Fake".to_owned(),
+        command: agent.display().to_string(),
+        arguments: Vec::new(),
+        prompt: PromptArgumentView::Positional,
+    };
+    tokio::task::spawn_blocking(move || {
+        ControlClient::connect(&DailiesHome::new(home))
+            .unwrap()
+            .add_agent(&new_agent)
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    core.create_session(
+        "worker".to_owned(),
+        "feat-x".to_owned(),
+        Some("fake".to_owned()),
+        Some("the prompt".to_owned()),
+    )
+    .await
+    .unwrap();
+    let (sender, received) = mpsc::channel();
+
+    let terminal = core
+        .attach_terminal(
+            "worker/feat-x".to_owned(),
+            Arc::new(ForwardTerminal(sender)),
+        )
+        .await
+        .unwrap();
+
+    let (received, output, _) = receive_until(received, |output, _| {
+        output.contains("hello from the prompt")
+    })
+    .await;
+    assert!(output.contains("hello from the prompt"), "{output}");
+    terminal.resize(100, 30).unwrap();
+    terminal.write(b"bye\r".to_vec()).await.unwrap();
+    let (_, _, exit) = receive_until(received, |_, exit| exit.is_some()).await;
+    assert_eq!(exit, Some(Some(7)));
+    terminal.detach();
     host.shutdown().await.unwrap();
 }
 
