@@ -1,5 +1,6 @@
 //! The environment variables the host starts every program with: environment processes,
-//! hooks, install commands, git and the browser. For now, the ones the host inherited.
+//! hooks, install commands, git and the browser. They are the ones the host inherited, or
+//! the ones its login shell set (see [`LoginShell`](super::LoginShell)), read once at start.
 //!
 //! The host can't change its own process environment (`std::env::set_var` is `unsafe`), so
 //! it holds the variables and gives them to each program it starts.
@@ -21,6 +22,13 @@ impl HostEnv {
     /// The variables the host process inherited, as programs it starts would get anyway.
     pub(crate) fn inherited() -> Self {
         Self::default()
+    }
+
+    /// Exactly `vars`, in place of the inherited ones.
+    pub(crate) fn resolved(vars: BTreeMap<OsString, OsString>) -> Self {
+        Self {
+            vars: Some(Arc::new(vars)),
+        }
     }
 
     /// The variable `name`, if it is set.

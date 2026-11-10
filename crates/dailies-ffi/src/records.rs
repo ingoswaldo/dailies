@@ -30,7 +30,8 @@ impl From<host::HostError> for HostError {
         let message = Chain(&error).to_string();
         match error {
             host::HostError::AlreadyRunning { pid } => Self::AlreadyRunning { pid, message },
-            host::HostError::Home { .. }
+            host::HostError::NoHome(_)
+            | host::HostError::Home { .. }
             | host::HostError::Store(_)
             | host::HostError::CertificateAuthority(_)
             | host::HostError::Prepare(_)

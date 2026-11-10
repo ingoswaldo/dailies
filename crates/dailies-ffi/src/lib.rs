@@ -106,9 +106,10 @@ impl DailiesHost {
             None => DailiesHome::from_env().map_err(|error| HostError::failed(&Chain(&error)))?,
         };
         let options = HostOptions {
-            home,
+            home: Some(home),
             proxy_port: proxy_port.unwrap_or(DEFAULT_PROXY_PORT),
             http_port: http_port.unwrap_or(DEFAULT_HTTP_PORT),
+            login_shell: None,
         };
         let host = on_runtime(Host::start(options))
             .await

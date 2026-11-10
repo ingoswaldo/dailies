@@ -29,9 +29,10 @@ pub struct TestHost {
 /// How to run a host on `home` with every port picked free, so tests can run side by side.
 pub fn options(home: &Path) -> HostOptions {
     HostOptions {
-        home: DailiesHome::new(home),
+        home: Some(DailiesHome::new(home)),
         proxy_port: 0,
         http_port: 0,
+        login_shell: None,
     }
 }
 
