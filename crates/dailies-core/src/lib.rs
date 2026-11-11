@@ -5,6 +5,7 @@
 //! their own crates once they settle (architecture §8). [`api`] is the only way shells and
 //! the CLI reach the core; the CLI does so through the host's control endpoint.
 
+mod agent_states;
 pub mod api;
 mod app;
 mod browser;

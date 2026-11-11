@@ -140,6 +140,7 @@ pub struct SessionAgentView {
     pub key: String,
     pub name: String,
     pub run: AgentRunView,
+    pub state: Option<SourcedStateView>,
 }
 
 impl From<view_models::SessionAgentView> for SessionAgentView {
@@ -148,6 +149,61 @@ impl From<view_models::SessionAgentView> for SessionAgentView {
             key: view.key,
             name: view.name,
             run: view.run.into(),
+            state: view.state.map(Into::into),
+        }
+    }
+}
+
+/// An agent state with how it is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct SourcedStateView {
+    pub state: AgentStateView,
+    pub source: StateSourceView,
+}
+
+impl From<view_models::SourcedStateView> for SourcedStateView {
+    fn from(view: view_models::SourcedStateView) -> Self {
+        Self {
+            state: view.state.into(),
+            source: view.source.into(),
+        }
+    }
+}
+
+/// What a session's agent is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum AgentStateView {
+    Working,
+    NeedsInput,
+    Done,
+    Error,
+}
+
+impl From<view_models::AgentStateView> for AgentStateView {
+    fn from(view: view_models::AgentStateView) -> Self {
+        use view_models::AgentStateView as Core;
+        match view {
+            Core::Working => Self::Working,
+            Core::NeedsInput => Self::NeedsInput,
+            Core::Done => Self::Done,
+            Core::Error => Self::Error,
+        }
+    }
+}
+
+/// How an agent state is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum StateSourceView {
+    Hooks,
+    Guess,
+}
+
+impl From<view_models::StateSourceView> for StateSourceView {
+    fn from(view: view_models::StateSourceView) -> Self {
+        use view_models::StateSourceView as Core;
+        match view {
+            Core::Hooks => Self::Hooks,
+            Core::Guess => Self::Guess,
         }
     }
 }
@@ -298,6 +354,10 @@ pub enum EventView {
         code: Option<i32>,
         status: String,
     },
+    AgentStateChanged {
+        session: String,
+        state: Option<SourcedStateView>,
+    },
 }
 
 impl From<view_models::EventView> for EventView {
@@ -353,6 +413,10 @@ impl From<view_models::EventView> for EventView {
                 session,
                 code,
                 status,
+            },
+            Core::AgentStateChanged { session, state } => Self::AgentStateChanged {
+                session,
+                state: state.map(Into::into),
             },
         }
     }

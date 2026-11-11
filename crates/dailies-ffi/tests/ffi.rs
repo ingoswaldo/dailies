@@ -17,7 +17,10 @@ use dailies_core::DailiesHome;
 use dailies_core::api::NewAgent;
 use dailies_core::client::ControlClient;
 use dailies_core::view_models::PromptArgumentView;
-use dailies_ffi::{DailiesHost, EventListener, EventView, HostError, TerminalListener};
+use dailies_ffi::{
+    AgentStateView, DailiesHost, EventListener, EventView, HostError, SourcedStateView,
+    StateSourceView, TerminalListener,
+};
 use tempfile::TempDir;
 
 /// Starts a host on `home` with every port picked free.
@@ -169,7 +172,7 @@ async fn receive_until(
 }
 
 #[tokio::test]
-async fn a_terminal_listener_receives_the_agents_output_and_its_exit() {
+async fn a_terminal_listener_receives_the_agents_output_and_its_exit_and_its_state_changes() {
     let dir = TempDir::new().unwrap();
     let home = dir.path().join("home");
     let host = start(&home).await.unwrap();
@@ -197,6 +200,11 @@ async fn a_terminal_listener_receives_the_agents_output_and_its_exit() {
     })
     .await
     .unwrap();
+    let (event_sender, events) = mpsc::channel();
+    let subscription = core
+        .subscribe(Arc::new(Forward(event_sender)))
+        .await
+        .unwrap();
     core.create_session(
         "worker".to_owned(),
         "feat-x".to_owned(),
@@ -224,6 +232,20 @@ async fn a_terminal_listener_receives_the_agents_output_and_its_exit() {
     terminal.write(b"bye\r".to_vec()).await.unwrap();
     let (_, _, exit) = receive_until(received, |_, exit| exit.is_some()).await;
     assert_eq!(exit, Some(Some(7)));
+    let error = SourcedStateView {
+        state: AgentStateView::Error,
+        source: StateSourceView::Guess,
+    };
+    let is_error = move |event: &EventView| matches!(event, EventView::AgentStateChanged { state: Some(state), .. } if *state == error);
+    let changed = tokio::task::spawn_blocking(move || {
+        std::iter::from_fn(|| events.recv_timeout(Duration::from_secs(10)).ok()).find(is_error)
+    })
+    .await
+    .unwrap();
+    assert!(changed.is_some(), "no agent-state-changed event to error");
+    let sessions = core.sessions().await.unwrap();
+    assert_eq!(sessions[0].agent.as_ref().unwrap().state, Some(error));
+    subscription.cancel();
     terminal.detach();
     host.shutdown().await.unwrap();
 }

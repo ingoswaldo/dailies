@@ -1,20 +1,33 @@
 //! Start a session's agent in its agent terminal (SE-10, SE-12, AG-2): with its agent
 //! definition as it is now, in the session's worktree, with the host's variables and an
 //! xterm's. Only the first launch gets the first prompt.
+//!
+//! Then follow its agent state (AG-5): an agent with hooks gets the `--settings` that
+//! point them at the session's hook route, and a fresh hook token in its environment; every
+//! other agent's state is guessed from its terminal as it runs. Either way its exit makes
+//! it done or in error.
 
 use std::path::PathBuf;
+use std::time::Instant;
 
-use dailies_agents::detect;
+use dailies_agents::heuristics::{Heuristics, Thresholds};
 use dailies_agents::pty::PtyCommand;
-use dailies_agents::runner::AgentRunner;
-use dailies_domain::agent::{AgentDefinition, AgentKey};
+use dailies_agents::runner::{Activity, AgentRunner};
+use dailies_agents::{detect, hooks};
+use dailies_domain::agent::{
+    AgentDefinition, AgentExit, AgentKey, AgentState, SourcedState, StateSource,
+};
 use dailies_domain::events::{AgentChange, AgentEvent};
 use dailies_domain::naming::SessionRef;
-use dailies_domain::session::SetupState;
+use dailies_domain::session::{SessionId, SetupState};
 use tracing::info;
 
+use crate::agent_states::{AgentStates, LaunchId};
 use crate::api::{ApiError, all_agents};
 use crate::app::Core;
+use crate::events::EventBus;
+use crate::proxy::auth::Token;
+use crate::proxy::control;
 use crate::store::SessionRecord;
 use crate::view_models::SessionStatus;
 
@@ -90,10 +103,18 @@ pub(crate) async fn launch(
     for (name, value) in TERMINAL_VARIABLES {
         env.insert(name.into(), value.into());
     }
+    let (token, extra) = match definition.state_source {
+        StateSource::Hooks => {
+            let (token, arguments) = hooks_for(core, reference)?;
+            env.insert(hooks::TOKEN_VARIABLE.into(), token.secret().into());
+            (Some(token), arguments)
+        }
+        StateSource::Guess => (None, Vec::new()),
+    };
     let command = PtyCommand {
         program,
         arguments: definition
-            .launch_arguments(&[], first_prompt)
+            .launch_arguments(&extra, first_prompt)
             .into_iter()
             .skip(1)
             .collect(),
@@ -120,15 +141,158 @@ pub(crate) async fn launch(
         session: reference.clone(),
         change: AgentChange::Started { pid: runner.pid() },
     });
-    let (events, reference) = (core.events.clone(), reference.clone());
-    tokio::spawn(async move {
-        let exit = runner.exited().await;
-        events.publish(AgentEvent {
-            session: reference,
-            change: AgentChange::Exited(exit),
-        });
-    });
+    let launch_state = SourcedState {
+        state: definition.state_at_launch(first_prompt),
+        source: definition.state_source,
+    };
+    follow_state(core, reference, session.id, launch_state, token, runner);
     Ok(())
+}
+
+/// Records a new launch of the agent of the session `id`, which `reference` names, in
+/// `launch_state`, with `token` when it has hooks, and follows its state until it exits.
+fn follow_state(
+    core: &Core,
+    reference: &SessionRef,
+    id: SessionId,
+    launch_state: SourcedState,
+    token: Option<Token>,
+    runner: AgentRunner,
+) {
+    let launch = core
+        .agent_states
+        .launched(id, reference, launch_state, token);
+    let heuristics = (launch_state.source == StateSource::Guess)
+        .then(|| Heuristics::new(launch_state.state, Instant::now(), Thresholds::default()));
+    tokio::spawn(follow(
+        Following {
+            events: core.events.clone(),
+            states: core.agent_states.clone(),
+            reference: reference.clone(),
+            session: id,
+            launch,
+            runner,
+        },
+        heuristics,
+    ));
+}
+
+/// A fresh hook token for a launch of the agent of the session `reference` names, and the
+/// arguments that point its hooks at the session's hook route.
+fn hooks_for(core: &Core, reference: &SessionRef) -> Result<(Token, Vec<String>), ApiError> {
+    let token = Token::generate().map_err(|error| {
+        ApiError::failed(
+            format!("could not make a hook token for {reference}"),
+            &error,
+        )
+    })?;
+    let url = control::hook_url(
+        core.control_addr,
+        reference.project.as_str(),
+        reference.slug.as_str(),
+    );
+    Ok((token, hooks::launch_arguments(&url).to_vec()))
+}
+
+/// A launch of a session's agent, followed until it exits.
+struct Following {
+    events: EventBus,
+    states: AgentStates,
+    reference: SessionRef,
+    session: SessionId,
+    launch: LaunchId,
+    runner: AgentRunner,
+}
+
+/// Follows a launch until its agent exits, guessing its state with `heuristics` when it has
+/// no hooks, then says it exited and, unless Dailies stopped it, that it is done or in
+/// error.
+async fn follow(following: Following, heuristics: Option<Heuristics>) {
+    let exit = match heuristics {
+        Some(heuristics) => guess(&following, heuristics).await,
+        None => following.runner.exited().await,
+    };
+    following.events.publish(AgentEvent {
+        session: following.reference.clone(),
+        change: AgentChange::Exited(exit.clone()),
+    });
+    following
+        .states
+        .exited(following.session, following.launch, &exit);
+}
+
+/// Feeds what the agent terminal sees to `heuristics`, and their guesses to the agent
+/// state, until the agent exits.
+async fn guess(following: &Following, mut heuristics: Heuristics) -> AgentExit {
+    let Following {
+        states,
+        session,
+        launch,
+        runner,
+        ..
+    } = following;
+    let mut activity = runner.activity();
+    let mut seen = Activity::default();
+    loop {
+        let now = *activity.borrow_and_update();
+        for state in replay(&mut heuristics, seen, now) {
+            states.update(*session, *launch, state);
+        }
+        seen = now;
+        let deadline = heuristics.deadline();
+        tokio::select! {
+            exit = runner.exited() => return exit,
+            changed = activity.changed() => {
+                if changed.is_err() {
+                    return runner.exited().await;
+                }
+            }
+            () = sleep_until(deadline) => {
+                if let Some(state) = heuristics.tick(Instant::now()) {
+                    states.update(*session, *launch, state);
+                }
+            }
+        }
+    }
+}
+
+/// Feeds `heuristics` what changed from `seen` to `now`, oldest first, and returns the
+/// states it changed to.
+fn replay(heuristics: &mut Heuristics, seen: Activity, now: Activity) -> Vec<AgentState> {
+    #[derive(Clone, Copy)]
+    enum Seen {
+        Input,
+        Resize,
+        Output,
+    }
+    let fresh = |seen: Option<Instant>, now: Option<Instant>| now.filter(|_| now != seen);
+    // Ties keep this order, so output at the same instant as input counts as its echo.
+    let mut happened: Vec<(Instant, Seen)> = [
+        (fresh(seen.input, now.input), Seen::Input),
+        (fresh(seen.resize, now.resize), Seen::Resize),
+        (fresh(seen.output, now.output), Seen::Output),
+    ]
+    .into_iter()
+    .filter_map(|(at, what)| at.map(|at| (at, what)))
+    .collect();
+    happened.sort_by_key(|(at, _)| *at);
+    let mut changes = Vec::new();
+    for (at, what) in happened {
+        match what {
+            Seen::Input => heuristics.input(at),
+            Seen::Resize => heuristics.resize(at),
+            Seen::Output => changes.extend(heuristics.output(at)),
+        }
+    }
+    changes
+}
+
+/// Waits until `deadline`, or forever when there is none.
+async fn sleep_until(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline.into()).await,
+        None => std::future::pending().await,
+    }
 }
 
 /// Fails unless `key` names an agent definition whose command is found.

@@ -124,6 +124,7 @@ impl Core {
             record,
             environments.get(&record.row.id),
             agents.get(&record.row.id),
+            self.agent_states.state(record.row.id),
             self.proxy_port,
         )
     }

@@ -1,6 +1,8 @@
 //! The control endpoint (NF-7, NF-10): the core's API as JSON over HTTP on loopback, for
-//! the CLI and, later, agent hooks. Every request needs the per-install token. It adds no
-//! logic of its own: each route calls one [`Core`] method.
+//! the CLI and agent hooks. Every request needs the per-install token, except on a
+//! session's hook route, which takes only the hook token of that session's running agent
+//! (AG-5). It adds no logic of its own: each route calls one [`Core`] method, and the hook
+//! route one more to check its token before it reads the body.
 
 use std::convert::Infallible;
 use std::io;
@@ -21,11 +23,15 @@ use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
 use tracing::{debug, warn};
 
-use super::auth::Token;
+use super::auth::{self, Token};
 use crate::api::{AgentEdit, ApiError, BeforeDelete, Core, ErrorKind, NewAgent};
 
-/// The largest request body the endpoint reads.
+/// The largest request body the endpoint reads, except on the hook route.
 const MAX_BODY_BYTES: usize = 64 * 1024;
+
+/// The largest body the hook route reads: Claude Code's tool events carry whole tool
+/// inputs and outputs. A larger one is ignored.
+const MAX_HOOK_BODY_BYTES: usize = 8 * 1024 * 1024;
 
 /// `POST /v1/projects` adds a project.
 pub(crate) const PROJECTS: &str = "/v1/projects";
@@ -57,6 +63,12 @@ pub(crate) const SESSIONS: &str = "/v1/sessions";
 /// its processes; `GET …/logs` reads their logs.
 pub(crate) fn session_path(project: &str, slug: &str) -> String {
     format!("{SESSIONS}/{project}/{slug}")
+}
+
+/// The URL of the hook route of the session `project`/`slug` on the control endpoint at
+/// `addr`: `POST` takes a Claude Code hook event's JSON input from the session's agent.
+pub(crate) fn hook_url(addr: SocketAddr, project: &str, slug: &str) -> String {
+    format!("http://{addr}{}/agent/hook", session_path(project, slug))
 }
 
 /// The body of `POST /v1/projects`.
@@ -142,19 +154,17 @@ pub(crate) struct ControlServer {
     listener: TcpListener,
     addr: SocketAddr,
     token: Token,
-    core: Arc<Core>,
 }
 
 impl ControlServer {
     /// Binds a free port on 127.0.0.1, never another address (NF-7).
-    pub(crate) async fn bind(token: Token, core: Arc<Core>) -> io::Result<Self> {
+    pub(crate) async fn bind(token: Token) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let addr = listener.local_addr()?;
         Ok(Self {
             listener,
             addr,
             token,
-            core,
         })
     }
 
@@ -162,8 +172,8 @@ impl ControlServer {
         self.addr
     }
 
-    /// Serves connections until the task running it is aborted.
-    pub(crate) async fn run(self) {
+    /// Serves `core` until the task running it is aborted.
+    pub(crate) async fn run(self, core: Arc<Core>) {
         let token = Arc::new(self.token);
         loop {
             let stream = match self.listener.accept().await {
@@ -175,7 +185,7 @@ impl ControlServer {
                 }
             };
             let token = Arc::clone(&token);
-            let core = Arc::clone(&self.core);
+            let core = Arc::clone(&core);
             tokio::spawn(async move {
                 let service = service_fn(move |request| {
                     let token = Arc::clone(&token);
@@ -193,6 +203,9 @@ impl ControlServer {
 }
 
 async fn handle(request: Request<Incoming>, token: &Token, core: &Core) -> Response<Full<Bytes>> {
+    if let Some(reference) = hook_route(&request) {
+        return agent_hook(request, &reference, core).await;
+    }
     if !token.is_presented_in(request.headers()) {
         return error(&ApiError::new(
             ErrorKind::Unauthorized,
@@ -297,6 +310,46 @@ async fn session_action(action: &[&str], reference: &str, core: &Core) -> Respon
         ))),
     };
     reply(StatusCode::OK, result)
+}
+
+/// The session `<project>/<slug>` when `request` is `POST …/<project>/<slug>/agent/hook`.
+fn hook_route(request: &Request<Incoming>) -> Option<String> {
+    if request.method() != Method::POST {
+        return None;
+    }
+    let segments: Vec<&str> = request
+        .uri()
+        .path()
+        .trim_start_matches('/')
+        .split('/')
+        .collect();
+    match segments.as_slice() {
+        ["v1", "sessions", project, slug, "agent", "hook"] => Some(format!("{project}/{slug}")),
+        _ => None,
+    }
+}
+
+/// `POST /v1/sessions/<project>/<slug>/agent/hook`: a hook event from the session's agent.
+/// Only its hook token gets in. Once in, the reply is always a 200 with an empty body, so
+/// the agent never sees a decision or an error: input that can't be read changes nothing.
+async fn agent_hook(
+    request: Request<Incoming>,
+    reference: &str,
+    core: &Core,
+) -> Response<Full<Bytes>> {
+    let presented = auth::presented_in(request.headers()).unwrap_or_default();
+    let launch = match core.hook_launch(reference, presented) {
+        Ok(launch) => launch,
+        Err(failure) => return error(&failure),
+    };
+    match Limited::new(request.into_body(), MAX_HOOK_BODY_BYTES)
+        .collect()
+        .await
+    {
+        Ok(body) => core.report_agent_hook(launch, &body.to_bytes()),
+        Err(failure) => debug!(%failure, "could not read an agent hook's input; ignoring it"),
+    }
+    Response::new(Full::new(Bytes::new()))
 }
 
 /// `/v1/agents` and `/v1/agents/<key>`.

@@ -113,17 +113,8 @@ impl Host {
                 source,
             })?;
         let http_addr = redirect.local_addr();
-        let core = Arc::new(Core::new(
-            home,
-            SharedStore::new(store),
-            routes,
-            certificates,
-            proxy_addr.port(),
-            host_env,
-        ));
-
         // On a free port; clients find it in the lock file.
-        let control = ControlServer::bind(token, Arc::clone(&core))
+        let control = ControlServer::bind(token)
             .await
             .map_err(|source| HostError::Bind {
                 what: "control endpoint",
@@ -131,6 +122,15 @@ impl Host {
                 source,
             })?;
         let control_addr = control.local_addr();
+        let core = Arc::new(Core::new(
+            home,
+            SharedStore::new(store),
+            routes,
+            certificates,
+            proxy_addr.port(),
+            control_addr,
+            host_env,
+        ));
 
         lock.publish(&HostInfo {
             pid: std::process::id(),
@@ -141,7 +141,7 @@ impl Host {
         let tasks = vec![
             tokio::spawn(proxy.run()),
             tokio::spawn(redirect.run()),
-            tokio::spawn(control.run()),
+            tokio::spawn(control.run(Arc::clone(&core))),
         ];
         info!(proxy = %proxy_addr, http = %http_addr, control = %control_addr, "the Dailies host is running");
         // In the background, so the host answers, and can stop, while sessions start.

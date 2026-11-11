@@ -25,8 +25,9 @@ use tokio::task::AbortHandle;
 
 pub use listener::{EventListener, Subscription};
 pub use records::{
-    AgentRunView, CoreError, ErrorKind, EventView, HostError, OwnedView, ProcessView, ProjectView,
-    QuitView, SessionAgentView, SessionStatus, SessionView,
+    AgentRunView, AgentStateView, CoreError, ErrorKind, EventView, HostError, OwnedView,
+    ProcessView, ProjectView, QuitView, SessionAgentView, SessionStatus, SessionView,
+    SourcedStateView, StateSourceView,
 };
 pub use terminal_stream::{TerminalListener, TerminalStream};
 

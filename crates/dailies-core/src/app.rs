@@ -1,8 +1,10 @@
 //! Wiring (architecture §4.10): the [`Core`] the host builds at startup, holding the store,
-//! the proxy's routes and certificates, the running environments and the sessions' agents.
+//! the proxy's routes and certificates, the running environments and the sessions' agents
+//! with their agent states.
 //! Its public methods live in `api/`; `workflows/` use its parts.
 
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::sync::{Mutex, PoisonError};
 
 use dailies_agents::runner::AgentRunner;
@@ -10,6 +12,7 @@ use dailies_domain::session::SessionId;
 use tokio::sync::{MutexGuard, watch};
 
 use crate::DailiesHome;
+use crate::agent_states::AgentStates;
 use crate::api::{ApiError, ErrorKind};
 use crate::events::EventBus;
 use crate::host::env::HostEnv;
@@ -29,6 +32,8 @@ pub struct Core {
     pub(crate) certificates: Certificates,
     /// The port the proxy listens on, for session URLs.
     pub(crate) proxy_port: u16,
+    /// Where the control endpoint listens, for agent hooks.
+    pub(crate) control_addr: SocketAddr,
     /// The variables every program the core starts runs with.
     pub(crate) host_env: HostEnv,
     /// Where actors publish what happens, for [`subscribe`](Self::subscribe).
@@ -43,6 +48,8 @@ pub struct Core {
     /// Each session's agent since it last started, running or exited, with its agent
     /// terminal's scrollback. Never held across an `.await`.
     agents: Mutex<HashMap<SessionId, AgentRunner>>,
+    /// Each session's agent state and hook token, for its agent's last launch.
+    pub(crate) agent_states: AgentStates,
     /// True once the host has started to stop.
     stopping: watch::Sender<bool>,
 }
@@ -54,16 +61,20 @@ impl Core {
         routes: Routes,
         certificates: Certificates,
         proxy_port: u16,
+        control_addr: SocketAddr,
         host_env: HostEnv,
     ) -> Self {
+        let events = EventBus::new();
         Self {
             home,
             store,
             routes,
             certificates,
             proxy_port,
+            control_addr,
             host_env,
-            events: EventBus::new(),
+            agent_states: AgentStates::new(events.clone()),
+            events,
             workflows: tokio::sync::Mutex::new(()),
             environments: Mutex::new(HashMap::new()),
             agents: Mutex::new(HashMap::new()),
@@ -112,8 +123,10 @@ impl Core {
         self.agents.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Stops the agent of `session`, if it runs, and forgets it with its scrollback.
+    /// Stops the agent of `session`, if it runs, and forgets it with its scrollback and
+    /// its agent state.
     pub(crate) async fn stop_agent_of(&self, session: SessionId) {
+        self.agent_states.clear(session);
         let agent = self.agent_runners().remove(&session);
         if let Some(agent) = agent {
             agent.stop().await;
@@ -126,6 +139,7 @@ impl Core {
     pub(crate) async fn stop(&self) {
         self.stopping.send_replace(true);
         let _workflow = self.workflows.lock().await;
+        self.agent_states.clear_all();
         let agents: Vec<AgentRunner> = self
             .agent_runners()
             .drain()
