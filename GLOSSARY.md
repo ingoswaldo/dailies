@@ -115,5 +115,9 @@ The terminal a session's agent runs in, showing the agent's own interface.
 _Avoid_: agent console, agent view (the Agent tab, which shows the agent terminal until ACP)
 
 **Agent state**:
-What a session's agent is doing right now: working, needs input, done, or error.
+What a session's agent is doing right now: working, needs input, done, or error. Reported by the agent's own hooks where it has them (Claude Code), otherwise guessed from its output and shown as a guess.
 _Avoid_: agent status
+
+**Hook token**:
+The token Dailies gives one launch of a session's agent, so its hooks can report that session's agent state to the control endpoint and do nothing else.
+_Avoid_: session token, agent token
