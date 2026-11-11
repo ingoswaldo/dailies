@@ -18,8 +18,8 @@ use dailies_core::api::NewAgent;
 use dailies_core::client::ControlClient;
 use dailies_core::view_models::PromptArgumentView;
 use dailies_ffi::{
-    AgentStateView, DailiesHost, EventListener, EventView, HostError, SourcedStateView,
-    StateSourceView, TerminalListener,
+    AgentStateView, ColourFamily, DailiesHost, EventListener, EventView, HostError,
+    SourcedStateView, StateSourceView, TerminalListener,
 };
 use tempfile::TempDir;
 
@@ -62,7 +62,9 @@ async fn the_core_lists_what_quitting_stops() {
     let host = start(&dir.path().join("home")).await.unwrap();
     let core = host.core();
     let repo = repo(&dir.path().join("worker"));
-    core.add_project(repo.display().to_string()).await.unwrap();
+    core.add_project(repo.display().to_string(), None)
+        .await
+        .unwrap();
     core.create_session("worker".to_owned(), "feat-x".to_owned(), None, None)
         .await
         .unwrap();
@@ -94,7 +96,9 @@ async fn a_listener_receives_the_events_of_a_session_whose_process_prints_and_ex
     let host = start(&dir.path().join("home")).await.unwrap();
     let core = host.core();
     let repo = repo(&dir.path().join("worker"));
-    core.add_project(repo.display().to_string()).await.unwrap();
+    core.add_project(repo.display().to_string(), None)
+        .await
+        .unwrap();
     let (sender, events) = mpsc::channel();
     let subscription = core.subscribe(Arc::new(Forward(sender))).await.unwrap();
 
@@ -128,6 +132,52 @@ async fn a_listener_receives_the_events_of_a_session_whose_process_prints_and_ex
     assert_eq!(
         (session.as_str(), process.as_str()),
         ("worker/feat-x", "worker")
+    );
+    subscription.cancel();
+    host.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_overview_shows_a_session_a_listener_heard_created() {
+    let dir = TempDir::new().unwrap();
+    let host = start(&dir.path().join("home")).await.unwrap();
+    let core = host.core();
+    let repo = repo(&dir.path().join("worker"));
+    core.add_project(
+        repo.display().to_string(),
+        Some("http://localhost:3000".to_owned()),
+    )
+    .await
+    .unwrap();
+    let (sender, events) = mpsc::channel();
+    let subscription = core.subscribe(Arc::new(Forward(sender))).await.unwrap();
+
+    core.create_session("worker".to_owned(), "feat-x".to_owned(), None, None)
+        .await
+        .unwrap();
+
+    let created = tokio::task::spawn_blocking(move || {
+        loop {
+            let event = events.recv_timeout(Duration::from_secs(10))?;
+            if let EventView::SessionCreated { session } = event {
+                return Ok::<_, mpsc::RecvTimeoutError>(session);
+            }
+        }
+    })
+    .await
+    .unwrap()
+    .expect("no session-created event within ten seconds");
+    assert_eq!(created, "worker/feat-x");
+    let overview = core.overview().await.unwrap();
+    let project = &overview.projects[0];
+    assert_eq!(project.name, "worker");
+    assert_eq!(project.main_checkout.label, "localhost:3000");
+    assert_eq!(project.main_checkout.branch.as_deref(), Some("main"));
+    let row = &project.sessions[0];
+    assert_eq!(row.session, "worker/feat-x");
+    assert_eq!(
+        (row.state.label.as_str(), row.state.colour),
+        ("Running", ColourFamily::Green)
     );
     subscription.cancel();
     host.shutdown().await.unwrap();
@@ -188,7 +238,9 @@ async fn a_terminal_listener_receives_the_agents_output_and_its_exit_and_its_sta
     let host = start(&home).await.unwrap();
     let core = host.core();
     let repo = repo(&dir.path().join("worker"));
-    core.add_project(repo.display().to_string()).await.unwrap();
+    core.add_project(repo.display().to_string(), None)
+        .await
+        .unwrap();
     let agent = dir.path().join("fake-agent");
     fs::write(
         &agent,

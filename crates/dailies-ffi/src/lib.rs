@@ -25,9 +25,10 @@ use tokio::task::AbortHandle;
 
 pub use listener::{EventListener, Subscription};
 pub use records::{
-    AgentRunView, AgentStateView, CoreError, ErrorKind, EventView, HostError, OwnedView,
-    ProcessView, ProjectView, QuitView, SessionAgentView, SessionStatus, SessionView,
-    SourcedStateView, StateSourceView,
+    AgentRunView, AgentStateView, ColourFamily, CoreError, ErrorKind, EventView, HostError,
+    MainCheckoutView, NeedsInputView, OverviewView, OwnedView, ProcessView, ProjectOverviewView,
+    ProjectView, QuitView, RowStateView, SessionAgentView, SessionRowView, SessionStatus,
+    SessionView, SourcedStateView, StateSourceView,
 };
 pub use terminal_stream::{TerminalListener, TerminalStream};
 
@@ -197,10 +198,32 @@ impl DailiesCore {
         core_call!(self, |core| Ok(core.quit_stops().await?.into()))
     }
 
-    /// Adds the git repository at `path` as a project.
-    pub async fn add_project(&self, path: String) -> Result<ProjectView, CoreError> {
+    /// Everything the sidebar and Home show: every project with its main checkout and
+    /// sessions, each with its row state, and the sessions needing input.
+    pub async fn overview(&self) -> Result<OverviewView, CoreError> {
+        core_call!(self, |core| Ok(core.overview().await?.into()))
+    }
+
+    /// Adds the git repository at `path` as a project, with `main_checkout_url` if given.
+    pub async fn add_project(
+        &self,
+        path: String,
+        main_checkout_url: Option<String>,
+    ) -> Result<ProjectView, CoreError> {
         core_call!(self, |core| Ok(core
-            .add_project(path.as_ref(), None)
+            .add_project(path.as_ref(), main_checkout_url.as_deref())
+            .await?
+            .into()))
+    }
+
+    /// Sets `project`'s main checkout URL to `url`, or clears it when `url` is `None`.
+    pub async fn set_main_checkout_url(
+        &self,
+        project: String,
+        url: Option<String>,
+    ) -> Result<ProjectView, CoreError> {
+        core_call!(self, |core| Ok(core
+            .set_main_checkout_url(&project, url.as_deref())
             .await?
             .into()))
     }
