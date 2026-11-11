@@ -44,6 +44,11 @@ pub(crate) fn config_path(project: &str) -> String {
     format!("{PROJECTS}/{project}/config")
 }
 
+/// `GET` lists a project's active single sessions (SE-5).
+pub(crate) fn single_sessions_path(project: &str) -> String {
+    format!("{PROJECTS}/{project}/single-sessions")
+}
+
 /// `PUT` sets or clears a project's main checkout URL.
 pub(crate) fn main_checkout_url_path(project: &str) -> String {
     format!("{PROJECTS}/{project}/url")
@@ -69,10 +74,13 @@ pub(crate) fn agent_path(key: &str) -> String {
 /// `GET /v1/sessions` lists sessions; `POST` creates one.
 pub(crate) const SESSIONS: &str = "/v1/sessions";
 
+/// `POST /v1/single-sessions` creates a single session.
+pub(crate) const SINGLE_SESSIONS: &str = "/v1/single-sessions";
+
 /// `GET` shows one session; `GET …/cut` lists what cutting it loses and `POST …/cut` cuts
 /// it; `POST …/stop` stops it and `POST …/start`
 /// starts it again; `POST …/open` opens its URL in the browser; `POST …/restart` restarts
-/// its processes; `GET …/logs` reads their logs.
+/// its processes; `GET …/logs` reads their logs; `POST …/end` ends a single session.
 pub(crate) fn session_path(project: &str, slug: &str) -> String {
     format!("{SESSIONS}/{project}/{slug}")
 }
@@ -108,6 +116,21 @@ pub(crate) struct CreateSession {
     /// The agent's first prompt.
     #[serde(default)]
     pub(crate) prompt: Option<String>,
+}
+
+/// The body of `POST /v1/single-sessions`.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct CreateSingleSession {
+    pub(crate) project: String,
+    /// The key of the session's agent.
+    pub(crate) agent: String,
+    /// The agent's first prompt.
+    #[serde(default)]
+    pub(crate) prompt: Option<String>,
+    /// The caller knows about the project's active single sessions, and starts another
+    /// one all the same.
+    #[serde(default)]
+    pub(crate) acknowledge_active: bool,
 }
 
 /// The body of `POST …/cut`.
@@ -258,6 +281,11 @@ async fn handle(request: Request<Incoming>, token: &Token, core: &Core) -> Respo
             ),
             Err(failure) => error(&failure),
         },
+        (&Method::POST, ["v1", "single-sessions"]) => create_single_session(body, core).await,
+        (&Method::POST, ["v1", "sessions", project, slug, "end"]) => reply(
+            StatusCode::OK,
+            core.end_session(&format!("{project}/{slug}")).await,
+        ),
         (&Method::GET, ["v1", "sessions", project, slug]) => reply(
             StatusCode::OK,
             core.session(&format!("{project}/{slug}")).await,
@@ -307,6 +335,23 @@ async fn handle(request: Request<Incoming>, token: &Token, core: &Core) -> Respo
             "the control endpoint has no {} {path}",
             parts.method
         ))),
+    }
+}
+
+/// `POST /v1/single-sessions`.
+async fn create_single_session(body: Incoming, core: &Core) -> Response<Full<Bytes>> {
+    match read_json::<CreateSingleSession>(body).await {
+        Ok(create) => reply(
+            StatusCode::CREATED,
+            core.create_single_session(
+                &create.project,
+                &create.agent,
+                create.prompt.as_deref(),
+                create.acknowledge_active,
+            )
+            .await,
+        ),
+        Err(failure) => error(&failure),
     }
 }
 
@@ -398,6 +443,9 @@ async fn projects(
             Err(failure) => error(&failure),
         },
         (&Method::GET, [project, "config"]) => reply(StatusCode::OK, core.config(project).await),
+        (&Method::GET, [project, "single-sessions"]) => {
+            reply(StatusCode::OK, core.active_single_sessions(project).await)
+        }
         _ => error(&ApiError::not_found(format!(
             "the control endpoint has no {method} {PROJECTS}/{}",
             rest.join("/")
@@ -457,7 +505,9 @@ fn error(failure: &ApiError) -> Response<Full<Bytes>> {
     let status = match failure.kind {
         ErrorKind::NotFound => StatusCode::NOT_FOUND,
         // A failed hook, like a conflict, leaves things as they were for the caller to decide.
-        ErrorKind::Conflict | ErrorKind::HookFailed => StatusCode::CONFLICT,
+        ErrorKind::Conflict | ErrorKind::HookFailed | ErrorKind::SingleSessionActive => {
+            StatusCode::CONFLICT
+        }
         ErrorKind::Invalid => StatusCode::UNPROCESSABLE_ENTITY,
         ErrorKind::Unauthorized => StatusCode::UNAUTHORIZED,
         ErrorKind::Failed => StatusCode::INTERNAL_SERVER_ERROR,

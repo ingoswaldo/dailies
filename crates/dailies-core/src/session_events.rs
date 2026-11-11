@@ -1,5 +1,5 @@
 //! The session events shells keep their lists current with (architecture §6): a session
-//! created, changing status or cut. Workflows publish them as they change a session; a
+//! created, a worktree session changing status or cut, and a single session ended. Workflows publish them as they change a session; a
 //! session's status also changes as its processes crash and get over it, which
 //! [`watch`] follows from the process events.
 
@@ -17,15 +17,15 @@ use tracing::{debug, warn};
 
 use crate::api::ErrorKind;
 use crate::app::Core;
-use crate::store::{SessionRecord, SessionRow};
+use crate::store::{SessionEntry, SessionRecord, SessionRow};
 use crate::view_models::session_status;
 
 /// How long after a process starts its session's status is read again: by then, a process
 /// that crashed before counts as over it if it still runs.
 const RECOVERY_CHECK: Duration = STABLE_RUN.saturating_add(Duration::from_millis(100));
 
-/// The status each session was last published in, and the sessions cut since, so a status
-/// read before a cut and published after it is dropped. Each method publishes through its
+/// The status each session was last published in, and the sessions removed since, so a
+/// status read before a cut and published after it is dropped. Each method publishes through its
 /// `publish` while it holds the lock, so events about one session go out in order.
 #[derive(Debug, Default)]
 pub(crate) struct PublishedStatuses(Mutex<Published>);
@@ -33,15 +33,19 @@ pub(crate) struct PublishedStatuses(Mutex<Published>);
 #[derive(Debug, Default)]
 struct Published {
     statuses: HashMap<SessionId, SessionStatus>,
-    cut: HashSet<SessionId>,
+    removed: HashSet<SessionId>,
 }
 
 impl PublishedStatuses {
-    /// The session `id` was just created; calls `publish`.
-    fn created(&self, id: SessionId, publish: impl FnOnce()) {
+    /// The session `id` was just created, in `status` when it is a worktree session; calls
+    /// `publish`.
+    fn created(&self, id: SessionId, status: Option<SessionStatus>, publish: impl FnOnce()) {
         let mut published = self.lock();
-        published.cut.remove(&id);
-        published.statuses.insert(id, SessionStatus::Creating);
+        published.removed.remove(&id);
+        match status {
+            Some(status) => published.statuses.insert(id, status),
+            None => published.statuses.remove(&id),
+        };
         publish();
     }
 
@@ -49,16 +53,17 @@ impl PublishedStatuses {
     /// session wasn't cut.
     fn changed(&self, id: SessionId, status: SessionStatus, publish: impl FnOnce()) {
         let mut published = self.lock();
-        if !published.cut.contains(&id) && published.statuses.insert(id, status) != Some(status) {
+        if !published.removed.contains(&id) && published.statuses.insert(id, status) != Some(status)
+        {
             publish();
         }
     }
 
-    /// The session `id` was cut; calls `publish`.
-    fn cut(&self, id: SessionId, publish: impl FnOnce()) {
+    /// The session `id` was cut or ended; calls `publish`.
+    fn removed(&self, id: SessionId, publish: impl FnOnce()) {
         let mut published = self.lock();
         published.statuses.remove(&id);
-        published.cut.insert(id);
+        published.removed.insert(id);
         publish();
     }
 
@@ -70,8 +75,16 @@ impl PublishedStatuses {
 impl Core {
     /// Publishes that the session `row` holds was just created, while its setup runs.
     pub(crate) fn publish_created(&self, row: &SessionRow) {
-        self.statuses.created(row.id, || {
-            self.publish_session(row.reference(), SessionChange::Created);
+        self.statuses
+            .created(row.id, Some(SessionStatus::Creating), || {
+                self.publish_session(row.reference(), SessionChange::Created);
+            });
+    }
+
+    /// Publishes that the single session `id`, which `reference` names, was just created.
+    pub(crate) fn publish_single_created(&self, id: SessionId, reference: &SessionRef) {
+        self.statuses.created(id, None, || {
+            self.publish_session(reference.clone(), SessionChange::Created);
         });
     }
 
@@ -85,10 +98,11 @@ impl Core {
     }
 
     /// Reads the session `reference` names again and publishes its status if it changed.
-    /// A session that is gone publishes nothing.
+    /// A session that is gone, or a single session, which has no status, publishes nothing.
     pub(crate) async fn refresh_status(&self, reference: &SessionRef) {
-        match self.record(reference).await {
-            Ok(record) => self.publish_status(&record),
+        match self.entry(reference).await {
+            Ok(SessionEntry::Worktree(record)) => self.publish_status(&record),
+            Ok(SessionEntry::Single(_)) => {}
             Err(error) if error.kind == ErrorKind::NotFound => {
                 debug!(session = %reference, "the session is gone, so it has no status to publish");
             }
@@ -100,8 +114,16 @@ impl Core {
 
     /// Publishes that the session `id`, which `reference` named, was cut and is gone.
     pub(crate) fn publish_cut(&self, id: SessionId, reference: &SessionRef) {
-        self.statuses.cut(id, || {
+        self.statuses.removed(id, || {
             self.publish_session(reference.clone(), SessionChange::Cut);
+        });
+    }
+
+    /// Publishes that the single session `id`, which `reference` named, was ended and is
+    /// gone.
+    pub(crate) fn publish_ended(&self, id: SessionId, reference: &SessionRef) {
+        self.statuses.removed(id, || {
+            self.publish_session(reference.clone(), SessionChange::Ended);
         });
     }
 
@@ -157,7 +179,7 @@ mod tests {
     #[test]
     fn only_a_change_of_status_is_published() {
         let statuses = PublishedStatuses::default();
-        statuses.created(SessionId(1), || {});
+        statuses.created(SessionId(1), Some(SessionStatus::Creating), || {});
 
         assert!(!publishes(&statuses, SessionStatus::Creating));
         assert!(publishes(&statuses, SessionStatus::Running));
@@ -169,13 +191,13 @@ mod tests {
     #[test]
     fn a_cut_session_publishes_no_status_until_its_id_is_created_again() {
         let statuses = PublishedStatuses::default();
-        statuses.created(SessionId(1), || {});
-        statuses.cut(SessionId(1), || {});
+        statuses.created(SessionId(1), Some(SessionStatus::Creating), || {});
+        statuses.removed(SessionId(1), || {});
 
         assert!(!publishes(&statuses, SessionStatus::Stopped));
 
         // SQLite can give a new session the id of the last one deleted.
-        statuses.created(SessionId(1), || {});
+        statuses.created(SessionId(1), Some(SessionStatus::Creating), || {});
         assert!(publishes(&statuses, SessionStatus::Running));
     }
 }

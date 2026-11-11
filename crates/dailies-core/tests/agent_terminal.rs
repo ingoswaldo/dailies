@@ -331,7 +331,7 @@ async fn an_agent_that_exits_keeps_its_output_and_starts_again_without_the_first
     assert_eq!(later.read_until_exit().await, Some(3));
     assert!(later.text().contains("[fix the cart]"), "{}", later.text());
     let session = host.core().session("shop/feat-x").await.unwrap();
-    assert_eq!(session.status, SessionStatus::Running);
+    assert_eq!(session.status, Some(SessionStatus::Running));
     assert!(session.processes[0].running);
     assert!(matches!(
         session.agent.unwrap().run,
@@ -523,7 +523,7 @@ async fn the_agent_of_a_session_whose_setup_failed_starts_anyway_with_the_first_
         .await
         .unwrap_err();
     let failed = host.core().session("shop/feat-x").await.unwrap();
-    assert_eq!(failed.status, SessionStatus::Failed);
+    assert_eq!(failed.status, Some(SessionStatus::Failed));
     assert_eq!(failed.agent.unwrap().run, AgentRunView::NotStarted);
 
     host.core().start_agent("shop/feat-x").await.unwrap();
@@ -547,7 +547,7 @@ async fn stopping_the_agent_leaves_the_environment_running() {
     );
     assert_gone(pid).await;
     let session = host.core().session("shop/feat-x").await.unwrap();
-    assert_eq!(session.status, SessionStatus::Running);
+    assert_eq!(session.status, Some(SessionStatus::Running));
     assert!(session.processes[0].running);
     assert!(matches!(
         session.agent.unwrap().run,

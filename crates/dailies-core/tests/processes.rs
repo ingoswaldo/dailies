@@ -192,11 +192,11 @@ async fn the_processes_come_from_artisan_dev_list_run_after_the_env_file_names_t
         ["logs", "queue", "queue-exports", "server", "vite"]
     );
     assert!(session.processes.iter().all(|p| p.running), "{session:?}");
-    assert_eq!(session.status, SessionStatus::Running);
+    assert_eq!(session.status, Some(SessionStatus::Running));
     let server = port_of(&session, "server");
     let page = host.get("feat-x.shop.localhost").await;
     assert!(page.contains(&format!("served on {server}")), "{page}");
-    let env = session.worktree.join(".env");
+    let env = session.worktree.as_deref().unwrap().join(".env");
     assert_eq!(env_value(&env, "SERVER_PORT"), Some(server.to_string()));
     assert_eq!(
         env_value(&env, "APP_URL"),
@@ -205,7 +205,14 @@ async fn the_processes_come_from_artisan_dev_list_run_after_the_env_file_names_t
             host.host.proxy_addr().port()
         ))
     );
-    let queues = support::wait_for_file(&session.worktree.join("queue:listen.args")).await;
+    let queues = support::wait_for_file(
+        &session
+            .worktree
+            .as_deref()
+            .unwrap()
+            .join("queue:listen.args"),
+    )
+    .await;
     assert!(queues.contains("--queue=default"), "{queues}");
 }
 
@@ -230,14 +237,14 @@ async fn a_laravel_session_starts_from_the_main_checkouts_env_file_without_a_cop
         .await
         .unwrap();
 
-    let env = session.worktree.join(".env");
+    let env = session.worktree.as_deref().unwrap().join(".env");
     assert!(!support::is_symlink(&env), "{} is a symlink", env.display());
     assert_eq!(env_value(&env, "APP_NAME"), Some("plain".to_owned()));
     assert_eq!(
         env_value(&repo.join(".env"), "APP_URL"),
         Some("http://plain.test".to_owned())
     );
-    assert_eq!(session.status, SessionStatus::Running);
+    assert_eq!(session.status, Some(SessionStatus::Running));
 }
 
 #[tokio::test]
@@ -260,9 +267,17 @@ async fn without_artisan_dev_the_laravel_presets_fallback_processes_run() {
     assert_eq!(names(&session), ["queue", "server", "vite"]);
     let page = host.get("feat-x.older.localhost").await;
     assert!(page.contains("served on"), "{page}");
-    let queue = support::wait_for_file(&session.worktree.join("queue:listen.args")).await;
+    let queue = support::wait_for_file(
+        &session
+            .worktree
+            .as_deref()
+            .unwrap()
+            .join("queue:listen.args"),
+    )
+    .await;
     assert_eq!(queue.trim(), "--tries=1");
-    let vite = support::wait_for_file(&session.worktree.join("vite.args")).await;
+    let vite =
+        support::wait_for_file(&session.worktree.as_deref().unwrap().join("vite.args")).await;
     assert_eq!(vite.trim(), "vite ran");
 }
 
@@ -323,7 +338,7 @@ async fn a_dev_list_that_fails_fails_setup_with_its_output_instead_of_falling_ba
     );
     assert!(error.message.contains("not found"), "{error}");
     let [session] = host.core().sessions().await.unwrap().try_into().unwrap();
-    assert_eq!(session.status, SessionStatus::Failed);
+    assert_eq!(session.status, Some(SessionStatus::Failed));
     assert_eq!(session.processes, Vec::new());
 }
 
@@ -370,8 +385,10 @@ async fn each_process_gets_its_port_as_port_and_the_routed_one_also_as_server_po
         .unwrap();
 
     let (web, worker) = (port_of(&session, "web"), port_of(&session, "worker"));
-    let web_seen = support::wait_for_file(&session.worktree.join("web.txt")).await;
-    let worker_seen = support::wait_for_file(&session.worktree.join("worker.txt")).await;
+    let web_seen =
+        support::wait_for_file(&session.worktree.as_deref().unwrap().join("web.txt")).await;
+    let worker_seen =
+        support::wait_for_file(&session.worktree.as_deref().unwrap().join("worker.txt")).await;
     assert_eq!(web_seen.trim(), format!("{web} {web}"));
     assert_eq!(worker_seen.trim(), format!("{worker} none"));
 }
@@ -502,7 +519,7 @@ async fn a_crashing_process_makes_the_session_crashing_with_its_last_line_as_the
     .await;
 
     let session = host.core().session("flaky/feat-x").await.unwrap();
-    assert_eq!(session.status, SessionStatus::Crashing);
+    assert_eq!(session.status, Some(SessionStatus::Crashing));
     assert_eq!(
         session.problem.as_deref(),
         Some("worker crashed (exit status: 1); it starts again on its own\n  boom")
@@ -541,7 +558,7 @@ async fn a_process_whose_command_is_not_found_is_given_up_on_until_it_is_restart
     .await;
     assert!(restarted.is_err(), "it started again on its own");
     let down = host.core().session("missing/feat-x").await.unwrap();
-    assert_eq!(down.status, SessionStatus::Crashing);
+    assert_eq!(down.status, Some(SessionStatus::Crashing));
     let problem = down.problem.unwrap();
     assert!(
         problem.starts_with(
@@ -564,7 +581,7 @@ async fn a_process_whose_command_is_not_found_is_given_up_on_until_it_is_restart
         "{logs:?}"
     );
 
-    let script = session.worktree.join("run.sh");
+    let script = session.worktree.as_deref().unwrap().join("run.sh");
     write(&script, "#!/bin/sh\nexec sleep 60\n");
     fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let back = host
@@ -573,7 +590,7 @@ async fn a_process_whose_command_is_not_found_is_given_up_on_until_it_is_restart
         .await
         .unwrap();
 
-    assert_eq!(back.status, SessionStatus::Running);
+    assert_eq!(back.status, Some(SessionStatus::Running));
     assert_eq!(back.problem, None);
     assert!(back.processes[0].running);
 }
@@ -728,7 +745,8 @@ async fn restarting_a_process_starts_it_again_on_its_port_and_ends_what_its_last
     assert_all_gone(&before).await;
     let port = port_of(&session, "one");
     for _ in 0..100 {
-        let runs = fs::read_to_string(session.worktree.join("one.txt")).unwrap();
+        let runs =
+            fs::read_to_string(session.worktree.as_deref().unwrap().join("one.txt")).unwrap();
         if runs.lines().count() == 2 {
             assert_eq!(runs, format!("{port}\n{port}\n"));
             return;

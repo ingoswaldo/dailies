@@ -100,9 +100,9 @@ before_start = ["echo before_start $DAILIES_SESSION >> hooks.log"]
         "https://feat-x.order.localhost:{}",
         host.host.proxy_addr().port()
     );
-    let worktree = session.worktree.canonicalize().unwrap();
+    let worktree = session.worktree.as_deref().unwrap().canonicalize().unwrap();
     assert_eq!(
-        log_through(&session.worktree, "process").await,
+        log_through(session.worktree.as_deref().unwrap(), "process").await,
         [
             "after".to_owned(),
             format!("after_create {url} {}", worktree.display()),
@@ -151,13 +151,13 @@ before_start = ["echo before_start >> hooks.log"]
         "only the last lines: {error}"
     );
     let [session] = host.core().sessions().await.unwrap().try_into().unwrap();
-    assert_eq!(session.status, SessionStatus::Failed);
+    assert_eq!(session.status, Some(SessionStatus::Failed));
     assert!(
         session.processes.iter().all(|process| !process.running),
         "{:?}",
         session.processes
     );
-    let log = fs::read_to_string(session.worktree.join("hooks.log")).unwrap();
+    let log = fs::read_to_string(session.worktree.as_deref().unwrap().join("hooks.log")).unwrap();
     assert_eq!(log, "after\n", "nothing after the failing hook ran");
 }
 
@@ -188,13 +188,13 @@ before_start = ["echo cache is cold; false"]
     );
     assert!(error.message.contains("cache is cold"), "{error}");
     let [session] = host.core().sessions().await.unwrap().try_into().unwrap();
-    assert_eq!(session.status, SessionStatus::Failed);
+    assert_eq!(session.status, Some(SessionStatus::Failed));
     assert!(
         session.processes.iter().all(|process| !process.running),
         "{:?}",
         session.processes
     );
-    let log = fs::read_to_string(session.worktree.join("hooks.log")).unwrap();
+    let log = fs::read_to_string(session.worktree.as_deref().unwrap().join("hooks.log")).unwrap();
     assert_eq!(log, "after\nafter_create\n", "no process started");
 }
 
@@ -243,7 +243,7 @@ async fn php_artisan_storage_link_as_an_after_create_hook_links_the_worktrees_ow
         .await
         .unwrap();
 
-    let link = session.worktree.join("public/storage");
+    let link = session.worktree.as_deref().unwrap().join("public/storage");
     assert!(
         support::is_symlink(&link),
         "{} is no symlink",
@@ -251,7 +251,11 @@ async fn php_artisan_storage_link_as_an_after_create_hook_links_the_worktrees_ow
     );
     assert_eq!(
         fs::read_link(&link).unwrap(),
-        session.worktree.join("storage/app/public")
+        session
+            .worktree
+            .as_deref()
+            .unwrap()
+            .join("storage/app/public")
     );
     assert!(
         !repo.join("public/storage").exists(),
@@ -282,14 +286,18 @@ async fn before_delete_hooks_run_before_the_cut_removes_or_stops_anything() {
         .create_session("cut-hooks", "feat-x", None, None)
         .await
         .unwrap();
-    log_through(&session.worktree, "process").await;
+    log_through(session.worktree.as_deref().unwrap(), "process").await;
 
     host.core()
         .cut_session("cut-hooks/feat-x", BeforeDelete::Run)
         .await
         .unwrap();
 
-    let database = session.worktree.join("database/database.sqlite");
+    let database = session
+        .worktree
+        .as_deref()
+        .unwrap()
+        .join("database/database.sqlite");
     assert_eq!(
         fs::read_to_string(&out).unwrap(),
         format!(
@@ -298,7 +306,7 @@ async fn before_delete_hooks_run_before_the_cut_removes_or_stops_anything() {
         )
     );
     assert!(
-        !session.worktree.exists(),
+        !session.worktree.as_deref().unwrap().exists(),
         "the cut went on after the hooks"
     );
     assert_eq!(support::branches(&repo), ["main"]);
@@ -322,7 +330,7 @@ async fn a_failing_before_delete_hook_stops_the_cut_until_it_is_told_to_go_on_wi
         .create_session("cut-fails", "feat-x", None, None)
         .await
         .unwrap();
-    log_through(&created.worktree, "process").await;
+    log_through(created.worktree.as_deref().unwrap(), "process").await;
 
     let error = host
         .core()
@@ -354,7 +362,7 @@ async fn a_failing_before_delete_hook_stops_the_cut_until_it_is_told_to_go_on_wi
         .unwrap();
 
     assert_eq!(cut.removed.len(), created.owned.len());
-    assert!(!created.worktree.exists());
+    assert!(!created.worktree.as_deref().unwrap().exists());
     assert_eq!(support::branches(&repo), ["main"]);
     assert!(!out.exists(), "the hooks ran again");
 }

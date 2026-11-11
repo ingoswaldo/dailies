@@ -22,20 +22,32 @@ use dailies_domain::session_url::SessionHost;
 use serde::{Deserialize, Serialize};
 
 use crate::procs::{Crash, LineSource, LogLine, ProcessGroup};
-use crate::store::{ProjectRow, SessionAgent, SessionRecord};
+use crate::store::{ProjectRow, SessionAgent, SessionRecord, SingleRow};
 
 pub use overview::*;
 
-/// A worktree session.
+/// A session: a worktree session, with its own branch, worktree and environment, or a
+/// single session, whose agent works in the main checkout. A single session has none of
+/// the worktree-only fields: no base branch, worktree, status, URL, processes or owned
+/// resources.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionView {
     pub project: String,
     pub slug: String,
-    /// The session's branch, also its name.
+    /// Its name: a worktree session's branch, or a single session's `<agent> on <branch>`.
+    pub name: String,
+    pub mode: SessionModeView,
+    /// A worktree session's branch. A single session's is the main checkout's branch when
+    /// it was created, or its short commit on a detached `HEAD`.
     pub branch: String,
-    pub base_branch: String,
-    pub worktree: PathBuf,
-    pub status: SessionStatus,
+    /// Worktree sessions only.
+    pub base_branch: Option<String>,
+    /// Worktree sessions only.
+    pub worktree: Option<PathBuf>,
+    /// Single sessions only: the main checkout their agent works in.
+    pub main_checkout: Option<PathBuf>,
+    /// Worktree sessions only.
+    pub status: Option<SessionStatus>,
     /// Why setup failed, why the session is broken, or which of its processes crashed.
     pub problem: Option<String>,
     /// The session URL, once the session has a route.
@@ -43,9 +55,27 @@ pub struct SessionView {
     pub processes: Vec<ProcessView>,
     /// What Dailies created for the session, and what cutting it removes.
     pub owned: Vec<OwnedView>,
-    /// The session's agent, if it has one.
+    /// The session's agent, if it has one; a single session always has one.
     #[serde(default)]
     pub agent: Option<SessionAgentView>,
+}
+
+/// The two kinds of session (SE-3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionModeView {
+    Worktree,
+    Single,
+}
+
+impl SessionModeView {
+    /// `worktree` or `single`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Worktree => "worktree",
+            Self::Single => "single",
+        }
+    }
 }
 
 impl SessionView {
@@ -69,10 +99,13 @@ impl SessionView {
         Self {
             project: row.project.name.to_string(),
             slug: row.slug.to_string(),
+            name: row.branch.clone(),
+            mode: SessionModeView::Worktree,
             branch: row.branch.clone(),
-            base_branch: row.base_branch.clone(),
-            worktree: row.worktree.clone(),
-            status,
+            base_branch: Some(row.base_branch.clone()),
+            worktree: Some(row.worktree.clone()),
+            main_checkout: None,
+            status: Some(status),
             problem: row
                 .setup_error
                 .clone()
@@ -93,6 +126,31 @@ impl SessionView {
                 .agent
                 .as_ref()
                 .map(|session_agent| SessionAgentView::new(session_agent, agent, agent_state)),
+        }
+    }
+
+    /// The view of the single session `row`, whose agent ran last in `agent`, in
+    /// `agent_state`.
+    pub(crate) fn single(
+        row: &SingleRow,
+        agent: Option<&AgentRunner>,
+        agent_state: Option<SourcedState>,
+    ) -> Self {
+        Self {
+            project: row.project.name.to_string(),
+            slug: row.slug.to_string(),
+            name: row.name.clone(),
+            mode: SessionModeView::Single,
+            branch: row.branch.clone(),
+            base_branch: None,
+            worktree: None,
+            main_checkout: Some(row.project.path.clone()),
+            status: None,
+            problem: None,
+            url: None,
+            processes: Vec::new(),
+            owned: Vec::new(),
+            agent: Some(SessionAgentView::new(&row.agent, agent, agent_state)),
         }
     }
 
@@ -354,9 +412,10 @@ impl SessionStatus {
 /// What quitting the host stops (ADR-0001), for the user to confirm.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuitView {
-    /// Each session whose environment has processes up, with its processes, and each
-    /// session whose setup is running (status `creating`), which quitting makes fail. Empty
-    /// when nothing runs, so quitting needn't ask.
+    /// Each session whose environment has processes up, with its processes, each session
+    /// whose agent runs, single sessions included, and each session whose setup is running
+    /// (status `creating`), which quitting makes fail. Empty when nothing runs, so quitting
+    /// needn't ask.
     pub sessions: Vec<SessionView>,
 }
 
@@ -382,15 +441,18 @@ pub enum EventView {
         project: String,
         url: Option<String>,
     },
-    /// The worktree session `session` (`<project>/<slug>`) was created; its setup starts.
+    /// The session `session` (`<project>/<slug>`) was created: a worktree session's setup
+    /// starts, a single session's agent starts.
     SessionCreated { session: String },
     /// The session status of `session` changed to `status`.
     SessionStatusChanged {
         session: String,
         status: SessionStatus,
     },
-    /// The session `session` was cut, and is gone.
+    /// The worktree session `session` was cut, and is gone.
     SessionCut { session: String },
+    /// The single session `session` was ended, and is gone.
+    SessionEnded { session: String },
     /// A process of `session` (`<project>/<slug>`) started, or started again.
     ProcessStarted {
         session: String,
@@ -458,6 +520,7 @@ impl From<Event> for EventView {
                         status: status.into(),
                     },
                     SessionChange::Cut => Self::SessionCut { session },
+                    SessionChange::Ended => Self::SessionEnded { session },
                 }
             }
             Event::Process(event) => event.into(),
@@ -576,6 +639,42 @@ impl From<&OwnedResource> for OwnedView {
         Self {
             kind: resource.kind.to_string(),
             name: resource.name.clone(),
+        }
+    }
+}
+
+/// A single session that was just ended, and is gone (SE-8). The main checkout is as its
+/// agent left it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EndedView {
+    /// `<project>/<slug>`.
+    pub session: String,
+    /// Its name, `<agent> on <branch>`.
+    pub name: String,
+}
+
+/// A single session that works in its project's main checkout, and does until it is ended
+/// (SE-5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActiveSingleView {
+    /// `<project>/<slug>`.
+    pub session: String,
+    /// Its name, `<agent> on <branch>`.
+    pub name: String,
+    /// Its agent's name.
+    pub agent: String,
+    pub is_agent_running: bool,
+}
+
+impl ActiveSingleView {
+    /// The single session `row`, whose agent ran last in `agent`.
+    pub(crate) fn new(row: &SingleRow, agent: Option<&AgentRunner>) -> Self {
+        let agent = SessionAgentView::new(&row.agent, agent, None);
+        Self {
+            session: row.reference().to_string(),
+            name: row.name.clone(),
+            agent: agent.name,
+            is_agent_running: agent.run.is_running(),
         }
     }
 }

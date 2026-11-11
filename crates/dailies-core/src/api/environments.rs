@@ -7,7 +7,7 @@ use dailies_domain::naming::SessionRef;
 use tokio::sync::broadcast;
 use tracing::warn;
 
-use super::{ApiError, Core, parse};
+use super::{ApiError, Core, WorktreeCall, parse};
 use crate::view_models::{EventView, LogLineView, LogsView, SessionView};
 use crate::workflows::restart;
 
@@ -22,7 +22,7 @@ impl Core {
     ) -> Result<SessionView, ApiError> {
         let reference: SessionRef = parse(reference)?;
         let process: Option<ProcessName> = process.map(parse).transpose()?;
-        let record = self.record(&reference).await?;
+        let record = self.record_for(&reference, WorktreeCall::Restart).await?;
         restart::run(self, &reference, &record, process.as_ref()).await?;
         Ok(self.view(&record))
     }
@@ -38,7 +38,7 @@ impl Core {
     ) -> Result<LogsView, ApiError> {
         let reference: SessionRef = parse(reference)?;
         let process: Option<ProcessName> = process.map(parse).transpose()?;
-        let record = self.record(&reference).await?;
+        let record = self.record_for(&reference, WorktreeCall::Logs).await?;
         if let Some(name) = &process
             && !record.ports.contains_key(name)
         {

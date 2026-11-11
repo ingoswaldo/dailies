@@ -25,6 +25,7 @@ pub use environments::Events;
 pub(crate) use environments::{no_process, not_running};
 pub use projects::ProjectChoices;
 pub use sessions::BeforeDelete;
+pub(crate) use sessions::WorktreeCall;
 pub use terminals::{Terminal, TerminalInput};
 
 pub use crate::app::Core;
@@ -55,6 +56,9 @@ pub enum ErrorKind {
     /// A lifecycle hook failed before the request changed anything, so the caller can ask
     /// whether to go on without it (EN-8).
     HookFailed,
+    /// Another single session of the project is active in the main checkout (SE-5), so the
+    /// caller can ask whether to start one anyway.
+    SingleSessionActive,
 }
 
 impl ApiError {

@@ -5,19 +5,14 @@ use dailies_domain::naming::SessionRef;
 use dailies_domain::session::{ResourceKind, SetupState};
 use dailies_domain::session_url::SessionHost;
 
-use crate::api::ApiError;
+use crate::api::{ApiError, WorktreeCall};
 use crate::app::Core;
 use crate::browser;
 use crate::store::SessionRecord;
 
 /// Opens the URL of the session `reference` names, and returns the session.
 pub(crate) async fn run(core: &Core, reference: &SessionRef) -> Result<SessionRecord, ApiError> {
-    let lookup = reference.clone();
-    let record = core
-        .store
-        .run(move |store| store.session_record(&lookup))
-        .await?
-        .ok_or_else(|| ApiError::not_found(format!("there is no session {reference}")))?;
+    let record = core.record_for(reference, WorktreeCall::Open).await?;
     let session = &record.row;
     if !record
         .owned

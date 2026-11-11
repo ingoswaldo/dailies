@@ -50,7 +50,7 @@ async fn the_loss_list_names_the_unmerged_commits_and_the_uncommitted_files() {
         .create_session("losses", "feat-x", None, None)
         .await
         .unwrap();
-    let worktree = &session.worktree;
+    let worktree = session.worktree.as_deref().unwrap();
     fs::write(worktree.join("cart.txt"), "a cart\n").unwrap();
     support::commit_all(worktree, "add the cart");
     fs::write(worktree.join("checkout.txt"), "a checkout\n").unwrap();
@@ -116,8 +116,12 @@ async fn a_branch_without_an_ownership_record_is_neither_listed_nor_removed() {
         .create_session("unrecorded", "feat-x", None, None)
         .await
         .unwrap();
-    fs::write(session.worktree.join("cart.txt"), "a cart\n").unwrap();
-    support::commit_all(&session.worktree, "add the cart");
+    fs::write(
+        session.worktree.as_deref().unwrap().join("cart.txt"),
+        "a cart\n",
+    )
+    .unwrap();
+    support::commit_all(session.worktree.as_deref().unwrap(), "add the cart");
     // As if the host had stopped between creating the branch and recording it.
     rusqlite::Connection::open(host.home().join("dailies.db"))
         .unwrap()
@@ -192,7 +196,7 @@ async fn a_worktree_git_cannot_read_is_listed_as_unknown_and_the_session_can_sti
         .create_session("unreadable", "feat-x", None, None)
         .await
         .unwrap();
-    fs::remove_file(session.worktree.join(".git")).unwrap();
+    fs::remove_file(session.worktree.as_deref().unwrap().join(".git")).unwrap();
 
     let losses = host.core().cut_losses("unreadable/feat-x").await.unwrap();
 

@@ -4,20 +4,23 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use dailies_domain::session::SessionMode;
+use dailies_domain::policies::conflict::SessionPlace;
 use tracing::debug;
 
 use super::{ApiError, Core};
 use crate::config;
 use crate::git::{self, GitError};
-use crate::store::{ProjectRow, SessionRecord};
+use crate::store::{ProjectRow, SessionEntry};
 use crate::view_models::{
-    AgentStateView, MainCheckoutView, NeedsInputView, OverviewView, ProjectOverviewView,
-    RowStateView, SessionRowView, SessionView, StateSourceView,
+    AgentRunView, AgentStateView, MainCheckoutView, NeedsInputView, OverviewView,
+    ProjectOverviewView, RowStateView, SessionRowView, SessionView, StateSourceView,
 };
 
 /// What a session row says when the session has no agent.
 const NO_AGENT: &str = "No agent";
+
+/// What a single session's row says after its agent's name.
+const IN_MAIN_CHECKOUT: &str = "in the main checkout";
 
 impl Core {
     /// Every project, in the order added, with its stack preset, its main checkout (whose
@@ -25,16 +28,16 @@ impl Core {
     /// state; and every session whose agent needs input, oldest first. A main checkout git
     /// can't read shows a problem instead of a branch, and never fails the overview.
     pub async fn overview(&self) -> Result<OverviewView, ApiError> {
-        let (projects, mut records) = self
+        let (projects, mut entries) = self
             .store
-            .run(|store| Ok((store.projects()?, store.session_records()?)))
+            .run(|store| Ok((store.projects()?, store.sessions()?)))
             .await?;
-        records.sort_by_key(|record| record.row.id);
-        let views: Vec<(SessionRecord, SessionView)> = records
+        entries.sort_by_key(SessionEntry::id);
+        let views: Vec<(SessionEntry, SessionView)> = entries
             .into_iter()
-            .map(|record| {
-                let view = self.view(&record);
-                (record, view)
+            .map(|entry| {
+                let view = self.entry_view(&entry);
+                (entry, view)
             })
             .collect();
 
@@ -42,7 +45,7 @@ impl Core {
         for project in &projects {
             let sessions = views
                 .iter()
-                .filter(|(record, _)| record.row.project.id == project.id)
+                .filter(|(entry, _)| entry.project() == &project.name)
                 .map(|(_, view)| session_row(view))
                 .collect();
             overviews.push(ProjectOverviewView {
@@ -55,7 +58,7 @@ impl Core {
 
         let by_id: HashMap<_, _> = views
             .iter()
-            .map(|(record, view)| (record.row.id, view))
+            .map(|(entry, view)| (entry.id(), view))
             .collect();
         let needing_input = self
             .agent_states
@@ -120,13 +123,27 @@ async fn preset(path: &Path) -> Option<String> {
 
 fn session_row(view: &SessionView) -> SessionRowView {
     let agent = view.agent.as_ref();
+    let agent_name = agent.map_or_else(|| NO_AGENT.to_owned(), |agent| agent.name.clone());
+    let agent_state = agent.and_then(|agent| agent.state.as_ref());
+    // Only a worktree session has a status; a single session always has an agent.
+    let (detail, state) = match view.status {
+        Some(status) => (agent_name.clone(), RowStateView::of(status, agent_state)),
+        None => (
+            format!("{agent_name} · {IN_MAIN_CHECKOUT}"),
+            RowStateView::single(
+                agent.map_or(&AgentRunView::NotStarted, |agent| &agent.run),
+                agent_state,
+            ),
+        ),
+    };
     SessionRowView {
         session: view.reference(),
-        name: view.branch.clone(),
-        mode: SessionMode::Worktree.as_str().to_owned(),
-        agent: agent.map_or_else(|| NO_AGENT.to_owned(), |agent| agent.name.clone()),
+        name: view.name.clone(),
+        mode: view.mode.as_str().to_owned(),
+        agent: agent_name,
+        detail,
         url: view.url.clone(),
-        state: RowStateView::of(view.status, agent.and_then(|agent| agent.state.as_ref())),
+        state,
     }
 }
 
@@ -146,12 +163,9 @@ fn needs_input(view: &SessionView) -> Option<NeedsInputView> {
     Some(NeedsInputView {
         session: view.reference(),
         project: view.project.clone(),
-        name: view.branch.clone(),
+        name: view.name.clone(),
         agent: agent.name.clone(),
         guess,
-        message: format!(
-            "{} / {} — {} {needs}",
-            view.project, view.branch, agent.name
-        ),
+        message: format!("{} / {} — {} {needs}", view.project, view.name, agent.name),
     })
 }

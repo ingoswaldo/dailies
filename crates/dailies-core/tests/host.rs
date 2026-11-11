@@ -59,11 +59,12 @@ async fn stopping_the_host_stops_every_session_process() {
         .create_session("host-stops", "feat-x", None, None)
         .await
         .unwrap();
-    let worker: i32 = support::wait_for_file(&session.worktree.join("worker.pid"))
-        .await
-        .trim()
-        .parse()
-        .unwrap();
+    let worker: i32 =
+        support::wait_for_file(&session.worktree.as_deref().unwrap().join("worker.pid"))
+            .await
+            .trim()
+            .parse()
+            .unwrap();
 
     host.host.shutdown().await;
 

@@ -217,7 +217,10 @@ fn a_failed_setup_is_listed_and_cutting_it_removes_what_was_created_and_nothing_
     assert!(!created.status.success());
     assert!(stderr(&created).contains("boom"), "{}", stderr(&created));
     let listed = stdout(&sandbox.dailies(&["session", "list"]));
-    assert!(listed.contains("halfway/feat-x  failed"), "{listed}");
+    assert!(
+        listed.contains("halfway/feat-x  worktree  failed"),
+        "{listed}"
+    );
     assert!(listed.contains("boom"), "{listed}");
 
     assert_success(&sandbox.dailies(&["session", "cut", "halfway/feat-x", "--yes"]));

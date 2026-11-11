@@ -15,7 +15,7 @@ use dailies_domain::session::{OwnedResource, ResourceKind, SessionId};
 use dailies_domain::session_url::SessionHost;
 use tracing::{debug, info, warn};
 
-use crate::api::{ApiError, BeforeDelete, Chain, ErrorKind};
+use crate::api::{ApiError, BeforeDelete, Chain, ErrorKind, WorktreeCall};
 use crate::app::Core;
 use crate::config::{self, ConfigError};
 use crate::db::{self, MysqlAdmin, MysqlError, SqliteError};
@@ -33,7 +33,7 @@ use crate::workflows::values::SessionValues;
 /// worktree that aren't committed. Only an owned branch or worktree is looked into. What git
 /// can't read is listed as unknown, with why, so a broken session can still be cut.
 pub(crate) async fn losses(core: &Core, reference: &SessionRef) -> Result<Vec<Loss>, ApiError> {
-    let record = core.record(reference).await?;
+    let record = core.record_for(reference, WorktreeCall::Cut).await?;
     let session = &record.row;
     let owned = |kind, name: &str| {
         record
@@ -126,7 +126,7 @@ pub(crate) async fn run(
     before_delete: BeforeDelete,
 ) -> Result<Outcome, ApiError> {
     let _workflow = core.begin_workflow().await?;
-    let record = core.record(reference).await?;
+    let record = core.record_for(reference, WorktreeCall::Cut).await?;
     let session = &record.row;
 
     if before_delete == BeforeDelete::Run {

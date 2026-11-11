@@ -1,6 +1,7 @@
 //! Start a session's agent in its agent terminal (SE-10, SE-12, AG-2): with its agent
-//! definition as it is now, in the session's worktree, with the host's variables and an
-//! xterm's. Only the first launch gets the first prompt.
+//! definition as it is now, in a worktree session's worktree or a single session's main
+//! checkout, with the host's variables and an xterm's. Only the first launch gets the
+//! first prompt.
 //!
 //! Then follow its agent state (AG-5): an agent with hooks gets the `--settings` that
 //! point them at the session's hook route, and a fresh hook token in its environment; every
@@ -8,7 +9,7 @@
 //! it done or in error.
 
 use std::ffi::OsStr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use dailies_agents::heuristics::{Heuristics, Thresholds};
@@ -29,7 +30,7 @@ use crate::app::Core;
 use crate::events::EventBus;
 use crate::proxy::auth::Token;
 use crate::proxy::control;
-use crate::store::SessionRecord;
+use crate::store::{SessionAgent, SessionEntry, SessionRecord, SingleRow};
 use crate::view_models::SessionStatus;
 
 /// What an agent's terminal tells it about itself, on top of the host's variables.
@@ -37,21 +38,25 @@ const TERMINAL_VARIABLES: [(&str, &str); 2] =
     [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")];
 
 /// Starts the agent of the session `reference` names, and returns the session.
-pub(crate) async fn start(core: &Core, reference: &SessionRef) -> Result<SessionRecord, ApiError> {
+pub(crate) async fn start(core: &Core, reference: &SessionRef) -> Result<SessionEntry, ApiError> {
     // Refused before waiting for the workflow lock, which the setup holds until it ends.
-    if core.record(reference).await?.row.setup == SetupState::Creating {
+    if let SessionEntry::Worktree(record) = core.entry(reference).await?
+        && record.row.setup == SetupState::Creating
+    {
         return Err(still_creating(reference));
     }
     let _workflow = core.begin_workflow().await?;
-    let record = core.record(reference).await?;
-    launch(core, reference, &record).await?;
-    core.record(reference).await
+    match core.entry(reference).await? {
+        SessionEntry::Worktree(record) => launch(core, reference, &record).await?,
+        SessionEntry::Single(row) => launch_single(core, reference, &row).await?,
+    }
+    core.entry(reference).await
 }
 
-/// Starts the agent of the session `record` holds, while the caller holds the workflow
-/// lock. Refuses unless the session has an agent that isn't running, whose definition
-/// still exists and whose command is found, and its status lets an agent run: running,
-/// crashing, without processes, or failed, which starts it anyway.
+/// Starts the agent of the worktree session `record` holds, in its worktree, while the
+/// caller holds the workflow lock. Refuses unless the session has an agent that isn't
+/// running, whose definition still exists and whose command is found, and its status lets
+/// an agent run: running, crashing, without processes, or failed, which starts it anyway.
 pub(crate) async fn launch(
     core: &Core,
     reference: &SessionRef,
@@ -78,9 +83,31 @@ pub(crate) async fn launch(
             )));
         }
     }
+    launch_in(core, reference, session.id, agent, &session.worktree).await
+}
+
+/// Starts the agent of the single session `row` in the main checkout, while the caller
+/// holds the workflow lock. A single session has no status, so the agent starts whenever
+/// it isn't running and its definition and command are there.
+pub(crate) async fn launch_single(
+    core: &Core,
+    reference: &SessionRef,
+    row: &SingleRow,
+) -> Result<(), ApiError> {
+    launch_in(core, reference, row.id, &row.agent, &row.project.path).await
+}
+
+/// Starts `agent`, the agent of the session `id`, in `dir`, unless it runs already.
+async fn launch_in(
+    core: &Core,
+    reference: &SessionRef,
+    id: SessionId,
+    agent: &SessionAgent,
+    dir: &Path,
+) -> Result<(), ApiError> {
     let is_running = core
         .agent_runners()
-        .get(&session.id)
+        .get(&id)
         .is_some_and(|runner| runner.exit().is_none());
     if is_running {
         return Err(ApiError::conflict(format!(
@@ -123,24 +150,22 @@ pub(crate) async fn launch(
             .into_iter()
             .skip(1)
             .collect(),
-        dir: session.worktree.clone(),
+        dir: dir.to_owned(),
         env,
     };
     let runner = AgentRunner::start(&command).map_err(|error| {
         ApiError::failed(format!("could not start the agent of {reference}"), &error)
     })?;
-    if !agent.launched {
-        let id = session.id;
-        if let Err(error) = core
+    if !agent.launched
+        && let Err(error) = core
             .store
             .run(move |store| store.set_agent_launched(id))
             .await
-        {
-            runner.stop().await;
-            return Err(error.into());
-        }
+    {
+        runner.stop().await;
+        return Err(error.into());
     }
-    core.agent_runners().insert(session.id, runner.clone());
+    core.agent_runners().insert(id, runner.clone());
     info!(session = %reference, agent = %agent.key, "started a session's agent");
     core.events.publish(AgentEvent {
         session: reference.clone(),
@@ -150,7 +175,7 @@ pub(crate) async fn launch(
         state: definition.state_at_launch(first_prompt),
         source: definition.state_source,
     };
-    follow_state(core, reference, session.id, launch_state, token, runner);
+    follow_state(core, reference, id, launch_state, token, runner);
     Ok(())
 }
 

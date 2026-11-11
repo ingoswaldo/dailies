@@ -85,6 +85,7 @@ pub enum ErrorKind {
     Unauthorized,
     Failed,
     HookFailed,
+    SingleSessionActive,
 }
 
 impl From<api::ErrorKind> for ErrorKind {
@@ -96,19 +97,26 @@ impl From<api::ErrorKind> for ErrorKind {
             api::ErrorKind::Unauthorized => Self::Unauthorized,
             api::ErrorKind::Failed => Self::Failed,
             api::ErrorKind::HookFailed => Self::HookFailed,
+            api::ErrorKind::SingleSessionActive => Self::SingleSessionActive,
         }
     }
 }
 
-/// A worktree session.
+/// A session: a worktree session, or a single session whose agent works in the main
+/// checkout, which has no base branch, worktree, status, URL, processes or owned resources.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SessionView {
     pub project: String,
     pub slug: String,
+    /// A worktree session's branch, or a single session's `<agent> on <branch>`.
+    pub name: String,
+    pub mode: SessionMode,
     pub branch: String,
-    pub base_branch: String,
-    pub worktree: String,
-    pub status: SessionStatus,
+    pub base_branch: Option<String>,
+    pub worktree: Option<String>,
+    /// A single session's main checkout.
+    pub main_checkout: Option<String>,
+    pub status: Option<SessionStatus>,
     pub problem: Option<String>,
     pub url: Option<String>,
     pub processes: Vec<ProcessView>,
@@ -121,15 +129,34 @@ impl From<view_models::SessionView> for SessionView {
         Self {
             project: view.project,
             slug: view.slug,
+            name: view.name,
+            mode: view.mode.into(),
             branch: view.branch,
             base_branch: view.base_branch,
-            worktree: view.worktree.display().to_string(),
-            status: view.status.into(),
+            worktree: view.worktree.map(|path| path.display().to_string()),
+            main_checkout: view.main_checkout.map(|path| path.display().to_string()),
+            status: view.status.map(Into::into),
             problem: view.problem,
             url: view.url,
             processes: view.processes.into_iter().map(Into::into).collect(),
             owned: view.owned.into_iter().map(Into::into).collect(),
             agent: view.agent.map(Into::into),
+        }
+    }
+}
+
+/// The two kinds of session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SessionMode {
+    Worktree,
+    Single,
+}
+
+impl From<view_models::SessionModeView> for SessionMode {
+    fn from(mode: view_models::SessionModeView) -> Self {
+        match mode {
+            view_models::SessionModeView::Worktree => Self::Worktree,
+            view_models::SessionModeView::Single => Self::Single,
         }
     }
 }
@@ -479,6 +506,9 @@ pub struct SessionRowView {
     pub name: String,
     pub mode: String,
     pub agent: String,
+    /// What the row says under its name: the agent, and `· in the main checkout` for a
+    /// single session.
+    pub detail: String,
     pub url: Option<String>,
     pub state: RowStateView,
 }
@@ -490,6 +520,7 @@ impl From<view_models::SessionRowView> for SessionRowView {
             name: view.name,
             mode: view.mode,
             agent: view.agent,
+            detail: view.detail,
             url: view.url,
             state: view.state.into(),
         }
@@ -581,6 +612,9 @@ pub enum EventView {
     SessionCut {
         session: String,
     },
+    SessionEnded {
+        session: String,
+    },
     ProcessStarted {
         session: String,
         process: String,
@@ -632,6 +666,7 @@ impl From<view_models::EventView> for EventView {
                 status: status.into(),
             },
             Core::SessionCut { session } => Self::SessionCut { session },
+            Core::SessionEnded { session } => Self::SessionEnded { session },
             Core::ProcessStarted {
                 session,
                 process,

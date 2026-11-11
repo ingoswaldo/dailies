@@ -25,11 +25,12 @@ use crate::api::{AgentEdit, ApiError, BeforeDelete, NewAgent, ProjectChoices};
 use crate::host::lock::HostInfo;
 use crate::proxy::auth::Token;
 use crate::proxy::control::{
-    self, CreateSession, Cut, LogsQuery, ProjectRequest, Restart, SetMainCheckoutUrl,
+    self, CreateSession, CreateSingleSession, Cut, LogsQuery, ProjectRequest, Restart,
+    SetMainCheckoutUrl,
 };
 use crate::view_models::{
-    AddedProjectView, AgentView, ConfigView, CutView, LogsView, LossesView, OverviewView,
-    ProjectPreviewView, ProjectView, QuitView, SessionView, TrustView,
+    ActiveSingleView, AddedProjectView, AgentView, ConfigView, CutView, EndedView, LogsView,
+    LossesView, OverviewView, ProjectPreviewView, ProjectView, QuitView, SessionView, TrustView,
 };
 
 /// `path` made absolute against this process's current directory, not the host's.
@@ -177,6 +178,44 @@ impl ControlClient {
             prompt: first_prompt.map(str::to_owned),
         };
         self.call(Method::POST, control::SESSIONS, Some(&body))
+    }
+
+    /// Creates a single session of `project` (SE-1), whose agent `agent` names starts in the
+    /// main checkout with `first_prompt`. Refused while another single session of the
+    /// project is active, unless `acknowledge_active` (SE-5).
+    pub fn create_single_session(
+        &self,
+        project: &str,
+        agent: &str,
+        first_prompt: Option<&str>,
+        acknowledge_active: bool,
+    ) -> Result<SessionView, ClientError> {
+        let body = CreateSingleSession {
+            project: project.to_owned(),
+            agent: agent.to_owned(),
+            prompt: first_prompt.map(str::to_owned),
+            acknowledge_active,
+        };
+        self.call(Method::POST, control::SINGLE_SESSIONS, Some(&body))
+    }
+
+    /// The active single sessions of `project` (SE-5).
+    pub fn active_single_sessions(
+        &self,
+        project: &str,
+    ) -> Result<Vec<ActiveSingleView>, ClientError> {
+        let project: ProjectName = project.parse().map_err(invalid_name)?;
+        self.call(
+            Method::GET,
+            &control::single_sessions_path(project.as_str()),
+            None::<&()>,
+        )
+    }
+
+    /// Ends the single session `reference` (`<project>/<slug>`) names (SE-8).
+    pub fn end_session(&self, reference: &str) -> Result<EndedView, ClientError> {
+        let path = format!("{}/end", session_path(reference)?);
+        self.call(Method::POST, &path, None::<&()>)
     }
 
     pub fn sessions(&self) -> Result<Vec<SessionView>, ClientError> {

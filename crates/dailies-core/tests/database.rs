@@ -102,9 +102,13 @@ async fn a_cloned_session_database_has_the_main_checkouts_data_and_keeps_its_wri
         .await
         .unwrap();
 
-    let file = session.worktree.join("database/database.sqlite");
+    let file = session
+        .worktree
+        .as_deref()
+        .unwrap()
+        .join("database/database.sqlite");
     assert_eq!(
-        fs::read_to_string(session.worktree.join(".env")).unwrap(),
+        fs::read_to_string(session.worktree.as_deref().unwrap().join(".env")).unwrap(),
         format!(
             "APP_NAME=shop\nDB_CONNECTION=sqlite\nDB_DATABASE={}\n",
             file.display()
@@ -148,7 +152,13 @@ async fn after_runs_against_the_session_database_once_the_env_file_names_it() {
         .unwrap();
 
     assert_eq!(
-        tables(&session.worktree.join("database/database.sqlite")),
+        tables(
+            &session
+                .worktree
+                .as_deref()
+                .unwrap()
+                .join("database/database.sqlite")
+        ),
         ["migrations", "products"]
     );
     assert_eq!(tables(&repo.join("database/database.sqlite")), ["products"]);
@@ -166,7 +176,11 @@ async fn an_empty_session_database_starts_with_no_tables_and_after_migrates_it()
         .await
         .unwrap();
 
-    let file = session.worktree.join("database/database.sqlite");
+    let file = session
+        .worktree
+        .as_deref()
+        .unwrap()
+        .join("database/database.sqlite");
     assert_eq!(tables(&file), ["migrations"]);
     assert_eq!(tables(&repo.join("database/database.sqlite")), ["products"]);
     assert!(has_database(&session.owned, &file), "{:?}", session.owned);
@@ -185,13 +199,20 @@ async fn a_shared_session_uses_the_main_checkouts_file_owns_no_database_and_skip
 
     let main = repo.join("database/database.sqlite");
     assert_eq!(
-        fs::read_to_string(session.worktree.join(".env")).unwrap(),
+        fs::read_to_string(session.worktree.as_deref().unwrap().join(".env")).unwrap(),
         format!(
             "APP_NAME=shop\nDB_CONNECTION=sqlite\nDB_DATABASE={}\n",
             main.display()
         )
     );
-    assert!(!session.worktree.join("database/database.sqlite").exists());
+    assert!(
+        !session
+            .worktree
+            .as_deref()
+            .unwrap()
+            .join("database/database.sqlite")
+            .exists()
+    );
     assert_eq!(
         tables(&main),
         ["products"],
@@ -216,7 +237,11 @@ async fn cutting_removes_the_session_database_and_leaves_the_main_checkouts() {
         .create_session("cut", "feat-x", None, None)
         .await
         .unwrap();
-    let file = session.worktree.join("database/database.sqlite");
+    let file = session
+        .worktree
+        .as_deref()
+        .unwrap()
+        .join("database/database.sqlite");
 
     let cut = host
         .core()
@@ -239,8 +264,12 @@ async fn cutting_never_deletes_the_main_checkouts_file_when_the_sessions_path_no
         .await
         .unwrap();
     // Something in the session swaps its database folder for a link to the main checkout's.
-    fs::remove_dir_all(session.worktree.join("database")).unwrap();
-    std::os::unix::fs::symlink(repo.join("database"), session.worktree.join("database")).unwrap();
+    fs::remove_dir_all(session.worktree.as_deref().unwrap().join("database")).unwrap();
+    std::os::unix::fs::symlink(
+        repo.join("database"),
+        session.worktree.as_deref().unwrap().join("database"),
+    )
+    .unwrap();
 
     host.core()
         .cut_session("relinked/feat-x", BeforeDelete::Run)
@@ -318,7 +347,11 @@ async fn a_database_that_cannot_be_removed_is_reported_and_the_rest_of_the_cut_s
         .create_session("stuck", "feat-x", None, None)
         .await
         .unwrap();
-    let file = session.worktree.join("database/database.sqlite");
+    let file = session
+        .worktree
+        .as_deref()
+        .unwrap()
+        .join("database/database.sqlite");
     // Something in the session swaps its database file for a folder, which a file
     // deletion can't remove.
     fs::remove_file(&file).unwrap();
@@ -345,7 +378,7 @@ async fn a_database_that_cannot_be_removed_is_reported_and_the_rest_of_the_cut_s
     );
     let removed: Vec<&str> = cut.removed.iter().map(|r| r.kind.as_str()).collect();
     assert_eq!(removed, ["worktree", "branch"]);
-    assert!(!session.worktree.exists());
+    assert!(!session.worktree.as_deref().unwrap().exists());
     assert_eq!(support::branches(&repo), ["main"]);
     let kept = host.core().session("stuck/feat-x").await.unwrap();
     assert_eq!(owned_kinds(&kept), ["database"]);
@@ -375,7 +408,7 @@ async fn cutting_leaves_the_main_checkouts_files_branch_and_database_as_they_wer
         .await
         .unwrap();
     write(
-        &session.worktree.join("README.md"),
+        &session.worktree.as_deref().unwrap().join("README.md"),
         "# changed in the session\n",
     );
     let main_db = repo.join("database/database.sqlite");
