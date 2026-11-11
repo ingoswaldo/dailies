@@ -40,6 +40,50 @@ pub(crate) fn create(
     details(&session)
 }
 
+/// `dailies session create <project> --single --agent <key> [--prompt <text>] [--anyway]`.
+/// Without `--anyway`, refused while another single session of the project is active.
+pub(crate) fn create_single(
+    project: &str,
+    agent: &str,
+    prompt: Option<&str>,
+    anyway: bool,
+) -> anyhow::Result<()> {
+    let client = super::client()?;
+    let session = match client.create_single_session(project, agent, prompt, anyway) {
+        Err(ClientError::Api(failure)) if failure.kind == ErrorKind::SingleSessionActive => {
+            let active = client.active_single_sessions(project)?;
+            let mut message = vec![format!(
+                "{project} already has an active single session in its main checkout:"
+            )];
+            message.extend(
+                active
+                    .iter()
+                    .map(|single| format!("  {}  {}", single.session, single.name)),
+            );
+            message
+                .push("--anyway starts another one, working in the same main checkout".to_owned());
+            bail!(message.join("\n"));
+        }
+        session => session?,
+    };
+    output::line(&format!(
+        "Created the single session {} ({}), in the main checkout",
+        session.reference(),
+        session.name
+    ))?;
+    details(&session)
+}
+
+/// `dailies session end <project>/<slug>`.
+pub(crate) fn end(reference: &str) -> anyhow::Result<()> {
+    let ended = super::client()?.end_session(reference)?;
+    output::line(&format!(
+        "Ended {} ({}); the main checkout is as its agent left it",
+        ended.session, ended.name
+    ))?;
+    Ok(())
+}
+
 /// `dailies session agent start <project>/<slug>`.
 pub(crate) fn start_agent(reference: &str) -> anyhow::Result<()> {
     let session = super::client()?.start_agent(reference)?;

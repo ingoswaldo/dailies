@@ -42,7 +42,7 @@ enum Command {
     /// Inspect a project's config: its stack preset, .dailies.toml and .dailies.local.toml.
     #[command(subcommand)]
     Config(ConfigCommand),
-    /// Manage worktree sessions.
+    /// Manage sessions: worktree sessions, and single sessions in the main checkout.
     #[command(subcommand)]
     Session(SessionCommand),
     /// Manage agent definitions: how Dailies launches each coding agent.
@@ -130,12 +130,18 @@ enum ConfigCommand {
 #[derive(Debug, Subcommand)]
 enum SessionCommand {
     /// Create a worktree session on a new branch, from the main checkout's current branch,
-    /// and start its processes, then its agent, if it has one.
+    /// and start its processes, then its agent, if it has one. With --single, create a
+    /// single session instead: the agent works in the main checkout, on its current
+    /// branch, and Dailies changes nothing there.
     Create {
         /// The project's name.
         project: String,
-        /// The new branch. It must not exist yet.
-        branch: String,
+        /// The new branch. It must not exist yet. Not with --single.
+        #[arg(required_unless_present = "single", conflicts_with = "single")]
+        branch: Option<String>,
+        /// Create a single session, named `<agent> on <branch>`. Needs --agent.
+        #[arg(long, requires = "agent")]
+        single: bool,
         /// The key of the session's agent (see `dailies agent list`). It must be found on
         /// the PATH the Dailies host runs with.
         #[arg(long, value_name = "KEY")]
@@ -143,13 +149,24 @@ enum SessionCommand {
         /// The agent's first prompt, sent only on its first launch.
         #[arg(long, value_name = "TEXT", requires = "agent")]
         prompt: Option<String>,
+        /// With --single: start another single session even while one is active in the
+        /// same main checkout.
+        #[arg(long, requires = "single")]
+        anyway: bool,
+    },
+    /// End a single session: stop its agent, and the session leaves Dailies. The main
+    /// checkout stays exactly as the agent left it.
+    End {
+        /// The session, as <project>/<slug>.
+        session: String,
     },
     /// Start or stop a session's agent.
     #[command(subcommand)]
     Agent(SessionAgentCommand),
     /// List every session.
     List,
-    /// Show a session: its status, URL, worktree, agent and agent state, and process ports.
+    /// Show a session: its mode, status, URL, worktree, agent and agent state, and process
+    /// ports.
     Show {
         /// The session, as <project>/<slug>.
         session: String,
@@ -301,9 +318,21 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Session(SessionCommand::Create {
             project,
             branch,
+            single,
             agent,
             prompt,
-        }) => commands::session::create(&project, &branch, agent.as_deref(), prompt.as_deref()),
+            anyway,
+        }) => match (single, branch, agent) {
+            (true, _, Some(agent)) => {
+                commands::session::create_single(&project, &agent, prompt.as_deref(), anyway)
+            }
+            (_, Some(branch), agent) => {
+                commands::session::create(&project, &branch, agent.as_deref(), prompt.as_deref())
+            }
+            // clap already requires --agent with --single, and a branch without it.
+            (_, None, _) => Err(anyhow::anyhow!("give a branch, or --single with --agent")),
+        },
+        Command::Session(SessionCommand::End { session }) => commands::session::end(&session),
         Command::Session(SessionCommand::Agent(SessionAgentCommand::Start { session })) => {
             commands::session::start_agent(&session)
         }
