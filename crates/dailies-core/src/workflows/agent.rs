@@ -7,6 +7,7 @@
 //! other agent's state is guessed from its terminal as it runs. Either way its exit makes
 //! it done or in error.
 
+use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -109,7 +110,11 @@ pub(crate) async fn launch(
             env.insert(hooks::TOKEN_VARIABLE.into(), token.secret().into());
             (Some(token), arguments)
         }
-        StateSource::Guess => (None, Vec::new()),
+        StateSource::Guess => {
+            // One the host inherited, as from a Dailies agent terminal, isn't this agent's.
+            env.remove(OsStr::new(hooks::TOKEN_VARIABLE));
+            (None, Vec::new())
+        }
     };
     let command = PtyCommand {
         program,
@@ -205,20 +210,20 @@ struct Following {
 }
 
 /// Follows a launch until its agent exits, guessing its state with `heuristics` when it has
-/// no hooks, then says it exited and, unless Dailies stopped it, that it is done or in
-/// error.
+/// no hooks. Then, unless Dailies stopped it, it is done or in error, and it exited.
 async fn follow(following: Following, heuristics: Option<Heuristics>) {
     let exit = match heuristics {
         Some(heuristics) => guess(&following, heuristics).await,
         None => following.runner.exited().await,
     };
-    following.events.publish(AgentEvent {
-        session: following.reference.clone(),
-        change: AgentChange::Exited(exit.clone()),
-    });
+    // First, so whoever hears of the exit finds its token refused and its state final.
     following
         .states
         .exited(following.session, following.launch, &exit);
+    following.events.publish(AgentEvent {
+        session: following.reference.clone(),
+        change: AgentChange::Exited(exit),
+    });
 }
 
 /// Feeds what the agent terminal sees to `heuristics`, and their guesses to the agent

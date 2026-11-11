@@ -74,6 +74,8 @@ fn script(path: &Path, body: &str) {
 
 /// A host whose login shell puts the stand-in `claude` first on the `PATH`, with the custom
 /// agent `fake` (no hooks) and the project `shop`, whose one process runs until stopped.
+/// The shell also sets a `DAILIES_HOOK_TOKEN` of its own, as a host started from a Dailies
+/// agent terminal would inherit; no agent may get it.
 async fn host() -> TestHost {
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("bin");
@@ -83,7 +85,7 @@ async fn host() -> TestHost {
     script(
         &shell,
         &format!(
-            "#!/bin/sh\n[ \"$1\" = -l ] && [ \"$2\" = -c ] || exit 64\nexport PATH='{}':\"$PATH\"\nshift\nexec /bin/sh \"$@\"\n",
+            "#!/bin/sh\n[ \"$1\" = -l ] && [ \"$2\" = -c ] || exit 64\nexport PATH='{}':\"$PATH\"\nexport DAILIES_HOOK_TOKEN=inherited\nshift\nexec /bin/sh \"$@\"\n",
             bin.canonicalize().unwrap().display()
         ),
     );
@@ -445,15 +447,19 @@ async fn an_agent_that_exits_on_its_own_keeps_done_or_error_and_its_token_is_ref
         .unwrap();
     let mut viewer = Viewer::attach(&host, "shop/feat-x").await;
     let token = viewer.bracketed("token").await;
+    let mut events = host.core().subscribe();
 
     viewer.type_line("exit 0").await;
-    wait_for_state(
-        &host,
-        "shop/feat-x",
-        Some(hooks(AgentStateView::Done)),
-        Duration::from_secs(10),
-    )
-    .await;
+    // By the time the exit is announced, the state says so and the token is refused.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !matches!(events.next().await, Some(EventView::AgentExited { .. })) {}
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        state_of(&host, "shop/feat-x").await,
+        Some(hooks(AgentStateView::Done))
+    );
 
     let response = post_hook(
         &host,
