@@ -2,6 +2,7 @@
 //! the repository, and `.dailies.local.toml`, personal and gitignored, merged over the
 //! project's stack preset.
 
+pub mod draft;
 pub mod merge;
 pub mod placeholders;
 pub mod presets;

@@ -32,7 +32,8 @@ impl ProjectName {
 impl FromStr for ProjectName {
     type Err = NameError;
 
-    /// Parses a name Dailies gave a project earlier.
+    /// Parses a project name: one Dailies gave earlier, or one the user typed when adding a
+    /// project. Either way it must already be a slug.
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         check_slug(text, "project name").map(Self)
     }
@@ -356,6 +357,16 @@ mod tests {
             );
         }
         assert!("a".repeat(MAX_SLUG_LEN + 1).parse::<SessionSlug>().is_err());
+    }
+
+    #[test]
+    fn a_name_the_user_typed_is_a_project_name_when_it_is_already_a_slug() {
+        for text in ["shop", "my-shop", "shop2", "a", &"a".repeat(MAX_SLUG_LEN)] {
+            let name: ProjectName = text.parse().unwrap();
+            assert_eq!(name.as_str(), text);
+        }
+        assert!("a".repeat(MAX_SLUG_LEN + 1).parse::<ProjectName>().is_err());
+        assert!("My Shop".parse::<ProjectName>().is_err());
     }
 
     #[test]
