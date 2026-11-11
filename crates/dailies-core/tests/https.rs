@@ -6,7 +6,7 @@ mod support;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
-use dailies_core::api::BeforeDelete;
+use dailies_core::api::{BeforeDelete, ProjectChoices};
 use dailies_core::host::Host;
 use support::TestHost;
 
@@ -58,7 +58,10 @@ async fn a_session_url_gets_a_certificate_and_key_its_processes_can_use() {
         &repo,
         "worker = \"echo '{{tls.cert}} {{tls.key}}' > tls.txt; exec sleep 60\"\n",
     );
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
 
     let session = host
         .core()
@@ -92,7 +95,10 @@ async fn cutting_a_session_removes_its_certificate_and_key() {
     let host = TestHost::start().await;
     let repo = host.repo("tls-cut");
     support::add_php_app(&repo, "");
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     host.core()
         .create_session("tls-cut", "feat-x", None, None)
         .await
@@ -123,7 +129,10 @@ async fn plain_http_to_a_session_host_redirects_to_the_same_path_on_its_session_
     let host = TestHost::start().await;
     let repo = host.repo("redirect");
     support::add_php_app(&repo, "");
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let session = host
         .core()
         .create_session("redirect", "feat-x", None, None)

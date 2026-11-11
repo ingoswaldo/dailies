@@ -5,7 +5,7 @@ mod support;
 
 use std::fs;
 
-use dailies_core::api::{BeforeDelete, ErrorKind};
+use dailies_core::api::{BeforeDelete, ErrorKind, ProjectChoices};
 use dailies_core::view_models::{ListingView, LossView, LossesView};
 use support::{TestHost, git};
 
@@ -41,7 +41,10 @@ fn work(losses: &LossesView) -> (Vec<String>, Vec<String>) {
 async fn the_loss_list_names_the_unmerged_commits_and_the_uncommitted_files() {
     let host = TestHost::start().await;
     let repo = host.repo("losses");
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let session = host
         .core()
         .create_session("losses", "feat-x", None, None)
@@ -104,7 +107,10 @@ fn kinds(losses: &LossesView) -> Vec<&'static str> {
 async fn a_branch_without_an_ownership_record_is_neither_listed_nor_removed() {
     let host = TestHost::start().await;
     let repo = host.repo("unrecorded");
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let session = host
         .core()
         .create_session("unrecorded", "feat-x", None, None)
@@ -141,7 +147,10 @@ async fn a_half_created_session_lists_and_cuts_only_what_its_setup_made() {
     let host = TestHost::start().await;
     let repo = host.repo("half");
     support::commit_config(&repo, "[processes]\nweb = \"exit 3\"\n");
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     host.core()
         .create_session("half", "feat-x", None, None)
         .await
@@ -174,7 +183,10 @@ async fn the_loss_list_of_a_session_that_does_not_exist_is_refused() {
 async fn a_worktree_git_cannot_read_is_listed_as_unknown_and_the_session_can_still_be_cut() {
     let host = TestHost::start().await;
     let repo = host.repo("unreadable");
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let session = host
         .core()
         .create_session("unreadable", "feat-x", None, None)

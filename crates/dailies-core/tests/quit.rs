@@ -10,6 +10,7 @@
 mod support;
 
 use dailies_core::DailiesHome;
+use dailies_core::api::ProjectChoices;
 use dailies_core::client::ControlClient;
 use dailies_core::view_models::SessionStatus;
 use support::{TestHost, commit_config};
@@ -21,7 +22,10 @@ async fn sleeping_project(host: &TestHost, name: &str) {
         &repo,
         "[processes]\nqueue = \"exec sleep 60\"\nworker = \"exec sleep 60\"\n",
     );
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -78,7 +82,10 @@ async fn quitting_leaves_out_a_session_whose_environment_has_no_processes() {
     let host = TestHost::start().await;
     // No `.dailies.toml` and no stack preset: an environment with no processes.
     let bare = host.repo("bare");
-    host.core().add_project(&bare, None).await.unwrap();
+    host.core()
+        .add_project(&bare, ProjectChoices::default())
+        .await
+        .unwrap();
     host.core()
         .create_session("bare", "feat-x", None, None)
         .await
@@ -99,7 +106,10 @@ async fn quitting_stops_a_session_whose_setup_is_running() {
         &repo,
         "[processes]\nweb = \"exec sleep 60\"\nworker = \"echo $$ > worker.pid; exec sleep 60\"\n",
     );
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let home = DailiesHome::new(host.home());
     let _create = tokio::task::spawn_blocking(move || {
         ControlClient::connect(&home)

@@ -6,7 +6,7 @@ mod support;
 use std::fs;
 use std::path::Path;
 
-use dailies_core::api::{BeforeDelete, ErrorKind};
+use dailies_core::api::{BeforeDelete, ErrorKind, ProjectChoices};
 use dailies_core::view_models::SessionStatus;
 use support::{TestHost, is_symlink, project, write};
 
@@ -152,7 +152,10 @@ async fn a_path_the_branch_already_has_is_left_as_the_branch_has_it() {
         &repo,
         "[copy]\nfiles = [\"config/app.key\"]\nlink = [\"storage/app/public\"]\n",
     );
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     write(&repo.join("config/app.key"), "changed in main\n");
 
     let session = host
@@ -268,7 +271,10 @@ async fn a_path_whose_folder_the_branch_has_as_a_file_is_left_as_the_branch_has_
     let repo = host.repo("file-in-the-way");
     write(&repo.join("config"), "a file on the branch\n");
     support::commit_config(&repo, "[copy]\nfiles = [\"config/app.key\"]\n");
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     fs::remove_file(repo.join("config")).unwrap();
     write(&repo.join("config/app.key"), "key\n");
 
@@ -293,7 +299,10 @@ async fn a_path_that_leads_out_of_the_worktree_through_a_symlink_on_the_branch_i
     let repo = host.repo("escape");
     std::os::unix::fs::symlink(&outside, repo.join("shared")).unwrap();
     support::commit_config(&repo, "[copy]\nfiles = [\"shared/x\"]\n");
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     // The main checkout has a real folder there instead, so the source exists.
     fs::remove_file(repo.join("shared")).unwrap();
     write(&repo.join("shared/x"), "x\n");

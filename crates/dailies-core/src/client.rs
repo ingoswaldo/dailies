@@ -21,16 +21,22 @@ use tokio::runtime::Runtime;
 use tracing::debug;
 
 use crate::DailiesHome;
-use crate::api::{AgentEdit, ApiError, BeforeDelete, NewAgent};
+use crate::api::{AgentEdit, ApiError, BeforeDelete, NewAgent, ProjectChoices};
 use crate::host::lock::HostInfo;
 use crate::proxy::auth::Token;
 use crate::proxy::control::{
-    self, AddProject, CreateSession, Cut, LogsQuery, Restart, SetMainCheckoutUrl,
+    self, CreateSession, Cut, LogsQuery, ProjectRequest, Restart, SetMainCheckoutUrl,
 };
 use crate::view_models::{
-    AgentView, ConfigView, CutView, LogsView, LossesView, OverviewView, ProjectView, QuitView,
-    SessionView, TrustView,
+    AddedProjectView, AgentView, ConfigView, CutView, LogsView, LossesView, OverviewView,
+    ProjectPreviewView, ProjectView, QuitView, SessionView, TrustView,
 };
+
+/// `path` made absolute against this process's current directory, not the host's.
+fn absolute(path: &Path) -> Result<std::path::PathBuf, ClientError> {
+    std::path::absolute(path)
+        .map_err(|source| ClientError::io("could not resolve the path", source))
+}
 
 /// A connection to the host that runs on a `DAILIES_HOME`.
 #[derive(Debug)]
@@ -59,20 +65,31 @@ impl ControlClient {
         })
     }
 
-    /// Adds the git repository at `path` as a project, with `main_checkout_url` if given. A
-    /// relative `path` is taken from this process's current directory, not the host's.
+    /// Adds the git repository at `path` as a project, with `choices`. A relative `path` is
+    /// taken from this process's current directory, not the host's.
     pub fn add_project(
         &self,
         path: &Path,
-        main_checkout_url: Option<&str>,
-    ) -> Result<ProjectView, ClientError> {
-        let path = std::path::absolute(path)
-            .map_err(|source| ClientError::io("could not resolve the path", source))?;
-        let body = AddProject {
-            path,
-            url: main_checkout_url.map(str::to_owned),
+        choices: ProjectChoices,
+    ) -> Result<AddedProjectView, ClientError> {
+        let body = ProjectRequest {
+            path: absolute(path)?,
+            choices,
         };
         self.call(Method::POST, control::PROJECTS, Some(&body))
+    }
+
+    /// A project preview of the folder at `path` with `choices`. Stores and writes nothing.
+    pub fn preview_project(
+        &self,
+        path: &Path,
+        choices: ProjectChoices,
+    ) -> Result<ProjectPreviewView, ClientError> {
+        let body = ProjectRequest {
+            path: absolute(path)?,
+            choices,
+        };
+        self.call(Method::POST, control::PROJECT_PREVIEW, Some(&body))
     }
 
     /// Sets `project`'s main checkout URL to `url`, or clears it when `url` is `None`.

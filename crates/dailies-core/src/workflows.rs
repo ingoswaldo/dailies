@@ -8,6 +8,7 @@ pub(crate) mod cut;
 mod database;
 mod hooks;
 pub(crate) mod open_session;
+pub(crate) mod preview_project;
 pub(crate) mod restart;
 pub(crate) mod restore;
 pub(crate) mod show_config;

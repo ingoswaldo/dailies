@@ -3,7 +3,7 @@
 
 mod support;
 
-use dailies_core::api::{BeforeDelete, ErrorKind};
+use dailies_core::api::{BeforeDelete, ErrorKind, ProjectChoices};
 use dailies_core::view_models::SessionStatus;
 use support::{TestHost, branches, git, worktrees};
 
@@ -11,7 +11,10 @@ use support::{TestHost, branches, git, worktrees};
 async fn a_session_gets_a_new_branch_from_the_main_checkouts_branch_in_its_own_worktree() {
     let host = TestHost::start().await;
     let repo = host.repo("new-branch");
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
 
     let session = host
         .core()
@@ -41,7 +44,10 @@ async fn the_base_branch_is_whatever_the_main_checkout_has_checked_out() {
     git(&repo, &["switch", "--quiet", "--create", "develop"]);
     std::fs::write(repo.join("CHANGELOG.md"), "develop only\n").unwrap();
     support::commit_all(&repo, "a commit on develop");
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
 
     let session = host
         .core()
@@ -57,7 +63,10 @@ async fn the_base_branch_is_whatever_the_main_checkout_has_checked_out() {
 async fn what_a_session_creates_is_recorded_as_owned() {
     let host = TestHost::start().await;
     let repo = host.repo("owned");
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
 
     let session = host
         .core()
@@ -83,7 +92,10 @@ async fn a_branch_that_already_exists_is_refused_and_nothing_is_adopted() {
     let repo = host.repo("existing");
     git(&repo, &["branch", "feat-x"]);
     let tip = git(&repo, &["rev-parse", "feat-x"]);
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
 
     let error = host
         .core()
@@ -103,7 +115,10 @@ async fn a_branch_that_already_exists_is_refused_and_nothing_is_adopted() {
 async fn an_invalid_branch_name_is_refused() {
     let host = TestHost::start().await;
     let repo = host.repo("invalid-branch");
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
 
     for branch in ["feat..x", "-x", "HEAD", "feat x", ""] {
         let error = host
@@ -133,7 +148,10 @@ async fn a_session_of_an_unknown_project_is_refused() {
 async fn a_worktree_folder_dailies_did_not_create_is_left_alone() {
     let host = TestHost::start().await;
     let repo = host.repo("stray");
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let stray = host.home().join("worktrees/stray/feat-x");
     std::fs::create_dir_all(&stray).unwrap();
     std::fs::write(stray.join("notes.txt"), "mine\n").unwrap();
@@ -156,7 +174,10 @@ async fn a_worktree_folder_dailies_did_not_create_is_left_alone() {
 async fn branches_whose_slugs_collide_get_different_slugs() {
     let host = TestHost::start().await;
     let repo = host.repo("collide");
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
 
     let first = host
         .core()
@@ -185,7 +206,10 @@ async fn processes_run_in_the_worktree_with_their_ports_filled_in() {
         worker = "echo \"$(pwd -P) {{ports.worker}}\" > started.txt; exec sleep 60"
         "#,
     );
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
 
     let session = host
         .core()
@@ -211,7 +235,10 @@ async fn processes_run_in_the_worktree_with_their_ports_filled_in() {
 async fn a_set_up_session_whose_config_has_no_processes_has_no_processes_not_running() {
     let host = TestHost::start().await;
     let repo = host.repo("empty");
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
 
     let created = host
         .core()
@@ -237,7 +264,10 @@ async fn a_web_process_that_exits_during_setup_fails_it_and_keeps_what_was_creat
         web = "for n in $(seq 1 50); do echo line $n; done; echo boom >&2; exit 3"
         "#,
     );
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
 
     let error = host
         .core()
@@ -275,7 +305,10 @@ async fn an_invalid_config_fails_setup_after_the_branch_and_worktree() {
     let host = TestHost::start().await;
     let repo = host.repo("bad-config");
     support::commit_config(&repo, "[processes\nweb = 1\n");
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
 
     let error = host
         .core()
@@ -302,7 +335,10 @@ async fn a_dailies_toml_the_base_branch_does_not_have_fails_setup_saying_how_to_
         "[processes]\nworker = \"exec sleep 60\"\n",
     )
     .unwrap();
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
 
     let error = host
         .core()
@@ -329,7 +365,10 @@ async fn cutting_a_session_whose_branch_lacks_the_dailies_toml_removes_what_was_
     let host = TestHost::start().await;
     let repo = host.repo("uncommitted");
     std::fs::write(repo.join(".dailies.toml"), "stack = \"laravel\"\n").unwrap();
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     host.core()
         .create_session("uncommitted", "feat-x", None, None)
         .await
@@ -356,7 +395,10 @@ async fn a_worktree_with_its_own_dailies_toml_reads_it_even_when_the_main_checko
         "[processes]\nother = \"exec sleep 60\"\n",
     )
     .unwrap();
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
 
     let session = host
         .core()
@@ -378,7 +420,10 @@ async fn a_project_with_only_a_local_file_sets_up_from_it() {
         "[processes]\nmine = \"exec sleep 60\"\n",
     )
     .unwrap();
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
 
     let session = host
         .core()
@@ -396,7 +441,10 @@ async fn the_session_url_serves_the_web_process_of_the_worktree_through_the_prox
     let host = TestHost::start().await;
     let repo = host.repo("routed");
     support::add_php_app(&repo, "");
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
 
     let session = host
         .core()
@@ -433,7 +481,10 @@ async fn the_local_file_of_the_main_checkout_adds_to_the_processes_of_a_session(
         "[processes]\nmine = \"exec sleep 60\"\n",
     )
     .unwrap();
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
 
     let session = host
         .core()
@@ -471,7 +522,10 @@ async fn the_process_the_proxy_table_names_receives_the_session_url() {
         process = "app"
         "#,
     );
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
 
     host.core()
         .create_session("proxy-process", "feat-x", None, None)
@@ -494,7 +548,10 @@ async fn process_commands_can_use_the_session_placeholders() {
         worker = "echo '{{session}} {{domain}} {{url}} {{proxy_port}}' > values.txt; exec sleep 60"
         "#,
     );
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
 
     let session = host
         .core()
@@ -520,7 +577,10 @@ async fn cutting_a_session_removes_its_route_worktree_branch_and_processes_and_n
     git(&repo, &["branch", "keep-me"]);
     std::fs::write(repo.join("scratch.txt"), "the main checkout's own work\n").unwrap();
     let status_before = support::status(&repo);
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let session = host
         .core()
         .create_session("cut", "feat-x", None, None)
@@ -572,7 +632,10 @@ async fn cutting_a_session_whose_setup_failed_removes_what_was_created_and_nothi
     support::commit_config(&repo, "[processes]\nweb = \"exit 3\"\n");
     git(&repo, &["branch", "keep-me"]);
     let status_before = support::status(&repo);
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     host.core()
         .create_session("cut-failed", "feat-x", None, None)
         .await
@@ -594,7 +657,10 @@ async fn cutting_a_session_whose_setup_failed_removes_what_was_created_and_nothi
 async fn a_cut_session_can_be_created_again_with_the_same_slug() {
     let host = TestHost::start().await;
     let repo = host.repo("again");
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     host.core()
         .create_session("again", "feat-x", None, None)
         .await
@@ -643,7 +709,10 @@ async fn cutting_a_session_whose_worktree_folder_is_gone_leaves_other_worktrees_
         ],
     );
     std::fs::remove_dir_all(&theirs).unwrap();
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let session = host
         .core()
         .create_session("gone", "feat-x", None, None)

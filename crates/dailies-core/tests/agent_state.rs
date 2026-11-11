@@ -18,7 +18,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
 
-use dailies_core::api::{Events, NewAgent, Terminal};
+use dailies_core::api::{Events, NewAgent, ProjectChoices, Terminal};
 use dailies_core::host::{Host, LoginShell};
 use dailies_core::view_models::{
     AgentStateView, EventView, PromptArgumentView, SessionView, SourcedStateView, StateSourceView,
@@ -106,7 +106,10 @@ async fn host() -> TestHost {
         .unwrap();
     let repo = host.repo("shop");
     commit_config(&repo, "[processes]\nworker = \"exec sleep 60\"\n");
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     host
 }
 

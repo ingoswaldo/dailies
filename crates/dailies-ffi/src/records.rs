@@ -322,6 +322,98 @@ impl From<view_models::ProjectView> for ProjectView {
     }
 }
 
+/// What the user chose when adding a project; each is optional.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct ProjectChoices {
+    /// The project's name; a taken name is refused, never suffixed.
+    pub name: Option<String>,
+    /// `laravel`, or none.
+    pub stack: Option<String>,
+    /// `worktree` (the default) or `single`.
+    pub default_mode: Option<String>,
+    /// The main checkout URL.
+    pub url: Option<String>,
+}
+
+impl From<ProjectChoices> for api::ProjectChoices {
+    fn from(choices: ProjectChoices) -> Self {
+        Self {
+            name: choices.name,
+            stack: choices.stack,
+            default_mode: choices.default_mode,
+            url: choices.url,
+        }
+    }
+}
+
+/// A project just added.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AddedProjectView {
+    pub project: ProjectView,
+    /// The `.dailies.toml` Dailies wrote, if it wrote one.
+    pub written_file: Option<String>,
+    /// Why new worktree sessions won't read the config: it isn't committed.
+    pub note: Option<String>,
+}
+
+impl From<view_models::AddedProjectView> for AddedProjectView {
+    fn from(view: view_models::AddedProjectView) -> Self {
+        Self {
+            project: view.project.into(),
+            written_file: view.written_file.map(|file| file.display().to_string()),
+            note: view.note,
+        }
+    }
+}
+
+/// A project preview: what adding a folder as a project would do.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ProjectPreviewView {
+    pub path: String,
+    pub folder_problem: Option<String>,
+    pub suggested_name: Option<String>,
+    pub name_problem: Option<String>,
+    pub suggested_stack: Option<String>,
+    pub config_file: Option<ConfigFileView>,
+    pub effective_config: Option<String>,
+    pub config_problem: Option<String>,
+}
+
+impl From<view_models::ProjectPreviewView> for ProjectPreviewView {
+    fn from(view: view_models::ProjectPreviewView) -> Self {
+        Self {
+            path: view.path.display().to_string(),
+            folder_problem: view.folder_problem,
+            suggested_name: view.suggested_name,
+            name_problem: view.name_problem,
+            suggested_stack: view.suggested_stack,
+            config_file: view.config_file.map(ConfigFileView::from),
+            effective_config: view.effective_config,
+            config_problem: view.config_problem,
+        }
+    }
+}
+
+/// A project preview's `.dailies.toml`: the repository's own, or the draft.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ConfigFileView {
+    pub text: String,
+    /// The repository has it, so the preset and mode choices are ignored.
+    pub is_existing: bool,
+    /// Adding the project writes it.
+    pub is_written: bool,
+}
+
+impl From<view_models::ConfigFileView> for ConfigFileView {
+    fn from(view: view_models::ConfigFileView) -> Self {
+        Self {
+            is_written: view.is_written(),
+            text: view.text,
+            is_existing: view.is_existing,
+        }
+    }
+}
+
 /// Every project with its main checkout and sessions, and the sessions needing input.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct OverviewView {

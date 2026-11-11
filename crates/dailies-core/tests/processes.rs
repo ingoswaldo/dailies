@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use std::time::Duration;
 
-use dailies_core::api::{BeforeDelete, ErrorKind, Events};
+use dailies_core::api::{BeforeDelete, ErrorKind, Events, ProjectChoices};
 use dailies_core::view_models::{EventView, SessionStatus, SessionView};
 use support::{TestHost, commit_all, commit_config, pid_of, write};
 
@@ -138,7 +138,10 @@ async fn laravel_project(host: &TestHost, name: &str, dev_list: &str, extra: &st
         &repo.join(".env"),
         &format!("APP_URL=http://{name}.test\nDB_CONNECTION=sqlite\n"),
     );
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     repo
 }
 
@@ -355,7 +358,10 @@ async fn each_process_gets_its_port_as_port_and_the_routed_one_also_as_server_po
          web = \"echo \\\"$PORT $SERVER_PORT\\\" > web.txt; exec php -S 127.0.0.1:$PORT -t public\"\n\
          worker = \"echo \\\"$PORT ${SERVER_PORT:-none}\\\" > worker.txt; exec sleep 60\"\n",
     );
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
 
     let session = host
         .core()
@@ -389,7 +395,10 @@ async fn next_event<T>(events: &mut Events, pick: impl Fn(EventView) -> Option<T
 async fn worker_project(host: &TestHost, name: &str, command: &str) {
     let repo = host.repo(name);
     commit_config(&repo, &format!("[processes]\nworker = \"{command}\"\n"));
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -645,7 +654,10 @@ async fn cutting_a_session_leaves_none_of_its_processes_or_their_children_runnin
     let host = TestHost::start().await;
     let repo = host.repo("tree-cut");
     commit_config(&repo, TREE);
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let session = host
         .core()
         .create_session("tree-cut", "feat-x", None, None)
@@ -666,7 +678,10 @@ async fn stopping_the_host_leaves_none_of_its_processes_or_their_children_runnin
     let host = TestHost::start().await;
     let repo = host.repo("tree-host");
     commit_config(&repo, TREE);
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let session = host
         .core()
         .create_session("tree-host", "feat-x", None, None)
@@ -689,7 +704,10 @@ async fn restarting_a_process_starts_it_again_on_its_port_and_ends_what_its_last
          one = \"echo $PORT >> one.txt; sh -c 'sleep 60 & wait' & sleep 60 & wait\"\n\
          two = \"exec sleep 60\"\n",
     );
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let session = host
         .core()
         .create_session("restart-one", "feat-x", None, None)
@@ -725,7 +743,10 @@ async fn restarting_a_session_restarts_every_process() {
     let host = TestHost::start().await;
     let repo = host.repo("restart-all");
     commit_config(&repo, TREE);
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let session = host
         .core()
         .create_session("restart-all", "feat-x", None, None)
@@ -772,7 +793,10 @@ async fn the_logs_hold_each_processs_output_and_dailies_notes_in_the_order_they_
          worker = \"echo one; echo two >&2; exec sleep 60\"\n\
          crasher = \"echo crashing; sleep 0.2; exit 4\"\n",
     );
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let mut events = host.core().subscribe();
     host.core()
         .create_session("logs", "feat-x", None, None)

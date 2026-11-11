@@ -6,7 +6,7 @@ mod support;
 
 use std::time::Duration;
 
-use dailies_core::api::{BeforeDelete, Events};
+use dailies_core::api::{BeforeDelete, Events, ProjectChoices};
 use dailies_core::view_models::{EventView, SessionStatus};
 use support::{TestHost, commit_config};
 
@@ -50,7 +50,7 @@ async fn adding_a_project_and_setting_its_main_checkout_url_publish_events() {
     let mut events = host.core().subscribe();
 
     host.core()
-        .add_project(&host.repo("shop"), None)
+        .add_project(&host.repo("shop"), ProjectChoices::default())
         .await
         .unwrap();
     expect(&mut events, SOON, |event| {
@@ -93,7 +93,10 @@ async fn a_session_publishes_its_creation_status_changes_and_cut() {
     let host = TestHost::start().await;
     let repo = host.repo("shop");
     commit_config(&repo, SLEEPER);
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let mut events = host.core().subscribe();
 
     host.core()
@@ -148,7 +151,10 @@ async fn a_session_whose_setup_fails_publishes_that_it_failed() {
     let host = TestHost::start().await;
     let repo = host.repo("shop");
     commit_config(&repo, "[hooks]\nafter_create = [\"exit 3\"]\n");
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let mut events = host.core().subscribe();
 
     host.core()
@@ -169,7 +175,10 @@ async fn a_process_that_crashes_turns_its_session_crashing_and_publishes_it() {
     let host = TestHost::start().await;
     let repo = host.repo("shop");
     commit_config(&repo, "[processes]\nworker = \"sleep 1; exit 1\"\n");
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let mut events = host.core().subscribe();
 
     host.core()
@@ -194,7 +203,10 @@ async fn a_session_whose_process_gets_over_its_crash_publishes_that_it_runs_agai
         &repo,
         "[processes]\nworker = \"if [ -e crashed ]; then exec sleep 60; fi; touch crashed; exit 1\"\n",
     );
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let mut events = host.core().subscribe();
 
     host.core()
