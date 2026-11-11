@@ -93,7 +93,7 @@ pub(crate) async fn launch(
     let command = PtyCommand {
         program,
         arguments: definition
-            .launch_arguments(first_prompt)
+            .launch_arguments(&[], first_prompt)
             .into_iter()
             .skip(1)
             .collect(),
