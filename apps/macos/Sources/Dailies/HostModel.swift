@@ -43,6 +43,11 @@ final class HostModel: ObservableObject {
     @Published var selection: Selection = .home
     /// The tab a session's screen shows.
     @Published var sessionTab: SessionTab = .agent
+    /// The Add project dialog is open.
+    @Published var isAddingProject = false
+    /// Shown once after adding a project whose `.dailies.toml` Dailies wrote: new worktree
+    /// sessions won't read it until it is committed.
+    @Published var addedNote: String?
     private var host: DailiesHost?
     private var core: DailiesCore?
     private var subscription: Subscription?
@@ -133,6 +138,20 @@ final class HostModel: ObservableObject {
         guard let core else { return }
         _ = try await core.stopAgent(session: session.reference)
         await refresh()
+    }
+
+    /// A project preview of the folder at `path` with `choices`. Stores and writes nothing.
+    func previewProject(path: String, choices: ProjectChoices) async throws -> ProjectPreviewView {
+        guard let core else { throw CoreError.Api(kind: .failed, message: "the Dailies host isn't running") }
+        return try await core.previewProject(path: path, choices: choices)
+    }
+
+    /// Adds the project; the sidebar and Home show it when the core says it was added.
+    /// Notes once that a `.dailies.toml` Dailies wrote isn't committed.
+    func addProject(path: String, choices: ProjectChoices) async throws {
+        guard let core else { throw CoreError.Api(kind: .failed, message: "the Dailies host isn't running") }
+        let added = try await core.addProject(path: path, choices: choices)
+        if added.writtenFile != nil, let note = added.note { addedNote = note }
     }
 
     /// Reads the overview and the sessions again. Calls that come while it reads make it

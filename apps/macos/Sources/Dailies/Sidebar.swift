@@ -27,6 +27,14 @@ struct Sidebar: View {
             }
         }
         .listStyle(.sidebar)
+        .safeAreaInset(edge: .bottom) {
+            Button { model.isAddingProject = true } label: {
+                Label("Add project", systemImage: "plus")
+            }
+            .buttonStyle(.borderless)
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 

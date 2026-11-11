@@ -10,18 +10,22 @@ struct HomeView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Today's dailies").font(.largeTitle.weight(.bold))
-                    Text(
-                        "Every worktree session is a running copy of your app. Open it in your browser, judge it, keep it or cut it."
-                    )
-                    .foregroundStyle(.secondary)
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Today's dailies").font(.largeTitle.weight(.bold))
+                        Text(
+                            "Every worktree session is a running copy of your app. Open it in your browser, judge it, keep it or cut it."
+                        )
+                        .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Add project") { model.isAddingProject = true }
                 }
                 ForEach(overview.needingInput, id: \.session) { entry in
                     NeedsInputBanner(entry: entry) { model.openTerminal(of: entry.session) }
                 }
                 if overview.projects.isEmpty {
-                    EmptyHome()
+                    EmptyHome { model.isAddingProject = true }
                 } else {
                     LazyVGrid(
                         columns: [GridItem(.adaptive(minimum: 340), spacing: 16, alignment: .top)],
@@ -64,18 +68,17 @@ private struct NeedsInputBanner: View {
     }
 }
 
-/// What Home says with no projects. The Add project button comes with #25.
+/// What Home says with no projects.
 private struct EmptyHome: View {
+    let addProject: () -> Void
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("No projects yet").font(.headline)
-            Text("Add a git repository as a project from a terminal:")
+            Text("Add a git repository as a project to start sessions of it.")
                 .foregroundStyle(.secondary)
-            Text("dailies project add <path>")
-                .font(.body.monospaced())
-                .textSelection(.enabled)
-                .padding(8)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+            Button("Add project", action: addProject)
+                .buttonStyle(.borderedProminent)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
