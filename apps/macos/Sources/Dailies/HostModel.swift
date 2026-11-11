@@ -1,23 +1,56 @@
 import DailiesBindings
 import Foundation
 
-/// The host this app runs, and the sessions it reports.
+/// What the window shows: the sidebar and Home from the overview, a session screen from its
+/// session.
+struct Snapshot {
+    var overview: OverviewView
+    var sessions: [SessionView]
+
+    /// The session `reference` (`<project>/<slug>`) names, if it exists.
+    func session(_ reference: String) -> SessionView? {
+        sessions.first { $0.reference == reference }
+    }
+}
+
+/// What the window shows: Home, or one session's screen.
+enum Selection: Hashable {
+    case home
+    case session(String)
+}
+
+/// The tabs of a session's screen.
+enum SessionTab: Hashable {
+    case agent
+}
+
+/// The host this app runs, and the projects and sessions it reports.
 @MainActor
 final class HostModel: ObservableObject {
     enum State {
         case starting
-        case running([SessionView])
+        case running(Snapshot)
         case anotherHostRunning(String)
         case failed(String)
     }
 
+    /// How long a refresh waits for more events, so a burst of them (a restore, a crash
+    /// loop) reads the core once.
+    private static let coalescing: Duration = .milliseconds(150)
+
     @Published private(set) var state = State.starting
+    /// Stays on its session through refreshes; goes back to Home once the session is gone.
+    @Published var selection: Selection = .home
+    /// The tab a session's screen shows.
+    @Published var sessionTab: SessionTab = .agent
     private var host: DailiesHost?
     private var core: DailiesCore?
     private var subscription: Subscription?
     private var isRefreshing = false
-    /// Asked to refresh while it was: read the sessions once more.
+    /// Asked to refresh while it was: read the core once more.
     private var refreshAgain = false
+    /// A refresh is waiting out `coalescing`.
+    private var refreshScheduled = false
     /// Each session's agent terminal, once its Agent tab has shown, by `<project>/<slug>`.
     private var terminals: [String: AgentTerminal] = [:]
 
@@ -41,9 +74,9 @@ final class HostModel: ObservableObject {
                 Task { @MainActor in await self?.handle(event) }
             }
             subscription = try await core.subscribe(listener: forwarder)
-            let sessions = try await core.sessions()
-            NSLog("Dailies: the host lists %d sessions", sessions.count)
-            state = .running(sessions)
+            let snapshot = try await read(core)
+            NSLog("Dailies: the host lists %d sessions", snapshot.sessions.count)
+            state = .running(snapshot)
         } catch let HostError.AlreadyRunning(_, message) {
             state = .anotherHostRunning(message)
         } catch {
@@ -51,13 +84,30 @@ final class HostModel: ObservableObject {
         }
     }
 
-    /// Reads the sessions again after any event. An agent that started gets a new terminal
-    /// in the core, so its view attaches again.
+    /// Reads the core again after any event, once a burst of them is over. An agent that
+    /// started gets a new terminal in the core, so its view attaches again.
     private func handle(_ event: EventView) async {
         if case .agentStarted(let session, _) = event, let terminal = terminals[session] {
             await terminal.attach()
         }
-        await refresh()
+        scheduleRefresh()
+    }
+
+    /// Refreshes once `coalescing` has passed without another call starting one.
+    func scheduleRefresh() {
+        if refreshScheduled { return }
+        refreshScheduled = true
+        Task {
+            try? await Task.sleep(for: Self.coalescing)
+            refreshScheduled = false
+            await refresh()
+        }
+    }
+
+    /// Shows the session `reference` names, with its Agent tab.
+    func openTerminal(of reference: String) {
+        selection = .session(reference)
+        sessionTab = .agent
     }
 
     /// The agent terminal of `session`, made and attached the first time it is asked for.
@@ -85,7 +135,8 @@ final class HostModel: ObservableObject {
         await refresh()
     }
 
-    /// Reads the sessions again. Calls that come while it reads make it read once more.
+    /// Reads the overview and the sessions again. Calls that come while it reads make it
+    /// read once more.
     func refresh() async {
         guard let core, case .running = state else { return }
         if isRefreshing {
@@ -97,12 +148,22 @@ final class HostModel: ObservableObject {
         repeat {
             refreshAgain = false
             do {
-                let sessions = try await core.sessions()
-                if case .running = state { state = .running(sessions) }
+                let snapshot = try await read(core)
+                guard case .running = state else { return }
+                state = .running(snapshot)
+                if case .session(let reference) = selection, snapshot.session(reference) == nil {
+                    selection = .home
+                }
             } catch {
-                NSLog("Dailies: could not list the sessions: %@", String(describing: error))
+                NSLog("Dailies: could not read the overview: %@", String(describing: error))
             }
         } while refreshAgain
+    }
+
+    private func read(_ core: DailiesCore) async throws -> Snapshot {
+        async let overview = core.overview()
+        async let sessions = core.sessions()
+        return try await Snapshot(overview: overview, sessions: sessions)
     }
 
     /// What quitting the host stops.
