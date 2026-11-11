@@ -19,6 +19,7 @@ use crate::host::env::HostEnv;
 use crate::procs::ProcessGroup;
 use crate::proxy::Routes;
 use crate::proxy::ca::Certificates;
+use crate::session_events::PublishedStatuses;
 use crate::store::SharedStore;
 
 /// What shells and the CLI (through the control endpoint) call to act on projects and
@@ -50,6 +51,8 @@ pub struct Core {
     agents: Mutex<HashMap<SessionId, AgentRunner>>,
     /// Each session's agent state and hook token, for its agent's last launch.
     pub(crate) agent_states: AgentStates,
+    /// The status each session was last published in, so only changes are.
+    pub(crate) statuses: PublishedStatuses,
     /// True once the host has started to stop.
     stopping: watch::Sender<bool>,
 }
@@ -78,6 +81,7 @@ impl Core {
             workflows: tokio::sync::Mutex::new(()),
             environments: Mutex::new(HashMap::new()),
             agents: Mutex::new(HashMap::new()),
+            statuses: PublishedStatuses::default(),
             stopping: watch::Sender::new(false),
         }
     }

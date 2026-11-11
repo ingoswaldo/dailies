@@ -7,6 +7,7 @@ mod agents;
 mod environments;
 mod host;
 mod launch;
+mod overview;
 mod projects;
 mod sessions;
 mod terminals;

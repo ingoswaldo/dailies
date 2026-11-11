@@ -49,7 +49,7 @@ async fn stopping_the_host_stops_every_session_process() {
         &repo,
         "[processes]\nworker = \"echo $$ > worker.pid; exec sleep 60\"\n",
     );
-    host.core().add_project(&repo).await.unwrap();
+    host.core().add_project(&repo, None).await.unwrap();
     let session = host
         .core()
         .create_session("host-stops", "feat-x", None, None)
@@ -77,7 +77,7 @@ async fn stopping_the_host_during_a_setup_stops_the_processes_it_started() {
         &repo,
         "[processes]\nweb = \"exec sleep 60\"\nworker = \"echo $$ > worker.pid; exec sleep 60\"\n",
     );
-    host.core().add_project(&repo).await.unwrap();
+    host.core().add_project(&repo, None).await.unwrap();
     let home = DailiesHome::new(host.home());
     // As `dailies session create` would: the setup waits for web, which never listens.
     let create = tokio::task::spawn_blocking(move || {

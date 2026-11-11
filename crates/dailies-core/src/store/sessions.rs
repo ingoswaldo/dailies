@@ -11,7 +11,7 @@ use dailies_domain::session::{OwnedResource, SessionId, SetupState};
 use dailies_domain::session_url::SessionHost;
 use rusqlite::{OptionalExtension, Row, params};
 
-use super::projects::{ProjectColumns, path_text, project_columns_at};
+use super::projects::{PROJECT_COLUMNS, ProjectColumns, path_text, project_columns_at};
 use super::{ProjectRow, Store, StoreError};
 
 /// A session as the store holds it.
@@ -88,7 +88,7 @@ pub(crate) struct NewSession<'a> {
 
 const SELECT_SESSIONS: &str = "
     SELECT s.id, s.slug, s.branch, s.base_branch, s.worktree, s.setup, s.setup_error,
-           s.database, s.stopped, s.broken, p.id, p.name, p.path,
+           s.database, s.stopped, s.broken, p.id, p.name, p.path, p.main_checkout_url,
            s.agent, s.agent_prompt, s.agent_launched, a.name
     FROM sessions s JOIN projects p ON p.id = s.project_id
     LEFT JOIN agents a ON a.key = s.agent";
@@ -368,9 +368,9 @@ fn session_columns(row: &Row<'_>) -> rusqlite::Result<SessionColumns> {
         stopped: row.get(8)?,
         broken: row.get(9)?,
         project: project_columns_at(row, 10)?,
-        agent: row.get(13)?,
-        agent_prompt: row.get(14)?,
-        agent_launched: row.get(15)?,
-        agent_name: row.get(16)?,
+        agent: row.get(10 + PROJECT_COLUMNS)?,
+        agent_prompt: row.get(11 + PROJECT_COLUMNS)?,
+        agent_launched: row.get(12 + PROJECT_COLUMNS)?,
+        agent_name: row.get(13 + PROJECT_COLUMNS)?,
     })
 }

@@ -20,6 +20,10 @@ _Avoid_: repo, app, site
 The project's own working directory, on whatever branch you have checked out. You run its app yourself (Sail, Valet, `composer run dev`); Dailies never starts it or rewrites its files.
 _Avoid_: main environment, main session, root
 
+**Main checkout URL**:
+The address the user's own setup serves the main checkout at, such as `https://shop.test`. The user tells Dailies; Dailies only shows it.
+_Avoid_: main URL, project URL, site URL
+
 **Shared services**:
 The database, cache and mail servers that the main checkout already runs, and that every session of the project uses (for example the Sail MySQL, Redis and Mailpit containers). Dailies uses them but never runs them.
 _Avoid_: infrastructure, backing services

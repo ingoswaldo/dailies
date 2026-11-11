@@ -3,7 +3,9 @@
 
 use std::path::Path;
 
+use dailies_domain::events::{ProjectChange, ProjectEvent};
 use dailies_domain::naming::ProjectName;
+use dailies_domain::project::MainCheckoutUrl;
 use tracing::info;
 
 use crate::api::ApiError;
@@ -11,7 +13,11 @@ use crate::app::Core;
 use crate::git::{self, GitError};
 use crate::store::ProjectRow;
 
-pub(crate) async fn run(core: &Core, path: &Path) -> Result<ProjectRow, ApiError> {
+pub(crate) async fn run(
+    core: &Core,
+    path: &Path,
+    main_checkout_url: Option<MainCheckoutUrl>,
+) -> Result<ProjectRow, ApiError> {
     let _workflow = core.begin_workflow().await?;
     let shown = path.display();
     let path = tokio::fs::canonicalize(path)
@@ -55,9 +61,13 @@ pub(crate) async fn run(core: &Core, path: &Path) -> Result<ProjectRow, ApiError
         .run(move |store| {
             let taken = store.project_names()?;
             let name = ProjectName::for_folder(&folder, |name| taken.iter().any(|t| t == name));
-            store.insert_project(&name, &path)
+            store.insert_project(&name, &path, main_checkout_url.as_ref())
         })
         .await?;
     info!(project = %project.name, path = %project.path.display(), "added a project");
+    core.events.publish(ProjectEvent {
+        project: project.name.clone(),
+        change: ProjectChange::Added,
+    });
     Ok(project)
 }

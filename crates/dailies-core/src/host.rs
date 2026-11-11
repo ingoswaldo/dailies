@@ -25,6 +25,7 @@ use crate::proxy::auth::Token;
 use crate::proxy::ca::{Authority, Certificates};
 use crate::proxy::control::ControlServer;
 use crate::proxy::{Proxy, Redirect, Routes};
+use crate::session_events;
 use crate::store::{SharedStore, Store, StoreError};
 use crate::workflows::restore;
 use crate::{DailiesHome, HomeError};
@@ -142,6 +143,7 @@ impl Host {
             tokio::spawn(proxy.run()),
             tokio::spawn(redirect.run()),
             tokio::spawn(control.run(Arc::clone(&core))),
+            tokio::spawn(session_events::watch(Arc::clone(&core))),
         ];
         info!(proxy = %proxy_addr, http = %http_addr, control = %control_addr, "the Dailies host is running");
         // In the background, so the host answers, and can stop, while sessions start.

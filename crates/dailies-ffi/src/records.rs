@@ -309,6 +309,7 @@ impl From<view_models::OwnedView> for OwnedView {
 pub struct ProjectView {
     pub name: String,
     pub path: String,
+    pub main_checkout_url: Option<String>,
 }
 
 impl From<view_models::ProjectView> for ProjectView {
@@ -316,6 +317,154 @@ impl From<view_models::ProjectView> for ProjectView {
         Self {
             name: view.name,
             path: view.path.display().to_string(),
+            main_checkout_url: view.main_checkout_url,
+        }
+    }
+}
+
+/// Every project with its main checkout and sessions, and the sessions needing input.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OverviewView {
+    pub projects: Vec<ProjectOverviewView>,
+    pub needing_input: Vec<NeedsInputView>,
+}
+
+impl From<view_models::OverviewView> for OverviewView {
+    fn from(view: view_models::OverviewView) -> Self {
+        Self {
+            projects: view.projects.into_iter().map(Into::into).collect(),
+            needing_input: view.needing_input.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// A project, with its main checkout and its sessions.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ProjectOverviewView {
+    pub name: String,
+    pub preset: Option<String>,
+    pub main_checkout: MainCheckoutView,
+    pub sessions: Vec<SessionRowView>,
+}
+
+impl From<view_models::ProjectOverviewView> for ProjectOverviewView {
+    fn from(view: view_models::ProjectOverviewView) -> Self {
+        Self {
+            name: view.name,
+            preset: view.preset,
+            main_checkout: view.main_checkout.into(),
+            sessions: view.sessions.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// A project's main checkout.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MainCheckoutView {
+    pub path: String,
+    pub branch: Option<String>,
+    pub problem: Option<String>,
+    pub url: Option<String>,
+    pub label: String,
+}
+
+impl From<view_models::MainCheckoutView> for MainCheckoutView {
+    fn from(view: view_models::MainCheckoutView) -> Self {
+        Self {
+            path: view.path.display().to_string(),
+            branch: view.branch,
+            problem: view.problem,
+            url: view.url,
+            label: view.label,
+        }
+    }
+}
+
+/// One session, as a row.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SessionRowView {
+    pub session: String,
+    pub name: String,
+    pub mode: String,
+    pub agent: String,
+    pub url: Option<String>,
+    pub state: RowStateView,
+}
+
+impl From<view_models::SessionRowView> for SessionRowView {
+    fn from(view: view_models::SessionRowView) -> Self {
+        Self {
+            session: view.session,
+            name: view.name,
+            mode: view.mode,
+            agent: view.agent,
+            url: view.url,
+            state: view.state.into(),
+        }
+    }
+}
+
+/// What a session row says about where the session is, and in which colour.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RowStateView {
+    pub label: String,
+    pub colour: ColourFamily,
+    pub guess: bool,
+}
+
+impl From<view_models::RowStateView> for RowStateView {
+    fn from(view: view_models::RowStateView) -> Self {
+        Self {
+            label: view.label,
+            colour: view.colour.into(),
+            guess: view.guess,
+        }
+    }
+}
+
+/// The colour a row state shows in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ColourFamily {
+    Red,
+    Amber,
+    Green,
+    Blue,
+    Grey,
+}
+
+impl From<view_models::ColourFamily> for ColourFamily {
+    fn from(colour: view_models::ColourFamily) -> Self {
+        use view_models::ColourFamily as Core;
+        match colour {
+            Core::Red => Self::Red,
+            Core::Amber => Self::Amber,
+            Core::Green => Self::Green,
+            Core::Blue => Self::Blue,
+            Core::Grey => Self::Grey,
+        }
+    }
+}
+
+/// A session whose agent waits for the user.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NeedsInputView {
+    pub session: String,
+    pub project: String,
+    pub name: String,
+    pub agent: String,
+    pub guess: bool,
+    pub message: String,
+}
+
+impl From<view_models::NeedsInputView> for NeedsInputView {
+    fn from(view: view_models::NeedsInputView) -> Self {
+        Self {
+            session: view.session,
+            project: view.project,
+            name: view.name,
+            agent: view.agent,
+            guess: view.guess,
+            message: view.message,
         }
     }
 }
@@ -323,6 +472,23 @@ impl From<view_models::ProjectView> for ProjectView {
 /// Something that happened in the host.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum EventView {
+    ProjectAdded {
+        project: String,
+    },
+    MainCheckoutUrlChanged {
+        project: String,
+        url: Option<String>,
+    },
+    SessionCreated {
+        session: String,
+    },
+    SessionStatusChanged {
+        session: String,
+        status: SessionStatus,
+    },
+    SessionCut {
+        session: String,
+    },
     ProcessStarted {
         session: String,
         process: String,
@@ -364,6 +530,16 @@ impl From<view_models::EventView> for EventView {
     fn from(event: view_models::EventView) -> Self {
         use view_models::EventView as Core;
         match event {
+            Core::ProjectAdded { project } => Self::ProjectAdded { project },
+            Core::MainCheckoutUrlChanged { project, url } => {
+                Self::MainCheckoutUrlChanged { project, url }
+            }
+            Core::SessionCreated { session } => Self::SessionCreated { session },
+            Core::SessionStatusChanged { session, status } => Self::SessionStatusChanged {
+                session,
+                status: status.into(),
+            },
+            Core::SessionCut { session } => Self::SessionCut { session },
             Core::ProcessStarted {
                 session,
                 process,

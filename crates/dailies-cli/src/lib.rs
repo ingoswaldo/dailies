@@ -81,7 +81,26 @@ enum ProjectCommand {
     Add {
         /// The top folder of the repository.
         path: PathBuf,
+        /// Where your own setup serves the main checkout, such as `https://shop.test` or
+        /// `http://localhost:3000`. Dailies only shows it.
+        #[arg(long)]
+        url: Option<String>,
     },
+    /// Set or clear where your own setup serves a project's main checkout. Dailies only
+    /// shows it; it never serves or changes the main checkout.
+    Url {
+        /// The project's name.
+        project: String,
+        /// An absolute http or https URL, such as `https://shop.test`.
+        #[arg(required_unless_present = "clear")]
+        url: Option<String>,
+        /// Clear it instead.
+        #[arg(long, conflicts_with = "url")]
+        clear: bool,
+    },
+    /// List every project with its stack preset, main checkout, the main checkout's current
+    /// branch and its URL.
+    List,
 }
 
 #[derive(Debug, Subcommand)]
@@ -246,7 +265,13 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             proxy_port,
             http_port,
         } => commands::serve::run(proxy_port, http_port),
-        Command::Project(ProjectCommand::Add { path }) => commands::project::add(&path),
+        Command::Project(ProjectCommand::Add { path, url }) => {
+            commands::project::add(&path, url.as_deref())
+        }
+        Command::Project(ProjectCommand::Url { project, url, .. }) => {
+            commands::project::url(&project, url.as_deref())
+        }
+        Command::Project(ProjectCommand::List) => commands::project::list(),
         Command::Config(ConfigCommand::Show { project }) => commands::config::show(&project),
         Command::Session(SessionCommand::Create {
             project,

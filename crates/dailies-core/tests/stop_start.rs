@@ -69,7 +69,7 @@ async fn worker_project(host: &TestHost, name: &str) {
         &repo,
         "[processes]\nworker = \"echo $$ $PORT >> worker.txt; exec sleep 60\"\n",
     );
-    host.core().add_project(&repo).await.unwrap();
+    host.core().add_project(&repo, None).await.unwrap();
 }
 
 /// Waits up to five seconds for the process `pid` to be gone.
@@ -140,7 +140,7 @@ async fn starting_a_stopped_session_runs_its_before_start_hooks_and_its_processe
         "[processes]\nworker = \"echo $$ $PORT >> worker.txt; exec sleep 60\"\n\
          [hooks]\nbefore_start = [\"echo before_start $DAILIES_PORT_WORKER >> hooks.log\"]\n",
     );
-    host.core().add_project(&repo).await.unwrap();
+    host.core().add_project(&repo, None).await.unwrap();
     let created = host
         .core()
         .create_session("start", "feat-x", None, None)
@@ -171,7 +171,7 @@ async fn the_session_url_stops_serving_while_stopped_and_serves_again_once_start
     let host = TestHost::start().await;
     let repo = host.repo("routed");
     support::add_php_app(&repo, "");
-    host.core().add_project(&repo).await.unwrap();
+    host.core().add_project(&repo, None).await.unwrap();
     let created = host
         .core()
         .create_session("routed", "feat-x", None, None)
@@ -201,7 +201,7 @@ async fn a_new_host_brings_back_the_sessions_that_were_running_on_the_same_ports
         &repo,
         "worker = \"echo $$ $PORT >> worker.txt; exec sleep 60\"\n",
     );
-    host.core().add_project(&repo).await.unwrap();
+    host.core().add_project(&repo, None).await.unwrap();
     let created = host
         .core()
         .create_session("restored", "feat-x", None, None)
@@ -312,7 +312,7 @@ async fn stopping_the_host_while_it_restores_a_session_does_not_wait_for_it() {
         "[processes]\nworker = \"exec sleep 60\"\n\
          [hooks]\nbefore_start = [\"if [ -f slow ]; then echo x > waiting; sleep 60; fi\"]\n",
     );
-    host.core().add_project(&repo).await.unwrap();
+    host.core().add_project(&repo, None).await.unwrap();
     let created = host
         .core()
         .create_session("slow-restore", "feat-x", None, None)
@@ -345,7 +345,7 @@ async fn a_session_stopped_while_the_host_restores_another_stays_stopped() {
          [hooks]\nbefore_start = [\"if [ -f slow ]; then echo x > waiting; fi; \
          while [ -f slow ]; do sleep 0.05; done\"]\n",
     );
-    host.core().add_project(&slow).await.unwrap();
+    host.core().add_project(&slow, None).await.unwrap();
     let slow = host
         .core()
         .create_session("a-slow", "feat-x", None, None)
@@ -389,7 +389,7 @@ async fn a_start_whose_web_process_fails_leaves_the_session_url_without_a_route(
         "[processes]\n\
          web = \"if [ -f fail ]; then exit 1; fi; exec php -S 127.0.0.1:{{ports.web}} -t public\"\n",
     );
-    host.core().add_project(&repo).await.unwrap();
+    host.core().add_project(&repo, None).await.unwrap();
     let created = host
         .core()
         .create_session("failed-start", "feat-x", None, None)

@@ -40,6 +40,15 @@ pub(crate) const PROJECTS: &str = "/v1/projects";
 pub(crate) fn config_path(project: &str) -> String {
     format!("{PROJECTS}/{project}/config")
 }
+
+/// `PUT` sets or clears a project's main checkout URL.
+pub(crate) fn main_checkout_url_path(project: &str) -> String {
+    format!("{PROJECTS}/{project}/url")
+}
+
+/// `GET /v1/overview` shows every project with its main checkout and sessions, and the
+/// sessions needing input.
+pub(crate) const OVERVIEW: &str = "/v1/overview";
 /// `POST /v1/trust` trusts the certificate authority; `DELETE` stops trusting it.
 pub(crate) const TRUST: &str = "/v1/trust";
 
@@ -75,6 +84,15 @@ pub(crate) fn hook_url(addr: SocketAddr, project: &str, slug: &str) -> String {
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct AddProject {
     pub(crate) path: PathBuf,
+    /// Its main checkout URL.
+    #[serde(default)]
+    pub(crate) url: Option<String>,
+}
+
+/// The body of `PUT …/url`: the main checkout URL, or `None` to clear it.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct SetMainCheckoutUrl {
+    pub(crate) url: Option<String>,
 }
 
 /// The body of `POST /v1/sessions`.
@@ -216,13 +234,8 @@ async fn handle(request: Request<Incoming>, token: &Token, core: &Core) -> Respo
     let path = parts.uri.path().to_owned();
     let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     match (&parts.method, segments.as_slice()) {
-        (&Method::POST, ["v1", "projects"]) => match read_json::<AddProject>(body).await {
-            Ok(add) => reply(StatusCode::CREATED, core.add_project(&add.path).await),
-            Err(failure) => error(&failure),
-        },
-        (&Method::GET, ["v1", "projects", project, "config"]) => {
-            reply(StatusCode::OK, core.config(project).await)
-        }
+        (method, ["v1", "projects", rest @ ..]) => projects(method, rest, body, core).await,
+        (&Method::GET, ["v1", "overview"]) => reply(StatusCode::OK, core.overview().await),
         (&Method::POST, ["v1", "trust"]) => reply(StatusCode::OK, core.trust().await),
         (&Method::DELETE, ["v1", "trust"]) => reply(StatusCode::OK, core.untrust().await),
         (&Method::GET, ["v1", "quit"]) => reply(StatusCode::OK, core.quit_stops().await),
@@ -350,6 +363,37 @@ async fn agent_hook(
         Err(failure) => debug!(%failure, "could not read an agent hook's input; ignoring it"),
     }
     Response::new(Full::new(Bytes::new()))
+}
+
+/// `/v1/projects` and what is under it.
+async fn projects(
+    method: &Method,
+    rest: &[&str],
+    body: Incoming,
+    core: &Core,
+) -> Response<Full<Bytes>> {
+    match (method, rest) {
+        (&Method::POST, []) => match read_json::<AddProject>(body).await {
+            Ok(add) => reply(
+                StatusCode::CREATED,
+                core.add_project(&add.path, add.url.as_deref()).await,
+            ),
+            Err(failure) => error(&failure),
+        },
+        (&Method::PUT, [project, "url"]) => match read_json::<SetMainCheckoutUrl>(body).await {
+            Ok(set) => reply(
+                StatusCode::OK,
+                core.set_main_checkout_url(project, set.url.as_deref())
+                    .await,
+            ),
+            Err(failure) => error(&failure),
+        },
+        (&Method::GET, [project, "config"]) => reply(StatusCode::OK, core.config(project).await),
+        _ => error(&ApiError::not_found(format!(
+            "the control endpoint has no {method} {PROJECTS}/{}",
+            rest.join("/")
+        ))),
+    }
 }
 
 /// `/v1/agents` and `/v1/agents/<key>`.

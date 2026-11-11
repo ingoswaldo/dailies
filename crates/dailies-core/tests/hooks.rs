@@ -232,7 +232,7 @@ async fn php_artisan_storage_link_as_an_after_create_hook_links_the_worktrees_ow
         "[hooks]\nafter_create = [\"php artisan storage:link\"]\n\n\
          [processes]\nworker = \"exec sleep 60\"\n",
     );
-    host.core().add_project(&repo).await.unwrap();
+    host.core().add_project(&repo, None).await.unwrap();
 
     let session = host
         .core()

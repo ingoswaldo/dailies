@@ -70,7 +70,7 @@ async fn a_client_reaches_the_api_of_the_running_host() {
     let project = tokio::task::spawn_blocking(move || {
         ControlClient::connect(&home)
             .unwrap()
-            .add_project(&repo)
+            .add_project(&repo, None)
             .unwrap()
     })
     .await

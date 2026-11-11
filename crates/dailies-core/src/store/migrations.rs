@@ -99,6 +99,9 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE sessions ADD COLUMN agent_launched INTEGER NOT NULL DEFAULT 0
         CHECK (agent_launched IN (0, 1));
     ",
+    // 7: where the user's own setup serves a project's main checkout (ADR-0004), which
+    // Dailies only shows. Projects added before have none.
+    "ALTER TABLE projects ADD COLUMN main_checkout_url TEXT;",
 ];
 
 /// Runs the migrations `connection` hasn't run yet, all in one transaction.
@@ -186,6 +189,30 @@ mod tests {
         assert_eq!((agent, launched), (None, false));
         let refused = connection.execute("UPDATE sessions SET agent_prompt = 'hi'", []);
         assert!(refused.is_err(), "a first prompt without an agent was kept");
+    }
+
+    #[test]
+    fn the_main_checkout_url_migration_leaves_projects_added_before_without_one() {
+        let mut connection = m0_store();
+        for migration in &MIGRATIONS[4..6] {
+            connection.execute_batch(migration).unwrap();
+        }
+        connection.pragma_update(None, "user_version", 6).unwrap();
+
+        migrate(&mut connection).unwrap();
+
+        let url: Option<String> = connection
+            .query_row("SELECT main_checkout_url FROM projects", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(url, None);
+        connection
+            .execute(
+                "UPDATE projects SET main_checkout_url = 'https://shop.test'",
+                [],
+            )
+            .unwrap();
     }
 
     #[test]

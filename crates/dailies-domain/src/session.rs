@@ -40,6 +40,27 @@ pub enum SetupState {
     Failed,
 }
 
+/// Where a worktree session is in its life.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SessionStatus {
+    /// Setup is still running.
+    Creating,
+    /// Set up, with its processes started.
+    Running,
+    /// Set up and started, but at least one of its processes crashed and hasn't run for 10
+    /// seconds since, or was given up on as starting it again can't help.
+    Crashing,
+    /// Set up, but its environment has no processes: its config names none.
+    NoProcesses,
+    /// Set up, but its environment isn't up: the user stopped it, or the host hasn't
+    /// restored it yet.
+    Stopped,
+    /// Set up, but its environment can't start, as when its worktree was deleted by hand.
+    Broken,
+    /// Setup failed.
+    Failed,
+}
+
 /// The kinds of owned resource: things Dailies created for a session, and therefore the
 /// only things it may remove (NF-6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]

@@ -11,7 +11,7 @@ struct DailiesApp: App {
 
     var body: some Scene {
         Window("Dailies", id: MainWindow.id) {
-            SessionsView(model: delegate.model)
+            MainView(model: delegate.model)
         }
         MenuBarExtra("Dailies", systemImage: "square.stack.3d.up") {
             MenuBarMenu(model: delegate.model)

@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
 use dailies_domain::agent::{AgentExit, AgentState, SourcedState};
 use dailies_domain::events::{AgentChange, AgentEvent};
@@ -46,6 +47,8 @@ struct Launch {
     id: LaunchId,
     session: SessionRef,
     state: SourcedState,
+    /// When it entered `state`.
+    since: Instant,
     /// The hook token, while the launch runs and has hooks.
     token: Option<Token>,
 }
@@ -76,6 +79,7 @@ impl AgentStates {
                 id: launch,
                 session: reference.clone(),
                 state,
+                since: Instant::now(),
                 token,
             },
         );
@@ -95,6 +99,7 @@ impl AgentStates {
             return;
         }
         current.state.state = state;
+        current.since = Instant::now();
         let (session, changed) = (current.session.clone(), current.state);
         self.publish(&session, Some(changed));
     }
@@ -135,6 +140,19 @@ impl AgentStates {
     /// The agent state of the session `id`, if it has one.
     pub(crate) fn state(&self, id: SessionId) -> Option<SourcedState> {
         self.lock().by_session.get(&id).map(|launch| launch.state)
+    }
+
+    /// Each session whose agent needs input, oldest first by when it entered that state.
+    pub(crate) fn needing_input(&self) -> Vec<SessionId> {
+        let mut waiting: Vec<(Instant, SessionId)> = self
+            .lock()
+            .by_session
+            .iter()
+            .filter(|(_, launch)| launch.state.state == AgentState::NeedsInput)
+            .map(|(session, launch)| (launch.since, *session))
+            .collect();
+        waiting.sort_unstable();
+        waiting.into_iter().map(|(_, session)| session).collect()
     }
 
     /// The running launch of the agent of the session `reference` names, if `presented` is

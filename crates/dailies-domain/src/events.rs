@@ -1,19 +1,37 @@
 //! What happens in the host as it runs, which shells show as it happens (architecture §4.1,
-//! §6): an environment's processes starting, crashing and stopping (EN-9), and a session's
-//! agent starting and exiting (AG-2) and its agent state changing (AG-5). An agent
-//! terminal's output is never an event.
+//! §6): a project being added or its main checkout URL changing (PR-1), a session being
+//! created, changing status or being cut (SE-2, SE-8), an environment's processes starting,
+//! crashing and stopping (EN-9), and a session's agent starting and exiting (AG-2) and its
+//! agent state changing (AG-5). An agent terminal's output is never an event, nor is the
+//! main checkout's branch, which changes outside Dailies.
 
 use std::time::Duration;
 
 use crate::agent::{AgentExit, SourcedState};
 use crate::environment::ProcessName;
-use crate::naming::SessionRef;
+use crate::naming::{ProjectName, SessionRef};
+use crate::project::MainCheckoutUrl;
+use crate::session::SessionStatus;
 
 /// Something that happened in the host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
+    Project(ProjectEvent),
+    Session(SessionEvent),
     Process(ProcessEvent),
     Agent(AgentEvent),
+}
+
+impl From<ProjectEvent> for Event {
+    fn from(event: ProjectEvent) -> Self {
+        Self::Project(event)
+    }
+}
+
+impl From<SessionEvent> for Event {
+    fn from(event: SessionEvent) -> Self {
+        Self::Session(event)
+    }
 }
 
 impl From<ProcessEvent> for Event {
@@ -26,6 +44,40 @@ impl From<AgentEvent> for Event {
     fn from(event: AgentEvent) -> Self {
         Self::Agent(event)
     }
+}
+
+/// Something that happened to a project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectEvent {
+    pub project: ProjectName,
+    pub change: ProjectChange,
+}
+
+/// What happened to the project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProjectChange {
+    /// It was added.
+    Added,
+    /// Its main checkout URL was set, or cleared.
+    MainCheckoutUrlChanged(Option<MainCheckoutUrl>),
+}
+
+/// Something that happened to a worktree session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionEvent {
+    pub session: SessionRef,
+    pub change: SessionChange,
+}
+
+/// What happened to the session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionChange {
+    /// It was created; its setup starts.
+    Created,
+    /// Its session status changed to this one.
+    StatusChanged(SessionStatus),
+    /// It was cut, and is gone.
+    Cut,
 }
 
 /// Something that happened to a session's agent.

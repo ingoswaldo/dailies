@@ -33,6 +33,11 @@ pub(crate) async fn current_branch(
     .await
 }
 
+/// The abbreviated hash of the commit `HEAD` names in `repo`.
+pub(crate) async fn short_head(host_env: &HostEnv, repo: &Path) -> Result<String, GitError> {
+    git(host_env, repo, ["rev-parse", "--short", "HEAD"]).await
+}
+
 pub(crate) async fn branch_exists(
     host_env: &HostEnv,
     repo: &Path,

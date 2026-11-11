@@ -23,8 +23,8 @@ struct MenuBarMenu: View {
         switch model.state {
         case .starting:
             return "Starting…"
-        case .running(let sessions):
-            let running = counted(sessions.filter(\.hasEnvironmentUp).count, "environment")
+        case .running(let snapshot):
+            let running = counted(snapshot.sessions.filter(\.hasEnvironmentUp).count, "environment")
             return running.prefix(1).uppercased() + running.dropFirst() + " running"
         case .anotherHostRunning:
             return "Another Dailies host is running"
@@ -34,32 +34,31 @@ struct MenuBarMenu: View {
     }
 }
 
-struct SessionsView: View {
+/// The window: the sidebar, and Home or the selected session's screen. Reads the core
+/// again whenever the window becomes active, as the main checkout's branch changes outside
+/// Dailies.
+struct MainView: View {
     @ObservedObject var model: HostModel
-    @State private var selection: String?
 
     var body: some View {
         Group {
             switch model.state {
             case .starting:
                 ProgressView("Starting the Dailies host…").padding()
-            case .running(let sessions) where sessions.isEmpty:
-                Text("No sessions yet.").padding()
-            case .running(let sessions):
+            case .running(let snapshot):
                 NavigationSplitView {
-                    List(sessions, id: \.reference, selection: $selection) { session in
-                        VStack(alignment: .leading) {
-                            Text(session.reference).font(.headline)
-                            Text("\(session.branch) · \(String(describing: session.status))")
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .navigationSplitViewColumnWidth(min: 200, ideal: 240)
+                    Sidebar(model: model, overview: snapshot.overview)
+                        .navigationSplitViewColumnWidth(min: 220, ideal: 260)
                 } detail: {
-                    if let session = sessions.first(where: { $0.reference == selection }) {
-                        SessionDetailView(model: model, session: session)
-                    } else {
-                        Text("Select a session.").foregroundStyle(.secondary)
+                    switch model.selection {
+                    case .session(let reference):
+                        if let session = snapshot.session(reference) {
+                            SessionDetailView(model: model, session: session)
+                        } else {
+                            HomeView(model: model, overview: snapshot.overview)
+                        }
+                    case .home:
+                        HomeView(model: model, overview: snapshot.overview)
                     }
                 }
             case .anotherHostRunning(let message):
@@ -72,7 +71,13 @@ struct SessionsView: View {
                     .padding()
             }
         }
-        .frame(minWidth: 720, minHeight: 480)
+        .frame(minWidth: 860, minHeight: 540)
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            model.scheduleRefresh()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.scheduleRefresh()
+        }
     }
 }
 
@@ -82,9 +87,10 @@ struct SessionDetailView: View {
     let session: SessionView
 
     var body: some View {
-        TabView {
+        TabView(selection: $model.sessionTab) {
             AgentTab(model: model, session: session)
                 .tabItem { Text("Agent") }
+                .tag(SessionTab.agent)
         }
         .padding()
     }
