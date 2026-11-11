@@ -1,20 +1,22 @@
-//! Sessions in the store (SE-2, SE-7).
+//! Sessions in the store (SE-1, SE-2, SE-7): worktree sessions with what they own and
+//! their ports, and single sessions, which work in the main checkout and own nothing.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use dailies_domain::agent::AgentKey;
 use dailies_domain::environment::ProcessName;
-use dailies_domain::naming::{SessionRef, SessionSlug};
+use dailies_domain::naming::{ProjectName, SessionRef, SessionSlug};
+use dailies_domain::policies::conflict::SessionPlace;
 use dailies_domain::project::ProjectId;
-use dailies_domain::session::{OwnedResource, SessionId, SetupState};
+use dailies_domain::session::{OwnedResource, SessionId, SessionMode, SetupState};
 use dailies_domain::session_url::SessionHost;
 use rusqlite::{OptionalExtension, Row, params};
 
 use super::projects::{PROJECT_COLUMNS, ProjectColumns, path_text, project_columns_at};
 use super::{ProjectRow, Store, StoreError};
 
-/// A session as the store holds it.
+/// A worktree session as the store holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SessionRow {
     pub(crate) id: SessionId,
@@ -66,12 +68,85 @@ impl SessionRow {
     }
 }
 
-/// A session with what it owns and its ports.
+/// A worktree session with what it owns and its ports.
 #[derive(Debug, Clone)]
 pub(crate) struct SessionRecord {
     pub(crate) row: SessionRow,
     pub(crate) owned: Vec<OwnedResource>,
     pub(crate) ports: BTreeMap<ProcessName, u16>,
+}
+
+/// A single session as the store holds it (SE-1): its agent works in the project's main
+/// checkout, so it has no worktree, base branch, setup, ports or owned resources.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SingleRow {
+    pub(crate) id: SessionId,
+    pub(crate) project: ProjectRow,
+    pub(crate) slug: SessionSlug,
+    /// `<agent> on <branch>`, fixed at creation (SE-11).
+    pub(crate) name: String,
+    /// The main checkout's branch when the session was created, or its short commit on a
+    /// detached `HEAD`.
+    pub(crate) branch: String,
+    /// A single session always has an agent.
+    pub(crate) agent: SessionAgent,
+}
+
+impl SingleRow {
+    /// `<project>/<slug>`, the way callers name the session.
+    pub(crate) fn reference(&self) -> SessionRef {
+        SessionRef {
+            project: self.project.name.clone(),
+            slug: self.slug.clone(),
+        }
+    }
+}
+
+/// Any session in the store.
+#[derive(Debug, Clone)]
+pub(crate) enum SessionEntry {
+    Worktree(SessionRecord),
+    Single(SingleRow),
+}
+
+impl SessionEntry {
+    pub(crate) fn id(&self) -> SessionId {
+        match self {
+            Self::Worktree(record) => record.row.id,
+            Self::Single(row) => row.id,
+        }
+    }
+
+    pub(crate) fn reference(&self) -> SessionRef {
+        match self {
+            Self::Worktree(record) => record.row.reference(),
+            Self::Single(row) => row.reference(),
+        }
+    }
+
+    /// The session's agent, if it has one; a single session always does.
+    pub(crate) fn agent(&self) -> Option<&SessionAgent> {
+        match self {
+            Self::Worktree(record) => record.row.agent.as_ref(),
+            Self::Single(row) => Some(&row.agent),
+        }
+    }
+}
+
+impl SessionPlace for SessionEntry {
+    fn project(&self) -> &ProjectName {
+        match self {
+            Self::Worktree(record) => &record.row.project.name,
+            Self::Single(row) => &row.project.name,
+        }
+    }
+
+    fn mode(&self) -> SessionMode {
+        match self {
+            Self::Worktree(_) => SessionMode::Worktree,
+            Self::Single(_) => SessionMode::Single,
+        }
+    }
 }
 
 /// What [`Store::insert_session`] needs; the session starts out [`SetupState::Creating`].
@@ -86,10 +161,21 @@ pub(crate) struct NewSession<'a> {
     pub(crate) agent: Option<(&'a AgentKey, Option<&'a str>)>,
 }
 
+/// What [`Store::insert_single_session`] needs.
+#[derive(Debug)]
+pub(crate) struct NewSingleSession<'a> {
+    pub(crate) project: &'a ProjectRow,
+    pub(crate) slug: &'a SessionSlug,
+    pub(crate) name: &'a str,
+    pub(crate) branch: &'a str,
+    pub(crate) agent: &'a AgentKey,
+    pub(crate) first_prompt: Option<&'a str>,
+}
+
 const SELECT_SESSIONS: &str = "
     SELECT s.id, s.slug, s.branch, s.base_branch, s.worktree, s.setup, s.setup_error,
            s.database, s.stopped, s.broken, p.id, p.name, p.path, p.main_checkout_url,
-           s.agent, s.agent_prompt, s.agent_launched, a.name
+           s.agent, s.agent_prompt, s.agent_launched, a.name, s.mode, s.name
     FROM sessions s JOIN projects p ON p.id = s.project_id
     LEFT JOIN agents a ON a.key = s.agent";
 
@@ -134,60 +220,78 @@ impl Store {
         })
     }
 
-    /// Every session, by project name and then slug.
-    fn sessions(&self) -> Result<Vec<SessionRow>, StoreError> {
+    pub(crate) fn insert_single_session(
+        &mut self,
+        new: &NewSingleSession<'_>,
+    ) -> Result<SingleRow, StoreError> {
+        self.connection.execute(
+            "INSERT INTO sessions (project_id, mode, slug, name, branch, agent, agent_prompt)
+             VALUES (?1, 'single', ?2, ?3, ?4, ?5, ?6)",
+            params![
+                new.project.id.0,
+                new.slug.as_str(),
+                new.name,
+                new.branch,
+                new.agent.as_str(),
+                new.first_prompt,
+            ],
+        )?;
+        Ok(SingleRow {
+            id: SessionId(self.connection.last_insert_rowid()),
+            project: new.project.clone(),
+            slug: new.slug.clone(),
+            name: new.name.to_owned(),
+            branch: new.branch.to_owned(),
+            agent: SessionAgent {
+                key: new.agent.clone(),
+                first_prompt: new.first_prompt.map(str::to_owned),
+                launched: false,
+                custom_name: None,
+            },
+        })
+    }
+
+    /// Every session, worktree sessions with what they own and their ports, by project
+    /// name and then slug.
+    pub(crate) fn sessions(&self) -> Result<Vec<SessionEntry>, StoreError> {
         let mut statement = self
             .connection
             .prepare(&format!("{SELECT_SESSIONS} ORDER BY p.name, s.slug"))?;
         let rows = statement
             .query_map([], session_columns)?
             .collect::<Result<Vec<_>, _>>()?;
-        rows.into_iter().map(SessionColumns::parse).collect()
+        rows.into_iter().map(|row| self.entry(row)).collect()
     }
 
-    /// Every session with what it owns and its ports, by project name and then slug.
-    pub(crate) fn session_records(&self) -> Result<Vec<SessionRecord>, StoreError> {
-        self.sessions()?
-            .into_iter()
-            .map(|row| self.record(row))
-            .collect()
-    }
-
-    /// The session `reference` names, with what it owns and its ports.
-    pub(crate) fn session_record(
+    /// The session `reference` names: a worktree session with what it owns and its ports,
+    /// or a single session.
+    pub(crate) fn session(
         &self,
         reference: &SessionRef,
-    ) -> Result<Option<SessionRecord>, StoreError> {
+    ) -> Result<Option<SessionEntry>, StoreError> {
         let Some(project) = self.project_by_name(&reference.project)? else {
             return Ok(None);
         };
-        self.session(project.id, &reference.slug)?
-            .map(|row| self.record(row))
-            .transpose()
-    }
-
-    fn record(&self, row: SessionRow) -> Result<SessionRecord, StoreError> {
-        Ok(SessionRecord {
-            owned: self.owned(row.id)?,
-            ports: self.ports(row.id)?,
-            row,
-        })
-    }
-
-    fn session(
-        &self,
-        project: ProjectId,
-        slug: &SessionSlug,
-    ) -> Result<Option<SessionRow>, StoreError> {
         self.connection
             .query_row(
                 &format!("{SELECT_SESSIONS} WHERE s.project_id = ?1 AND s.slug = ?2"),
-                params![project.0, slug.as_str()],
+                params![project.id.0, reference.slug.as_str()],
                 session_columns,
             )
             .optional()?
-            .map(SessionColumns::parse)
+            .map(|row| self.entry(row))
             .transpose()
+    }
+
+    fn entry(&self, columns: SessionColumns) -> Result<SessionEntry, StoreError> {
+        Ok(match columns.parse()? {
+            Parsed::Worktree(row) => SessionEntry::Worktree(SessionRecord {
+                owned: self.owned(row.id)?,
+                ports: self.ports(row.id)?,
+                row,
+            }),
+            Parsed::Single(row) => SessionEntry::Single(row),
+        })
     }
 
     /// The slugs `project`'s sessions use.
@@ -277,7 +381,8 @@ impl Store {
     }
 
     /// Deletes the session and its port allocations. Fails while the session still owns a
-    /// resource, so no ownership record is ever lost.
+    /// resource, so no ownership record is ever lost. Used by Cut once nothing is left, and
+    /// by End.
     pub(crate) fn delete_session(&mut self, session: SessionId) -> Result<(), StoreError> {
         self.connection
             .execute("DELETE FROM sessions WHERE id = ?1", [session.0])?;
@@ -296,11 +401,13 @@ fn setup_text(setup: SetupState) -> &'static str {
 /// A session's columns as SQLite returns them, before they are checked.
 struct SessionColumns {
     id: i64,
+    mode: String,
     slug: String,
+    name: Option<String>,
     branch: String,
-    base_branch: String,
-    worktree: String,
-    setup: String,
+    base_branch: Option<String>,
+    worktree: Option<String>,
+    setup: Option<String>,
     setup_error: Option<String>,
     database: Option<String>,
     stopped: bool,
@@ -312,19 +419,20 @@ struct SessionColumns {
     agent_name: Option<String>,
 }
 
+/// A session's checked columns.
+enum Parsed {
+    Worktree(SessionRow),
+    Single(SingleRow),
+}
+
 impl SessionColumns {
-    fn parse(self) -> Result<SessionRow, StoreError> {
-        let corrupt = |what: String| StoreError::Corrupt(format!("session {}: {what}", self.id));
+    fn parse(self) -> Result<Parsed, StoreError> {
+        let id = self.id;
+        let corrupt = |what: String| StoreError::Corrupt(format!("session {id}: {what}"));
         let slug = self
             .slug
             .parse()
             .map_err(|error| corrupt(format!("{error}")))?;
-        let setup = match self.setup.as_str() {
-            "creating" => SetupState::Creating,
-            "ready" => SetupState::Ready,
-            "failed" => SetupState::Failed,
-            other => return Err(corrupt(format!("unknown setup state `{other}`"))),
-        };
         let agent = self
             .agent
             .map(|key| {
@@ -338,20 +446,53 @@ impl SessionColumns {
                     })
             })
             .transpose()?;
-        Ok(SessionRow {
-            id: SessionId(self.id),
-            project: self.project.parse()?,
+        let project = self.project.parse()?;
+        let mode: SessionMode = self
+            .mode
+            .parse()
+            .map_err(|error| corrupt(format!("{error}")))?;
+        if mode == SessionMode::Single {
+            let (Some(name), Some(agent)) = (self.name, agent) else {
+                return Err(corrupt(
+                    "a single session without a name or agent".to_owned(),
+                ));
+            };
+            return Ok(Parsed::Single(SingleRow {
+                id: SessionId(id),
+                project,
+                slug,
+                name,
+                branch: self.branch,
+                agent,
+            }));
+        }
+        let (Some(base_branch), Some(worktree), Some(setup)) =
+            (self.base_branch, self.worktree, self.setup)
+        else {
+            return Err(corrupt(
+                "a worktree session without a base branch, worktree or setup".to_owned(),
+            ));
+        };
+        let setup = match setup.as_str() {
+            "creating" => SetupState::Creating,
+            "ready" => SetupState::Ready,
+            "failed" => SetupState::Failed,
+            other => return Err(corrupt(format!("unknown setup state `{other}`"))),
+        };
+        Ok(Parsed::Worktree(SessionRow {
+            id: SessionId(id),
+            project,
             slug,
             branch: self.branch,
-            base_branch: self.base_branch,
-            worktree: PathBuf::from(self.worktree),
+            base_branch,
+            worktree: PathBuf::from(worktree),
             setup,
             setup_error: self.setup_error,
             database: self.database,
             stopped: self.stopped,
             broken: self.broken,
             agent,
-        })
+        }))
     }
 }
 
@@ -372,5 +513,7 @@ fn session_columns(row: &Row<'_>) -> rusqlite::Result<SessionColumns> {
         agent_prompt: row.get(11 + PROJECT_COLUMNS)?,
         agent_launched: row.get(12 + PROJECT_COLUMNS)?,
         agent_name: row.get(13 + PROJECT_COLUMNS)?,
+        mode: row.get(14 + PROJECT_COLUMNS)?,
+        name: row.get(15 + PROJECT_COLUMNS)?,
     })
 }

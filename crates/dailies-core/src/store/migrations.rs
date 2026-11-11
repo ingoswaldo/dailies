@@ -1,7 +1,7 @@
 //! The store's schema, one migration at a time. `PRAGMA user_version` holds how many have
 //! run, so each runs exactly once. Never edit a migration that has shipped: add a new one.
 
-use rusqlite::{Connection, Transaction};
+use rusqlite::{Connection, OptionalExtension, Transaction};
 
 use super::StoreError;
 
@@ -102,14 +102,76 @@ const MIGRATIONS: &[&str] = &[
     // 7: where the user's own setup serves a project's main checkout (ADR-0004), which
     // Dailies only shows. Projects added before have none.
     "ALTER TABLE projects ADD COLUMN main_checkout_url TEXT;",
+    // 8: single sessions (SE-1, SE-3), which work in the main checkout: no base branch,
+    // worktree or setup, and always an agent. `name` is a single session's name,
+    // `<agent> on <branch>`, fixed at creation; a worktree session's name is its branch.
+    // SQLite can't drop a NOT NULL, so the table is made again and its rows copied over.
+    "
+    CREATE TABLE sessions_new (
+        id             INTEGER PRIMARY KEY,
+        project_id     INTEGER NOT NULL REFERENCES projects (id),
+        mode           TEXT NOT NULL DEFAULT 'worktree' CHECK (mode IN ('worktree', 'single')),
+        slug           TEXT NOT NULL,
+        name           TEXT,
+        branch         TEXT NOT NULL,
+        base_branch    TEXT,
+        worktree       TEXT,
+        setup          TEXT CHECK (setup IN ('creating', 'ready', 'failed')),
+        setup_error    TEXT,
+        created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        database       TEXT,
+        stopped        INTEGER NOT NULL DEFAULT 0 CHECK (stopped IN (0, 1)),
+        broken         TEXT,
+        agent          TEXT,
+        agent_prompt   TEXT CHECK (agent_prompt IS NULL OR agent IS NOT NULL),
+        agent_launched INTEGER NOT NULL DEFAULT 0 CHECK (agent_launched IN (0, 1)),
+        UNIQUE (project_id, slug),
+        CHECK (CASE mode
+            WHEN 'worktree' THEN name IS NULL AND base_branch IS NOT NULL
+                AND worktree IS NOT NULL AND setup IS NOT NULL
+            ELSE name IS NOT NULL AND agent IS NOT NULL AND base_branch IS NULL
+                AND worktree IS NULL AND setup IS NULL AND setup_error IS NULL
+                AND database IS NULL AND stopped = 0 AND broken IS NULL
+        END)
+    );
+    INSERT INTO sessions_new (id, project_id, mode, slug, branch, base_branch, worktree, setup,
+                              setup_error, created_at, database, stopped, broken, agent,
+                              agent_prompt, agent_launched)
+        SELECT id, project_id, 'worktree', slug, branch, base_branch, worktree, setup,
+               setup_error, created_at, database, stopped, broken, agent, agent_prompt,
+               agent_launched
+        FROM sessions;
+    DROP TABLE sessions;
+    ALTER TABLE sessions_new RENAME TO sessions;
+    ",
 ];
 
-/// Runs the migrations `connection` hasn't run yet, all in one transaction.
+/// Runs the migrations `connection` hasn't run yet, all in one transaction. Foreign keys
+/// are off meanwhile, so a migration can make a table again without its children's rows
+/// being refused or deleted with it; they are checked before the transaction commits.
 pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
+    let foreign_keys: bool =
+        connection.pragma_query_value(None, "foreign_keys", |row| row.get(0))?;
+    // A no-op inside a transaction, so it is set before one starts.
+    connection.pragma_update(None, "foreign_keys", false)?;
+    let migrated = run_pending(connection);
+    connection.pragma_update(None, "foreign_keys", foreign_keys)?;
+    migrated
+}
+
+fn run_pending(connection: &mut Connection) -> Result<(), StoreError> {
     let transaction = connection.transaction()?;
     let applied = applied(&transaction)?;
     for migration in MIGRATIONS.iter().skip(applied) {
         transaction.execute_batch(migration)?;
+    }
+    let broken: Option<String> = transaction
+        .query_row("PRAGMA foreign_key_check", [], |row| row.get(0))
+        .optional()?;
+    if let Some(table) = broken {
+        return Err(StoreError::Corrupt(format!(
+            "a migration left {table} with a row whose reference is gone"
+        )));
     }
     let version = i64::try_from(MIGRATIONS.len()).expect("there are few migrations");
     transaction.pragma_update(None, "user_version", version)?;
@@ -213,6 +275,112 @@ mod tests {
                 [],
             )
             .unwrap();
+    }
+
+    /// A store as migrations 1 to 7 left it: the M0 store's session, now with an agent, a
+    /// database, an owned branch and a port.
+    fn before_single_sessions() -> Connection {
+        let connection = m0_store();
+        for migration in &MIGRATIONS[4..7] {
+            connection.execute_batch(migration).unwrap();
+        }
+        connection.pragma_update(None, "user_version", 7).unwrap();
+        // As the store opens it: rebuilding `sessions` mustn't cascade to its children.
+        connection
+            .pragma_update(None, "foreign_keys", true)
+            .unwrap();
+        connection
+            .execute_batch(
+                "UPDATE sessions SET database = 'shop_feat_x', stopped = 1, agent = 'claude',
+                     agent_prompt = 'hi', agent_launched = 1;
+                 INSERT INTO owned_resources (session_id, kind, name) VALUES (1, 'branch', 'feat-x');
+                 INSERT INTO port_allocations (session_id, process, port) VALUES (1, 'web', 4100);",
+            )
+            .unwrap();
+        connection
+    }
+
+    #[test]
+    fn the_single_sessions_migration_keeps_every_session_as_a_worktree_session_with_its_data() {
+        let mut connection = before_single_sessions();
+        let before: Vec<String> = row_text(&connection, "SELECT * FROM sessions");
+
+        migrate(&mut connection).unwrap();
+
+        let mode: String = connection
+            .query_row("SELECT mode FROM sessions", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode, "worktree");
+        let after = row_text(
+            &connection,
+            "SELECT id, project_id, slug, branch, base_branch, worktree, setup, setup_error,
+                    created_at, database, stopped, broken, agent, agent_prompt, agent_launched
+             FROM sessions",
+        );
+        assert_eq!(after, before);
+        let kept: (i64, i64) = connection
+            .query_row(
+                "SELECT (SELECT count(*) FROM owned_resources),
+                        (SELECT count(*) FROM port_allocations)",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(kept, (1, 1));
+        let problems: Vec<String> = row_text(&connection, "PRAGMA foreign_key_check");
+        assert!(problems.is_empty(), "{problems:?}");
+    }
+
+    #[test]
+    fn a_single_session_needs_an_agent_and_has_no_worktree() {
+        let mut connection = before_single_sessions();
+        migrate(&mut connection).unwrap();
+
+        connection
+            .execute(
+                "INSERT INTO sessions (project_id, mode, slug, name, branch, agent)
+                     VALUES (1, 'single', 'claude-code-on-main', 'Claude Code on main', 'main',
+                             'claude')",
+                [],
+            )
+            .unwrap();
+        let without_agent = connection.execute(
+            "INSERT INTO sessions (project_id, mode, slug, name, branch)
+                 VALUES (1, 'single', 'x', 'x', 'main')",
+            [],
+        );
+        let with_worktree = connection.execute(
+            "INSERT INTO sessions (project_id, mode, slug, name, branch, agent, worktree)
+                 VALUES (1, 'single', 'y', 'y', 'main', 'claude', '/w/shop/y')",
+            [],
+        );
+        let worktree_without_one = connection.execute(
+            "INSERT INTO sessions (project_id, slug, branch) VALUES (1, 'z', 'z')",
+            [],
+        );
+
+        assert!(without_agent.is_err());
+        assert!(with_worktree.is_err());
+        assert!(worktree_without_one.is_err());
+    }
+
+    /// Every column of every row `query` returns, as text.
+    fn row_text(connection: &Connection, query: &str) -> Vec<String> {
+        let mut statement = connection.prepare(query).unwrap();
+        let columns = statement.column_count();
+        statement
+            .query_map([], |row| {
+                (0..columns)
+                    .map(|index| {
+                        let value: rusqlite::types::Value = row.get(index)?;
+                        Ok(format!("{value:?}"))
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(|values| values.join("|"))
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
     }
 
     #[test]

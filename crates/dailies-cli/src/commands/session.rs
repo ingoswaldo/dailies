@@ -7,7 +7,8 @@ use anyhow::bail;
 use dailies_core::api::{BeforeDelete, ErrorKind};
 use dailies_core::client::{ClientError, ControlClient};
 use dailies_core::view_models::{
-    ListingView, LossView, LossesView, OwnedView, SessionStatus, SessionView, SourcedStateView,
+    ListingView, LossView, LossesView, OwnedView, SessionModeView, SessionStatus, SessionView,
+    SourcedStateView,
 };
 
 use crate::output;
@@ -16,6 +17,9 @@ use crate::output;
 /// process that crashes as it starts, such as one whose command isn't installed, is warned
 /// about instead of found later.
 const STARTUP_WATCH: Duration = Duration::from_secs(2);
+
+/// Where a single session works, in place of a worktree and session URL.
+const IN_MAIN_CHECKOUT: &str = "in the main checkout";
 
 /// `dailies session create <project> <branch> [--agent <key> [--prompt <text>]]`.
 pub(crate) fn create(
@@ -31,9 +35,53 @@ pub(crate) fn create(
         "Created the session {} on the new branch {}, from {}",
         session.reference(),
         session.branch,
-        session.base_branch
+        session.base_branch.as_deref().unwrap_or("-")
     ))?;
     details(&session)
+}
+
+/// `dailies session create <project> --single --agent <key> [--prompt <text>] [--anyway]`.
+/// Without `--anyway`, refused while another single session of the project is active.
+pub(crate) fn create_single(
+    project: &str,
+    agent: &str,
+    prompt: Option<&str>,
+    anyway: bool,
+) -> anyhow::Result<()> {
+    let client = super::client()?;
+    let session = match client.create_single_session(project, agent, prompt, anyway) {
+        Err(ClientError::Api(failure)) if failure.kind == ErrorKind::SingleSessionActive => {
+            let active = client.active_single_sessions(project)?;
+            let mut message = vec![format!(
+                "{project} already has an active single session in its main checkout:"
+            )];
+            message.extend(
+                active
+                    .iter()
+                    .map(|single| format!("  {}  {}", single.session, single.name)),
+            );
+            message
+                .push("--anyway starts another one, working in the same main checkout".to_owned());
+            bail!(message.join("\n"));
+        }
+        session => session?,
+    };
+    output::line(&format!(
+        "Created the single session {} ({}), in the main checkout",
+        session.reference(),
+        session.name
+    ))?;
+    details(&session)
+}
+
+/// `dailies session end <project>/<slug>`.
+pub(crate) fn end(reference: &str) -> anyhow::Result<()> {
+    let ended = super::client()?.end_session(reference)?;
+    output::line(&format!(
+        "Ended {} ({}); the main checkout is as its agent left it",
+        ended.session, ended.name
+    ))?;
+    Ok(())
 }
 
 /// `dailies session agent start <project>/<slug>`.
@@ -69,13 +117,13 @@ pub(crate) fn start(reference: &str) -> anyhow::Result<()> {
 /// warning on stderr for each process that crashed in that time. The session is still
 /// created or started: the crash is for the user to fix.
 fn watch_startup(client: &ControlClient, session: SessionView) -> anyhow::Result<SessionView> {
-    let session = if session.status == SessionStatus::Running {
+    let session = if session.status == Some(SessionStatus::Running) {
         thread::sleep(STARTUP_WATCH);
         client.session(&session.reference())?
     } else {
         session
     };
-    if session.status == SessionStatus::Crashing
+    if session.status == Some(SessionStatus::Crashing)
         && let Some(problem) = &session.problem
     {
         output::note("warning: a process crashed as it started:")?;
@@ -93,15 +141,33 @@ pub(crate) fn show(reference: &str) -> anyhow::Result<()> {
     details(&session)
 }
 
-/// The status, URL, worktree, agent and process ports of `session`, one per line.
+/// The mode, status, URL, worktree, agent and process ports of `session`, one per line. A
+/// single session is in the main checkout instead of a worktree, without status or URL.
 fn details(session: &SessionView) -> anyhow::Result<()> {
-    output::line(&format!("  status    {}", session.status.as_str()))?;
-    let url = session
-        .url
-        .clone()
-        .unwrap_or_else(|| "none: no process of the session receives it".to_owned());
-    output::line(&format!("  url       {url}"))?;
-    output::line(&format!("  worktree  {}", session.worktree.display()))?;
+    output::line(&format!("  mode      {}", session.mode.as_str()))?;
+    match session.mode {
+        SessionModeView::Worktree => {
+            if let Some(status) = session.status {
+                output::line(&format!("  status    {}", status.as_str()))?;
+            }
+            let url = session
+                .url
+                .clone()
+                .unwrap_or_else(|| "none: no process of the session receives it".to_owned());
+            output::line(&format!("  url       {url}"))?;
+            if let Some(worktree) = &session.worktree {
+                output::line(&format!("  worktree  {}", worktree.display()))?;
+            }
+        }
+        SessionModeView::Single => {
+            let path = session
+                .main_checkout
+                .as_ref()
+                .map(|path| format!(", {}", path.display()))
+                .unwrap_or_default();
+            output::line(&format!("  {IN_MAIN_CHECKOUT}{path}"))?;
+        }
+    }
     if let Some(agent) = &session.agent {
         output::line(&format!(
             "  agent     {} ({})",
@@ -125,12 +191,15 @@ pub(crate) fn list() -> anyhow::Result<()> {
         output::line("No sessions.")?;
         return Ok(());
     }
-    let rows: Vec<[String; 6]> = sessions
+    let rows: Vec<[String; 7]> = sessions
         .iter()
         .map(|session| {
             [
                 session.reference(),
-                session.status.as_str().to_owned(),
+                session.mode.as_str().to_owned(),
+                session
+                    .status
+                    .map_or_else(|| "-".to_owned(), |status| status.as_str().to_owned()),
                 session.agent.as_ref().map_or_else(
                     || "-".to_owned(),
                     |agent| format!("{} {}", agent.key, agent.run.describe()),
@@ -140,13 +209,26 @@ pub(crate) fn list() -> anyhow::Result<()> {
                     .as_ref()
                     .and_then(|agent| agent.state.as_ref())
                     .map_or_else(|| "-".to_owned(), SourcedStateView::describe),
-                session.url.clone().unwrap_or_else(|| "-".to_owned()),
+                match session.mode {
+                    SessionModeView::Worktree => {
+                        session.url.clone().unwrap_or_else(|| "-".to_owned())
+                    }
+                    SessionModeView::Single => IN_MAIN_CHECKOUT.to_owned(),
+                },
                 session.branch.clone(),
             ]
         })
         .collect();
     let mut lines = output::table(
-        ["SESSION", "STATUS", "AGENT", "AGENT STATE", "URL", "BRANCH"],
+        [
+            "SESSION",
+            "MODE",
+            "STATUS",
+            "AGENT",
+            "AGENT STATE",
+            "URL",
+            "BRANCH",
+        ],
         &rows,
     )
     .into_iter();
@@ -157,7 +239,7 @@ pub(crate) fn list() -> anyhow::Result<()> {
         output::line(&row)?;
         if matches!(
             session.status,
-            SessionStatus::Failed | SessionStatus::Broken | SessionStatus::Crashing
+            Some(SessionStatus::Failed | SessionStatus::Broken | SessionStatus::Crashing)
         ) && let Some(problem) = &session.problem
         {
             for line in problem.lines() {

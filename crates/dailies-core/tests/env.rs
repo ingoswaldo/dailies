@@ -73,7 +73,7 @@ async fn the_worktrees_env_file_gets_the_sessions_values_and_keeps_its_other_lin
         .await
         .unwrap();
 
-    let env = session.worktree.join(".env");
+    let env = session.worktree.as_deref().unwrap().join(".env");
     assert_eq!(
         fs::read_to_string(&env).unwrap(),
         format!(
@@ -108,7 +108,7 @@ async fn a_linked_env_file_becomes_a_rewritten_copy_and_the_main_checkouts_is_ne
         .unwrap();
 
     assert_untouched(&main_env, main_text, modified);
-    let env = session.worktree.join(".env");
+    let env = session.worktree.as_deref().unwrap().join(".env");
     assert!(!is_symlink(&env), "{} is still a symlink", env.display());
     assert_eq!(
         fs::read_to_string(&env).unwrap(),
@@ -206,7 +206,7 @@ async fn a_worktree_without_an_env_file_gets_one_with_the_values() {
         .unwrap();
 
     assert_eq!(
-        fs::read_to_string(session.worktree.join("config/app.env")).unwrap(),
+        fs::read_to_string(session.worktree.as_deref().unwrap().join("config/app.env")).unwrap(),
         format!("APP_URL={}\n", session_url(&host, "no-env"))
     );
 }
@@ -222,7 +222,7 @@ async fn without_env_values_no_env_file_is_made() {
         .await
         .unwrap();
 
-    assert!(!session.worktree.join(".env").exists());
+    assert!(!session.worktree.as_deref().unwrap().join(".env").exists());
 }
 
 #[tokio::test]
@@ -245,7 +245,8 @@ async fn every_process_gets_the_sessions_url_slug_and_every_processs_port() {
         .await
         .unwrap();
 
-    let text = support::wait_for_file(&session.worktree.join("variables.txt")).await;
+    let text =
+        support::wait_for_file(&session.worktree.as_deref().unwrap().join("variables.txt")).await;
     let variables: BTreeMap<&str, &str> = text
         .lines()
         .filter_map(|line| line.split_once('='))

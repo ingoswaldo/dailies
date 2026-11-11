@@ -118,7 +118,7 @@ struct AgentTab: View {
         if let agent = session.agent {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("\(agent.name) · \(session.worktree)")
+                    Text("\(agent.name) · \(session.worktree ?? "in the main checkout")")
                         .font(.headline)
                         .lineLimit(1)
                         .truncationMode(.middle)

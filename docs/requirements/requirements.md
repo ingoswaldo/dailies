@@ -119,13 +119,13 @@ The main checkout is **not** a session.
 | SE-2 | Create a **worktree session**: new branch + worktree + environment, then the agent (if any), in one action. | P0 |
 | SE-3 | Choose the mode per session; default mode configurable per project. | P0 |
 | SE-4 | Run several sessions and switch between them; worktree sessions run fully in parallel. | P0 |
-| SE-5 | Warn before starting a single session where another session is already active in the main checkout. | P0 |
+| SE-5 | Warn before starting a single session where another session is already active in the main checkout. A single session is active from creation until it is ended, whether its agent runs or not; worktree sessions never count. | P0 |
 | SE-6 | Same prompt to multiple agents (one worktree session each, named `<branch>-<agent>`) to compare their results as running apps. | P1 |
 | SE-7 | Persist sessions. When the host restarts, environments come back up (P0, [ADR-0001](../adr/0001-one-host-process-runs-the-core.md)); agents resume where their CLI supports it (P1). | P0 / P1 |
 | SE-8 | **Session outcomes.** Worktree session: **Stop** (stop agent and processes, keep everything), **Keep** (RV-6), **Cut** (remove every owned resource including the branch, without merging; the confirmation lists unmerged commits and the database that will be lost). Single session: **End** (stop the agent; never touch the main checkout). Kept or cut sessions leave the app; no archive in v1. | P0 |
 | SE-9 | Move a single session into a worktree, carrying its uncommitted changes. | P2 |
 | SE-10 | The agent starts once the environment is ready, so it never races dependency installs or database cloning. If setup fails, the session shows the error and offers **Start agent anyway**. | P0 |
-| SE-11 | **Naming.** The session name is the branch name as typed. Its slug (lowercase; runs of other characters become `-`; at most 40 characters; `-xxxx` appended on collision or truncation) is fixed at creation and used for the session URL, the worktree folder (`~/.dailies/worktrees/<project>/<slug>`) and the session database name (`<project>_<slug>`, `-` → `_`, within engine limits). The base branch is the main checkout's current branch unless `base_branch` is set. | P0 |
+| SE-11 | **Naming.** A worktree session's name is the branch name as typed; a single session's is `<agent> on <branch>` (the short commit on a detached `HEAD`), fixed at creation. Its slug (lowercase; runs of other characters become `-`; at most 40 characters; `-xxxx` appended on collision or truncation) is fixed at creation and used for the session URL, the worktree folder (`~/.dailies/worktrees/<project>/<slug>`) and the session database name (`<project>_<slug>`, `-` → `_`, within engine limits). The base branch is the main checkout's current branch unless `base_branch` is set. | P0 |
 | SE-12 | A worktree session can have **no agent**: a running copy of any branch, e.g. a teammate's. | P0 |
 
 ### 7.4 Environments (the core differentiator)

@@ -28,7 +28,7 @@ async fn a_copied_file_has_the_main_checkouts_content_and_editing_it_leaves_main
         .await
         .unwrap();
 
-    let copy = session.worktree.join(".env");
+    let copy = session.worktree.as_deref().unwrap().join(".env");
     assert!(!is_symlink(&copy), "{} is a symlink", copy.display());
     assert_eq!(fs::read_to_string(&copy).unwrap(), "APP_NAME=shop\n");
     fs::write(&copy, "APP_NAME=feat-x\n").unwrap();
@@ -56,7 +56,11 @@ async fn a_linked_folder_is_a_symlink_to_the_main_checkouts_folder() {
         .await
         .unwrap();
 
-    let link = session.worktree.join("storage/app/public");
+    let link = session
+        .worktree
+        .as_deref()
+        .unwrap()
+        .join("storage/app/public");
     assert!(is_symlink(&link), "{} is not a symlink", link.display());
     assert_eq!(
         fs::read_link(&link).unwrap(),
@@ -92,7 +96,7 @@ async fn a_copied_folder_brings_its_files_and_keeps_its_symlinks() {
         .await
         .unwrap();
 
-    let certs = session.worktree.join("certs");
+    let certs = session.worktree.as_deref().unwrap().join("certs");
     assert!(!is_symlink(&certs), "{} is a symlink", certs.display());
     assert_eq!(
         fs::read_to_string(certs.join("local.pem")).unwrap(),
@@ -131,11 +135,15 @@ async fn a_missing_source_is_left_out_and_the_session_is_still_set_up() {
         .await
         .unwrap();
 
-    assert_eq!(session.status, SessionStatus::NoProcesses);
+    assert_eq!(session.status, Some(SessionStatus::NoProcesses));
     assert_eq!(session.problem, None);
-    assert!(session.worktree.join(".env").exists());
-    assert!(fs::symlink_metadata(session.worktree.join("missing.key")).is_err());
-    assert!(fs::symlink_metadata(session.worktree.join("storage/gone")).is_err());
+    assert!(session.worktree.as_deref().unwrap().join(".env").exists());
+    assert!(
+        fs::symlink_metadata(session.worktree.as_deref().unwrap().join("missing.key")).is_err()
+    );
+    assert!(
+        fs::symlink_metadata(session.worktree.as_deref().unwrap().join("storage/gone")).is_err()
+    );
 }
 
 #[tokio::test]
@@ -164,15 +172,22 @@ async fn a_path_the_branch_already_has_is_left_as_the_branch_has_it() {
         .await
         .unwrap();
 
-    assert_eq!(session.status, SessionStatus::NoProcesses);
-    let public = session.worktree.join("storage/app/public");
+    assert_eq!(session.status, Some(SessionStatus::NoProcesses));
+    let public = session
+        .worktree
+        .as_deref()
+        .unwrap()
+        .join("storage/app/public");
     assert!(!is_symlink(&public), "{} is a symlink", public.display());
     assert!(public.join(".gitignore").is_file());
     assert_eq!(
-        fs::read_to_string(session.worktree.join("config/app.key")).unwrap(),
+        fs::read_to_string(session.worktree.as_deref().unwrap().join("config/app.key")).unwrap(),
         "committed\n"
     );
-    assert_eq!(support::status(&session.worktree), "## feat-x\n");
+    assert_eq!(
+        support::status(session.worktree.as_deref().unwrap()),
+        "## feat-x\n"
+    );
 }
 
 #[tokio::test]
@@ -197,7 +212,7 @@ async fn cutting_a_session_removes_its_link_and_leaves_the_main_checkouts_folder
         .await
         .unwrap();
 
-    assert!(fs::symlink_metadata(&session.worktree).is_err());
+    assert!(fs::symlink_metadata(session.worktree.as_deref().unwrap()).is_err());
     assert_eq!(
         fs::read_to_string(repo.join("storage/app/public/avatar.png")).unwrap(),
         "png\n"
@@ -224,7 +239,7 @@ async fn a_copied_read_only_folder_stays_private_and_its_session_can_still_be_cu
         .create_session("read-only", "feat-x", None, None)
         .await
         .unwrap();
-    let copy = session.worktree.join("secrets");
+    let copy = session.worktree.as_deref().unwrap().join("secrets");
     let mode = fs::metadata(&copy).unwrap().permissions().mode();
 
     let cut = host
@@ -235,7 +250,7 @@ async fn a_copied_read_only_folder_stays_private_and_its_session_can_still_be_cu
     fs::set_permissions(&secrets, fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(mode & 0o077, 0, "the copy is open to others: {mode:o}");
     cut.unwrap();
-    assert!(fs::symlink_metadata(&session.worktree).is_err());
+    assert!(fs::symlink_metadata(session.worktree.as_deref().unwrap()).is_err());
 }
 
 #[tokio::test]
@@ -257,10 +272,14 @@ async fn a_path_written_with_a_trailing_slash_is_brought_in_too() {
         .await
         .unwrap();
 
-    let link = session.worktree.join("storage/app/public");
+    let link = session
+        .worktree
+        .as_deref()
+        .unwrap()
+        .join("storage/app/public");
     assert!(is_symlink(&link), "{} is not a symlink", link.display());
     assert_eq!(
-        fs::read_to_string(session.worktree.join("config/app.key")).unwrap(),
+        fs::read_to_string(session.worktree.as_deref().unwrap().join("config/app.key")).unwrap(),
         "key\n"
     );
 }
@@ -284,9 +303,9 @@ async fn a_path_whose_folder_the_branch_has_as_a_file_is_left_as_the_branch_has_
         .await
         .unwrap();
 
-    assert_eq!(session.status, SessionStatus::NoProcesses);
+    assert_eq!(session.status, Some(SessionStatus::NoProcesses));
     assert_eq!(
-        fs::read_to_string(session.worktree.join("config")).unwrap(),
+        fs::read_to_string(session.worktree.as_deref().unwrap().join("config")).unwrap(),
         "a file on the branch\n"
     );
 }

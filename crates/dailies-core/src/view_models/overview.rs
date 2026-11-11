@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::{AgentStateView, SessionStatus, SourcedStateView, StateSourceView};
+use super::{AgentRunView, AgentStateView, SessionStatus, SourcedStateView, StateSourceView};
 
 /// Every project with its main checkout and sessions, and the sessions whose agent needs
 /// input.
@@ -49,13 +49,16 @@ pub struct MainCheckoutView {
 pub struct SessionRowView {
     /// `<project>/<slug>`, the way calls name it.
     pub session: String,
-    /// Its name: its branch.
+    /// Its name: a worktree session's branch, or a single session's `<agent> on <branch>`.
     pub name: String,
-    /// Its mode: `worktree`.
+    /// Its mode: `worktree` or `single`.
     pub mode: String,
     /// Its agent's name, or `No agent`.
     pub agent: String,
-    /// Its session URL, once it has a route.
+    /// What the row says under its name: its agent's name, then `· in the main checkout`
+    /// for a single session.
+    pub detail: String,
+    /// Its session URL, once it has a route; a single session has none.
     pub url: Option<String>,
     pub state: RowStateView,
 }
@@ -87,25 +90,48 @@ impl RowStateView {
             (SessionStatus::Creating, _) => plain("Setting up", ColourFamily::Grey),
             (SessionStatus::Stopped, _) => plain("Stopped", ColourFamily::Grey),
             (SessionStatus::Running | SessionStatus::NoProcesses, Some(sourced)) => {
-                let (label, colour) = match sourced.state {
-                    AgentStateView::Working => ("Working", ColourFamily::Blue),
-                    AgentStateView::NeedsInput => ("Needs input", ColourFamily::Amber),
-                    AgentStateView::Done => ("Done", ColourFamily::Green),
-                    AgentStateView::Error => ("Agent error", ColourFamily::Red),
-                };
-                let guess = sourced.source == StateSourceView::Guess;
-                Self {
-                    label: if guess {
-                        format!("{label} (guess)")
-                    } else {
-                        label.to_owned()
-                    },
-                    colour,
-                    guess,
-                }
+                Self::agent_state(sourced)
             }
             (SessionStatus::Running, None) => plain("Running", ColourFamily::Green),
             (SessionStatus::NoProcesses, None) => plain("No processes", ColourFamily::Grey),
+        }
+    }
+
+    /// The row state of a single session, which has no session status, whose agent is in
+    /// `run` and in `agent_state`: the agent state, then whether the agent runs.
+    pub fn single(run: &AgentRunView, agent_state: Option<&SourcedStateView>) -> Self {
+        if let Some(sourced) = agent_state {
+            return Self::agent_state(sourced);
+        }
+        let (label, colour) = match run {
+            AgentRunView::Running { .. } => ("Running", ColourFamily::Green),
+            AgentRunView::Exited { .. } => ("Agent exited", ColourFamily::Grey),
+            AgentRunView::NotStarted => ("Agent not started", ColourFamily::Grey),
+        };
+        Self {
+            label: label.to_owned(),
+            colour,
+            guess: false,
+        }
+    }
+
+    /// The row state that shows `sourced`, with the guess marker for a guess.
+    fn agent_state(sourced: &SourcedStateView) -> Self {
+        let (label, colour) = match sourced.state {
+            AgentStateView::Working => ("Working", ColourFamily::Blue),
+            AgentStateView::NeedsInput => ("Needs input", ColourFamily::Amber),
+            AgentStateView::Done => ("Done", ColourFamily::Green),
+            AgentStateView::Error => ("Agent error", ColourFamily::Red),
+        };
+        let guess = sourced.source == StateSourceView::Guess;
+        Self {
+            label: if guess {
+                format!("{label} (guess)")
+            } else {
+                label.to_owned()
+            },
+            colour,
+            guess,
         }
     }
 }
@@ -127,7 +153,8 @@ pub struct NeedsInputView {
     /// `<project>/<slug>`.
     pub session: String,
     pub project: String,
-    /// The session's name: its branch.
+    /// The session's name: a worktree session's branch, or a single session's
+    /// `<agent> on <branch>`.
     pub name: String,
     pub agent: String,
     /// The agent state is a guess.
@@ -139,7 +166,9 @@ pub struct NeedsInputView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::view_models::{AgentStateView, SessionStatus, SourcedStateView, StateSourceView};
+    use crate::view_models::{
+        AgentRunView, AgentStateView, SessionStatus, SourcedStateView, StateSourceView,
+    };
 
     fn hooks(state: AgentStateView) -> SourcedStateView {
         SourcedStateView {
@@ -247,6 +276,61 @@ mod tests {
         assert_eq!(
             RowStateView::of(SessionStatus::Stopped, Some(&guessed)),
             row("Stopped", ColourFamily::Grey)
+        );
+    }
+
+    fn exited() -> AgentRunView {
+        AgentRunView::Exited {
+            code: Some(0),
+            status: "exit code 0".to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_single_session_without_an_agent_state_shows_whether_its_agent_runs() {
+        for (run, expected) in [
+            (
+                AgentRunView::Running { pid: 42 },
+                row("Running", ColourFamily::Green),
+            ),
+            (exited(), row("Agent exited", ColourFamily::Grey)),
+            (
+                AgentRunView::NotStarted,
+                row("Agent not started", ColourFamily::Grey),
+            ),
+        ] {
+            assert_eq!(RowStateView::single(&run, None), expected, "{run:?}");
+        }
+    }
+
+    #[test]
+    fn a_single_session_shows_its_agent_state() {
+        for (state, expected) in [
+            (AgentStateView::Working, row("Working", ColourFamily::Blue)),
+            (
+                AgentStateView::NeedsInput,
+                row("Needs input", ColourFamily::Amber),
+            ),
+            (AgentStateView::Done, row("Done", ColourFamily::Green)),
+            (AgentStateView::Error, row("Agent error", ColourFamily::Red)),
+        ] {
+            assert_eq!(
+                RowStateView::single(&AgentRunView::Running { pid: 42 }, Some(&hooks(state))),
+                expected,
+                "{state:?}"
+            );
+        }
+        let guessed = SourcedStateView {
+            state: AgentStateView::Done,
+            source: StateSourceView::Guess,
+        };
+        assert_eq!(
+            RowStateView::single(&exited(), Some(&guessed)),
+            RowStateView {
+                label: "Done (guess)".to_owned(),
+                colour: ColourFamily::Green,
+                guess: true,
+            }
         );
     }
 }

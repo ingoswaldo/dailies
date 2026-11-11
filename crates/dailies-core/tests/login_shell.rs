@@ -179,12 +179,12 @@ async fn environment_processes_run_with_the_login_shells_variables() {
         .await
         .unwrap();
 
-    let path = wait_for_file(&session.worktree.join("path.txt")).await;
+    let path = wait_for_file(&session.worktree.as_deref().unwrap().join("path.txt")).await;
     assert!(
         path.starts_with(&format!("{}:", bin.display())),
         "the process's PATH is {path}"
     );
-    let note = wait_for_file(&session.worktree.join("note.txt")).await;
+    let note = wait_for_file(&session.worktree.as_deref().unwrap().join("note.txt")).await;
     assert_eq!(note, "first line\nsecond line");
     host.host.shutdown().await;
 }

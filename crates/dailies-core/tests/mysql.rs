@@ -569,7 +569,7 @@ async fn the_app_user_can_use_the_session_database_and_main_stays_as_it_was() {
 
     let database = shop.session_database("feat-x");
     assert_eq!(
-        std::fs::read_to_string(session.worktree.join(".env")).unwrap(),
+        std::fs::read_to_string(session.worktree.as_deref().unwrap().join(".env")).unwrap(),
         format!(
             "APP_NAME=shop\nDB_CONNECTION=mysql\nDB_HOST={}\nDB_PORT={}\nDB_DATABASE={database}\n\
              DB_USERNAME={}\nDB_PASSWORD={}\n",
@@ -633,7 +633,8 @@ async fn an_empty_session_database_has_no_tables_and_after_runs_once_the_env_nam
         .await,
         ["0"]
     );
-    let after = std::fs::read_to_string(session.worktree.join("after.env")).unwrap();
+    let after =
+        std::fs::read_to_string(session.worktree.as_deref().unwrap().join("after.env")).unwrap();
     assert!(
         after.contains(&format!("DB_DATABASE={database}\n")),
         "{after}"
@@ -658,13 +659,18 @@ async fn a_shared_session_uses_the_main_database_owns_none_and_cut_leaves_it() {
         .await
         .unwrap();
 
-    let env = std::fs::read_to_string(session.worktree.join(".env")).unwrap();
+    let env = std::fs::read_to_string(session.worktree.as_deref().unwrap().join(".env")).unwrap();
     assert!(
         env.contains(&format!("DB_DATABASE={}\n", shop.main)),
         "{env}"
     );
     assert!(
-        !session.worktree.join("after.env").exists(),
+        !session
+            .worktree
+            .as_deref()
+            .unwrap()
+            .join("after.env")
+            .exists(),
         "after ran against main's database"
     );
     assert!(!server.has_database(&shop.session_database("feat-x")).await);
@@ -705,7 +711,7 @@ async fn a_sail_container_host_is_reached_on_loopback_at_the_forwarded_port() {
         .await
         .unwrap();
 
-    let env = std::fs::read_to_string(session.worktree.join(".env")).unwrap();
+    let env = std::fs::read_to_string(session.worktree.as_deref().unwrap().join(".env")).unwrap();
     assert!(
         env.contains(&format!("DB_HOST=127.0.0.1\nDB_PORT={}\n", server.port)),
         "{env}"

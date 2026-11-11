@@ -9,10 +9,10 @@ use dailies_domain::naming::SessionRef;
 use dailies_domain::session::{ResourceKind, SessionId, SetupState};
 use tracing::info;
 
-use crate::api::{ApiError, ErrorKind};
+use crate::api::{ApiError, ErrorKind, WorktreeCall};
 use crate::app::Core;
 use crate::procs::ProcessGroup;
-use crate::store::{SessionRecord, SessionRow, StoreError};
+use crate::store::{SessionEntry, SessionRecord, SessionRow, StoreError};
 use crate::workflows::create_worktree::{
     SetupError, allocate_ports, default_routed_process, launch, list_specs, load_config,
     prepare_route,
@@ -24,7 +24,7 @@ use crate::workflows::values::SessionValues;
 /// changes nothing.
 pub(crate) async fn start(core: &Core, reference: &SessionRef) -> Result<SessionRecord, ApiError> {
     let _workflow = core.begin_workflow().await?;
-    let record = core.record(reference).await?;
+    let record = core.record_for(reference, WorktreeCall::Start).await?;
     refuse_unless_set_up(reference, record.row.setup)?;
     start_now(core, reference, record).await
 }
@@ -35,10 +35,8 @@ pub(crate) async fn start(core: &Core, reference: &SessionRef) -> Result<Session
 pub(crate) async fn restore(core: &Core, reference: &SessionRef) -> Result<bool, ApiError> {
     let _workflow = core.begin_workflow().await?;
     let lookup = reference.clone();
-    let Some(record) = core
-        .store
-        .run(move |store| store.session_record(&lookup))
-        .await?
+    let Some(SessionEntry::Worktree(record)) =
+        core.store.run(move |store| store.session(&lookup)).await?
     else {
         return Ok(false);
     };
@@ -147,7 +145,7 @@ async fn bring_up(
 /// running changes nothing.
 pub(crate) async fn stop(core: &Core, reference: &SessionRef) -> Result<SessionRecord, ApiError> {
     let _workflow = core.begin_workflow().await?;
-    let record = core.record(reference).await?;
+    let record = core.record_for(reference, WorktreeCall::Stop).await?;
     let session = &record.row;
     refuse_unless_set_up(reference, session.setup)?;
     core.stop_agent_of(session.id).await;

@@ -43,8 +43,12 @@ A unit of work on one checkout of a project, tracked by Dailies until it is kept
 _Avoid_: task, job, workspace, run
 
 **Single session**:
-A session whose agent works directly in the main checkout, on its current branch. It has no environment of its own and always has an agent.
+A session whose agent works directly in the main checkout, on its current branch. It has no environment of its own and always has an agent. It is named `<agent> on <branch>` when it is created (for example `Claude Code on main`, or the short commit on a detached `HEAD`), and the name doesn't follow later branch switches. It is **active** from creation until it is ended, whether its agent is running or not.
 _Avoid_: main session, in-place session
+
+**Active**:
+A single session not yet ended, and so working in the main checkout. Starting another single session, or merging in the main checkout, warns about the active ones. Worktree sessions are never active in this sense.
+_Avoid_: open, running
 
 **Worktree session**:
 A session on its own branch and git worktree, with its own environment. Its agent is optional, so it can also be a running copy of any branch, such as a teammate's.
@@ -101,7 +105,7 @@ Remove a worktree session and all its owned resources, including its branch, wit
 _Avoid_: delete, discard, end
 
 **End**:
-Close a single session: stop its agent and leave the main checkout exactly as it is.
+Close a single session: stop its agent and leave the main checkout exactly as it is. The session leaves Dailies, with its agent terminal's scrollback.
 _Avoid_: cut, stop, close
 
 ### Agents

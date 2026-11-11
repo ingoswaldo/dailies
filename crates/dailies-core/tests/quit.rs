@@ -120,14 +120,14 @@ async fn quitting_stops_a_session_whose_setup_is_running() {
 
     let stops = host.core().quit_stops().await.unwrap();
 
-    let listed: Vec<(String, SessionStatus)> = stops
+    let listed: Vec<(String, Option<SessionStatus>)> = stops
         .sessions
         .iter()
         .map(|session| (session.reference(), session.status))
         .collect();
     assert_eq!(
         listed,
-        [("slow/feat-x".to_owned(), SessionStatus::Creating)]
+        [("slow/feat-x".to_owned(), Some(SessionStatus::Creating))]
     );
     host.host.shutdown().await;
 }

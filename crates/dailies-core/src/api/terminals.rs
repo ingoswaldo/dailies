@@ -16,28 +16,30 @@ use crate::workflows::agent;
 impl Core {
     /// Starts the agent of the session `reference` (`<project>/<slug>`) names, with its
     /// agent definition as it is now. Its first launch gets the session's first prompt;
-    /// later ones get none. Refused while the session is being set up, stopped or broken,
-    /// while its agent runs, when it has none, and when its agent definition was removed
-    /// or its command isn't found. A session whose setup failed starts it anyway.
+    /// later ones get none. Refused while its agent runs, when it has none, and when its
+    /// agent definition was removed or its command isn't found; and while a worktree
+    /// session is being set up, stopped or broken. A worktree session whose setup failed
+    /// starts it anyway; a single session starts it whenever it isn't running.
     pub async fn start_agent(&self, reference: &str) -> Result<SessionView, ApiError> {
         let reference: SessionRef = parse(reference)?;
-        let record = agent::start(self, &reference).await?;
-        Ok(self.view(&record))
+        let entry = agent::start(self, &reference).await?;
+        Ok(self.entry_view(&entry))
     }
 
     /// Stops the agent of the session `reference` names: SIGHUP, then SIGKILL after a
-    /// grace period. Its environment keeps running, and its agent terminal keeps its
-    /// output; it has no agent state any more. Refused when the agent isn't running.
+    /// grace period. A worktree session's environment keeps running, a single session
+    /// stays until it is ended, and the agent terminal keeps its output; the agent has no
+    /// agent state any more. Refused when the agent isn't running.
     pub async fn stop_agent(&self, reference: &str) -> Result<SessionView, ApiError> {
         let reference: SessionRef = parse(reference)?;
-        let record = self.record(&reference).await?;
-        let runner = self.agent_runners().get(&record.row.id).cloned();
+        let entry = self.entry(&reference).await?;
+        let runner = self.agent_runners().get(&entry.id()).cloned();
         match runner {
             Some(runner) if runner.exit().is_none() => {
-                self.agent_states.clear(record.row.id);
+                self.agent_states.clear(entry.id());
                 runner.stop().await;
             }
-            _ if record.row.agent.is_none() => {
+            _ if entry.agent().is_none() => {
                 return Err(ApiError::conflict(format!("{reference} has no agent")));
             }
             _ => {
@@ -46,7 +48,7 @@ impl Core {
                 )));
             }
         }
-        Ok(self.view(&record))
+        Ok(self.entry_view(&entry))
     }
 
     /// A new viewer of the agent terminal of the session `reference` names: its output so
@@ -54,10 +56,10 @@ impl Core {
     /// started since the session's environment last started.
     pub async fn attach_terminal(&self, reference: &str) -> Result<Terminal, ApiError> {
         let reference: SessionRef = parse(reference)?;
-        let record = self.record(&reference).await?;
-        let runner = self.agent_runners().get(&record.row.id).cloned();
+        let entry = self.entry(&reference).await?;
+        let runner = self.agent_runners().get(&entry.id()).cloned();
         let Some(runner) = runner else {
-            return Err(ApiError::conflict(if record.row.agent.is_none() {
+            return Err(ApiError::conflict(if entry.agent().is_none() {
                 format!("{reference} has no agent")
             } else {
                 format!("the agent of {reference} hasn't started")

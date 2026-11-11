@@ -25,8 +25,8 @@ async fn a_session_gets_a_new_branch_from_the_main_checkouts_branch_in_its_own_w
     let worktree = host.home().join("worktrees/new-branch/feat-x");
     assert_eq!(session.slug, "feat-x");
     assert_eq!(session.branch, "feat-x");
-    assert_eq!(session.base_branch, "main");
-    assert_eq!(session.worktree, worktree);
+    assert_eq!(session.base_branch.as_deref(), Some("main"));
+    assert_eq!(session.worktree.as_deref(), Some(worktree.as_path()));
     assert_eq!(
         git(&worktree, &["branch", "--show-current"]).trim(),
         "feat-x"
@@ -55,8 +55,15 @@ async fn the_base_branch_is_whatever_the_main_checkout_has_checked_out() {
         .await
         .unwrap();
 
-    assert_eq!(session.base_branch, "develop");
-    assert!(session.worktree.join("CHANGELOG.md").exists());
+    assert_eq!(session.base_branch.as_deref(), Some("develop"));
+    assert!(
+        session
+            .worktree
+            .as_deref()
+            .unwrap()
+            .join("CHANGELOG.md")
+            .exists()
+    );
 }
 
 #[tokio::test]
@@ -79,7 +86,7 @@ async fn what_a_session_creates_is_recorded_as_owned() {
         .iter()
         .map(|resource| (resource.kind.as_str(), resource.name.as_str()))
         .collect();
-    let worktree = session.worktree.to_string_lossy();
+    let worktree = session.worktree.as_deref().unwrap().to_string_lossy();
     assert_eq!(
         owned,
         [("branch", "feat-x"), ("worktree", worktree.as_ref())]
@@ -217,7 +224,8 @@ async fn processes_run_in_the_worktree_with_their_ports_filled_in() {
         .await
         .unwrap();
 
-    let started = support::wait_for_file(&session.worktree.join("started.txt")).await;
+    let started =
+        support::wait_for_file(&session.worktree.as_deref().unwrap().join("started.txt")).await;
     let [worker] = session.processes.as_slice() else {
         panic!("expected one process: {:?}", session.processes);
     };
@@ -226,9 +234,13 @@ async fn processes_run_in_the_worktree_with_their_ports_filled_in() {
     assert!((20_000..=29_999).contains(&worker.port), "{}", worker.port);
     assert_eq!(
         started.trim(),
-        format!("{} {}", session.worktree.display(), worker.port)
+        format!(
+            "{} {}",
+            session.worktree.as_deref().unwrap().display(),
+            worker.port
+        )
     );
-    assert_eq!(session.status, SessionStatus::Running);
+    assert_eq!(session.status, Some(SessionStatus::Running));
 }
 
 #[tokio::test]
@@ -247,9 +259,9 @@ async fn a_set_up_session_whose_config_has_no_processes_has_no_processes_not_run
         .unwrap();
 
     assert!(created.processes.is_empty(), "{:?}", created.processes);
-    assert_eq!(created.status, SessionStatus::NoProcesses);
+    assert_eq!(created.status, Some(SessionStatus::NoProcesses));
     let [listed] = host.core().sessions().await.unwrap().try_into().unwrap();
-    assert_eq!(listed.status, SessionStatus::NoProcesses);
+    assert_eq!(listed.status, Some(SessionStatus::NoProcesses));
     assert_eq!(serde_json::to_value(listed.status).unwrap(), "no_processes");
 }
 
@@ -285,7 +297,7 @@ async fn a_web_process_that_exits_during_setup_fails_it_and_keeps_what_was_creat
         "only the last lines: {error}"
     );
     let [session] = host.core().sessions().await.unwrap().try_into().unwrap();
-    assert_eq!(session.status, SessionStatus::Failed);
+    assert_eq!(session.status, Some(SessionStatus::Failed));
     assert!(
         session
             .problem
@@ -348,7 +360,7 @@ async fn a_dailies_toml_the_base_branch_does_not_have_fails_setup_saying_how_to_
 
     assert_eq!(error.kind, ErrorKind::Failed);
     let [session] = host.core().sessions().await.unwrap().try_into().unwrap();
-    assert_eq!(session.status, SessionStatus::Failed);
+    assert_eq!(session.status, Some(SessionStatus::Failed));
     let problem = session.problem.as_deref().unwrap_or_default();
     for expected in [".dailies.toml", "commit it to main", ".dailies.local.toml"] {
         assert!(problem.contains(expected), "no {expected} in: {problem}");
@@ -408,7 +420,7 @@ async fn a_worktree_with_its_own_dailies_toml_reads_it_even_when_the_main_checko
 
     let names: Vec<&str> = session.processes.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["worker"]);
-    assert_eq!(session.status, SessionStatus::Running);
+    assert_eq!(session.status, Some(SessionStatus::Running));
 }
 
 #[tokio::test]
@@ -433,7 +445,7 @@ async fn a_project_with_only_a_local_file_sets_up_from_it() {
 
     let names: Vec<&str> = session.processes.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["mine"]);
-    assert_eq!(session.status, SessionStatus::Running);
+    assert_eq!(session.status, Some(SessionStatus::Running));
 }
 
 #[tokio::test]
@@ -457,7 +469,15 @@ async fn the_session_url_serves_the_web_process_of_the_worktree_through_the_prox
         session.url.as_deref(),
         Some(format!("https://feat-x.routed.localhost:{}", proxy.port()).as_str())
     );
-    let served_from = format!("served from {}", session.worktree.join("public").display());
+    let served_from = format!(
+        "served from {}",
+        session
+            .worktree
+            .as_deref()
+            .unwrap()
+            .join("public")
+            .display()
+    );
     for host_header in [
         "feat-x.routed.localhost",
         &format!("feat-x.routed.localhost:{}", proxy.port()),
@@ -495,7 +515,12 @@ async fn the_local_file_of_the_main_checkout_adds_to_the_processes_of_a_session(
     let names: Vec<&str> = session.processes.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["mine", "worker"]);
     assert!(
-        !session.worktree.join(".dailies.local.toml").exists(),
+        !session
+            .worktree
+            .as_deref()
+            .unwrap()
+            .join(".dailies.local.toml")
+            .exists(),
         "the local file stays in the main checkout"
     );
 }
@@ -559,7 +584,8 @@ async fn process_commands_can_use_the_session_placeholders() {
         .await
         .unwrap();
 
-    let values = support::wait_for_file(&session.worktree.join("values.txt")).await;
+    let values =
+        support::wait_for_file(&session.worktree.as_deref().unwrap().join("values.txt")).await;
     let port = host.host.proxy_addr().port();
     assert_eq!(
         values.trim(),
@@ -586,11 +612,12 @@ async fn cutting_a_session_removes_its_route_worktree_branch_and_processes_and_n
         .create_session("cut", "feat-x", None, None)
         .await
         .unwrap();
-    let worker: i32 = support::wait_for_file(&session.worktree.join("worker.pid"))
-        .await
-        .trim()
-        .parse()
-        .unwrap();
+    let worker: i32 =
+        support::wait_for_file(&session.worktree.as_deref().unwrap().join("worker.pid"))
+            .await
+            .trim()
+            .parse()
+            .unwrap();
     let web_port = session
         .processes
         .iter()
@@ -606,7 +633,7 @@ async fn cutting_a_session_removes_its_route_worktree_branch_and_processes_and_n
 
     let removed: Vec<&str> = cut.removed.iter().map(|r| r.kind.as_str()).collect();
     assert_eq!(removed, ["route", "worktree", "branch"]);
-    assert!(!session.worktree.exists());
+    assert!(!session.worktree.as_deref().unwrap().exists());
     assert_eq!(worktrees(&repo), std::slice::from_ref(&repo));
     assert_eq!(branches(&repo), ["keep-me", "main"]);
     assert_eq!(support::status(&repo), status_before);
@@ -718,7 +745,7 @@ async fn cutting_a_session_whose_worktree_folder_is_gone_leaves_other_worktrees_
         .create_session("gone", "feat-x", None, None)
         .await
         .unwrap();
-    std::fs::remove_dir_all(&session.worktree).unwrap();
+    std::fs::remove_dir_all(session.worktree.as_deref().unwrap()).unwrap();
 
     host.core()
         .cut_session("gone/feat-x", BeforeDelete::Run)

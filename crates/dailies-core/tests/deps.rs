@@ -76,14 +76,21 @@ async fn with_matching_lockfiles_the_folders_are_cloned_from_the_main_checkout_w
         "an install command ran: {}",
         fs::read_to_string(&spawned).unwrap_or_default()
     );
-    let vendor = session.worktree.join("vendor");
+    let vendor = session.worktree.as_deref().unwrap().join("vendor");
     assert!(!is_symlink(&vendor), "{} is a symlink", vendor.display());
     assert_eq!(
         fs::read_to_string(vendor.join("autoload.php")).unwrap(),
         "<?php // main\n"
     );
     assert_eq!(
-        fs::read_to_string(session.worktree.join("node_modules/vite/package.json")).unwrap(),
+        fs::read_to_string(
+            session
+                .worktree
+                .as_deref()
+                .unwrap()
+                .join("node_modules/vite/package.json")
+        )
+        .unwrap(),
         "{\"name\": \"vite\"}\n"
     );
     fs::write(vendor.join("autoload.php"), "<?php // feat-x\n").unwrap();
@@ -91,7 +98,10 @@ async fn with_matching_lockfiles_the_folders_are_cloned_from_the_main_checkout_w
         fs::read_to_string(repo.join("vendor/autoload.php")).unwrap(),
         "<?php // main\n"
     );
-    assert_eq!(support::status(&session.worktree), "## feat-x\n");
+    assert_eq!(
+        support::status(session.worktree.as_deref().unwrap()),
+        "## feat-x\n"
+    );
 }
 
 #[tokio::test]
@@ -119,7 +129,14 @@ async fn after_a_clone_the_pairs_after_clone_command_runs_in_the_worktree() {
 
     assert!(!spawned.exists(), "the install command ran");
     assert_eq!(
-        fs::read_to_string(session.worktree.join("public/css/app.css")).unwrap(),
+        fs::read_to_string(
+            session
+                .worktree
+                .as_deref()
+                .unwrap()
+                .join("public/css/app.css")
+        )
+        .unwrap(),
         "dumped\n"
     );
     assert!(!repo.join("public/css/app.css").exists());
@@ -150,7 +167,7 @@ async fn after_an_install_the_pairs_after_clone_command_does_not_run() {
         .await
         .unwrap();
 
-    assert!(session.worktree.join("vendor").is_dir());
+    assert!(session.worktree.as_deref().unwrap().join("vendor").is_dir());
     assert!(!spawned.exists(), "the after_clone command ran");
 }
 
@@ -177,7 +194,7 @@ async fn a_left_out_pairs_after_clone_command_does_not_run() {
         .await
         .unwrap();
 
-    assert_eq!(session.status, SessionStatus::NoProcesses);
+    assert_eq!(session.status, Some(SessionStatus::NoProcesses));
     assert!(!spawned.exists(), "the after_clone command ran");
 }
 
@@ -213,7 +230,7 @@ async fn a_failing_after_clone_command_fails_setup_naming_the_folder() {
     assert!(error.message.contains("exit status: 4"), "{error}");
     assert!(error.message.contains("not found"), "{error}");
     let [session] = host.core().sessions().await.unwrap().try_into().unwrap();
-    assert_eq!(session.status, SessionStatus::Failed);
+    assert_eq!(session.status, Some(SessionStatus::Failed));
 }
 
 #[tokio::test]
@@ -274,7 +291,14 @@ async fn with_a_lockfile_that_differs_from_the_main_checkouts_the_install_comman
         .unwrap();
 
     assert_eq!(
-        fs::read_to_string(session.worktree.join("vendor/autoload.php")).unwrap(),
+        fs::read_to_string(
+            session
+                .worktree
+                .as_deref()
+                .unwrap()
+                .join("vendor/autoload.php")
+        )
+        .unwrap(),
         "installed\n"
     );
     assert_eq!(
@@ -304,7 +328,14 @@ async fn when_the_main_checkout_has_no_folder_the_install_command_makes_it() {
         .unwrap();
 
     assert_eq!(
-        fs::read_to_string(session.worktree.join("node_modules/.installed")).unwrap(),
+        fs::read_to_string(
+            session
+                .worktree
+                .as_deref()
+                .unwrap()
+                .join("node_modules/.installed")
+        )
+        .unwrap(),
         "installed\n"
     );
 }
@@ -348,7 +379,7 @@ async fn a_failing_install_command_fails_setup_and_shows_its_last_output_lines()
         "only the last lines: {error}"
     );
     let [session] = host.core().sessions().await.unwrap().try_into().unwrap();
-    assert_eq!(session.status, SessionStatus::Failed);
+    assert_eq!(session.status, Some(SessionStatus::Failed));
     let kinds: Vec<String> = support::owned(&session)
         .into_iter()
         .map(|(kind, _)| kind)
@@ -407,9 +438,11 @@ async fn a_pair_whose_lockfile_the_worktree_lacks_is_left_out_and_setup_goes_on(
         .await
         .unwrap();
 
-    assert_eq!(session.status, SessionStatus::NoProcesses);
+    assert_eq!(session.status, Some(SessionStatus::NoProcesses));
     assert!(!spawned.exists(), "the install command ran");
-    assert!(fs::symlink_metadata(session.worktree.join("node_modules")).is_err());
+    assert!(
+        fs::symlink_metadata(session.worktree.as_deref().unwrap().join("node_modules")).is_err()
+    );
 }
 
 #[tokio::test]
@@ -435,12 +468,18 @@ async fn symlinks_in_node_modules_bin_still_work_after_cloning() {
         .await
         .unwrap();
 
-    let link = session.worktree.join("node_modules/.bin/vite");
+    let link = session
+        .worktree
+        .as_deref()
+        .unwrap()
+        .join("node_modules/.bin/vite");
     assert!(is_symlink(&link), "{} is not a symlink", link.display());
     assert_eq!(
         fs::canonicalize(&link).unwrap(),
         session
             .worktree
+            .as_deref()
+            .unwrap()
             .join("node_modules/vite/bin/vite.js")
             .canonicalize()
             .unwrap(),
@@ -482,7 +521,9 @@ async fn a_folder_the_worktree_already_has_is_kept_and_nothing_is_installed_into
         .unwrap();
 
     assert!(!spawned.exists(), "the install command ran");
-    assert!(is_symlink(&session.worktree.join("node_modules")));
+    assert!(is_symlink(
+        &session.worktree.as_deref().unwrap().join("node_modules")
+    ));
     assert!(!repo.join("node_modules/installed").exists());
 }
 

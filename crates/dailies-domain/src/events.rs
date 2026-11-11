@@ -1,6 +1,7 @@
 //! What happens in the host as it runs, which shells show as it happens (architecture §4.1,
 //! §6): a project being added or its main checkout URL changing (PR-1), a session being
-//! created, changing status or being cut (SE-2, SE-8), an environment's processes starting,
+//! created, a worktree session changing status or being cut and a single session being
+//! ended (SE-1, SE-2, SE-8), an environment's processes starting,
 //! crashing and stopping (EN-9), and a session's agent starting and exiting (AG-2) and its
 //! agent state changing (AG-5). An agent terminal's output is never an event, nor is the
 //! main checkout's branch, which changes outside Dailies.
@@ -62,7 +63,7 @@ pub enum ProjectChange {
     MainCheckoutUrlChanged(Option<MainCheckoutUrl>),
 }
 
-/// Something that happened to a worktree session.
+/// Something that happened to a session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionEvent {
     pub session: SessionRef,
@@ -72,12 +73,14 @@ pub struct SessionEvent {
 /// What happened to the session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionChange {
-    /// It was created; its setup starts.
+    /// It was created: a worktree session's setup starts, a single session's agent starts.
     Created,
-    /// Its session status changed to this one.
+    /// A worktree session's status changed to this one.
     StatusChanged(SessionStatus),
-    /// It was cut, and is gone.
+    /// A worktree session was cut, and is gone.
     Cut,
+    /// A single session was ended, and is gone.
+    Ended,
 }
 
 /// Something that happened to a session's agent.

@@ -72,7 +72,7 @@ async fn a_session_url_gets_a_certificate_and_key_its_processes_can_use() {
     let certs = host.home().join("certs");
     let certificate = certs.join("feat-x.tls-files.localhost.crt");
     let key = certs.join("feat-x.tls-files.localhost.key");
-    let used = support::wait_for_file(&session.worktree.join("tls.txt")).await;
+    let used = support::wait_for_file(&session.worktree.as_deref().unwrap().join("tls.txt")).await;
     assert_eq!(
         used.trim(),
         format!("{} {}", certificate.display(), key.display())
