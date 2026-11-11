@@ -54,7 +54,13 @@ impl SessionSlug {
     /// The slug for a new session on `branch`. `is_taken` says whether another session of
     /// the project already uses a slug.
     pub fn for_branch(branch: &str, is_taken: impl Fn(&str) -> bool) -> Self {
-        Self(unique_slug(branch, "session", is_taken))
+        Self::for_name(branch, is_taken)
+    }
+
+    /// The slug for a new session named `name`, such as a single session's
+    /// `Claude Code on main`: the same rules as [`for_branch`](Self::for_branch).
+    pub fn for_name(name: &str, is_taken: impl Fn(&str) -> bool) -> Self {
+        Self(unique_slug(name, "session", is_taken))
     }
 
     pub fn as_str(&self) -> &str {
@@ -411,5 +417,21 @@ mod tests {
 
         assert!(!slug.as_str().contains("--"), "{slug}");
         assert!(slug.as_str().len() <= 40, "{slug}");
+    }
+
+    #[test]
+    fn a_single_session_slug_is_its_name_slugged() {
+        let slug = SessionSlug::for_name("Claude Code on main", none_taken);
+
+        assert_eq!(slug.as_str(), "claude-code-on-main");
+    }
+
+    #[test]
+    fn a_single_session_name_another_session_uses_gets_a_suffix() {
+        let slug =
+            SessionSlug::for_name("Claude Code on main", |slug| slug == "claude-code-on-main");
+
+        assert!(slug.as_str().starts_with("claude-code-on-main-"), "{slug}");
+        assert!(has_suffix(slug.as_str()), "{slug}");
     }
 }
