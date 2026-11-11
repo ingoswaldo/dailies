@@ -9,6 +9,7 @@ mod output;
 use std::path::PathBuf;
 
 use clap::{CommandFactory, Parser, Subcommand};
+use dailies_core::api::ProjectChoices;
 use dailies_core::host::{DEFAULT_HTTP_PORT, DEFAULT_PROXY_PORT};
 use dailies_core::view_models::PromptArgumentView;
 
@@ -77,10 +78,22 @@ enum Command {
 
 #[derive(Debug, Subcommand)]
 enum ProjectCommand {
-    /// Add a git repository as a project, named after its folder.
+    /// Add a git repository as a project, named after its folder unless --name says
+    /// otherwise. With --stack or --default-mode, writes a .dailies.toml holding them into a
+    /// repository that has none.
     Add {
         /// The top folder of the repository.
         path: PathBuf,
+        /// The project's name: lowercase letters, digits and single dashes.
+        #[arg(long)]
+        name: Option<String>,
+        /// The stack preset for the .dailies.toml Dailies writes.
+        #[arg(long, value_parser = ["laravel", "none"])]
+        stack: Option<String>,
+        /// Whether new sessions are worktree or single sessions, for the .dailies.toml
+        /// Dailies writes.
+        #[arg(long, value_parser = ["worktree", "single"])]
+        default_mode: Option<String>,
         /// Where your own setup serves the main checkout, such as `https://shop.test` or
         /// `http://localhost:3000`. Dailies only shows it.
         #[arg(long)]
@@ -265,9 +278,21 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             proxy_port,
             http_port,
         } => commands::serve::run(proxy_port, http_port),
-        Command::Project(ProjectCommand::Add { path, url }) => {
-            commands::project::add(&path, url.as_deref())
-        }
+        Command::Project(ProjectCommand::Add {
+            path,
+            name,
+            stack,
+            default_mode,
+            url,
+        }) => commands::project::add(
+            &path,
+            ProjectChoices {
+                name,
+                stack: stack.filter(|stack| stack != "none"),
+                default_mode,
+                url,
+            },
+        ),
         Command::Project(ProjectCommand::Url { project, url, .. }) => {
             commands::project::url(&project, url.as_deref())
         }

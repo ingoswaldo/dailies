@@ -18,7 +18,7 @@ use dailies_core::api::NewAgent;
 use dailies_core::client::ControlClient;
 use dailies_core::view_models::PromptArgumentView;
 use dailies_ffi::{
-    AgentStateView, ColourFamily, DailiesHost, EventListener, EventView, HostError,
+    AgentStateView, ColourFamily, DailiesHost, EventListener, EventView, HostError, ProjectChoices,
     SourcedStateView, StateSourceView, TerminalListener,
 };
 use tempfile::TempDir;
@@ -62,7 +62,7 @@ async fn the_core_lists_what_quitting_stops() {
     let host = start(&dir.path().join("home")).await.unwrap();
     let core = host.core();
     let repo = repo(&dir.path().join("worker"));
-    core.add_project(repo.display().to_string(), None)
+    core.add_project(repo.display().to_string(), ProjectChoices::default())
         .await
         .unwrap();
     core.create_session("worker".to_owned(), "feat-x".to_owned(), None, None)
@@ -96,7 +96,7 @@ async fn a_listener_receives_the_events_of_a_session_whose_process_prints_and_ex
     let host = start(&dir.path().join("home")).await.unwrap();
     let core = host.core();
     let repo = repo(&dir.path().join("worker"));
-    core.add_project(repo.display().to_string(), None)
+    core.add_project(repo.display().to_string(), ProjectChoices::default())
         .await
         .unwrap();
     let (sender, events) = mpsc::channel();
@@ -145,7 +145,10 @@ async fn the_overview_shows_a_session_a_listener_heard_created() {
     let repo = repo(&dir.path().join("worker"));
     core.add_project(
         repo.display().to_string(),
-        Some("http://localhost:3000".to_owned()),
+        ProjectChoices {
+            url: Some("http://localhost:3000".to_owned()),
+            ..ProjectChoices::default()
+        },
     )
     .await
     .unwrap();
@@ -238,7 +241,7 @@ async fn a_terminal_listener_receives_the_agents_output_and_its_exit_and_its_sta
     let host = start(&home).await.unwrap();
     let core = host.core();
     let repo = repo(&dir.path().join("worker"));
-    core.add_project(repo.display().to_string(), None)
+    core.add_project(repo.display().to_string(), ProjectChoices::default())
         .await
         .unwrap();
     let agent = dir.path().join("fake-agent");
@@ -342,4 +345,37 @@ fn git(repo: &Path, args: &[&str]) {
         .status()
         .unwrap();
     assert!(status.success(), "git {args:?} failed");
+}
+
+#[tokio::test]
+async fn a_folder_can_be_previewed_then_added_with_a_name_and_preset() {
+    let dir = TempDir::new().unwrap();
+    let host = start(&dir.path().join("home")).await.unwrap();
+    let core = host.core();
+    let repo = repo(&dir.path().join("worker"));
+    // The helper's repository has its own config; this one starts without.
+    fs::remove_file(repo.join(".dailies.toml")).unwrap();
+    let choices = ProjectChoices {
+        name: Some("jobs".to_owned()),
+        stack: Some("laravel".to_owned()),
+        ..ProjectChoices::default()
+    };
+
+    let preview = core
+        .preview_project(repo.display().to_string(), choices.clone())
+        .await
+        .unwrap();
+    assert_eq!(preview.suggested_name.as_deref(), Some("worker"));
+    assert_eq!(preview.name_problem, None);
+    let file = preview.config_file.unwrap();
+    assert_eq!(file.text, "stack = \"laravel\"\n");
+    assert!(file.is_written);
+
+    let added = core
+        .add_project(repo.display().to_string(), choices)
+        .await
+        .unwrap();
+    assert_eq!(added.project.name, "jobs");
+    assert!(added.written_file.is_some());
+    host.shutdown().await.unwrap();
 }

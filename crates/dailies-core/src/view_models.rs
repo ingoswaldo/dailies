@@ -761,6 +761,59 @@ impl From<&ProjectRow> for ProjectView {
     }
 }
 
+/// A project just added.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddedProjectView {
+    pub project: ProjectView,
+    /// The `.dailies.toml` Dailies wrote into the main checkout, if it wrote one.
+    #[serde(default)]
+    pub written_file: Option<PathBuf>,
+    /// Where new worktree sessions won't read the config, why, and how to fix it: the
+    /// main checkout's `.dailies.toml` isn't committed.
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// A project preview: what adding a folder as a project would do, before anything is
+/// stored or written.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectPreviewView {
+    /// The folder, canonical once it passes the folder check; as given otherwise.
+    pub path: PathBuf,
+    /// Why the folder can't be added: not a git repository, inside another one, already a
+    /// project, or unreadable. When set, nothing below is.
+    pub folder_problem: Option<String>,
+    /// The name the project gets if the user gives none.
+    pub suggested_name: Option<String>,
+    /// Why the name the user gave can't be used: not a valid name, or taken.
+    pub name_problem: Option<String>,
+    /// The stack preset to preselect: `laravel` when the repository has `artisan` at its
+    /// top.
+    pub suggested_stack: Option<String>,
+    /// The repository's `.dailies.toml`, or the draft adding would write.
+    pub config_file: Option<ConfigFileView>,
+    /// The effective config as `dailies config show` prints it, unless it is invalid.
+    pub effective_config: Option<String>,
+    /// Why the config is invalid or unreadable, as `dailies config show` says it.
+    pub config_problem: Option<String>,
+}
+
+/// A project preview's `.dailies.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigFileView {
+    pub text: String,
+    /// The repository has this file, so it is shown as is, and the preset and mode the
+    /// user picks are ignored. Otherwise it is the draft, written only when not empty.
+    pub is_existing: bool,
+}
+
+impl ConfigFileView {
+    /// Whether adding the project writes this file.
+    pub fn is_written(&self) -> bool {
+        !self.is_existing && !self.text.is_empty()
+    }
+}
+
 /// The local certificate authority, and what a trust step did with it (EN-6).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrustView {

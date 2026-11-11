@@ -23,6 +23,7 @@ pub(crate) use agents::all_agents;
 pub use agents::{AgentEdit, NewAgent};
 pub use environments::Events;
 pub(crate) use environments::{no_process, not_running};
+pub use projects::ProjectChoices;
 pub use sessions::BeforeDelete;
 pub use terminals::{Terminal, TerminalInput};
 

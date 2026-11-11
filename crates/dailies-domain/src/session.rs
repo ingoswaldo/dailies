@@ -29,6 +29,34 @@ impl SessionMode {
     }
 }
 
+impl FromStr for SessionMode {
+    type Err = UnknownSessionMode;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text {
+            "worktree" => Ok(Self::Worktree),
+            "single" => Ok(Self::Single),
+            _ => Err(UnknownSessionMode(text.to_owned())),
+        }
+    }
+}
+
+/// Text that names neither session mode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownSessionMode(String);
+
+impl fmt::Display for UnknownSessionMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "there is no session mode `{}`; the session modes are: worktree, single",
+            self.0
+        )
+    }
+}
+
+impl Error for UnknownSessionMode {}
+
 /// How far a worktree session's setup got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SetupState {

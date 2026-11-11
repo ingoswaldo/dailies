@@ -114,3 +114,89 @@ fn project_list_says_when_there_are_no_projects() {
     assert_success(&listed);
     assert_eq!(stdout(&listed).trim(), "No projects.");
 }
+
+#[test]
+fn project_add_without_the_new_flags_writes_nothing() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.repo("shop");
+    let _serve = sandbox.serve();
+
+    let added = sandbox.dailies(&["project", "add", repo.to_str().unwrap()]);
+
+    assert_success(&added);
+    assert!(
+        stdout(&added).contains("Added the project shop"),
+        "{}",
+        stdout(&added)
+    );
+    assert!(!repo.join(".dailies.toml").exists());
+    assert!(
+        !stderr(&added).contains("isn't committed"),
+        "{}",
+        stderr(&added)
+    );
+}
+
+#[test]
+fn project_add_with_a_name_stores_that_name() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.repo("shop");
+    let _serve = sandbox.serve();
+
+    let added = sandbox.dailies(&["project", "add", repo.to_str().unwrap(), "--name", "store"]);
+
+    assert_success(&added);
+    listed_row(&sandbox, "store");
+}
+
+#[test]
+fn project_add_with_a_preset_and_mode_writes_the_file_and_says_it_isnt_committed() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.repo("shop");
+    let _serve = sandbox.serve();
+
+    let added = sandbox.dailies(&[
+        "project",
+        "add",
+        repo.to_str().unwrap(),
+        "--stack",
+        "laravel",
+        "--default-mode",
+        "single",
+    ]);
+
+    assert_success(&added);
+    let file = repo.join(".dailies.toml");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "stack = \"laravel\"\ndefault_mode = \"single\"\n"
+    );
+    let printed = stdout(&added);
+    assert!(
+        printed.contains(file.canonicalize().unwrap().to_str().unwrap()),
+        "{printed}"
+    );
+    assert!(
+        stderr(&added).contains("isn't committed"),
+        "{}",
+        stderr(&added)
+    );
+}
+
+#[test]
+fn project_add_with_a_taken_name_fails_with_a_clear_message() {
+    let sandbox = Sandbox::new();
+    let first = sandbox.repo("shop");
+    let repo = sandbox.repo("billing");
+    let _serve = sandbox.serve();
+    assert_success(&sandbox.dailies(&["project", "add", first.to_str().unwrap()]));
+
+    let added = sandbox.dailies(&["project", "add", repo.to_str().unwrap(), "--name", "shop"]);
+
+    assert!(!added.status.success());
+    assert!(
+        stderr(&added).contains("already named shop"),
+        "{}",
+        stderr(&added)
+    );
+}

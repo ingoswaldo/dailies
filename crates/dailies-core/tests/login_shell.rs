@@ -10,6 +10,7 @@
 
 mod support;
 
+use dailies_core::api::ProjectChoices;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -167,7 +168,10 @@ async fn environment_processes_run_with_the_login_shells_variables() {
         &repo,
         "[processes]\nworker = \"printf '%s' \\\"$PATH\\\" > path.txt; printf '%s' \\\"$NOTE\\\" > note.txt; exec sleep 60\"\n",
     );
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
 
     let session = host
         .core()

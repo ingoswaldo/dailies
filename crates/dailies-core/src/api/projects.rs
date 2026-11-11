@@ -2,27 +2,83 @@
 
 use std::path::Path;
 
+use dailies_domain::config::draft::draft;
+use dailies_domain::config::presets::Stack;
 use dailies_domain::config::{FILE, LOCAL_FILE};
 use dailies_domain::events::{ProjectChange, ProjectEvent};
 use dailies_domain::naming::ProjectName;
 use dailies_domain::project::MainCheckoutUrl;
+use dailies_domain::session::SessionMode;
+use serde::{Deserialize, Serialize};
 
 use super::{ApiError, Core, parse};
-use crate::view_models::{ConfigView, ProjectView};
-use crate::workflows::{add_project, show_config};
+use crate::view_models::{AddedProjectView, ConfigView, ProjectPreviewView, ProjectView};
+use crate::workflows::{add_project, preview_project, show_config};
+
+/// What the user chose when adding a project. Each is optional: with none, the project is
+/// named after its folder and Dailies writes nothing into it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectChoices {
+    /// The project's name, a slug. A taken name is refused, never suffixed.
+    pub name: Option<String>,
+    /// The stack preset for the draft `.dailies.toml`: `laravel`, or none.
+    pub stack: Option<String>,
+    /// The default session mode for the draft: `worktree` (the default) or `single`.
+    pub default_mode: Option<String>,
+    /// Where the user's own setup serves the main checkout: an absolute `http` or `https`
+    /// URL. Not part of the preview.
+    pub url: Option<String>,
+}
+
+impl ProjectChoices {
+    /// The stack preset and default session mode, parsed.
+    fn draft_choices(&self) -> Result<(Option<Stack>, SessionMode), ApiError> {
+        let stack = self.stack.as_deref().map(parse).transpose()?;
+        let mode = self.default_mode.as_deref().map(parse).transpose()?;
+        Ok((stack, mode.unwrap_or(SessionMode::Worktree)))
+    }
+}
 
 impl Core {
-    /// Adds the git repository at `path` as a project, named after its folder (PR-1), with
-    /// `main_checkout_url`, where the user's own setup serves it, if given. `path` must be
-    /// the top of the repository's work tree; the URL, an absolute `http` or `https` one.
+    /// Adds the git repository at `path` as a project (PR-1): named `choices.name`, or
+    /// after its folder, with the main checkout URL if given. `path` must be the top of the
+    /// repository's work tree. When the repository has no `.dailies.toml` and the chosen
+    /// stack preset and default mode differ from the defaults, writes their draft there
+    /// (ADR-0004). All or nothing: a refusal stores nothing and writes nothing.
     pub async fn add_project(
         &self,
         path: &Path,
-        main_checkout_url: Option<&str>,
-    ) -> Result<ProjectView, ApiError> {
-        let url: Option<MainCheckoutUrl> = main_checkout_url.map(parse).transpose()?;
-        let project = add_project::run(self, path, url).await?;
-        Ok(ProjectView::from(&project))
+        choices: ProjectChoices,
+    ) -> Result<AddedProjectView, ApiError> {
+        let url: Option<MainCheckoutUrl> = choices.url.as_deref().map(parse).transpose()?;
+        let (stack, mode) = choices.draft_choices()?;
+        let added = add_project::run(
+            self,
+            path,
+            choices.name.as_deref(),
+            &draft(stack, mode),
+            url,
+        )
+        .await?;
+        let is_uncommitted = show_config::is_file_uncommitted(self, &added.project.path).await?;
+        Ok(AddedProjectView {
+            project: ProjectView::from(&added.project),
+            written_file: added.written,
+            note: is_uncommitted.then(uncommitted_note),
+        })
+    }
+
+    /// A project preview of the folder at `path` with `choices`: what adding it would name
+    /// it, the `.dailies.toml` it would write or find, and the effective config. Stores and
+    /// writes nothing.
+    pub async fn preview_project(
+        &self,
+        path: &Path,
+        choices: &ProjectChoices,
+    ) -> Result<ProjectPreviewView, ApiError> {
+        let (stack, mode) = choices.draft_choices()?;
+        preview_project::run(self, path, choices.name.as_deref(), stack, mode).await
     }
 
     /// Sets where the user's own setup serves `project`'s main checkout to `url`, an
@@ -66,12 +122,15 @@ impl Core {
         Ok(ConfigView {
             project: name.to_string(),
             text: shown.config.to_string(),
-            note: shown.is_file_uncommitted.then(|| {
-                format!(
-                    "{FILE} isn't committed, so new worktree sessions won't read it; commit it, or \
-                     move its settings to {LOCAL_FILE}"
-                )
-            }),
+            note: shown.is_file_uncommitted.then(uncommitted_note),
         })
     }
+}
+
+/// Why new worktree sessions won't read the main checkout's `.dailies.toml`, and the fix.
+fn uncommitted_note() -> String {
+    format!(
+        "{FILE} isn't committed, so new worktree sessions won't read it; commit it, or move \
+         its settings to {LOCAL_FILE}"
+    )
 }

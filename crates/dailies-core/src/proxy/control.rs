@@ -24,7 +24,7 @@ use tokio::net::TcpListener;
 use tracing::{debug, warn};
 
 use super::auth::{self, Token};
-use crate::api::{AgentEdit, ApiError, BeforeDelete, Core, ErrorKind, NewAgent};
+use crate::api::{AgentEdit, ApiError, BeforeDelete, Core, ErrorKind, NewAgent, ProjectChoices};
 
 /// The largest request body the endpoint reads, except on the hook route.
 const MAX_BODY_BYTES: usize = 64 * 1024;
@@ -35,6 +35,9 @@ const MAX_HOOK_BODY_BYTES: usize = 8 * 1024 * 1024;
 
 /// `POST /v1/projects` adds a project.
 pub(crate) const PROJECTS: &str = "/v1/projects";
+
+/// `POST /v1/projects/preview` previews adding one.
+pub(crate) const PROJECT_PREVIEW: &str = "/v1/projects/preview";
 
 /// `GET` shows a project's effective config.
 pub(crate) fn config_path(project: &str) -> String {
@@ -80,13 +83,12 @@ pub(crate) fn hook_url(addr: SocketAddr, project: &str, slug: &str) -> String {
     format!("http://{addr}{}/agent/hook", session_path(project, slug))
 }
 
-/// The body of `POST /v1/projects`.
+/// The body of `POST /v1/projects` and `POST /v1/projects/preview`.
 #[derive(Debug, Serialize, Deserialize)]
-pub(crate) struct AddProject {
+pub(crate) struct ProjectRequest {
     pub(crate) path: PathBuf,
-    /// Its main checkout URL.
-    #[serde(default)]
-    pub(crate) url: Option<String>,
+    #[serde(flatten)]
+    pub(crate) choices: ProjectChoices,
 }
 
 /// The body of `PUT …/url`: the main checkout URL, or `None` to clear it.
@@ -373,10 +375,17 @@ async fn projects(
     core: &Core,
 ) -> Response<Full<Bytes>> {
     match (method, rest) {
-        (&Method::POST, []) => match read_json::<AddProject>(body).await {
+        (&Method::POST, []) => match read_json::<ProjectRequest>(body).await {
             Ok(add) => reply(
                 StatusCode::CREATED,
-                core.add_project(&add.path, add.url.as_deref()).await,
+                core.add_project(&add.path, add.choices).await,
+            ),
+            Err(failure) => error(&failure),
+        },
+        (&Method::POST, ["preview"]) => match read_json::<ProjectRequest>(body).await {
+            Ok(add) => reply(
+                StatusCode::OK,
+                core.preview_project(&add.path, &add.choices).await,
             ),
             Err(failure) => error(&failure),
         },

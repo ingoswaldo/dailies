@@ -1,3 +1,5 @@
 # Dailies never runs or rewrites the main checkout
 
 The main checkout's app keeps running however the developer runs it today (Sail, Valet, `composer run dev`). Dailies only records its URL; it never starts its processes, rewrites its env file or gives it a Dailies URL. Single sessions use that external app as-is, and worktree sessions clone its database. A reader might expect "Dailies runs every environment, including main"; we chose not to because rewriting `APP_URL` and friends in the user's own `.env` would break the setup they already rely on, and NF-6 forbids touching main. Letting Dailies run the main checkout may come later as an opt-in.
+
+One exception, added with the Add project dialog: when a repository has no `.dailies.toml`, Add project may create one in the main checkout, holding only the stack preset and default session mode the user chose (the draft). Dailies writes it only then, only when none exists, and never edits or overwrites it afterwards; a file that already exists is shown as is. It never writes `.dailies.local.toml`. The new file is uncommitted, and Dailies says so: committing it is the user's call.

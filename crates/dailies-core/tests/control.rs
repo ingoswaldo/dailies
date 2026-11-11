@@ -2,6 +2,7 @@
 
 mod support;
 
+use dailies_core::api::ProjectChoices;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -70,13 +71,13 @@ async fn a_client_reaches_the_api_of_the_running_host() {
     let project = tokio::task::spawn_blocking(move || {
         ControlClient::connect(&home)
             .unwrap()
-            .add_project(&repo, None)
+            .add_project(&repo, ProjectChoices::default())
             .unwrap()
     })
     .await
     .unwrap();
 
-    assert_eq!(project.name, "shop");
+    assert_eq!(project.project.name, "shop");
 }
 
 #[tokio::test]

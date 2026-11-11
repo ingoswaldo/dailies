@@ -72,6 +72,17 @@ struct MainView: View {
             }
         }
         .frame(minWidth: 860, minHeight: 540)
+        .sheet(isPresented: $model.isAddingProject) { AddProjectDialog(model: model) }
+        .alert(
+            "Commit .dailies.toml to share it",
+            isPresented: Binding(
+                get: { model.addedNote != nil },
+                set: { if !$0 { model.addedNote = nil } })
+        ) {
+            Button("OK") { model.addedNote = nil }
+        } message: {
+            Text(model.addedNote ?? "")
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
             model.scheduleRefresh()
         }

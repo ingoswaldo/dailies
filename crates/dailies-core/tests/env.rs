@@ -10,7 +10,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use dailies_core::api::ErrorKind;
+use dailies_core::api::{ErrorKind, ProjectChoices};
 use support::{TestHost, is_symlink, project, write};
 
 /// The URL of the session `feat-x` of `project`.
@@ -160,7 +160,10 @@ async fn an_env_file_whose_folder_leads_out_of_the_worktree_is_refused_and_left_
         &repo,
         "[env]\nfile = \"config/.env\"\n\n[env.set]\nAPP_URL = \"{{url}}\"\n",
     );
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
 
     let error = host
         .core()

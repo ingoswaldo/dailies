@@ -2,11 +2,15 @@
 
 use std::path::Path;
 
+use dailies_core::api::ProjectChoices;
+
 use crate::output;
 
-/// `dailies project add <path> [--url <url>]`.
-pub(crate) fn add(path: &Path, url: Option<&str>) -> anyhow::Result<()> {
-    let project = super::client()?.add_project(path, url)?;
+/// `dailies project add <path> [--name <name>] [--stack <stack>] [--default-mode <mode>]
+/// [--url <url>]`.
+pub(crate) fn add(path: &Path, choices: ProjectChoices) -> anyhow::Result<()> {
+    let added = super::client()?.add_project(path, choices)?;
+    let project = &added.project;
     output::line(&format!(
         "Added the project {} ({})",
         project.name,
@@ -14,6 +18,12 @@ pub(crate) fn add(path: &Path, url: Option<&str>) -> anyhow::Result<()> {
     ))?;
     if let Some(url) = &project.main_checkout_url {
         output::line(&format!("  main checkout URL  {url}"))?;
+    }
+    if let Some(file) = &added.written_file {
+        output::line(&format!("Wrote {}", file.display()))?;
+    }
+    if let Some(note) = &added.note {
+        output::note(&format!("note: {note}"))?;
     }
     Ok(())
 }

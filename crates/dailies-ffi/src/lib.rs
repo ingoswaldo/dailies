@@ -25,10 +25,11 @@ use tokio::task::AbortHandle;
 
 pub use listener::{EventListener, Subscription};
 pub use records::{
-    AgentRunView, AgentStateView, ColourFamily, CoreError, ErrorKind, EventView, HostError,
-    MainCheckoutView, NeedsInputView, OverviewView, OwnedView, ProcessView, ProjectOverviewView,
-    ProjectView, QuitView, RowStateView, SessionAgentView, SessionRowView, SessionStatus,
-    SessionView, SourcedStateView, StateSourceView,
+    AddedProjectView, AgentRunView, AgentStateView, ColourFamily, ConfigFileView, CoreError,
+    ErrorKind, EventView, HostError, MainCheckoutView, NeedsInputView, OverviewView, OwnedView,
+    ProcessView, ProjectChoices, ProjectOverviewView, ProjectPreviewView, ProjectView, QuitView,
+    RowStateView, SessionAgentView, SessionRowView, SessionStatus, SessionView, SourcedStateView,
+    StateSourceView,
 };
 pub use terminal_stream::{TerminalListener, TerminalStream};
 
@@ -204,14 +205,29 @@ impl DailiesCore {
         core_call!(self, |core| Ok(core.overview().await?.into()))
     }
 
-    /// Adds the git repository at `path` as a project, with `main_checkout_url` if given.
+    /// Adds the git repository at `path` as a project with `choices`. Writes a draft
+    /// `.dailies.toml` only when the repository has none and the draft isn't empty.
     pub async fn add_project(
         &self,
         path: String,
-        main_checkout_url: Option<String>,
-    ) -> Result<ProjectView, CoreError> {
+        choices: ProjectChoices,
+    ) -> Result<AddedProjectView, CoreError> {
         core_call!(self, |core| Ok(core
-            .add_project(path.as_ref(), main_checkout_url.as_deref())
+            .add_project(path.as_ref(), choices.into())
+            .await?
+            .into()))
+    }
+
+    /// A project preview of the folder at `path` with `choices`: the name, the
+    /// `.dailies.toml` and the effective config adding it would give. Stores and writes
+    /// nothing; a folder, name or config problem is in the preview, not an error.
+    pub async fn preview_project(
+        &self,
+        path: String,
+        choices: ProjectChoices,
+    ) -> Result<ProjectPreviewView, CoreError> {
+        core_call!(self, |core| Ok(core
+            .preview_project(path.as_ref(), &choices.into())
             .await?
             .into()))
     }

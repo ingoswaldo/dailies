@@ -7,7 +7,7 @@ mod support;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use dailies_core::api::ErrorKind;
+use dailies_core::api::{ErrorKind, ProjectChoices};
 use dailies_core::view_models::SessionStatus;
 use support::{TestHost, is_symlink, project, write};
 
@@ -498,7 +498,10 @@ async fn a_folder_that_leads_out_of_the_worktree_through_a_symlink_on_the_branch
         &repo,
         &pair("package-lock.json", "frontend/node_modules", "exit 1"),
     );
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     // The main checkout has a real folder there instead, so there is one to clone.
     fs::remove_file(repo.join("frontend")).unwrap();
     write(

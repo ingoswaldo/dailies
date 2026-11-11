@@ -13,7 +13,7 @@ mod support;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use dailies_core::api::{BeforeDelete, ErrorKind};
+use dailies_core::api::{BeforeDelete, ErrorKind, ProjectChoices};
 use dailies_core::view_models::SessionStatus;
 use support::{TestHost, project, wait_for_file, write};
 
@@ -232,7 +232,10 @@ async fn php_artisan_storage_link_as_an_after_create_hook_links_the_worktrees_ow
         "[hooks]\nafter_create = [\"php artisan storage:link\"]\n\n\
          [processes]\nworker = \"exec sleep 60\"\n",
     );
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
 
     let session = host
         .core()

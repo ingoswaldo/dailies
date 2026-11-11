@@ -2,8 +2,9 @@
 
 mod support;
 
+use dailies_core::api::ProjectChoices;
 use dailies_core::view_models::{ColourFamily, RowStateView};
-use support::{TestHost, commit_config, git};
+use support::{TestHost, commit_config, git, with_url};
 
 const SLEEPER: &str = "[processes]\nworker = \"exec sleep 60\"\n";
 
@@ -14,9 +15,12 @@ async fn projects_come_in_the_order_added_and_their_sessions_oldest_first() {
     commit_config(&storefront, SLEEPER);
     let shop = host.repo("shop");
     commit_config(&shop, SLEEPER);
-    host.core().add_project(&storefront, None).await.unwrap();
     host.core()
-        .add_project(&shop, Some("https://shop.test/admin"))
+        .add_project(&storefront, ProjectChoices::default())
+        .await
+        .unwrap();
+    host.core()
+        .add_project(&shop, with_url("https://shop.test/admin"))
         .await
         .unwrap();
     host.core()
@@ -63,9 +67,12 @@ async fn a_project_shows_its_stack_preset_or_none() {
     let host = TestHost::start().await;
     let laravel = host.repo("shop");
     commit_config(&laravel, "stack = \"laravel\"\n");
-    host.core().add_project(&laravel, None).await.unwrap();
     host.core()
-        .add_project(&host.repo("plain"), None)
+        .add_project(&laravel, ProjectChoices::default())
+        .await
+        .unwrap();
+    host.core()
+        .add_project(&host.repo("plain"), ProjectChoices::default())
         .await
         .unwrap();
 
@@ -79,7 +86,10 @@ async fn a_project_shows_its_stack_preset_or_none() {
 async fn the_main_checkout_shows_its_branch_as_it_is_now_and_its_short_commit_when_detached() {
     let host = TestHost::start().await;
     let repo = host.repo("shop");
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
 
     git(&repo, &["switch", "--quiet", "--create", "feature"]);
     let overview = host.core().overview().await.unwrap();
@@ -102,9 +112,12 @@ async fn the_main_checkout_shows_its_branch_as_it_is_now_and_its_short_commit_wh
 async fn a_project_whose_main_checkout_was_deleted_still_shows_with_a_problem() {
     let host = TestHost::start().await;
     let gone = host.repo("gone");
-    host.core().add_project(&gone, None).await.unwrap();
     host.core()
-        .add_project(&host.repo("shop"), None)
+        .add_project(&gone, ProjectChoices::default())
+        .await
+        .unwrap();
+    host.core()
+        .add_project(&host.repo("shop"), ProjectChoices::default())
         .await
         .unwrap();
     std::fs::remove_dir_all(&gone).unwrap();
@@ -130,7 +143,10 @@ async fn a_project_whose_main_checkout_was_deleted_still_shows_with_a_problem() 
 async fn a_main_checkout_that_is_no_longer_a_git_repository_shows_a_problem() {
     let host = TestHost::start().await;
     let repo = host.repo("shop");
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     std::fs::remove_dir_all(repo.join(".git")).unwrap();
 
     let overview = host.core().overview().await.unwrap();

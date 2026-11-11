@@ -11,6 +11,7 @@
     reason = "test helpers panic and print like tests do; clippy counts only #[test] code"
 )]
 
+use dailies_core::api::ProjectChoices;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -239,7 +240,10 @@ pub async fn project(host: &TestHost, name: &str, ignored: &[&str], config: &str
     let repo = host.repo(name);
     fs::write(repo.join(".gitignore"), ignored.join("\n") + "\n").unwrap();
     commit_config(&repo, config);
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     repo
 }
 
@@ -334,7 +338,10 @@ pub async fn worker_port_while_listening_on(
     let host = TestHost::start().await;
     let repo = host.repo(project);
     commit_config(&repo, "[processes]\nworker = \"exec sleep 60\"\n");
-    host.core().add_project(&repo, None).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let preferred = dailies_domain::environment::preferred_port(
         &project.parse().unwrap(),
         &"feat-x".parse().unwrap(),
@@ -360,4 +367,12 @@ pub fn pid_of(session: &dailies_core::view_models::SessionView, process: &str) -
         .and_then(|p| p.pid)
         .unwrap_or_else(|| panic!("{process} has no pid: {:?}", session.processes));
     i32::try_from(pid).unwrap()
+}
+
+/// Add-project choices with only the main checkout URL `url`.
+pub fn with_url(url: &str) -> ProjectChoices {
+    ProjectChoices {
+        url: Some(url.to_owned()),
+        ..Default::default()
+    }
 }
