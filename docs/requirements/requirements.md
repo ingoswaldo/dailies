@@ -87,7 +87,7 @@ Priority: **P0** = MVP (M0–M1), **P1** = soon after MVP (M2–M3), **P2** = la
 
 | ID | Requirement | Priority |
 |----|-------------|----------|
-| PR-1 | Add a local git repository as a **project**. Its name comes from the folder name, is unique across projects, and can be edited when adding. | P0 |
+| PR-1 | Add a local git repository as a **project**. Its name comes from the folder name, is unique across projects, and can be edited when adding. When the repository has no `.dailies.toml`, adding may write a draft holding the chosen stack preset and default session mode; Dailies never edits or overwrites an existing one ([ADR-0004](../adr/0004-dailies-never-runs-the-main-checkout.md)). | P0 |
 | PR-2 | Read the per-repo config `.dailies.toml` and the personal, gitignored `.dailies.local.toml` (see §9). | P0 |
 | PR-3 | **Stack detection**: suggest the stack preset and a starter `.dailies.toml` by detecting the framework (`artisan`, `package.json` scripts, `Gemfile`/`bin/rails`, `manage.py`). | P1 |
 | PR-4 | List projects with their sessions, agent states, and session URLs at a glance. | P0 |

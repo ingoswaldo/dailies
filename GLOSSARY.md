@@ -17,12 +17,16 @@ A git repository added to Dailies.
 _Avoid_: repo, app, site
 
 **Main checkout**:
-The project's own working directory, on whatever branch you have checked out. You run its app yourself (Sail, Valet, `composer run dev`); Dailies never starts it or rewrites its files.
+The project's own working directory, on whatever branch you have checked out. You run its app yourself (Sail, Valet, `composer run dev`); Dailies never starts it or rewrites its files. The one file it may create there is a missing `.dailies.toml`, when adding the project (ADR-0004).
 _Avoid_: main environment, main session, root
 
 **Main checkout URL**:
 The address the user's own setup serves the main checkout at, such as `https://shop.test`. The user tells Dailies; Dailies only shows it.
 _Avoid_: main URL, project URL, site URL
+
+**Project preview**:
+What adding a folder as a project would do, shown before anything is stored or written: the folder and name checks, the suggested name and stack preset, the `.dailies.toml` (the repository's own, or the draft adding would write) and the effective config.
+_Avoid_: dry run, add check
 
 **Shared services**:
 The database, cache and mail servers that the main checkout already runs, and that every session of the project uses (for example the Sail MySQL, Redis and Mailpit containers). Dailies uses them but never runs them.
