@@ -117,6 +117,11 @@ enum SessionCommand {
     Agent(SessionAgentCommand),
     /// List every session.
     List,
+    /// Show a session: its status, URL, worktree, agent and agent state, and process ports.
+    Show {
+        /// The session, as <project>/<slug>.
+        session: String,
+    },
     /// Stop a session's processes, keeping its worktree, branch, session database, ports
     /// and URL. It stays stopped when `dailies serve` starts again.
     Stop {
@@ -256,6 +261,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             commands::session::stop_agent(&session)
         }
         Command::Session(SessionCommand::List) => commands::session::list(),
+        Command::Session(SessionCommand::Show { session }) => commands::session::show(&session),
         Command::Session(SessionCommand::Stop { session }) => commands::session::stop(&session),
         Command::Session(SessionCommand::Start { session }) => commands::session::start(&session),
         Command::Session(SessionCommand::Restart { session, process }) => {
