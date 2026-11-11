@@ -1,5 +1,6 @@
-//! The control endpoint's per-install token (NF-7): `$DAILIES_HOME/token`, readable by its
-//! owner only. Clients send it as `Authorization: Bearer <token>`.
+//! The control endpoint's tokens (NF-7): the per-install token, `$DAILIES_HOME/token`,
+//! readable by its owner only, and the hook token of each launch of an agent with hooks,
+//! kept in memory only. Clients send them as `Authorization: Bearer <token>`.
 
 use std::fmt;
 use std::fs::{self, OpenOptions, Permissions};
@@ -18,7 +19,7 @@ const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 /// Owner read and write, nothing for anyone else.
 const OWNER_ONLY: u32 = 0o600;
 
-/// The token. Its `Debug` hides the value, so it never ends up in a log (rule
+/// A token. Its `Debug` hides the value, so it never ends up in a log (rule
 /// obs-no-sensitive-data).
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Token(String);
@@ -50,19 +51,26 @@ impl Token {
         Ok(Self(token.to_owned()))
     }
 
-    fn create(path: &Path) -> io::Result<Self> {
+    /// A new random token, kept nowhere.
+    pub(crate) fn generate() -> io::Result<Self> {
         let mut bytes = [0_u8; TOKEN_BYTES];
         getrandom::fill(&mut bytes)?;
-        let token: String = bytes
-            .iter()
-            .flat_map(|byte| {
-                [
-                    HEX_DIGITS[usize::from(byte >> 4)],
-                    HEX_DIGITS[usize::from(byte & 0xf)],
-                ]
-            })
-            .map(char::from)
-            .collect();
+        Ok(Self(
+            bytes
+                .iter()
+                .flat_map(|byte| {
+                    [
+                        HEX_DIGITS[usize::from(byte >> 4)],
+                        HEX_DIGITS[usize::from(byte & 0xf)],
+                    ]
+                })
+                .map(char::from)
+                .collect(),
+        ))
+    }
+
+    fn create(path: &Path) -> io::Result<Self> {
+        let Self(token) = Self::generate()?;
         let mut file = OpenOptions::new()
             .write(true)
             .create(true)
@@ -81,16 +89,19 @@ impl Token {
         format!("Bearer {}", self.0)
     }
 
-    /// Whether `headers` present this token. Compares in constant time, so the response
-    /// time doesn't reveal how much of a guess was right.
+    /// The token itself, for the one program it is handed to. Never log it.
+    pub(crate) fn secret(&self) -> &str {
+        &self.0
+    }
+
+    /// Whether `headers` present this token.
     pub(crate) fn is_presented_in(&self, headers: &HeaderMap) -> bool {
-        let Some(presented) = headers
-            .get(header::AUTHORIZATION)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.strip_prefix("Bearer "))
-        else {
-            return false;
-        };
+        presented_in(headers).is_some_and(|presented| self.matches(presented))
+    }
+
+    /// Whether `presented` is this token. Compares in constant time, so the response time
+    /// doesn't reveal how much of a guess was right.
+    pub(crate) fn matches(&self, presented: &str) -> bool {
         let expected = self.0.as_bytes();
         let presented = presented.trim().as_bytes();
         expected.len() == presented.len()
@@ -100,6 +111,14 @@ impl Token {
                 .fold(0, |difference, (a, b)| difference | (a ^ b))
                 == 0
     }
+}
+
+/// The bearer token `headers` present, if any.
+pub(crate) fn presented_in(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
 }
 
 impl fmt::Debug for Token {

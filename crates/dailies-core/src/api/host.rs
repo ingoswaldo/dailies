@@ -24,8 +24,15 @@ impl Core {
                 let agent = agents.get(&record.row.id);
                 let is_agent_running = agent.is_some_and(|agent| agent.exit().is_none());
                 let is_creating = record.row.setup == SetupState::Creating;
-                (environment.is_some() || is_agent_running || is_creating)
-                    .then(|| SessionView::new(record, environment, agent, self.proxy_port))
+                (environment.is_some() || is_agent_running || is_creating).then(|| {
+                    SessionView::new(
+                        record,
+                        environment,
+                        agent,
+                        self.agent_states.state(record.row.id),
+                        self.proxy_port,
+                    )
+                })
             })
             .collect();
         Ok(QuitView { sessions })

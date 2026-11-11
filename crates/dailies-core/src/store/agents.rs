@@ -1,7 +1,7 @@
 //! Custom agent definitions in the store (AG-3). The built-in ones live in code and never
 //! come here.
 
-use dailies_domain::agent::{AgentDefinition, AgentKey, AgentOrigin, PromptArgument};
+use dailies_domain::agent::{AgentDefinition, AgentKey, AgentOrigin, PromptArgument, StateSource};
 use rusqlite::{Row, params};
 
 use super::{Store, StoreError};
@@ -111,6 +111,7 @@ impl AgentColumns {
             arguments,
             prompt,
             origin: AgentOrigin::Custom,
+            state_source: StateSource::Guess,
         })
     }
 }

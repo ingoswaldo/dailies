@@ -1,5 +1,6 @@
 //! Agent definitions (AG-3): how Dailies launches an agent. Each is built in, for the
-//! agents Dailies knows, or custom, added by the user.
+//! agents Dailies knows, or custom, added by the user. And agent states (AG-5): what a
+//! running agent is doing, reported by its hooks or guessed from its output.
 
 use std::error::Error;
 use std::fmt;
@@ -57,6 +58,61 @@ pub enum AgentOrigin {
     Custom,
 }
 
+/// How an agent's state is known (AG-5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StateSource {
+    /// The agent reports it through its own hooks, which call the control endpoint.
+    Hooks,
+    /// Dailies guesses it from the agent's output.
+    Guess,
+}
+
+/// What a session's running agent is doing (AG-5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AgentState {
+    Working,
+    /// It waits for the user: for a prompt, an answer or a permission.
+    NeedsInput,
+    /// It finished: its turn ended, or it exited with code 0.
+    Done,
+    /// It failed: its turn ended in an error, or it exited any other way.
+    Error,
+}
+
+impl AgentState {
+    /// The state of an agent that exited on its own: `done` with exit code 0, `error`
+    /// otherwise.
+    pub fn after_exit(exit: &AgentExit) -> Self {
+        match (exit.code, &exit.signal) {
+            (Some(0), None) => Self::Done,
+            _ => Self::Error,
+        }
+    }
+
+    /// `working`, `needs input`, `done` or `error`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Working => "working",
+            Self::NeedsInput => "needs input",
+            Self::Done => "done",
+            Self::Error => "error",
+        }
+    }
+}
+
+impl fmt::Display for AgentState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// An agent state with how it is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SourcedState {
+    pub state: AgentState,
+    pub source: StateSource,
+}
+
 /// The data that tells Dailies how to launch an agent (AG-3).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AgentDefinition {
@@ -70,6 +126,9 @@ pub struct AgentDefinition {
     /// How the agent takes a first prompt; `None` when it takes none.
     pub prompt: Option<PromptArgument>,
     pub origin: AgentOrigin,
+    /// How its state is known. Only the built-in Claude Code has hooks; every other
+    /// agent, custom ones included, is guessed.
+    pub state_source: StateSource,
 }
 
 /// What the user gives for a new custom agent.
@@ -109,6 +168,7 @@ impl AgentDefinition {
             arguments,
             prompt,
             origin: AgentOrigin::Custom,
+            state_source: StateSource::Guess,
         };
         agent.check(existing.iter())?;
         if let Some(holder) = existing.iter().find(|other| other.key == agent.key) {
@@ -140,6 +200,7 @@ impl AgentDefinition {
             arguments: arguments.unwrap_or_else(|| self.arguments.clone()),
             prompt: prompt.unwrap_or_else(|| self.prompt.clone()),
             origin: AgentOrigin::Custom,
+            state_source: StateSource::Guess,
         };
         agent.check(existing.iter().filter(|other| other.key != self.key))?;
         Ok(agent)
@@ -168,13 +229,14 @@ impl AgentDefinition {
         Ok(())
     }
 
-    /// The full argument list that launches the agent: its command, its arguments, then
-    /// `first_prompt` the way its prompt argument says. Without a first prompt, or a prompt
-    /// argument, nothing is added.
-    pub fn launch_arguments(&self, first_prompt: Option<&str>) -> Vec<String> {
-        let mut launch = Vec::with_capacity(self.arguments.len() + 3);
+    /// The full argument list that launches the agent: its command, its arguments, the
+    /// `extra` arguments Dailies adds, then `first_prompt` the way its prompt argument
+    /// says. Without a first prompt, or a prompt argument, no prompt is added.
+    pub fn launch_arguments(&self, extra: &[String], first_prompt: Option<&str>) -> Vec<String> {
+        let mut launch = Vec::with_capacity(self.arguments.len() + extra.len() + 3);
         launch.push(self.command.clone());
         launch.extend(self.arguments.iter().cloned());
+        launch.extend(extra.iter().cloned());
         match (&self.prompt, first_prompt) {
             (Some(PromptArgument::Positional), Some(prompt)) => launch.push(prompt.to_owned()),
             (Some(PromptArgument::Flag(flag)), Some(prompt)) => {
@@ -184,6 +246,16 @@ impl AgentDefinition {
             _ => {}
         }
         launch
+    }
+
+    /// The state the agent starts in: `working` when its launch passes it `first_prompt`,
+    /// `needs input` when it gets none, or takes none.
+    pub fn state_at_launch(&self, first_prompt: Option<&str>) -> AgentState {
+        if self.prompt.is_some() && first_prompt.is_some() {
+            AgentState::Working
+        } else {
+            AgentState::NeedsInput
+        }
     }
 }
 
@@ -238,14 +310,18 @@ pub fn built_ins() -> Vec<AgentDefinition> {
         arguments: Vec::new(),
         prompt: Some(prompt),
         origin: AgentOrigin::BuiltIn,
+        state_source: StateSource::Guess,
     };
     vec![
-        built_in(
-            "claude-code",
-            "Claude Code",
-            "claude",
-            PromptArgument::Positional,
-        ),
+        AgentDefinition {
+            state_source: StateSource::Hooks,
+            ..built_in(
+                "claude-code",
+                "Claude Code",
+                "claude",
+                PromptArgument::Positional,
+            )
+        },
         built_in("codex", "Codex", "codex", PromptArgument::Positional),
         // `-i` sends the prompt and stays interactive; `-p` would answer it and exit.
         built_in(
@@ -339,7 +415,7 @@ mod tests {
         ];
         for (key, expected) in cases {
             assert_eq!(
-                built_in(key).launch_arguments(Some("fix the login bug")),
+                built_in(key).launch_arguments(&[], Some("fix the login bug")),
                 expected,
                 "{key}"
             );
@@ -355,7 +431,11 @@ mod tests {
             ("opencode", "opencode"),
         ];
         for (key, command) in cases {
-            assert_eq!(built_in(key).launch_arguments(None), [command], "{key}");
+            assert_eq!(
+                built_in(key).launch_arguments(&[], None),
+                [command],
+                "{key}"
+            );
         }
     }
 
@@ -382,17 +462,94 @@ mod tests {
         let none = custom(draft("None", None));
 
         assert_eq!(
-            positional.launch_arguments(Some("hi")),
+            positional.launch_arguments(&[], Some("hi")),
             ["aider", "--model", "sonnet", "hi"]
         );
         assert_eq!(
-            flag.launch_arguments(Some("hi")),
+            flag.launch_arguments(&[], Some("hi")),
             ["aider", "--model", "sonnet", "--message", "hi"]
         );
         assert_eq!(
-            none.launch_arguments(Some("hi")),
+            none.launch_arguments(&[], Some("hi")),
             ["aider", "--model", "sonnet"]
         );
-        assert_eq!(flag.launch_arguments(None), ["aider", "--model", "sonnet"]);
+        assert_eq!(
+            flag.launch_arguments(&[], None),
+            ["aider", "--model", "sonnet"]
+        );
+    }
+
+    #[test]
+    fn only_the_built_in_claude_code_reports_its_state_through_hooks() {
+        for agent in built_ins() {
+            let expected = if agent.key.as_str() == "claude-code" {
+                StateSource::Hooks
+            } else {
+                StateSource::Guess
+            };
+            assert_eq!(agent.state_source, expected, "{}", agent.key);
+        }
+        let claude = custom(AgentDraft {
+            name: "My Claude".to_owned(),
+            command: "claude".to_owned(),
+            arguments: Vec::new(),
+            prompt: Some(PromptArgument::Positional),
+        });
+        assert_eq!(claude.state_source, StateSource::Guess);
+    }
+
+    #[test]
+    fn arguments_dailies_adds_go_after_the_agents_own_and_before_the_first_prompt() {
+        let extra = ["--settings".to_owned(), "{}".to_owned()];
+        assert_eq!(
+            built_in("claude-code").launch_arguments(&extra, Some("hi")),
+            ["claude", "--settings", "{}", "hi"]
+        );
+        let flag = custom(draft(
+            "Flag",
+            Some(PromptArgument::Flag("--message".to_owned())),
+        ));
+        assert_eq!(
+            flag.launch_arguments(&extra, Some("hi")),
+            [
+                "aider",
+                "--model",
+                "sonnet",
+                "--settings",
+                "{}",
+                "--message",
+                "hi"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_agent_starts_working_only_when_it_is_given_a_first_prompt() {
+        let none = custom(draft("None", None));
+        let claude = built_in("claude-code");
+        assert_eq!(claude.state_at_launch(Some("hi")), AgentState::Working);
+        assert_eq!(claude.state_at_launch(None), AgentState::NeedsInput);
+        assert_eq!(none.state_at_launch(Some("hi")), AgentState::NeedsInput);
+    }
+
+    #[test]
+    fn an_agent_that_exits_with_code_zero_is_done_and_any_other_exit_is_an_error() {
+        let exit = |code, signal: Option<&str>| AgentExit {
+            code,
+            signal: signal.map(str::to_owned),
+        };
+        assert_eq!(
+            AgentState::after_exit(&exit(Some(0), None)),
+            AgentState::Done
+        );
+        assert_eq!(
+            AgentState::after_exit(&exit(Some(1), None)),
+            AgentState::Error
+        );
+        assert_eq!(
+            AgentState::after_exit(&exit(None, Some("SIGKILL"))),
+            AgentState::Error
+        );
+        assert_eq!(AgentState::after_exit(&exit(None, None)), AgentState::Error);
     }
 }

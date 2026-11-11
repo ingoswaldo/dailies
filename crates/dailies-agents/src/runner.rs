@@ -1,6 +1,6 @@
 //! One agent in its agent terminal (AG-2): an actor that owns the pseudo-terminal, keeps the
-//! agent's output, streams it to viewers, passes on their input and resizes, and stops the
-//! agent.
+//! agent's output, streams it to viewers, passes on their input and resizes, says when it
+//! last saw each (for the guessed agent state, AG-5), and stops the agent.
 //!
 //! The terminal's blocking ends each get a thread: one reads the output, one writes the
 //! input, and one waits for the agent to exit. The output goes into a bounded scrollback
@@ -14,7 +14,7 @@ use std::fmt;
 use std::io::{self, ErrorKind, Read, Write};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc as std_mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use dailies_domain::agent::AgentExit;
 use nix::errno::Errno;
@@ -52,6 +52,15 @@ pub struct AgentRunner {
     master: Arc<Mutex<Box<dyn MasterPty + Send>>>,
     input: mpsc::Sender<Vec<u8>>,
     exit: watch::Receiver<Option<AgentExit>>,
+    activity: Arc<watch::Sender<Activity>>,
+}
+
+/// When the agent terminal last saw output, input and a resize; `None` until it saw one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Activity {
+    pub output: Option<Instant>,
+    pub input: Option<Instant>,
+    pub resize: Option<Instant>,
 }
 
 impl fmt::Debug for AgentRunner {
@@ -77,9 +86,11 @@ impl AgentRunner {
         let (exit_sender, exit) = watch::channel(None);
         let (input, input_requests) = mpsc::channel(INPUT_QUEUE);
         let (read_all, all_read) = std_mpsc::channel();
+        let activity = Arc::new(watch::Sender::new(Activity::default()));
         let threads = spawn_thread("agent-output", {
             let output = Arc::clone(&output);
-            move || read_output(reader, &output, &read_all)
+            let activity = Arc::clone(&activity);
+            move || read_output(reader, &output, &activity, &read_all)
         })
         .and_then(|()| spawn_thread("agent-input", move || write_input(writer, input_requests)))
         .and_then(|()| {
@@ -100,6 +111,7 @@ impl AgentRunner {
             master: Arc::new(Mutex::new(master)),
             input,
             exit,
+            activity,
         })
     }
 
@@ -121,6 +133,11 @@ impl AgentRunner {
         }
     }
 
+    /// When the terminal last saw output, input and a resize, updated as they happen.
+    pub fn activity(&self) -> watch::Receiver<Activity> {
+        self.activity.subscribe()
+    }
+
     /// A new viewer of the terminal: the scrollback, then the live output.
     pub fn attach(&self) -> Viewer {
         Viewer::new(Arc::clone(&self.output))
@@ -129,6 +146,8 @@ impl AgentRunner {
     /// Sends `bytes` to the agent as typed input. Waits while the agent isn't reading its
     /// input, but not past its exit. Fails once the agent has exited.
     pub async fn write(&self, bytes: Vec<u8>) -> Result<(), Exited> {
+        self.activity
+            .send_modify(|activity| activity.input = Some(Instant::now()));
         let mut exit = self.exit.clone();
         tokio::select! {
             biased;
@@ -139,6 +158,8 @@ impl AgentRunner {
 
     /// Resizes the terminal, which tells the agent its new size. The last resize wins.
     pub fn resize(&self, size: TerminalSize) -> Result<(), PtyError> {
+        self.activity
+            .send_modify(|activity| activity.resize = Some(Instant::now()));
         lock(&self.master)
             .resize(size.pty())
             .map_err(|error| PtyError::Resize(error.into()))
@@ -304,13 +325,17 @@ fn spawn_thread(name: &str, run: impl FnOnce() + Send + 'static) -> io::Result<(
 fn read_output(
     mut reader: Box<dyn Read + Send>,
     output: &Mutex<Output>,
+    activity: &watch::Sender<Activity>,
     read_all: &std_mpsc::Sender<()>,
 ) {
     let mut buffer = vec![0; READ_BYTES];
     loop {
         match reader.read(&mut buffer) {
             Ok(0) => break,
-            Ok(read) => lock(output).push(&buffer[..read]),
+            Ok(read) => {
+                lock(output).push(&buffer[..read]);
+                activity.send_modify(|activity| activity.output = Some(Instant::now()));
+            }
             Err(error) if error.kind() == ErrorKind::Interrupted => {}
             // Linux reports the terminal's other end closing as EIO.
             Err(error) => {

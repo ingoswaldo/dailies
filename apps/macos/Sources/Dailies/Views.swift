@@ -90,7 +90,8 @@ struct SessionDetailView: View {
     }
 }
 
-/// The session's agent terminal (AG-2): the agent's own interface, with Start and Stop.
+/// The session's agent terminal (AG-2): the agent's own interface, with Start and Stop, under
+/// the agent's state (AG-5).
 struct AgentTab: View {
     @ObservedObject var model: HostModel
     let session: SessionView
@@ -104,6 +105,11 @@ struct AgentTab: View {
                         .font(.headline)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                    if let state = agent.state {
+                        Text(state.label)
+                            .font(.subheadline)
+                            .foregroundStyle(state.state == .error ? .red : .secondary)
+                    }
                     Spacer()
                     if case .running = agent.run {
                         Button("Stop agent") { act { try await model.stopAgent(session) } }
@@ -193,6 +199,20 @@ extension SessionView {
         var names = hasEnvironmentUp ? processes.map(\.name) : []
         if hasAgentRunning, let agent { names.append("agent \(agent.name)") }
         return names.isEmpty ? reference : "\(reference): \(names.joined(separator: ", "))"
+    }
+}
+
+extension SourcedStateView {
+    /// `Working`, or `Needs input (guess)` for a guessed state.
+    var label: String {
+        let name =
+            switch state {
+            case .working: "Working"
+            case .needsInput: "Needs input"
+            case .done: "Done"
+            case .error: "Error"
+            }
+        return source == .guess ? "\(name) (guess)" : name
     }
 }
 

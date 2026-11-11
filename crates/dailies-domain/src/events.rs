@@ -1,10 +1,11 @@
 //! What happens in the host as it runs, which shells show as it happens (architecture §4.1,
 //! §6): an environment's processes starting, crashing and stopping (EN-9), and a session's
-//! agent starting and exiting (AG-2). An agent terminal's output is never an event.
+//! agent starting and exiting (AG-2) and its agent state changing (AG-5). An agent
+//! terminal's output is never an event.
 
 use std::time::Duration;
 
-use crate::agent::AgentExit;
+use crate::agent::{AgentExit, SourcedState};
 use crate::environment::ProcessName;
 use crate::naming::SessionRef;
 
@@ -41,6 +42,9 @@ pub enum AgentChange {
     Started { pid: u32 },
     /// It exited: on its own, or because Dailies stopped it.
     Exited(AgentExit),
+    /// Its agent state changed: to a new state, a new source, or none, once Dailies
+    /// stopped it.
+    StateChanged(Option<SourcedState>),
 }
 
 /// Something that happened to one of a session's processes.

@@ -4,7 +4,10 @@
 use std::path::PathBuf;
 
 use dailies_agents::runner::AgentRunner;
-use dailies_domain::agent::{AgentDefinition, AgentExit, AgentOrigin, PromptArgument, built_ins};
+use dailies_domain::agent::{
+    AgentDefinition, AgentExit, AgentOrigin, AgentState, PromptArgument, SourcedState, StateSource,
+    built_ins,
+};
 use dailies_domain::database::DbRef;
 use dailies_domain::environment::ProcessName;
 use dailies_domain::events::{AgentChange, AgentEvent, Event, ProcessChange, ProcessEvent};
@@ -40,11 +43,13 @@ pub struct SessionView {
 
 impl SessionView {
     /// The view of `record`, whose processes run in `environment` when its environment is
-    /// up and whose agent ran last in `agent`, served by a proxy on `proxy_port`.
+    /// up and whose agent ran last in `agent`, in `agent_state`, served by a proxy on
+    /// `proxy_port`.
     pub(crate) fn new(
         record: &SessionRecord,
         environment: Option<&ProcessGroup>,
         agent: Option<&AgentRunner>,
+        agent_state: Option<SourcedState>,
         proxy_port: u16,
     ) -> Self {
         let SessionRecord { row, owned, ports } = record;
@@ -88,7 +93,7 @@ impl SessionView {
             agent: row
                 .agent
                 .as_ref()
-                .map(|session_agent| SessionAgentView::new(session_agent, agent)),
+                .map(|session_agent| SessionAgentView::new(session_agent, agent, agent_state)),
         }
     }
 
@@ -127,10 +132,18 @@ pub struct SessionAgentView {
     /// The agent definition's name, or its key once the definition was removed.
     pub name: String,
     pub run: AgentRunView,
+    /// What the agent is doing (AG-5): while it runs, and after it exited on its own.
+    /// `None` when it never started, or Dailies stopped it.
+    #[serde(default)]
+    pub state: Option<SourcedStateView>,
 }
 
 impl SessionAgentView {
-    fn new(agent: &SessionAgent, runner: Option<&AgentRunner>) -> Self {
+    fn new(
+        agent: &SessionAgent,
+        runner: Option<&AgentRunner>,
+        state: Option<SourcedState>,
+    ) -> Self {
         let name = agent.custom_name.clone().unwrap_or_else(|| {
             built_ins()
                 .into_iter()
@@ -148,8 +161,75 @@ impl SessionAgentView {
             key: agent.key.to_string(),
             name,
             run,
+            state: state.map(SourcedStateView::from),
         }
     }
+}
+
+/// An agent state with how it is known.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourcedStateView {
+    pub state: AgentStateView,
+    pub source: StateSourceView,
+}
+
+impl SourcedStateView {
+    /// `working`, or `needs input (guess)` for a guessed state.
+    pub fn describe(&self) -> String {
+        match self.source {
+            StateSourceView::Hooks => self.state.as_str().to_owned(),
+            StateSourceView::Guess => format!("{} (guess)", self.state.as_str()),
+        }
+    }
+}
+
+impl From<SourcedState> for SourcedStateView {
+    fn from(state: SourcedState) -> Self {
+        Self {
+            state: match state.state {
+                AgentState::Working => AgentStateView::Working,
+                AgentState::NeedsInput => AgentStateView::NeedsInput,
+                AgentState::Done => AgentStateView::Done,
+                AgentState::Error => AgentStateView::Error,
+            },
+            source: match state.source {
+                StateSource::Hooks => StateSourceView::Hooks,
+                StateSource::Guess => StateSourceView::Guess,
+            },
+        }
+    }
+}
+
+/// What a session's agent is doing (AG-5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentStateView {
+    Working,
+    /// It waits for the user.
+    NeedsInput,
+    Done,
+    Error,
+}
+
+impl AgentStateView {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Working => "working",
+            Self::NeedsInput => "needs input",
+            Self::Done => "done",
+            Self::Error => "error",
+        }
+    }
+}
+
+/// How an agent state is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StateSourceView {
+    /// Reported by the agent's own hooks.
+    Hooks,
+    /// Guessed from the agent's output.
+    Guess,
 }
 
 /// Whether a session's agent runs.
@@ -299,6 +379,12 @@ pub enum EventView {
         code: Option<i32>,
         status: String,
     },
+    /// The agent state of `session` changed: to `state`, or to none once Dailies stopped
+    /// its agent.
+    AgentStateChanged {
+        session: String,
+        state: Option<SourcedStateView>,
+    },
 }
 
 impl From<Event> for EventView {
@@ -313,6 +399,10 @@ impl From<Event> for EventView {
                         session,
                         code: exit.code,
                         status: exit.to_string(),
+                    },
+                    AgentChange::StateChanged(state) => Self::AgentStateChanged {
+                        session,
+                        state: state.map(SourcedStateView::from),
                     },
                 }
             }

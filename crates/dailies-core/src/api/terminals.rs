@@ -1,12 +1,15 @@
 //! A session's agent and its agent terminal (SE-10, AG-2): starting and stopping the agent,
-//! and viewers that read the terminal's output, type into it and resize it. Viewers are
-//! for shells in the host's process only; the control endpoint serves start and stop.
+//! viewers that read the terminal's output, type into it and resize it, and the hook events
+//! that report the agent's state (AG-5). Viewers are for shells in the host's process
+//! only; the control endpoint serves start and stop, and the agent's hooks.
 
+use dailies_agents::hooks;
 use dailies_agents::pty::TerminalSize;
 use dailies_agents::runner::{AgentRunner, TerminalChunk, Viewer};
 use dailies_domain::naming::SessionRef;
 
-use super::{ApiError, Core, parse};
+use super::{ApiError, Core, ErrorKind, parse};
+use crate::agent_states::HookLaunch;
 use crate::view_models::{SessionView, TerminalOutputView};
 use crate::workflows::agent;
 
@@ -24,13 +27,14 @@ impl Core {
 
     /// Stops the agent of the session `reference` names: SIGHUP, then SIGKILL after a
     /// grace period. Its environment keeps running, and its agent terminal keeps its
-    /// output. Refused when the agent isn't running.
+    /// output; it has no agent state any more. Refused when the agent isn't running.
     pub async fn stop_agent(&self, reference: &str) -> Result<SessionView, ApiError> {
         let reference: SessionRef = parse(reference)?;
         let record = self.record(&reference).await?;
         let runner = self.agent_runners().get(&record.row.id).cloned();
         match runner {
             Some(runner) if runner.exit().is_none() => {
+                self.agent_states.clear(record.row.id);
                 runner.stop().await;
             }
             _ if record.row.agent.is_none() => {
@@ -63,6 +67,38 @@ impl Core {
             viewer: runner.attach(),
             input: TerminalInput { runner },
         })
+    }
+}
+
+impl Core {
+    /// The running launch of the agent of the session `reference` names, if `presented`
+    /// is its hook token. Refused as unauthorized otherwise, whatever the reason, so a
+    /// caller learns nothing about the session.
+    pub(crate) fn hook_launch(
+        &self,
+        reference: &str,
+        presented: &str,
+    ) -> Result<HookLaunch, ApiError> {
+        reference
+            .parse::<SessionRef>()
+            .ok()
+            .and_then(|reference| self.agent_states.hook_launch(&reference, presented))
+            .ok_or_else(|| {
+                ApiError::new(
+                    ErrorKind::Unauthorized,
+                    "the hook token is missing or wrong, or its agent isn't running",
+                )
+            })
+    }
+
+    /// Takes a Claude Code hook event's JSON `input` from the agent of `launch` (AG-5): the
+    /// events that say what the agent is doing change its agent state. Anything else,
+    /// input that isn't a hook event included, changes nothing.
+    pub(crate) fn report_agent_hook(&self, launch: HookLaunch, input: &[u8]) {
+        if let Some(state) = hooks::state_after(input) {
+            self.agent_states
+                .update(launch.session, launch.launch, state);
+        }
     }
 }
 

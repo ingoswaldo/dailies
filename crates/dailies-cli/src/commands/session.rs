@@ -7,7 +7,7 @@ use anyhow::bail;
 use dailies_core::api::{BeforeDelete, ErrorKind};
 use dailies_core::client::{ClientError, ControlClient};
 use dailies_core::view_models::{
-    ListingView, LossView, LossesView, OwnedView, SessionStatus, SessionView,
+    ListingView, LossView, LossesView, OwnedView, SessionStatus, SessionView, SourcedStateView,
 };
 
 use crate::output;
@@ -86,7 +86,14 @@ fn watch_startup(client: &ControlClient, session: SessionView) -> anyhow::Result
     Ok(session)
 }
 
-/// The status, URL, worktree and process ports of `session`, one per line.
+/// `dailies session show <project>/<slug>`.
+pub(crate) fn show(reference: &str) -> anyhow::Result<()> {
+    let session = super::client()?.session(reference)?;
+    output::line(&session.reference())?;
+    details(&session)
+}
+
+/// The status, URL, worktree, agent and process ports of `session`, one per line.
 fn details(session: &SessionView) -> anyhow::Result<()> {
     output::line(&format!("  status    {}", session.status.as_str()))?;
     let url = session
@@ -101,6 +108,9 @@ fn details(session: &SessionView) -> anyhow::Result<()> {
             agent.name,
             agent.run.describe()
         ))?;
+        if let Some(state) = &agent.state {
+            output::line(&format!("  state     {}", state.describe()))?;
+        }
     }
     for process in &session.processes {
         output::line(&format!("  {:<9} port {}", process.name, process.port))?;
@@ -115,7 +125,7 @@ pub(crate) fn list() -> anyhow::Result<()> {
         output::line("No sessions.")?;
         return Ok(());
     }
-    let rows: Vec<[String; 5]> = sessions
+    let rows: Vec<[String; 6]> = sessions
         .iter()
         .map(|session| {
             [
@@ -125,13 +135,21 @@ pub(crate) fn list() -> anyhow::Result<()> {
                     || "-".to_owned(),
                     |agent| format!("{} {}", agent.key, agent.run.describe()),
                 ),
+                session
+                    .agent
+                    .as_ref()
+                    .and_then(|agent| agent.state.as_ref())
+                    .map_or_else(|| "-".to_owned(), SourcedStateView::describe),
                 session.url.clone().unwrap_or_else(|| "-".to_owned()),
                 session.branch.clone(),
             ]
         })
         .collect();
-    let mut lines =
-        output::table(["SESSION", "STATUS", "AGENT", "URL", "BRANCH"], &rows).into_iter();
+    let mut lines = output::table(
+        ["SESSION", "STATUS", "AGENT", "AGENT STATE", "URL", "BRANCH"],
+        &rows,
+    )
+    .into_iter();
     if let Some(header) = lines.next() {
         output::line(&header)?;
     }
