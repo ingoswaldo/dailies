@@ -69,6 +69,7 @@ async fn start_now(
         core.store
             .run(move |store| store.set_broken(id, Some(&recorded)))
             .await?;
+        core.refresh_status(reference).await;
         return Err(ApiError::new(
             ErrorKind::Failed,
             format!("starting {reference} failed: {broken}"),
@@ -85,7 +86,9 @@ async fn start_now(
     core.environments().insert(session.id, processes);
     info!(session = %reference, "started a worktree session");
     // Read again: a process that had no port yet has one now.
-    core.record(reference).await
+    let record = core.record(reference).await?;
+    core.publish_status(&record);
+    Ok(record)
 }
 
 /// Runs the session's `before_start` hooks, then its processes, and routes its session URL.
@@ -155,7 +158,9 @@ pub(crate) async fn stop(core: &Core, reference: &SessionRef) -> Result<SessionR
     }
     record_stopped(core, session.id).await?;
     info!(session = %reference, "stopped a worktree session");
-    core.record(reference).await
+    let record = core.record(reference).await?;
+    core.publish_status(&record);
+    Ok(record)
 }
 
 /// Only a session whose setup finished has an environment to stop or start.

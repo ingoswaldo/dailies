@@ -31,7 +31,7 @@ async fn a_projects_config_is_its_stack_preset_under_its_own_files() {
         "[database.admin]\npassword_env = \"DB_ROOT_PASSWORD\"\n",
     )
     .unwrap();
-    host.core().add_project(&repo).await.unwrap();
+    host.core().add_project(&repo, None).await.unwrap();
 
     let config = host.core().config("shop").await.unwrap();
 
@@ -65,7 +65,7 @@ async fn the_laravel_preset_installs_with_the_package_manager_of_the_lockfile_in
     let repo = host.repo("shop");
     std::fs::write(repo.join("pnpm-lock.yaml"), "lockfileVersion: '9.0'\n").unwrap();
     support::commit_config(&repo, "stack = \"laravel\"\n");
-    host.core().add_project(&repo).await.unwrap();
+    host.core().add_project(&repo, None).await.unwrap();
 
     let config = host.core().config("shop").await.unwrap();
 
@@ -86,7 +86,7 @@ async fn an_unknown_key_is_refused_with_the_path_and_line_of_its_file() {
         &repo,
         "stack = \"laravel\"\n\n[databse]\nmode = \"clone\"\n",
     );
-    host.core().add_project(&repo).await.unwrap();
+    host.core().add_project(&repo, None).await.unwrap();
 
     let error = host.core().config("shop").await.unwrap_err();
 
@@ -109,7 +109,7 @@ async fn an_unknown_placeholder_in_the_local_file_is_refused_naming_that_file() 
         "[env.set]\nAPP_URL = \"{{urll}}\"\n",
     )
     .unwrap();
-    host.core().add_project(&repo).await.unwrap();
+    host.core().add_project(&repo, None).await.unwrap();
 
     let error = host.core().config("shop").await.unwrap_err();
 
@@ -128,7 +128,7 @@ async fn an_uncommitted_dailies_toml_is_shown_with_a_note_that_new_sessions_wont
     let host = TestHost::start().await;
     let repo = host.repo("shop");
     std::fs::write(repo.join(".dailies.toml"), "stack = \"laravel\"\n").unwrap();
-    host.core().add_project(&repo).await.unwrap();
+    host.core().add_project(&repo, None).await.unwrap();
 
     let config = host.core().config("shop").await.unwrap();
 
@@ -153,7 +153,7 @@ async fn a_committed_dailies_toml_is_shown_without_a_note() {
     let host = TestHost::start().await;
     let repo = host.repo("shop");
     support::commit_config(&repo, "stack = \"laravel\"\n");
-    host.core().add_project(&repo).await.unwrap();
+    host.core().add_project(&repo, None).await.unwrap();
 
     let config = host.core().config("shop").await.unwrap();
 
@@ -164,7 +164,7 @@ async fn a_committed_dailies_toml_is_shown_without_a_note() {
 async fn a_project_without_config_files_sets_nothing() {
     let host = TestHost::start().await;
     let repo = host.repo("bare");
-    host.core().add_project(&repo).await.unwrap();
+    host.core().add_project(&repo, None).await.unwrap();
 
     let config = host.core().config("bare").await.unwrap();
 

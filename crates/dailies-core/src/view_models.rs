@@ -1,6 +1,8 @@
 //! What the API returns: plain data for shells and clients, never domain types
 //! (architecture §4.10).
 
+mod overview;
+
 use std::path::PathBuf;
 
 use dailies_agents::runner::AgentRunner;
@@ -10,14 +12,19 @@ use dailies_domain::agent::{
 };
 use dailies_domain::database::DbRef;
 use dailies_domain::environment::ProcessName;
-use dailies_domain::events::{AgentChange, AgentEvent, Event, ProcessChange, ProcessEvent};
+use dailies_domain::events::{
+    AgentChange, AgentEvent, Event, ProcessChange, ProcessEvent, ProjectChange, ProjectEvent,
+    SessionChange, SessionEvent,
+};
 use dailies_domain::policies::destructive::{Commit, Listing, Loss};
-use dailies_domain::session::{OwnedResource, ResourceKind, SetupState};
+use dailies_domain::session::{self, OwnedResource, ResourceKind, SetupState};
 use dailies_domain::session_url::SessionHost;
 use serde::{Deserialize, Serialize};
 
 use crate::procs::{Crash, LineSource, LogLine, ProcessGroup};
 use crate::store::{ProjectRow, SessionAgent, SessionRecord};
+
+pub use overview::*;
 
 /// A worktree session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,15 +61,7 @@ impl SessionView {
     ) -> Self {
         let SessionRecord { row, owned, ports } = record;
         let crashes = environment.map(ProcessGroup::crashes).unwrap_or_default();
-        let status = match (row.setup, environment) {
-            (SetupState::Creating, _) => SessionStatus::Creating,
-            (SetupState::Failed, _) => SessionStatus::Failed,
-            (SetupState::Ready, Some(group)) if group.is_empty() => SessionStatus::NoProcesses,
-            (SetupState::Ready, Some(_)) if !crashes.is_empty() => SessionStatus::Crashing,
-            (SetupState::Ready, Some(_)) => SessionStatus::Running,
-            (SetupState::Ready, None) if row.broken.is_some() => SessionStatus::Broken,
-            (SetupState::Ready, None) => SessionStatus::Stopped,
-        };
+        let status = SessionStatus::from(session_status(record, environment));
         let url = owned
             .iter()
             .any(|resource| resource.kind == ResourceKind::Route)
@@ -100,6 +99,25 @@ impl SessionView {
     /// `<project>/<slug>`, the way commands name the session.
     pub fn reference(&self) -> String {
         format!("{}/{}", self.project, self.slug)
+    }
+}
+
+/// Where the session `record` holds is in its life, with its processes in `environment`
+/// when its environment is up.
+pub(crate) fn session_status(
+    record: &SessionRecord,
+    environment: Option<&ProcessGroup>,
+) -> session::SessionStatus {
+    use session::SessionStatus as Status;
+    let row = &record.row;
+    match (row.setup, environment) {
+        (SetupState::Creating, _) => Status::Creating,
+        (SetupState::Failed, _) => Status::Failed,
+        (SetupState::Ready, Some(group)) if group.is_empty() => Status::NoProcesses,
+        (SetupState::Ready, Some(group)) if !group.crashes().is_empty() => Status::Crashing,
+        (SetupState::Ready, Some(_)) => Status::Running,
+        (SetupState::Ready, None) if row.broken.is_some() => Status::Broken,
+        (SetupState::Ready, None) => Status::Stopped,
     }
 }
 
@@ -304,6 +322,21 @@ pub enum SessionStatus {
     Failed,
 }
 
+impl From<session::SessionStatus> for SessionStatus {
+    fn from(status: session::SessionStatus) -> Self {
+        use session::SessionStatus as Domain;
+        match status {
+            Domain::Creating => Self::Creating,
+            Domain::Running => Self::Running,
+            Domain::Crashing => Self::Crashing,
+            Domain::NoProcesses => Self::NoProcesses,
+            Domain::Stopped => Self::Stopped,
+            Domain::Broken => Self::Broken,
+            Domain::Failed => Self::Failed,
+        }
+    }
+}
+
 impl SessionStatus {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -342,6 +375,22 @@ pub struct ProcessView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EventView {
+    /// The project `project` was added.
+    ProjectAdded { project: String },
+    /// The main checkout URL of `project` was set to `url`, or cleared.
+    MainCheckoutUrlChanged {
+        project: String,
+        url: Option<String>,
+    },
+    /// The worktree session `session` (`<project>/<slug>`) was created; its setup starts.
+    SessionCreated { session: String },
+    /// The session status of `session` changed to `status`.
+    SessionStatusChanged {
+        session: String,
+        status: SessionStatus,
+    },
+    /// The session `session` was cut, and is gone.
+    SessionCut { session: String },
     /// A process of `session` (`<project>/<slug>`) started, or started again.
     ProcessStarted {
         session: String,
@@ -390,6 +439,27 @@ pub enum EventView {
 impl From<Event> for EventView {
     fn from(event: Event) -> Self {
         match event {
+            Event::Project(ProjectEvent { project, change }) => {
+                let project = project.to_string();
+                match change {
+                    ProjectChange::Added => Self::ProjectAdded { project },
+                    ProjectChange::MainCheckoutUrlChanged(url) => Self::MainCheckoutUrlChanged {
+                        project,
+                        url: url.map(|url| url.to_string()),
+                    },
+                }
+            }
+            Event::Session(SessionEvent { session, change }) => {
+                let session = session.to_string();
+                match change {
+                    SessionChange::Created => Self::SessionCreated { session },
+                    SessionChange::StatusChanged(status) => Self::SessionStatusChanged {
+                        session,
+                        status: status.into(),
+                    },
+                    SessionChange::Cut => Self::SessionCut { session },
+                }
+            }
             Event::Process(event) => event.into(),
             Event::Agent(AgentEvent { session, change }) => {
                 let session = session.to_string();
@@ -676,6 +746,9 @@ pub struct ProjectView {
     pub name: String,
     /// The main checkout.
     pub path: PathBuf,
+    /// Where the user's own setup serves the main checkout, if they said.
+    #[serde(default)]
+    pub main_checkout_url: Option<String>,
 }
 
 impl From<&ProjectRow> for ProjectView {
@@ -683,6 +756,7 @@ impl From<&ProjectRow> for ProjectView {
         Self {
             name: project.name.to_string(),
             path: project.path.clone(),
+            main_checkout_url: project.main_checkout_url.as_ref().map(ToString::to_string),
         }
     }
 }

@@ -498,7 +498,7 @@ async fn a_folder_that_leads_out_of_the_worktree_through_a_symlink_on_the_branch
         &repo,
         &pair("package-lock.json", "frontend/node_modules", "exit 1"),
     );
-    host.core().add_project(&repo).await.unwrap();
+    host.core().add_project(&repo, None).await.unwrap();
     // The main checkout has a real folder there instead, so there is one to clone.
     fs::remove_file(repo.join("frontend")).unwrap();
     write(

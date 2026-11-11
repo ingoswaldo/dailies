@@ -106,7 +106,7 @@ async fn host() -> TestHost {
         .unwrap();
     let repo = host.repo("shop");
     commit_config(&repo, "[processes]\nworker = \"exec sleep 60\"\n");
-    host.core().add_project(&repo).await.unwrap();
+    host.core().add_project(&repo, None).await.unwrap();
     host
 }
 
@@ -625,4 +625,92 @@ async fn a_session_without_an_agent_has_no_agent_state() {
         .unwrap();
 
     assert!(session.agent.is_none());
+}
+
+/// The sessions the overview lists as needing input, in its order.
+async fn needing_input(host: &TestHost) -> Vec<(String, String)> {
+    host.core()
+        .overview()
+        .await
+        .unwrap()
+        .needing_input
+        .into_iter()
+        .map(|entry| (entry.session, entry.message))
+        .collect()
+}
+
+#[tokio::test]
+async fn sessions_that_need_input_are_listed_oldest_first_until_they_work_again() {
+    let host = host().await;
+    let mut viewers = Vec::new();
+    for branch in ["feat-a", "feat-b"] {
+        host.core()
+            .create_session("shop", branch, Some("claude-code"), Some("go"))
+            .await
+            .unwrap();
+        let mut viewer = Viewer::attach(&host, &format!("shop/{branch}")).await;
+        viewer.read_until(0, "ready").await;
+        viewers.push(viewer);
+    }
+    let permission = r#"{"hook_event_name":"PermissionRequest","tool_name":"Bash"}"#;
+    let working = r#"{"hook_event_name":"PostToolUse","tool_name":"Bash"}"#;
+    assert_eq!(needing_input(&host).await, []);
+
+    assert_eq!(viewers[1].post(permission).await, "200");
+    assert_eq!(viewers[0].post(permission).await, "200");
+
+    assert_eq!(
+        needing_input(&host).await,
+        [
+            (
+                "shop/feat-b".to_owned(),
+                "shop / feat-b — Claude Code needs your input".to_owned()
+            ),
+            (
+                "shop/feat-a".to_owned(),
+                "shop / feat-a — Claude Code needs your input".to_owned()
+            ),
+        ]
+    );
+    let overview = host.core().overview().await.unwrap();
+    let row = &overview.projects[0].sessions[0];
+    assert_eq!(
+        (row.agent.as_str(), row.state.label.as_str()),
+        ("Claude Code", "Needs input")
+    );
+
+    assert_eq!(viewers[1].post(working).await, "200");
+
+    let left: Vec<String> = needing_input(&host)
+        .await
+        .into_iter()
+        .map(|(s, _)| s)
+        .collect();
+    assert_eq!(left, ["shop/feat-a"]);
+}
+
+#[tokio::test]
+async fn a_guessed_need_for_input_says_the_agent_may_need_it() {
+    let host = host().await;
+    host.core()
+        .create_session("shop", "feat-x", Some("fake"), None)
+        .await
+        .unwrap();
+    let mut viewer = Viewer::attach(&host, "shop/feat-x").await;
+    viewer.read_until(0, "ready").await;
+
+    // It goes quiet after its output, so it is guessed to need input again.
+    let entry = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let overview = host.core().overview().await.unwrap();
+            if let Some(entry) = overview.needing_input.into_iter().next() {
+                return entry;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the session was never listed as needing input");
+    assert!(entry.guess);
+    assert_eq!(entry.message, "shop / feat-x — Fake may need your input");
 }

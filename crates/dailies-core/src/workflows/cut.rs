@@ -186,6 +186,7 @@ pub(crate) async fn run(
         core.store
             .run(move |store| store.delete_session(id))
             .await?;
+        core.publish_cut(id, reference);
         info!(session = %reference, "cut a worktree session");
     } else {
         let problem = format!(
@@ -198,6 +199,7 @@ pub(crate) async fn run(
                 store.set_broken(id, Some(&problem))
             })
             .await?;
+        core.refresh_status(reference).await;
     }
     Ok(outcome)
 }

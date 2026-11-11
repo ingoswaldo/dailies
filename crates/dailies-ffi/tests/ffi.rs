@@ -102,10 +102,20 @@ async fn a_listener_receives_the_events_of_a_session_whose_process_prints_and_ex
         .await
         .unwrap();
 
-    let event = tokio::task::spawn_blocking(move || events.recv_timeout(Duration::from_secs(10)))
-        .await
-        .unwrap()
-        .expect("no event within ten seconds");
+    let event = tokio::task::spawn_blocking(move || {
+        loop {
+            let event = events.recv_timeout(Duration::from_secs(10))?;
+            if matches!(
+                event,
+                EventView::ProcessStarted { .. } | EventView::ProcessCrashed { .. }
+            ) {
+                return Ok::<_, mpsc::RecvTimeoutError>(event);
+            }
+        }
+    })
+    .await
+    .unwrap()
+    .expect("no process event within ten seconds");
     let (EventView::ProcessStarted {
         session, process, ..
     }

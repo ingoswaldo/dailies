@@ -24,10 +24,12 @@ use crate::DailiesHome;
 use crate::api::{AgentEdit, ApiError, BeforeDelete, NewAgent};
 use crate::host::lock::HostInfo;
 use crate::proxy::auth::Token;
-use crate::proxy::control::{self, AddProject, CreateSession, Cut, LogsQuery, Restart};
+use crate::proxy::control::{
+    self, AddProject, CreateSession, Cut, LogsQuery, Restart, SetMainCheckoutUrl,
+};
 use crate::view_models::{
-    AgentView, ConfigView, CutView, LogsView, LossesView, ProjectView, QuitView, SessionView,
-    TrustView,
+    AgentView, ConfigView, CutView, LogsView, LossesView, OverviewView, ProjectView, QuitView,
+    SessionView, TrustView,
 };
 
 /// A connection to the host that runs on a `DAILIES_HOME`.
@@ -57,12 +59,42 @@ impl ControlClient {
         })
     }
 
-    /// Adds the git repository at `path` as a project. A relative `path` is taken from this
-    /// process's current directory, not the host's.
-    pub fn add_project(&self, path: &Path) -> Result<ProjectView, ClientError> {
+    /// Adds the git repository at `path` as a project, with `main_checkout_url` if given. A
+    /// relative `path` is taken from this process's current directory, not the host's.
+    pub fn add_project(
+        &self,
+        path: &Path,
+        main_checkout_url: Option<&str>,
+    ) -> Result<ProjectView, ClientError> {
         let path = std::path::absolute(path)
             .map_err(|source| ClientError::io("could not resolve the path", source))?;
-        self.call(Method::POST, control::PROJECTS, Some(&AddProject { path }))
+        let body = AddProject {
+            path,
+            url: main_checkout_url.map(str::to_owned),
+        };
+        self.call(Method::POST, control::PROJECTS, Some(&body))
+    }
+
+    /// Sets `project`'s main checkout URL to `url`, or clears it when `url` is `None`.
+    pub fn set_main_checkout_url(
+        &self,
+        project: &str,
+        url: Option<&str>,
+    ) -> Result<ProjectView, ClientError> {
+        let project: ProjectName = project.parse().map_err(invalid_name)?;
+        let body = SetMainCheckoutUrl {
+            url: url.map(str::to_owned),
+        };
+        self.call(
+            Method::PUT,
+            &control::main_checkout_url_path(project.as_str()),
+            Some(&body),
+        )
+    }
+
+    /// Every project with its main checkout and sessions, and the sessions needing input.
+    pub fn overview(&self) -> Result<OverviewView, ClientError> {
+        self.call(Method::GET, control::OVERVIEW, None::<&()>)
     }
 
     /// The effective config of `project`, with where each value came from (PR-5).

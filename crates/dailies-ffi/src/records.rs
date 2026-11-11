@@ -323,6 +323,23 @@ impl From<view_models::ProjectView> for ProjectView {
 /// Something that happened in the host.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum EventView {
+    ProjectAdded {
+        project: String,
+    },
+    MainCheckoutUrlChanged {
+        project: String,
+        url: Option<String>,
+    },
+    SessionCreated {
+        session: String,
+    },
+    SessionStatusChanged {
+        session: String,
+        status: SessionStatus,
+    },
+    SessionCut {
+        session: String,
+    },
     ProcessStarted {
         session: String,
         process: String,
@@ -364,6 +381,16 @@ impl From<view_models::EventView> for EventView {
     fn from(event: view_models::EventView) -> Self {
         use view_models::EventView as Core;
         match event {
+            Core::ProjectAdded { project } => Self::ProjectAdded { project },
+            Core::MainCheckoutUrlChanged { project, url } => {
+                Self::MainCheckoutUrlChanged { project, url }
+            }
+            Core::SessionCreated { session } => Self::SessionCreated { session },
+            Core::SessionStatusChanged { session, status } => Self::SessionStatusChanged {
+                session,
+                status: status.into(),
+            },
+            Core::SessionCut { session } => Self::SessionCut { session },
             Core::ProcessStarted {
                 session,
                 process,

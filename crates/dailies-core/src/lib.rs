@@ -19,6 +19,7 @@ mod home;
 pub mod host;
 mod procs;
 mod proxy;
+mod session_events;
 mod store;
 pub mod view_models;
 mod workflows;

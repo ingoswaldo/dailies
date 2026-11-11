@@ -239,7 +239,7 @@ pub async fn project(host: &TestHost, name: &str, ignored: &[&str], config: &str
     let repo = host.repo(name);
     fs::write(repo.join(".gitignore"), ignored.join("\n") + "\n").unwrap();
     commit_config(&repo, config);
-    host.core().add_project(&repo).await.unwrap();
+    host.core().add_project(&repo, None).await.unwrap();
     repo
 }
 
@@ -334,7 +334,7 @@ pub async fn worker_port_while_listening_on(
     let host = TestHost::start().await;
     let repo = host.repo(project);
     commit_config(&repo, "[processes]\nworker = \"exec sleep 60\"\n");
-    host.core().add_project(&repo).await.unwrap();
+    host.core().add_project(&repo, None).await.unwrap();
     let preferred = dailies_domain::environment::preferred_port(
         &project.parse().unwrap(),
         &"feat-x".parse().unwrap(),

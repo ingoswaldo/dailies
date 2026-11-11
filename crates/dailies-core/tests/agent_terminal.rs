@@ -67,7 +67,7 @@ async fn add_fake_agent(host: &TestHost, script: &str) {
 async fn worker_project(host: &TestHost) {
     let repo = host.repo("shop");
     commit_config(&repo, "[processes]\nworker = \"exec sleep 60\"\n");
-    host.core().add_project(&repo).await.unwrap();
+    host.core().add_project(&repo, None).await.unwrap();
 }
 
 /// A host with the fake agent and the `shop` project.
@@ -472,7 +472,7 @@ async fn starting_the_agent_while_the_session_is_being_set_up_is_refused() {
         &repo,
         "[processes]\nweb = \"exec sleep 60\"\nworker = \"echo $$ > worker.pid; exec sleep 60\"\n",
     );
-    host.core().add_project(&repo).await.unwrap();
+    host.core().add_project(&repo, None).await.unwrap();
     let home = DailiesHome::new(host.home());
     let _create = tokio::task::spawn_blocking(move || {
         ControlClient::connect(&home)
@@ -508,7 +508,7 @@ async fn the_agent_of_a_session_whose_setup_failed_starts_anyway_with_the_first_
     let repo = host.repo("shop");
     // web exits at once, so the setup fails.
     commit_config(&repo, "[processes]\nweb = \"exit 1\"\n");
-    host.core().add_project(&repo).await.unwrap();
+    host.core().add_project(&repo, None).await.unwrap();
     host.core()
         .create_session("shop", "feat-x", Some("fake"), Some("fix the cart"))
         .await

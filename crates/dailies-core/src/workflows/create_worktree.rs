@@ -127,6 +127,7 @@ pub(crate) async fn run(
             })
             .await?
     };
+    core.publish_created(&session);
 
     let reference = SessionRef {
         project: name.clone(),
@@ -136,12 +137,14 @@ pub(crate) async fn run(
         Ok(processes) => {
             core.environments().insert(session.id, processes);
             set_setup(core, session.id, SetupState::Ready, None).await?;
+            core.refresh_status(&reference).await;
             info!(session = %reference, "created a worktree session");
         }
         Err(failure) => {
             let message = Chain(&failure).to_string();
             warn!(session = %reference, error = %message, "setting up a worktree session failed");
             set_setup(core, session.id, SetupState::Failed, Some(message.clone())).await?;
+            core.refresh_status(&reference).await;
             return Err(ApiError::new(
                 ErrorKind::Failed,
                 format!(

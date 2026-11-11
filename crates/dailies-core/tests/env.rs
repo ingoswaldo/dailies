@@ -160,7 +160,7 @@ async fn an_env_file_whose_folder_leads_out_of_the_worktree_is_refused_and_left_
         &repo,
         "[env]\nfile = \"config/.env\"\n\n[env.set]\nAPP_URL = \"{{url}}\"\n",
     );
-    host.core().add_project(&repo).await.unwrap();
+    host.core().add_project(&repo, None).await.unwrap();
 
     let error = host
         .core()

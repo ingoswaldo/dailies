@@ -200,7 +200,7 @@ impl DailiesCore {
     /// Adds the git repository at `path` as a project.
     pub async fn add_project(&self, path: String) -> Result<ProjectView, CoreError> {
         core_call!(self, |core| Ok(core
-            .add_project(path.as_ref())
+            .add_project(path.as_ref(), None)
             .await?
             .into()))
     }
