@@ -173,7 +173,7 @@ private struct SessionCardRow: View {
                         Text(session.name).font(.headline).lineLimit(1)
                         Text(session.mode).font(.caption).foregroundStyle(.secondary)
                     }
-                    Text([session.agent, session.url].compactMap { $0 }.joined(separator: " · "))
+                    Text([session.detail, session.url].compactMap { $0 }.joined(separator: " · "))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
