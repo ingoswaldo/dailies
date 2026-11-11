@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::ffi::OsString;
+use std::fmt;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
@@ -33,8 +34,9 @@ impl TerminalSize {
     }
 }
 
-/// What to run in the terminal, and how.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What to run in the terminal, and how. Its `Debug` names the variables but hides their
+/// values, which can hold a hook token (rule obs-no-sensitive-data).
+#[derive(Clone, PartialEq, Eq)]
 pub struct PtyCommand {
     /// The program, as an absolute path.
     pub program: PathBuf,
@@ -44,6 +46,17 @@ pub struct PtyCommand {
     pub dir: PathBuf,
     /// Exactly the variables it runs with.
     pub env: BTreeMap<OsString, OsString>,
+}
+
+impl fmt::Debug for PtyCommand {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PtyCommand")
+            .field("program", &self.program)
+            .field("arguments", &self.arguments)
+            .field("dir", &self.dir)
+            .field("env", &self.env.keys().collect::<Vec<_>>())
+            .finish()
+    }
 }
 
 /// A program running in a pseudo-terminal, with the terminal's ends.
@@ -111,4 +124,27 @@ pub(crate) fn spawn(command: &PtyCommand, size: TerminalSize) -> Result<Pty, Pty
         writer,
         pid,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_commands_debug_names_its_variables_but_never_shows_their_values() {
+        let command = PtyCommand {
+            program: PathBuf::from("/bin/claude"),
+            arguments: vec!["--settings".to_owned()],
+            dir: PathBuf::from("/tmp"),
+            env: BTreeMap::from([(
+                OsString::from("DAILIES_HOOK_TOKEN"),
+                OsString::from("s3cr3t-hook-token"),
+            )]),
+        };
+
+        let debug = format!("{command:?}");
+
+        assert!(debug.contains("DAILIES_HOOK_TOKEN"), "{debug}");
+        assert!(!debug.contains("s3cr3t"), "{debug}");
+    }
 }
