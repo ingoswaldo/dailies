@@ -476,3 +476,7 @@ private struct Chip: View {
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
+
+#Preview("New session") {
+    NewSessionDialog(model: PreviewData.model(), project: "shop")
+}

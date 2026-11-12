@@ -87,6 +87,13 @@ public final class HostModel {
 
     public init() {}
 
+    #if DEBUG
+    /// A model already showing `snapshot`, with no host or core: for previews.
+    public init(previewing snapshot: Snapshot) {
+        state = .running(snapshot)
+    }
+    #endif
+
     /// Until `start()` returns.
     public var isStarting: Bool {
         if case .starting = state { true } else { false }

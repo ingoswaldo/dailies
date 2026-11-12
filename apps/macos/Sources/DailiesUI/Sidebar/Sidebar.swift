@@ -100,3 +100,8 @@ private struct SessionSidebarRow: View {
         .accessibilityValue(session.state.label)
     }
 }
+
+#Preview("Sidebar") {
+    Sidebar(model: PreviewData.model(), overview: PreviewData.overview)
+        .frame(width: 260, height: 420)
+}

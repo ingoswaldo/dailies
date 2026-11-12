@@ -60,3 +60,9 @@ struct SetupBanner: View {
         }
     }
 }
+
+#Preview("Setup failed") {
+    SetupBanner(model: PreviewData.model(), session: PreviewData.failedSession)
+        .padding()
+        .frame(width: 600)
+}

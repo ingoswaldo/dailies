@@ -61,3 +61,11 @@ struct AgentTab: View {
         }
     }
 }
+
+#Preview("Agent tab") {
+    let model = PreviewData.model()
+    AgentTab(model: model, session: PreviewData.session)
+        .environment(TerminalStore(model: model))
+        .padding()
+        .frame(width: 800, height: 500)
+}

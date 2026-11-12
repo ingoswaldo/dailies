@@ -276,3 +276,7 @@ struct AddProjectDialog: View {
         }
     }
 }
+
+#Preview("Add project") {
+    AddProjectDialog(model: PreviewData.model())
+}

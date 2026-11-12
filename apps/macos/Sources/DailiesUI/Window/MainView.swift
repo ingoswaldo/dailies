@@ -80,3 +80,9 @@ public struct MainView: View {
         }
     }
 }
+
+#Preview("Main window") {
+    let model = PreviewData.model()
+    MainView(model: model)
+        .environment(TerminalStore(model: model))
+}

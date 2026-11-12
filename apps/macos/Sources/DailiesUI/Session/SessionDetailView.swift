@@ -35,3 +35,10 @@ struct SessionDetailView: View {
         }
     }
 }
+
+#Preview("Session") {
+    let model = PreviewData.model()
+    SessionDetailView(model: model, session: PreviewData.session)
+        .environment(TerminalStore(model: model))
+        .frame(width: 900, height: 600)
+}

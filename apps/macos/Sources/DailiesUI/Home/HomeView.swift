@@ -205,3 +205,13 @@ private struct SessionCardRow: View {
         .buttonStyle(.plain)
     }
 }
+
+#Preview("Home") {
+    HomeView(model: PreviewData.model(), overview: PreviewData.overview)
+        .frame(width: 900, height: 600)
+}
+
+#Preview("Home, no projects") {
+    HomeView(model: PreviewData.model(), overview: OverviewView(projects: [], needingInput: []))
+        .frame(width: 900, height: 400)
+}

@@ -37,3 +37,10 @@ public struct MenuBarMenu: View {
         }
     }
 }
+
+#Preview("Menu-bar menu") {
+    VStack(alignment: .leading) {
+        MenuBarMenu(model: PreviewData.model())
+    }
+    .padding()
+}

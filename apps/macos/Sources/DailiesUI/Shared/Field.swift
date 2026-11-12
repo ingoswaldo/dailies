@@ -19,3 +19,10 @@ struct Field<Content: View>: View {
         }
     }
 }
+
+#Preview("Field") {
+    Field(label: "Branch", problem: "A branch named main already exists.") {
+        Text("main")
+    }
+    .padding()
+}

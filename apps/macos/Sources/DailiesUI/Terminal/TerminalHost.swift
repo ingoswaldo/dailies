@@ -29,3 +29,8 @@ struct TerminalHost: NSViewRepresentable {
         DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
     }
 }
+
+#Preview("Terminal") {
+    TerminalHost(terminal: TerminalStore(model: PreviewData.model()).terminal(for: "shop/checkout-v2"))
+        .frame(width: 600, height: 300)
+}

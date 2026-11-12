@@ -177,3 +177,15 @@ private struct OriginChip: View {
         }
     }
 }
+
+#Preview("Config panels") {
+    HStack(alignment: .top, spacing: 16) {
+        ConfigFilePanel(
+            file: ConfigFileView(text: "stack = \"laravel\"\n", isExisting: false, isWritten: true), stack: "laravel")
+        EffectiveConfigPanel(
+            text: "[app]\nurl = \"https://shop.test\"  # .dailies.toml\nport = 8000  # laravel preset\n",
+            problem: nil)
+    }
+    .padding()
+    .frame(width: 900)
+}

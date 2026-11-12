@@ -214,3 +214,31 @@ public enum BoxKind: Sendable {
     case warning
     case error
 }
+
+#Preview("Controls") {
+    VStack(alignment: .leading, spacing: 16) {
+        HStack {
+            Button("Primary") {}.buttonStyle(.primary)
+            Button("Secondary") {}.buttonStyle(.secondary)
+            Button("Danger") {}.buttonStyle(.danger)
+            Button("Disabled") {}.buttonStyle(.primary).disabled(true)
+        }
+        HStack {
+            Button("Small") {}.buttonStyle(.secondary).controlSize(.small)
+            Button("Large") {}.buttonStyle(.primary).controlSize(.large)
+            Button { } label: { Label("Add", systemImage: "plus") }.buttonStyle(.icon)
+            Button { } label: { Image(systemName: "xmark") }.buttonStyle(.close)
+        }
+        TextField("feat-checkout-v2", text: .constant("")).textFieldStyle(.field)
+        Picker("Project", selection: .constant("shop")) {
+            Text("shop").tag("shop")
+        }
+        .fieldPicker()
+        Text("A warning box").padding(12).box(.warning)
+        Text("An error box").padding(12).box(.error)
+        Text("A card").padding(16).frame(maxWidth: .infinity, alignment: .leading).card()
+    }
+    .padding(24)
+    .frame(width: 520)
+    .background(Color(.surfaceApp))
+}
