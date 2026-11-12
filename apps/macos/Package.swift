@@ -1,7 +1,7 @@
 // swift-tools-version:5.10
 // The Dailies macOS app: a SwiftUI shell around the Rust core (architecture §4.11).
 // scripts/build-apple makes Frameworks/DailiesFFI.xcframework and
-// Sources/DailiesBindings/dailies_ffi.swift first; then `swift build`.
+// Sources/DailiesBindings/dailies_ffi.swift first; then `swift build`, and `swift test`.
 import PackageDescription
 
 let package = Package(
@@ -19,6 +19,7 @@ let package = Package(
             name: "Dailies",
             dependencies: ["DailiesBindings", .product(name: "SwiftTerm", package: "SwiftTerm")]
         ),
+        .testTarget(name: "DailiesTests", dependencies: ["Dailies"]),
     ],
     swiftLanguageVersions: [.v5]
 )
