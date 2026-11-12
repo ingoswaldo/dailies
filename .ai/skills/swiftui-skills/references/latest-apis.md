@@ -332,7 +332,6 @@ On iOS 27+, `defaultTabBarPlacement(_:)` chooses a sidebar or tab bar on platfor
 
 ## When Targeting iOS 26+
 
-For Liquid Glass APIs (`glassEffect`, `GlassEffectContainer`, glass button styles), see [liquid-glass.md](liquid-glass.md).
 
 ### Scroll Edge Effects
 
@@ -538,7 +537,6 @@ Use the focused topic references for detailed guidance:
 - [`state-management.md`](state-management.md)
 - [`view-structure.md`](view-structure.md)
 - [`list-patterns.md`](list-patterns.md)
-- [`image-optimization.md`](image-optimization.md)
 - [`layout-best-practices.md`](layout-best-practices.md)
 - [`sheet-navigation-patterns.md`](sheet-navigation-patterns.md)
 - [`toolbar-patterns.md`](toolbar-patterns.md)
