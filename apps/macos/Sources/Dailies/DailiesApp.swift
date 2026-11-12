@@ -57,7 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // It keeps its Dock icon while its window is closed, as the way back to it besides
         // the menu-bar item.
         NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         // As Rust programs such as `dailies serve` do: the core writing to a closed pipe gets
         // an error instead of killing the app. The processes it starts get the default back.
         signal(SIGPIPE, SIG_IGN)
@@ -162,7 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.informativeText =
                 "Dailies couldn't list what is running (\(error)). Quitting stops every session."
         }
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         if alert.runModal() == .alertFirstButtonReturn {
             quitWithoutAsking()
         } else if confirmation == .asking {

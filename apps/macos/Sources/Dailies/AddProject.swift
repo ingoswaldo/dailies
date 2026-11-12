@@ -7,7 +7,7 @@ import SwiftUI
 /// Every change previews again through the core, which checks the folder and name and
 /// builds the draft and the effective config; this view only shows what it returns.
 struct AddProjectDialog: View {
-    @ObservedObject var model: HostModel
+    let model: HostModel
     @Environment(\.dismiss) private var dismiss
 
     @State private var path = ""
@@ -393,11 +393,13 @@ private struct EffectiveConfigPanel: View {
             Text(problem).foregroundStyle(Color(.signalDanger))
         } else if let text {
             VStack(alignment: .leading, spacing: 2) {
-                ForEach(Array(text.split(separator: "\n", omittingEmptySubsequences: false).enumerated()), id: \.offset) {
-                    _, line in
-                    ConfigLine(line: String(line))
+                ForEach(ConfigLine.Numbered.lines(of: text)) { line in
+                    ConfigLine(line: line.text)
                 }
             }
+            // Lines are numbered within one text: new text gets new lines, so a number
+            // never names another text's line.
+            .id(text)
         }
     }
 }
@@ -405,6 +407,19 @@ private struct EffectiveConfigPanel: View {
 /// One line of the effective config, with its trailing `# <origin>` comment as a chip.
 private struct ConfigLine: View {
     let line: String
+
+    /// A line of the config text and its number in it; lines repeat, so the text alone
+    /// can't name one.
+    struct Numbered: Identifiable {
+        let id: Int
+        let text: String
+
+        static func lines(of text: String) -> [Numbered] {
+            text.split(separator: "\n", omittingEmptySubsequences: false).enumerated().map {
+                Numbered(id: $0.offset, text: String($0.element))
+            }
+        }
+    }
 
     var body: some View {
         let (text, origin) = Self.split(line)

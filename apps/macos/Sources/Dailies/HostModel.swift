@@ -1,5 +1,6 @@
 import DailiesBindings
 import Foundation
+import Observation
 
 /// What the window shows: the sidebar and Home from the overview, a session screen from its
 /// session.
@@ -30,9 +31,11 @@ enum SessionTab: Hashable {
     case agent
 }
 
-/// The host this app runs, and the projects and sessions it reports.
+/// The host this app runs, and the projects and sessions it reports. Views update only when
+/// a property they read changes.
 @MainActor
-final class HostModel: ObservableObject {
+@Observable
+final class HostModel {
     enum State {
         case starting
         case running(Snapshot)
@@ -44,28 +47,28 @@ final class HostModel: ObservableObject {
     /// loop) reads the core once.
     private static let coalescing: Duration = .milliseconds(150)
 
-    @Published private(set) var state = State.starting
+    private(set) var state = State.starting
     /// Stays on its session through refreshes; goes back to Home once the session is gone.
-    @Published var selection: Selection = .home
+    var selection: Selection = .home
     /// The tab a session's screen shows.
-    @Published var sessionTab: SessionTab = .agent
+    var sessionTab: SessionTab = .agent
     /// The Add project dialog is open.
-    @Published var isAddingProject = false
+    var isAddingProject = false
     /// The New session dialog, while it is open.
-    @Published var newSession: NewSessionRequest?
+    var newSession: NewSessionRequest?
     /// Shown once after adding a project whose `.dailies.toml` Dailies wrote: new worktree
     /// sessions won't read it until it is committed.
-    @Published var addedNote: String?
-    private var host: DailiesHost?
-    private var core: DailiesCore?
-    private var subscription: Subscription?
-    private var isRefreshing = false
+    var addedNote: String?
+    @ObservationIgnored private var host: DailiesHost?
+    @ObservationIgnored private var core: DailiesCore?
+    @ObservationIgnored private var subscription: Subscription?
+    @ObservationIgnored private var isRefreshing = false
     /// Asked to refresh while it was: read the core once more.
-    private var refreshAgain = false
+    @ObservationIgnored private var refreshAgain = false
     /// A refresh is waiting out `coalescing`.
-    private var refreshScheduled = false
+    @ObservationIgnored private var refreshScheduled = false
     /// Each session's agent terminal, once its Agent tab has shown, by `<project>/<slug>`.
-    private var terminals: [String: AgentTerminal] = [:]
+    @ObservationIgnored private var terminals: [String: AgentTerminal] = [:]
 
     /// Until `start()` returns.
     var isStarting: Bool {

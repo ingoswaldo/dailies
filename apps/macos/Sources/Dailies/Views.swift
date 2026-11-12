@@ -4,13 +4,13 @@ import SwiftUI
 
 /// The menu-bar item's menu: the way back to the window, what runs, and Quit.
 struct MenuBarMenu: View {
-    @ObservedObject var model: HostModel
+    let model: HostModel
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Button("Open Dailies") {
             openWindow(id: MainWindow.id)
-            NSApp.activate(ignoringOtherApps: true)
+            NSApp.activate()
         }
         Divider()
         Text(summary)
@@ -38,7 +38,7 @@ struct MenuBarMenu: View {
 /// again whenever the window becomes active, as the main checkout's branch changes outside
 /// Dailies.
 struct MainView: View {
-    @ObservedObject var model: HostModel
+    @Bindable var model: HostModel
 
     var body: some View {
         Group {
@@ -56,7 +56,10 @@ struct MainView: View {
                     switch model.selection {
                     case .session(let reference):
                         if let session = snapshot.session(reference) {
+                            // A new view per session, so what one session's screen holds
+                            // (an error, its terminal) doesn't show on the next one.
                             SessionDetailView(model: model, session: session)
+                                .id(session.reference)
                         } else {
                             HomeView(model: model, overview: snapshot.overview)
                         }
@@ -102,27 +105,41 @@ struct MainView: View {
 
 /// One session, by tabs.
 struct SessionDetailView: View {
-    @ObservedObject var model: HostModel
+    @Bindable var model: HostModel
     let session: SessionView
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             SetupBanner(model: model, session: session)
-                .id(session.reference)
+            tabs
+        }
+        .padding()
+    }
+
+    @ViewBuilder
+    private var tabs: some View {
+        if #available(macOS 15, *) {
+            TabView(selection: $model.sessionTab) {
+                Tab(value: SessionTab.agent) {
+                    AgentTab(model: model, session: session)
+                } label: {
+                    Text("Agent")
+                }
+            }
+        } else {
             TabView(selection: $model.sessionTab) {
                 AgentTab(model: model, session: session)
                     .tabItem { Text("Agent") }
                     .tag(SessionTab.agent)
             }
         }
-        .padding()
     }
 }
 
 /// A worktree session's setup while it runs, or why it failed (SE-10): a failed session
 /// whose agent never started can start it anyway.
 struct SetupBanner: View {
-    @ObservedObject var model: HostModel
+    let model: HostModel
     let session: SessionView
     @State private var problem: String?
 
@@ -180,9 +197,11 @@ struct SetupBanner: View {
 /// The session's agent terminal (AG-2): the agent's own interface, with Start and Stop, under
 /// the agent's state (AG-5).
 struct AgentTab: View {
-    @ObservedObject var model: HostModel
+    let model: HostModel
     let session: SessionView
     @State private var problem: String?
+    /// The session's agent terminal, once the model has made it.
+    @State private var terminal: AgentTerminal?
 
     var body: some View {
         if let agent = session.agent {
@@ -210,10 +229,12 @@ struct AgentTab: View {
                 if let problem {
                     Text(problem).foregroundStyle(Color(.signalDanger)).textSelection(.enabled)
                 }
-                if let terminal = model.terminal(for: session) {
+                if let terminal {
                     TerminalHost(terminal: terminal)
                 }
             }
+            // Out of `body`: making a terminal changes the model and attaches it.
+            .task(id: session.reference) { terminal = model.terminal(for: session) }
         } else {
             Text("This session has no agent.").foregroundStyle(Color(.textMuted))
         }

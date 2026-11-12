@@ -5,7 +5,7 @@ import SwiftUI
 /// main checkout and its sessions. Only Home and sessions can be selected, so the arrow keys
 /// move between them.
 struct Sidebar: View {
-    @ObservedObject var model: HostModel
+    @Bindable var model: HostModel
     let overview: OverviewView
 
     var body: some View {
@@ -13,10 +13,10 @@ struct Sidebar: View {
             Label("Dailies", systemImage: "film.stack")
                 .font(.title3.weight(.semibold))
                 .tag(Selection.home)
-            Section("Projects") {
-                ForEach(overview.projects, id: \.name) { project in
-                    ProjectHeader(project: project)
-                        .selectionDisabled()
+            // One section per project, so each `ForEach` element is one view and every
+            // row in it is one row.
+            ForEach(overview.projects, id: \.name) { project in
+                Section {
                     MainCheckoutRow(mainCheckout: project.mainCheckout)
                         .selectionDisabled()
                     ForEach(project.sessions, id: \.session) { session in
@@ -32,6 +32,8 @@ struct Sidebar: View {
                     .buttonStyle(.borderless)
                     .foregroundStyle(.tint)
                     .selectionDisabled()
+                } header: {
+                    ProjectHeader(project: project)
                 }
             }
         }
@@ -91,6 +93,9 @@ private struct SessionSidebarRow: View {
             Spacer()
             Text(session.mode).font(.caption).foregroundStyle(Color(.textMuted))
         }
+        // The dot shows the state only by colour: say it too.
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(session.state.label)
     }
 }
 
