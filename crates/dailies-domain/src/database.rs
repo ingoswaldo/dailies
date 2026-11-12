@@ -33,6 +33,41 @@ impl DatabaseMode {
     }
 }
 
+impl FromStr for DatabaseMode {
+    type Err = UnknownDatabaseMode;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text {
+            "shared" => Ok(Self::Shared),
+            "clone" => Ok(Self::Clone),
+            "empty" => Ok(Self::Empty),
+            _ => Err(UnknownDatabaseMode(text.to_owned())),
+        }
+    }
+}
+
+impl fmt::Display for DatabaseMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Text that names no database mode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownDatabaseMode(String);
+
+impl fmt::Display for UnknownDatabaseMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "there is no database mode `{}`; the database modes are: shared, clone, empty",
+            self.0
+        )
+    }
+}
+
+impl Error for UnknownDatabaseMode {}
+
 /// The database file a SQLite connection uses when its env file names none, as Laravel's
 /// `database_path('database.sqlite')` does.
 const DEFAULT_SQLITE_FILE: &str = "database/database.sqlite";
@@ -335,6 +370,22 @@ mod tests {
     use super::*;
 
     const MAIN: &str = "/repos/shop";
+
+    #[test]
+    fn database_modes_round_trip_through_their_names_and_others_are_refused() {
+        for mode in [
+            DatabaseMode::Shared,
+            DatabaseMode::Clone,
+            DatabaseMode::Empty,
+        ] {
+            assert_eq!(mode.as_str().parse::<DatabaseMode>(), Ok(mode));
+        }
+        let error = "copy".parse::<DatabaseMode>().unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "there is no database mode `copy`; the database modes are: shared, clone, empty"
+        );
+    }
 
     fn sqlite(path: &str) -> Connection {
         Connection::Sqlite(path.parse().unwrap())
