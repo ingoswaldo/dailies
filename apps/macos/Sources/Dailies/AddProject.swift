@@ -59,6 +59,7 @@ struct AddProjectDialog: View {
             footer
         }
         .frame(minWidth: 880, idealWidth: 1000, minHeight: 560, idealHeight: 680)
+        .background(Color(.surfacePanel))
         .task(id: inputs) { await refreshPreview() }
     }
 
@@ -69,11 +70,11 @@ struct AddProjectDialog: View {
                 Text(
                     "Point Dailies at a git repository. Pick a stack preset, and Dailies drafts a short .dailies.toml with only what differs."
                 )
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color(.textMuted))
             }
             Spacer()
             Button { dismiss() } label: { Image(systemName: "xmark") }
-                .buttonStyle(.borderless)
+                .buttonStyle(.close)
                 .accessibilityLabel("Close")
         }
         .padding(24)
@@ -85,14 +86,18 @@ struct AddProjectDialog: View {
                 Field(label: "Repository folder", problem: preview?.folderProblem) {
                     HStack {
                         TextField("~/Code/shop", text: $path)
+                            .textFieldStyle(.field)
                             .font(.body.monospaced())
                             .onChange(of: path) { folderChanged() }
                         Button("Choose…", action: chooseFolder)
+                            .buttonStyle(.secondary)
                     }
                 }
                 .frame(maxWidth: .infinity)
                 Field(label: "Project name", problem: hasFolder ? preview?.nameProblem : nil) {
-                    TextField("shop", text: nameBinding).font(.body.monospaced())
+                    TextField("shop", text: nameBinding)
+                        .textFieldStyle(.field)
+                        .font(.body.monospaced())
                 }
                 .frame(width: 260)
             }
@@ -118,7 +123,9 @@ struct AddProjectDialog: View {
                 }
                 .disabled(isExistingFile)
                 Field(label: "Main checkout URL (optional)", problem: nil) {
-                    TextField("https://shop.test", text: $url).font(.body.monospaced())
+                    TextField("https://shop.test", text: $url)
+                        .textFieldStyle(.field)
+                        .font(.body.monospaced())
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -127,7 +134,7 @@ struct AddProjectDialog: View {
                     "This repository has its own .dailies.toml, so its values apply; the preset and mode aren't used."
                 )
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color(.textMuted))
             }
         }
     }
@@ -147,14 +154,16 @@ struct AddProjectDialog: View {
     private var footer: some View {
         HStack {
             if let problem = addProblem ?? previewProblem {
-                Text(problem).foregroundStyle(.red).textSelection(.enabled).lineLimit(3)
+                Text(problem).foregroundStyle(Color(.signalDanger)).textSelection(.enabled).lineLimit(3)
             }
             Spacer()
             Button("Cancel") { dismiss() }
                 .keyboardShortcut(.cancelAction)
+                .buttonStyle(.secondary)
                 .controlSize(.large)
             Button("Add project", action: add)
                 .keyboardShortcut(.defaultAction)
+                .buttonStyle(.primary)
                 .controlSize(.large)
                 .disabled(!canAdd)
         }
@@ -279,7 +288,7 @@ struct Field<Content: View>: View {
             if let problem {
                 Text(problem)
                     .font(.callout)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Color(.signalDanger))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -314,12 +323,12 @@ private struct Panel<Accessory: View, Content: View>: View {
             Divider()
             footer
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color(.textMuted))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
         }
-        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(.quaternary))
+        .background(Color(.surfaceTerminal), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color(.lineDefault)))
     }
 }
 
@@ -335,7 +344,7 @@ private struct ConfigFilePanel: View {
     private var title: Text {
         let kind = file?.isExisting == true ? "existing · read-only" : "draft"
         return Text(".dailies.toml ").font(.callout.monospaced())
-            + Text("· \(kind)").foregroundStyle(.secondary)
+            + Text("· \(kind)").foregroundStyle(Color(.textFaint))
     }
 
     @ViewBuilder
@@ -344,7 +353,7 @@ private struct ConfigFilePanel: View {
             Text(file.text)
         } else {
             Text("Nothing differs from the defaults, so no file will be written.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color(.textMuted))
         }
     }
 
@@ -365,7 +374,7 @@ private struct EffectiveConfigPanel: View {
 
     var body: some View {
         Panel(
-            title: Text("Effective config ") + Text("· read-only").foregroundStyle(.secondary),
+            title: Text("Effective config ") + Text("· read-only").foregroundStyle(Color(.textFaint)),
             accessory: {
                 HStack(spacing: 6) {
                     OriginChip(origin: "preset")
@@ -381,7 +390,7 @@ private struct EffectiveConfigPanel: View {
     @ViewBuilder
     private var content: some View {
         if let problem {
-            Text(problem).foregroundStyle(.red)
+            Text(problem).foregroundStyle(Color(.signalDanger))
         } else if let text {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(Array(text.split(separator: "\n", omittingEmptySubsequences: false).enumerated()), id: \.offset) {
@@ -401,7 +410,7 @@ private struct ConfigLine: View {
         let (text, origin) = Self.split(line)
         HStack(spacing: 8) {
             Text(text.isEmpty ? " " : text)
-                .foregroundStyle(text.hasPrefix("[") || text.hasPrefix("#") ? .secondary : .primary)
+                .foregroundStyle(Color(text.hasPrefix("[") || text.hasPrefix("#") ? .textMuted : .textSoft))
                 .lineLimit(1)
                 .fixedSize()
             if let origin {
@@ -433,15 +442,16 @@ private struct OriginChip: View {
             .font(.caption2.monospaced())
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .foregroundStyle(colour)
-            .overlay(Capsule().stroke(colour.opacity(0.5)))
+            .foregroundStyle(Color(tokens.text))
+            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color(tokens.border)))
     }
 
-    private var colour: Color {
+    /// The prototype's `.src` tag: amber for the committed file, blue for the local one.
+    private var tokens: (text: ColorToken, border: ColorToken) {
         switch origin {
-        case ".dailies.toml": .orange
-        case ".dailies.local.toml": .purple
-        default: .secondary
+        case ".dailies.toml": (.textHighlight, .boxWarningBorder)
+        case ".dailies.local.toml": (.signalInfoText, .boxInfoBorder)
+        default: (.textMuted, .lineStrong)
         }
     }
 }

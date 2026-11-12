@@ -1,4 +1,5 @@
 import AppKit
+import DailiesBindings
 import SwiftUI
 
 /// A colour of the palette. `design/color.tokens.json` is the source of truth (ADR-0011):
@@ -305,5 +306,24 @@ private struct Modes {
     init(dark: Swatch, light: Swatch) {
         self.dark = dark
         self.light = light
+    }
+}
+
+/// A row state's colours: the core says which family a state belongs to, the palette what
+/// the family looks like (ADR-0011).
+extension ColourFamily {
+    /// The state dot.
+    var color: Color { Color(tokens.dot) }
+    /// The state's label.
+    var textColor: Color { Color(tokens.text) }
+
+    private var tokens: (dot: ColorToken, text: ColorToken) {
+        switch self {
+        case .blue: (.stateBlueDot, .stateBlueText)
+        case .amber: (.stateAmberDot, .stateAmberText)
+        case .green: (.stateGreenDot, .stateGreenText)
+        case .red: (.stateRedDot, .stateRedText)
+        case .grey: (.stateGreyDot, .stateGreyText)
+        }
     }
 }

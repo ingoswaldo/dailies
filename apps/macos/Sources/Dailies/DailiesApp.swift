@@ -12,7 +12,13 @@ struct DailiesApp: App {
     var body: some Scene {
         Window("Dailies", id: MainWindow.id) {
             MainView(model: delegate.model)
+                // Amber, not system blue, for links, borderless buttons and toggles, in
+                // the window and its sheets. The text shade, as most of what it colours is
+                // text; filled buttons use the button styles.
+                .tint(Color(.accentText))
         }
+        // The panels reach the top of the window, as in the prototype.
+        .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("New Session…") { delegate.model.openNewSession() }

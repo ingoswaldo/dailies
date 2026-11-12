@@ -30,6 +30,7 @@ struct Sidebar: View {
                             .lineLimit(1)
                     }
                     .buttonStyle(.borderless)
+                    .foregroundStyle(.tint)
                     .selectionDisabled()
                 }
             }
@@ -40,6 +41,7 @@ struct Sidebar: View {
                 Label("Add project", systemImage: "plus")
             }
             .buttonStyle(.borderless)
+            .foregroundStyle(.tint)
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -54,7 +56,7 @@ private struct ProjectHeader: View {
             Text(project.name).font(.headline)
             Spacer()
             if let preset = project.preset {
-                Text(preset).font(.caption).foregroundStyle(.secondary)
+                Text(preset).font(.caption).foregroundStyle(Color(.textMuted))
             }
         }
         .padding(.top, 6)
@@ -71,11 +73,11 @@ private struct MainCheckoutRow: View {
             Spacer()
             Text(mainCheckout.label)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color(.textMuted))
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
-        .foregroundStyle(.secondary)
+        .foregroundStyle(Color(.textMuted))
     }
 }
 
@@ -87,7 +89,7 @@ private struct SessionSidebarRow: View {
             StateDot(colour: session.state.colour)
             Text(session.name).lineLimit(1).truncationMode(.middle)
             Spacer()
-            Text(session.mode).font(.caption).foregroundStyle(.secondary)
+            Text(session.mode).font(.caption).foregroundStyle(Color(.textMuted))
         }
     }
 }
@@ -98,17 +100,5 @@ struct StateDot: View {
 
     var body: some View {
         Circle().fill(colour.color).frame(width: 8, height: 8)
-    }
-}
-
-extension ColourFamily {
-    var color: Color {
-        switch self {
-        case .red: .red
-        case .amber: .orange
-        case .green: .green
-        case .blue: .blue
-        case .grey: .gray
-        }
     }
 }

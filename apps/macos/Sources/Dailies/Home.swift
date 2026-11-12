@@ -16,16 +16,17 @@ struct HomeView: View {
                         Text(
                             "Every worktree session is a running copy of your app. Open it in your browser, judge it, keep it or cut it."
                         )
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color(.textMuted))
                     }
                     Spacer()
                     Button("Add project") { model.isAddingProject = true }
+                        .buttonStyle(.secondary)
                     Button {
                         model.openNewSession()
                     } label: {
                         Label("New session", systemImage: "plus")
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.primary)
                     .disabled(overview.projects.isEmpty)
                 }
                 ForEach(overview.needingInput, id: \.session) { entry in
@@ -65,16 +66,13 @@ private struct NeedsInputBanner: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.message).font(.headline)
                 Text("Answer it in the session's agent terminal.")
-                    .foregroundStyle(.orange)
             }
             Spacer()
             Button("Open terminal", action: openTerminal)
-                .buttonStyle(.borderedProminent)
-                .tint(.orange)
+                .buttonStyle(.primary)
         }
         .padding(14)
-        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.orange.opacity(0.4)))
+        .box(.warning)
     }
 }
 
@@ -86,13 +84,13 @@ private struct EmptyHome: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("No projects yet").font(.headline)
             Text("Add a git repository as a project to start sessions of it.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color(.textMuted))
             Button("Add project", action: addProject)
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.primary)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quinary, in: RoundedRectangle(cornerRadius: 10))
+        .card()
     }
 }
 
@@ -108,7 +106,7 @@ private struct ProjectCard: View {
                     Text(project.name).font(.title3.weight(.semibold))
                     Text(tildePath(project.mainCheckout.path))
                         .font(.callout.monospaced())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color(.textMuted))
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -117,7 +115,9 @@ private struct ProjectCard: View {
                         .font(.caption)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
-                        .overlay(Capsule().stroke(.tertiary))
+                        .foregroundStyle(Color(.textSoft))
+                        .background(Color(.surfaceRaised), in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color(.lineStrong)))
                 }
             }
             .padding(16)
@@ -130,7 +130,7 @@ private struct ProjectCard: View {
             if project.sessions.isEmpty {
                 Divider()
                 Text("No sessions yet")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color(.textMuted))
                     .padding(16)
             }
             Divider()
@@ -144,8 +144,7 @@ private struct ProjectCard: View {
             .buttonStyle(.plain)
             .foregroundStyle(.tint)
         }
-        .background(.quinary, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(.quaternary))
+        .card()
     }
 
     /// `path` with `~` for the home folder.
@@ -159,23 +158,23 @@ private struct MainCheckoutCardRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "house").foregroundStyle(.secondary)
+            Image(systemName: "house").foregroundStyle(Color(.textMuted))
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text("Main checkout").font(.headline)
                     if let branch = mainCheckout.branch {
-                        Text(branch).font(.callout.monospaced()).foregroundStyle(.secondary)
+                        Text(branch).font(.callout.monospaced()).foregroundStyle(Color(.textMuted))
                     }
                 }
                 if let problem = mainCheckout.problem {
-                    Text(problem).font(.callout).foregroundStyle(.red)
+                    Text(problem).font(.callout).foregroundStyle(Color(.signalDanger))
                 }
                 if let url = mainCheckout.url {
-                    Text(url).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                    Text(url).font(.callout).foregroundStyle(Color(.textMuted)).lineLimit(1)
                 }
             }
             Spacer()
-            Text("Run by you").foregroundStyle(.secondary)
+            Text("Run by you").foregroundStyle(Color(.textMuted))
         }
         .padding(16)
     }
@@ -192,16 +191,16 @@ private struct SessionCardRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(session.name).font(.headline).lineLimit(1)
-                        Text(session.mode).font(.caption).foregroundStyle(.secondary)
+                        Text(session.mode).font(.caption).foregroundStyle(Color(.textMuted))
                     }
                     Text([session.detail, session.url].compactMap { $0 }.joined(separator: " · "))
                         .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color(.textMuted))
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
                 Spacer()
-                Text(session.state.label).foregroundStyle(session.state.colour.color)
+                Text(session.state.label).foregroundStyle(session.state.colour.textColor)
             }
             .padding(16)
             .contentShape(Rectangle())
