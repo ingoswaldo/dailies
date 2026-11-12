@@ -1,4 +1,6 @@
 import DailiesBindings
+import DailiesDesign
+import DailiesModel
 import SwiftUI
 
 /// The New session dialog (prototype screen 07): the project, the mode, a worktree
@@ -473,14 +475,4 @@ private struct Chip: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
-}
-
-/// What the core said went wrong, or the error as Swift describes it.
-func message(of error: Error) -> String {
-    if case CoreError.Api(_, let message) = error { message } else { String(describing: error) }
-}
-
-/// `path` with `~` for the home folder.
-func tilde(_ path: String) -> String {
-    (path as NSString).abbreviatingWithTildeInPath
 }

@@ -1,4 +1,6 @@
 import DailiesBindings
+import DailiesDesign
+import DailiesModel
 import SwiftUI
 
 /// Home (prototype screen 01): the sessions needing input, then one card per project with
@@ -104,7 +106,7 @@ private struct ProjectCard: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(project.name).font(.title3.weight(.semibold))
-                    Text(tildePath(project.mainCheckout.path))
+                    Text(tilde(project.mainCheckout.path))
                         .font(.callout.monospaced())
                         .foregroundStyle(Color(.textMuted))
                         .lineLimit(1)
@@ -145,11 +147,6 @@ private struct ProjectCard: View {
             .foregroundStyle(.tint)
         }
         .card()
-    }
-
-    /// `path` with `~` for the home folder.
-    private func tildePath(_ path: String) -> String {
-        (path as NSString).abbreviatingWithTildeInPath
     }
 }
 

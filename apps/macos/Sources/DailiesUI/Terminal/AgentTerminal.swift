@@ -1,5 +1,6 @@
 import AppKit
 import DailiesBindings
+import DailiesModel
 import Foundation
 import SwiftTerm
 
@@ -10,16 +11,16 @@ import SwiftTerm
 final class AgentTerminal {
     let session: String
     let view: TerminalView
-    private let core: DailiesCore
+    private let model: HostModel
     private let delegate: TerminalDelegate
     private var stream: TerminalStream?
     /// Counts attaches, so output an earlier attach still had queued is dropped.
     private var attaches = 0
     private let typed: AsyncStream<Data>.Continuation
 
-    init(session: String, core: DailiesCore) {
+    init(session: String, model: HostModel) {
         self.session = session
-        self.core = core
+        self.model = model
         view = TerminalView(frame: .zero)
         let (typed, continuation) = AsyncStream<Data>.makeStream()
         self.typed = continuation
@@ -56,7 +57,7 @@ final class AgentTerminal {
                 guard let self, self.attaches == attach else { return }
                 self.view.feed(byteArray: bytes[...])
             }
-            let attached = try await core.attachTerminal(session: session, listener: listener)
+            let attached = try await model.attachTerminal(of: session, listener: listener)
             guard attaches == attach else {
                 attached.detach()
                 return

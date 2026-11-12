@@ -1,5 +1,6 @@
-// swift-tools-version:5.10
-// The Dailies macOS app: a SwiftUI shell around the Rust core (architecture §4.11).
+// swift-tools-version:6.0
+// The Dailies macOS app: a SwiftUI shell around the Rust core (architecture §4.11), one
+// package split into layered modules (ADR-0012; where code goes: .ai/rules/macos-structure.md).
 // scripts/build-apple makes Frameworks/DailiesFFI.xcframework and
 // Sources/DailiesBindings/dailies_ffi.swift first; then `swift build`, and `swift test`.
 import PackageDescription
@@ -15,11 +16,21 @@ let package = Package(
         .binaryTarget(name: "DailiesFFI", path: "Frameworks/DailiesFFI.xcframework"),
         // The generated bindings, kept apart so the app's own code doesn't mix with them.
         .target(name: "DailiesBindings", dependencies: ["DailiesFFI"]),
-        .executableTarget(
-            name: "Dailies",
-            dependencies: ["DailiesBindings", .product(name: "SwiftTerm", package: "SwiftTerm")]
+        // The design system: colours and controls. Knows nothing of the core.
+        .target(name: "DailiesDesign"),
+        // The app state and every call to the core.
+        .target(name: "DailiesModel", dependencies: ["DailiesBindings"]),
+        // The screens, one folder per feature.
+        .target(
+            name: "DailiesUI",
+            dependencies: [
+                "DailiesModel", "DailiesDesign", "DailiesBindings",
+                .product(name: "SwiftTerm", package: "SwiftTerm"),
+            ]
         ),
-        .testTarget(name: "DailiesTests", dependencies: ["Dailies"]),
+        // The app: its scenes, and starting and shutting down the host.
+        .executableTarget(name: "Dailies", dependencies: ["DailiesUI", "DailiesModel", "DailiesBindings"]),
+        .testTarget(name: "DailiesDesignTests", dependencies: ["DailiesDesign"]),
     ],
-    swiftLanguageVersions: [.v5]
+    swiftLanguageModes: [.v6]
 )

@@ -2,8 +2,8 @@ import SwiftUI
 
 /// The prototype's buttons (`.btn`): primary, secondary and danger. `.controlSize` picks the
 /// size: `.small` is the prototype's `sm`, `.large` its `lg`.
-struct DailiesButtonStyle: ButtonStyle {
-    enum Kind {
+public struct DailiesButtonStyle: ButtonStyle {
+    public enum Kind: Sendable {
         /// Amber fill: the screen's main action.
         case primary
         /// Outlined.
@@ -14,15 +14,15 @@ struct DailiesButtonStyle: ButtonStyle {
 
     let kind: Kind
 
-    func makeBody(configuration: Configuration) -> some View {
+    public func makeBody(configuration: Configuration) -> some View {
         DailiesButton(kind: kind, configuration: configuration)
     }
 }
 
 extension ButtonStyle where Self == DailiesButtonStyle {
-    static var primary: Self { DailiesButtonStyle(kind: .primary) }
-    static var secondary: Self { DailiesButtonStyle(kind: .secondary) }
-    static var danger: Self { DailiesButtonStyle(kind: .danger) }
+    public static var primary: Self { DailiesButtonStyle(kind: .primary) }
+    public static var secondary: Self { DailiesButtonStyle(kind: .secondary) }
+    public static var danger: Self { DailiesButtonStyle(kind: .danger) }
 }
 
 private struct DailiesButton: View {
@@ -85,17 +85,17 @@ private struct DailiesButton: View {
 
 /// A square button holding an icon: the prototype's `.iconbtn`, filled and outlined, or its
 /// dialog `.close`, which shows only on hover.
-struct IconButtonStyle: ButtonStyle {
+public struct IconButtonStyle: ButtonStyle {
     let isFilled: Bool
 
-    func makeBody(configuration: Configuration) -> some View {
+    public func makeBody(configuration: Configuration) -> some View {
         IconButton(isFilled: isFilled, configuration: configuration)
     }
 }
 
 extension ButtonStyle where Self == IconButtonStyle {
-    static var icon: Self { IconButtonStyle(isFilled: true) }
-    static var close: Self { IconButtonStyle(isFilled: false) }
+    public static var icon: Self { IconButtonStyle(isFilled: true) }
+    public static var close: Self { IconButtonStyle(isFilled: false) }
 }
 
 private struct IconButton: View {
@@ -124,22 +124,24 @@ private struct IconButton: View {
 
 /// The prototype's `.input`: 42pt tall, on the window background, outlined, amber while it
 /// has focus.
-struct FieldTextFieldStyle: TextFieldStyle {
-    func _body(configuration: TextField<Self._Label>) -> some View {
-        FocusableField { configuration.textFieldStyle(.plain) }
+public struct FieldTextFieldStyle: TextFieldStyle {
+    public func _body(configuration: TextField<Self._Label>) -> some View {
+        configuration.textFieldStyle(.plain).modifier(FocusableField())
     }
 }
 
 extension TextFieldStyle where Self == FieldTextFieldStyle {
-    static var field: Self { FieldTextFieldStyle() }
+    public static var field: Self { FieldTextFieldStyle() }
 }
 
 /// A text field or editor in the field look, tracking its focus.
-private struct FocusableField<Content: View>: View {
-    @ViewBuilder let content: Content
+private struct FocusableField: ViewModifier {
     @FocusState private var isFocused: Bool
 
-    var body: some View {
+    /// Nonisolated, as `TextFieldStyle._body` is.
+    nonisolated init() {}
+
+    func body(content: Content) -> some View {
         content
             .focused($isFocused)
             .fieldBox(isFocused: isFocused)
@@ -158,7 +160,7 @@ extension View {
 
     /// A menu `Picker` as the prototype's `select.input`: the field box, full width, with
     /// the menu's chevrons at its end.
-    func fieldPicker() -> some View {
+    public func fieldPicker() -> some View {
         pickerStyle(.menu)
             .labelsHidden()
             // A plain menu picker drops its bezel and keeps only its title, which it draws
@@ -178,17 +180,16 @@ extension View {
 
     /// A multi-line `TextEditor` in the field look: 80pt tall at least, as the prototype's
     /// `textarea.input`.
-    func fieldEditor() -> some View {
-        FocusableField {
-            scrollContentBackground(.hidden)
-                .padding(.vertical, 10)
-                .frame(minHeight: 80)
-        }
+    public func fieldEditor() -> some View {
+        scrollContentBackground(.hidden)
+            .padding(.vertical, 10)
+            .frame(minHeight: 80)
+            .modifier(FocusableField())
     }
 
     /// The prototype's callout boxes, `.warn` and the error box: their text, fill and
     /// border, with 10pt corners.
-    func box(_ kind: BoxKind) -> some View {
+    public func box(_ kind: BoxKind) -> some View {
         let shape = RoundedRectangle(cornerRadius: 10)
         let tokens: (text: ColorToken, fill: ColorToken, border: ColorToken) =
             switch kind {
@@ -201,7 +202,7 @@ extension View {
     }
 
     /// The prototype's `.card`: a panel with a hairline border and 12pt corners.
-    func card() -> some View {
+    public func card() -> some View {
         let shape = RoundedRectangle(cornerRadius: 12)
         return background(Color(.surfacePanel), in: shape)
             .overlay(shape.strokeBorder(Color(.lineDefault)))
@@ -209,7 +210,7 @@ extension View {
 }
 
 /// Which callout box.
-enum BoxKind {
+public enum BoxKind: Sendable {
     case warning
     case error
 }

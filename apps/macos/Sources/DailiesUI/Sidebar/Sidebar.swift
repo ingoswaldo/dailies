@@ -1,4 +1,6 @@
 import DailiesBindings
+import DailiesDesign
+import DailiesModel
 import SwiftUI
 
 /// The sidebar (prototype screen 01): "Dailies", which shows Home, then each project with its
@@ -96,14 +98,5 @@ private struct SessionSidebarRow: View {
         // The dot shows the state only by colour: say it too.
         .accessibilityElement(children: .combine)
         .accessibilityValue(session.state.label)
-    }
-}
-
-/// A row state's coloured dot.
-struct StateDot: View {
-    let colour: ColourFamily
-
-    var body: some View {
-        Circle().fill(colour.color).frame(width: 8, height: 8)
     }
 }

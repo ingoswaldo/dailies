@@ -1,7 +1,7 @@
 import Foundation
 import XCTest
 
-@testable import Dailies
+@testable import DailiesDesign
 
 /// `Theme.swift` mirrors `design/color.tokens.json` by hand until a generator exists
 /// (ADR-0011); these tests catch the two drifting apart.
@@ -42,7 +42,7 @@ private struct TokensFile {
     var names: [String] { Array(tokens.keys) }
 
     static func load() throws -> TokensFile {
-        // Tests/DailiesTests/ThemeTests.swift, in apps/macos, in the repository.
+        // Tests/DailiesDesignTests/ThemeTests.swift, in apps/macos, in the repository.
         var root = URL(fileURLWithPath: #filePath)
         for _ in 0..<5 { root.deleteLastPathComponent() }
         let data = try Data(contentsOf: root.appendingPathComponent("design/color.tokens.json"))

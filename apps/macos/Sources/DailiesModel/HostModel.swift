@@ -4,39 +4,53 @@ import Observation
 
 /// What the window shows: the sidebar and Home from the overview, a session screen from its
 /// session.
-struct Snapshot {
-    var overview: OverviewView
-    var sessions: [SessionView]
+public struct Snapshot: Sendable {
+    public var overview: OverviewView
+    public var sessions: [SessionView]
+
+    public init(overview: OverviewView, sessions: [SessionView]) {
+        self.overview = overview
+        self.sessions = sessions
+    }
 
     /// The session `reference` (`<project>/<slug>`) names, if it exists.
-    func session(_ reference: String) -> SessionView? {
+    public func session(_ reference: String) -> SessionView? {
         sessions.first { $0.reference == reference }
     }
 }
 
 /// What the window shows: Home, or one session's screen.
-enum Selection: Hashable {
+public enum Selection: Hashable, Sendable {
     case home
     case session(String)
 }
 
 /// The New session dialog, open for `project` when one was picked to open it from.
-struct NewSessionRequest: Identifiable {
-    let id = UUID()
-    var project: String?
+public struct NewSessionRequest: Identifiable, Sendable {
+    public let id = UUID()
+    public var project: String?
+
+    public init(project: String?) {
+        self.project = project
+    }
 }
 
 /// The tabs of a session's screen.
-enum SessionTab: Hashable {
+public enum SessionTab: Hashable, Sendable {
     case agent
+}
+
+extension SessionView {
+    /// `<project>/<slug>`: unique, where a slug is unique only within its project.
+    public var reference: String { "\(project)/\(slug)" }
 }
 
 /// The host this app runs, and the projects and sessions it reports. Views update only when
 /// a property they read changes.
 @MainActor
 @Observable
-final class HostModel {
-    enum State {
+public final class HostModel {
+    public enum State {
         case starting
         case running(Snapshot)
         case anotherHostRunning(String)
@@ -47,52 +61,52 @@ final class HostModel {
     /// loop) reads the core once.
     private static let coalescing: Duration = .milliseconds(150)
 
-    private(set) var state = State.starting
+    public private(set) var state = State.starting
     /// Stays on its session through refreshes; goes back to Home once the session is gone.
-    var selection: Selection = .home
+    public var selection: Selection = .home
     /// The tab a session's screen shows.
-    var sessionTab: SessionTab = .agent
+    public var sessionTab: SessionTab = .agent
     /// The Add project dialog is open.
-    var isAddingProject = false
+    public var isAddingProject = false
     /// The New session dialog, while it is open.
-    var newSession: NewSessionRequest?
+    public var newSession: NewSessionRequest?
     /// Shown once after adding a project whose `.dailies.toml` Dailies wrote: new worktree
     /// sessions won't read it until it is committed.
-    var addedNote: String?
+    public var addedNote: String?
+    /// Called with `<project>/<slug>` when that session's agent starts: it has a new
+    /// terminal in the core, so a view showing the old one attaches again.
+    @ObservationIgnored public var onAgentStarted: ((String) -> Void)?
     @ObservationIgnored private var host: DailiesHost?
-    @ObservationIgnored private var core: DailiesCore?
+    @ObservationIgnored private var core: (any DailiesCoreProtocol)?
     @ObservationIgnored private var subscription: Subscription?
     @ObservationIgnored private var isRefreshing = false
     /// Asked to refresh while it was: read the core once more.
     @ObservationIgnored private var refreshAgain = false
     /// A refresh is waiting out `coalescing`.
     @ObservationIgnored private var refreshScheduled = false
-    /// Each session's agent terminal, once its Agent tab has shown, by `<project>/<slug>`.
-    @ObservationIgnored private var terminals: [String: AgentTerminal] = [:]
+
+    public init() {}
 
     /// Until `start()` returns.
-    var isStarting: Bool {
+    public var isStarting: Bool {
         if case .starting = state { true } else { false }
     }
 
     /// Whether this app is the host, until `stop()`.
-    var isHosting: Bool { host != nil }
+    public var isHosting: Bool { host != nil }
 
     /// Becomes the host. The core restores the sessions that were running in the
     /// background; their statuses change as it does, and as the host's events come in.
-    func start() async {
+    public func start() async {
         do {
             let host = try await DailiesHost.start(home: nil, proxyPort: nil, httpPort: nil, loginShell: true)
             self.host = host
             let core = host.core()
-            self.core = core
             let forwarder = EventForwarder { [weak self] event in
-                Task { @MainActor in await self?.handle(event) }
+                Task { @MainActor in self?.handle(event) }
             }
             subscription = try await core.subscribe(listener: forwarder)
-            let snapshot = try await read(core)
-            NSLog("Dailies: the host lists %d sessions", snapshot.sessions.count)
-            state = .running(snapshot)
+            try await run(core)
         } catch let HostError.AlreadyRunning(_, message) {
             state = .anotherHostRunning(message)
         } catch {
@@ -100,17 +114,23 @@ final class HostModel {
         }
     }
 
-    /// Reads the core again after any event, once a burst of them is over. An agent that
-    /// started gets a new terminal in the core, so its view attaches again.
-    private func handle(_ event: EventView) async {
-        if case .agentStarted(let session, _) = event, let terminal = terminals[session] {
-            await terminal.attach()
-        }
+    /// Reads `core` and shows what it has; `handle` gets its events. Tests call it with a
+    /// fake core, as `start()` does with the host's.
+    func run(_ core: any DailiesCoreProtocol) async throws {
+        self.core = core
+        let snapshot = try await read(core)
+        NSLog("Dailies: the host lists %d sessions", snapshot.sessions.count)
+        state = .running(snapshot)
+    }
+
+    /// Reads the core again after any event, once a burst of them is over.
+    func handle(_ event: EventView) {
+        if case .agentStarted(let session, _) = event { onAgentStarted?(session) }
         scheduleRefresh()
     }
 
     /// Refreshes once `coalescing` has passed without another call starting one.
-    func scheduleRefresh() {
+    public func scheduleRefresh() {
         if refreshScheduled { return }
         refreshScheduled = true
         Task {
@@ -121,57 +141,54 @@ final class HostModel {
     }
 
     /// Shows the session `reference` names, with its Agent tab.
-    func openTerminal(of reference: String) {
+    public func openTerminal(of reference: String) {
         selection = .session(reference)
         sessionTab = .agent
     }
 
-    /// The agent terminal of `session`, made and attached the first time it is asked for.
-    func terminal(for session: SessionView) -> AgentTerminal? {
-        guard let core else { return nil }
-        if let terminal = terminals[session.reference] { return terminal }
-        let terminal = AgentTerminal(session: session.reference, core: core)
-        terminals[session.reference] = terminal
-        Task { await terminal.attach() }
-        return terminal
+    /// Attaches `listener` to the agent terminal of the session `reference` names: it gets
+    /// what the core kept of the agent's output, then the live output.
+    public func attachTerminal(of reference: String, listener: TerminalListener) async throws -> TerminalStream {
+        let core = try runningCore()
+        return try await core.attachTerminal(session: reference, listener: listener)
     }
 
     /// Starts the agent of `session`; its terminal attaches again when the core says it
     /// started.
-    func startAgent(_ session: SessionView) async throws {
+    public func startAgent(_ session: SessionView) async throws {
         guard let core else { return }
         _ = try await core.startAgent(session: session.reference)
         await refresh()
     }
 
     /// Stops the agent of `session`, leaving its environment running.
-    func stopAgent(_ session: SessionView) async throws {
+    public func stopAgent(_ session: SessionView) async throws {
         guard let core else { return }
         _ = try await core.stopAgent(session: session.reference)
         await refresh()
     }
 
     /// The core, or why there is none to call.
-    private func runningCore() throws -> DailiesCore {
+    private func runningCore() throws -> any DailiesCoreProtocol {
         guard let core else { throw CoreError.Api(kind: .failed, message: "the Dailies host isn't running") }
         return core
     }
 
     /// The projects, as the sidebar and Home show them; none until the host runs.
-    var projects: [ProjectOverviewView] {
+    public var projects: [ProjectOverviewView] {
         if case .running(let snapshot) = state { snapshot.overview.projects } else { [] }
     }
 
     /// Opens the New session dialog with `project` preselected, or the first project. Does
     /// nothing until there is a project.
-    func openNewSession(project: String? = nil) {
+    public func openNewSession(project: String? = nil) {
         guard !projects.isEmpty else { return }
         newSession = NewSessionRequest(project: project)
     }
 
     /// A session preview of `project`: what the New session dialog shows for `mode`,
     /// `branch` and `choices`. Creates, stores and writes nothing.
-    func previewSession(
+    public func previewSession(
         project: String, mode: String?, branch: String, choices: SessionChoices
     ) async throws -> SessionPreviewView {
         let core = try runningCore()
@@ -180,7 +197,7 @@ final class HostModel {
 
     /// Creates a worktree session and selects it once it is recorded, `creating`; its setup
     /// goes on in the core, and how it ends shows on the session.
-    func createSession(project: String, branch: String, choices: SessionChoices) async throws {
+    public func createSession(project: String, branch: String, choices: SessionChoices) async throws {
         let core = try runningCore()
         let session = try await core.createSessionWithoutWaiting(
             project: project, branch: branch, choices: choices)
@@ -189,7 +206,7 @@ final class HostModel {
 
     /// Creates a single session, whose agent starts in the main checkout at once, and selects
     /// it. `acknowledgeActive` says the user knows another single session is active (SE-5).
-    func createSingleSession(
+    public func createSingleSession(
         project: String, agent: String, firstPrompt: String?, acknowledgeActive: Bool
     ) async throws {
         let core = try runningCore()
@@ -206,14 +223,14 @@ final class HostModel {
     }
 
     /// A project preview of the folder at `path` with `choices`. Stores and writes nothing.
-    func previewProject(path: String, choices: ProjectChoices) async throws -> ProjectPreviewView {
+    public func previewProject(path: String, choices: ProjectChoices) async throws -> ProjectPreviewView {
         let core = try runningCore()
         return try await core.previewProject(path: path, choices: choices)
     }
 
     /// Adds the project; the sidebar and Home show it when the core says it was added.
     /// Notes once that a `.dailies.toml` Dailies wrote isn't committed.
-    func addProject(path: String, choices: ProjectChoices) async throws {
+    public func addProject(path: String, choices: ProjectChoices) async throws {
         let core = try runningCore()
         let added = try await core.addProject(path: path, choices: choices)
         if added.writtenFile != nil, let note = added.note { addedNote = note }
@@ -221,7 +238,7 @@ final class HostModel {
 
     /// Reads the overview and the sessions again. Calls that come while it reads make it
     /// read once more.
-    func refresh() async {
+    public func refresh() async {
         guard let core, case .running = state else { return }
         if isRefreshing {
             refreshAgain = true
@@ -247,24 +264,23 @@ final class HostModel {
         } while refreshAgain
     }
 
-    private func read(_ core: DailiesCore) async throws -> Snapshot {
+    private func read(_ core: any DailiesCoreProtocol) async throws -> Snapshot {
         async let overview = core.overview()
         async let sessions = core.sessions()
         return try await Snapshot(overview: overview, sessions: sessions)
     }
 
     /// What quitting the host stops.
-    func quitStops() async throws -> QuitView {
+    public func quitStops() async throws -> QuitView {
         guard let core else { return QuitView(sessions: []) }
         return try await core.quitStops()
     }
 
-    /// Stops listening and hands over the host for the caller to shut down.
-    func stop() -> DailiesHost? {
+    /// Stops listening and hands over the host for the caller to shut down. Detach the agent
+    /// terminals first.
+    public func stop() -> DailiesHost? {
         subscription?.cancel()
         subscription = nil
-        for terminal in terminals.values { terminal.detach() }
-        terminals = [:]
         core = nil
         defer { host = nil }
         return host

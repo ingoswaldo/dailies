@@ -1,11 +1,10 @@
 import AppKit
-import DailiesBindings
 import SwiftUI
 
 /// A colour of the palette. `design/color.tokens.json` is the source of truth (ADR-0011):
 /// this mirrors it by hand, with its token names and aliases, and `ThemeTests` fails when the
 /// two differ. Change a colour there first.
-enum ColorToken: String, CaseIterable {
+public enum ColorToken: String, CaseIterable, Sendable {
     /// Window background; also text fields, choices, pills and check rows.
     case surfaceApp = "surface.app"
     /// Sidebar; also the diff header and the empty side of a split diff.
@@ -253,7 +252,7 @@ enum ColorToken: String, CaseIterable {
     }
 
     /// The colour of the current appearance: it switches between light and dark by itself.
-    var nsColor: NSColor { Self.nsColors[self]! }
+    public var nsColor: NSColor { Self.nsColors[self]! }
 
     /// Made once, as views ask for them on every update.
     private static let nsColors = Dictionary(uniqueKeysWithValues: allCases.map { token in
@@ -266,7 +265,7 @@ enum ColorToken: String, CaseIterable {
 
 extension Color {
     /// A palette colour, switching with the appearance.
-    init(_ token: ColorToken) {
+    public init(_ token: ColorToken) {
         self.init(nsColor: token.nsColor)
     }
 }
@@ -306,24 +305,5 @@ private struct Modes {
     init(dark: Swatch, light: Swatch) {
         self.dark = dark
         self.light = light
-    }
-}
-
-/// A row state's colours: the core says which family a state belongs to, the palette what
-/// the family looks like (ADR-0011).
-extension ColourFamily {
-    /// The state dot.
-    var color: Color { Color(tokens.dot) }
-    /// The state's label.
-    var textColor: Color { Color(tokens.text) }
-
-    private var tokens: (dot: ColorToken, text: ColorToken) {
-        switch self {
-        case .blue: (.stateBlueDot, .stateBlueText)
-        case .amber: (.stateAmberDot, .stateAmberText)
-        case .green: (.stateGreenDot, .stateGreenText)
-        case .red: (.stateRedDot, .stateRedText)
-        case .grey: (.stateGreyDot, .stateGreyText)
-        }
     }
 }
