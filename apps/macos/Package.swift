@@ -31,6 +31,7 @@ let package = Package(
         // The app: its scenes, and starting and shutting down the host.
         .executableTarget(name: "Dailies", dependencies: ["DailiesUI", "DailiesModel", "DailiesBindings"]),
         .testTarget(name: "DailiesDesignTests", dependencies: ["DailiesDesign"]),
+        .testTarget(name: "DailiesModelTests", dependencies: ["DailiesModel", "DailiesBindings"]),
     ],
     swiftLanguageModes: [.v6]
 )
