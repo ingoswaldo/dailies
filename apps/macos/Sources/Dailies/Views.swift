@@ -10,7 +10,7 @@ struct MenuBarMenu: View {
     var body: some View {
         Button("Open Dailies") {
             openWindow(id: MainWindow.id)
-            NSApp.activate(ignoringOtherApps: true)
+            NSApp.activate()
         }
         Divider()
         Text(summary)
