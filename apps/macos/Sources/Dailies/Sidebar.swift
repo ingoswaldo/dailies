@@ -93,6 +93,9 @@ private struct SessionSidebarRow: View {
             Spacer()
             Text(session.mode).font(.caption).foregroundStyle(Color(.textMuted))
         }
+        // The dot shows the state only by colour: say it too.
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(session.state.label)
     }
 }
 
