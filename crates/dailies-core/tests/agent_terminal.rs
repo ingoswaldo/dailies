@@ -13,7 +13,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 
 use dailies_core::DailiesHome;
-use dailies_core::api::{BeforeDelete, ErrorKind, Events, NewAgent, ProjectChoices, Terminal};
+use dailies_core::api::{
+    BeforeDelete, ErrorKind, Events, NewAgent, ProjectChoices, SessionChoices, Terminal,
+};
 use dailies_core::client::ControlClient;
 use dailies_core::view_models::{
     AgentRunView, EventView, PromptArgumentView, SessionStatus, TerminalOutputView,
@@ -189,7 +191,11 @@ async fn the_agent_starts_once_the_environment_is_ready_in_the_worktree_with_the
 
     let session = host
         .core()
-        .create_session("shop", "feat-x", Some("fake"), Some("fix the cart"))
+        .create_session(
+            "shop",
+            "feat-x",
+            &SessionChoices::with_agent("fake", Some("fix the cart")),
+        )
         .await
         .unwrap();
 
@@ -247,7 +253,11 @@ fn tail(text: &str) -> &str {
 /// attached since it started.
 async fn session_with_agent(host: &TestHost) -> Viewer {
     host.core()
-        .create_session("shop", "feat-x", Some("fake"), Some("fix the cart"))
+        .create_session(
+            "shop",
+            "feat-x",
+            &SessionChoices::with_agent("fake", Some("fix the cart")),
+        )
         .await
         .unwrap();
     let mut viewer = Viewer::attach(host, "shop/feat-x").await;
@@ -399,17 +409,32 @@ async fn an_unknown_or_undetected_agent_is_refused_before_anything_is_created() 
 
     let unknown = host
         .core()
-        .create_session("shop", "feat-x", Some("nobody"), None)
+        .create_session(
+            "shop",
+            "feat-x",
+            &SessionChoices::with_agent("nobody", None),
+        )
         .await
         .unwrap_err();
     let undetected = host
         .core()
-        .create_session("shop", "feat-x", Some("missing"), None)
+        .create_session(
+            "shop",
+            "feat-x",
+            &SessionChoices::with_agent("missing", None),
+        )
         .await
         .unwrap_err();
     let prompt_alone = host
         .core()
-        .create_session("shop", "feat-x", None, Some("fix the cart"))
+        .create_session(
+            "shop",
+            "feat-x",
+            &SessionChoices {
+                first_prompt: Some("fix the cart".to_owned()),
+                ..SessionChoices::default()
+            },
+        )
         .await
         .unwrap_err();
 
@@ -433,7 +458,7 @@ async fn starting_an_agent_that_runs_or_a_session_without_one_is_refused() {
     let host = host_with_fake_agent().await;
     session_with_agent(&host).await;
     host.core()
-        .create_session("shop", "feat-y", None, None)
+        .create_session("shop", "feat-y", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -481,9 +506,11 @@ async fn starting_the_agent_while_the_session_is_being_set_up_is_refused() {
         .unwrap();
     let home = DailiesHome::new(host.home());
     let _create = tokio::task::spawn_blocking(move || {
-        ControlClient::connect(&home)
-            .unwrap()
-            .create_session("shop", "feat-x", Some("fake"), None)
+        ControlClient::connect(&home).unwrap().create_session(
+            "shop",
+            "feat-x",
+            &SessionChoices::with_agent("fake", None),
+        )
     });
     support::wait_for_file(&worktree(&host).join("worker.pid")).await;
 
@@ -519,7 +546,11 @@ async fn the_agent_of_a_session_whose_setup_failed_starts_anyway_with_the_first_
         .await
         .unwrap();
     host.core()
-        .create_session("shop", "feat-x", Some("fake"), Some("fix the cart"))
+        .create_session(
+            "shop",
+            "feat-x",
+            &SessionChoices::with_agent("fake", Some("fix the cart")),
+        )
         .await
         .unwrap_err();
     let failed = host.core().session("shop/feat-x").await.unwrap();

@@ -9,6 +9,7 @@ use std::fmt;
 use std::io;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use dailies_domain::agent::AgentKey;
@@ -29,6 +30,7 @@ use dailies_domain::naming::{ProjectName, SessionDatabaseName, SessionRef, Sessi
 use dailies_domain::session::{OwnedResource, ResourceKind, SessionId, SetupState};
 use dailies_domain::session_url::SessionHost;
 use tokio::net::TcpStream;
+use tokio::sync::oneshot;
 use tracing::{debug, info, warn};
 
 use crate::api::{ApiError, Chain, ErrorKind};
@@ -46,6 +48,8 @@ use crate::workflows::OUTPUT_SHOWN;
 use crate::workflows::agent;
 use crate::workflows::database::{self, ReadConnectionError};
 use crate::workflows::hooks::{self, HookError};
+use crate::workflows::session_branch::{self, Checkout};
+use crate::workflows::show_config::config_failed;
 use crate::workflows::values::{SessionValues, path_name};
 
 /// The process the session URL routes to when the config's `[proxy] process` names none
@@ -57,15 +61,82 @@ pub(super) fn default_routed_process() -> ProcessName {
 /// How long the routed process gets to start accepting connections.
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Creates the session, with `agent`, its key and first prompt, as its agent.
+/// What the caller chose for a new worktree session, parsed.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Request {
+    /// The agent's key and first prompt.
+    pub(crate) agent: Option<(AgentKey, Option<String>)>,
+    /// The base branch, in place of the config's or the main checkout's.
+    pub(crate) base_branch: Option<String>,
+    /// The database mode, in place of the config's `[database] mode`.
+    pub(crate) database: Option<DatabaseMode>,
+}
+
+/// A session recorded as `creating`, whose setup hasn't run yet.
+struct Recorded {
+    session: SessionRow,
+    reference: SessionRef,
+    checkout: Checkout,
+    database: Option<DatabaseMode>,
+}
+
+/// Creates the session `request` describes, and returns once its setup has ended.
 pub(crate) async fn run(
     core: &Core,
     name: &ProjectName,
     branch: &str,
-    agent: Option<(AgentKey, Option<String>)>,
+    request: Request,
 ) -> Result<SessionRecord, ApiError> {
     let _workflow = core.begin_workflow().await?;
+    let recorded = record(core, name, branch, request).await?;
+    finish(core, recorded).await
+}
 
+/// Creates the session `request` describes, and returns once it is recorded, `creating`.
+/// Its setup goes on in a task of its own, which a caller that stops waiting doesn't stop;
+/// how it ends shows on the session.
+pub(crate) async fn run_in_background(
+    core: Arc<Core>,
+    name: ProjectName,
+    branch: String,
+    request: Request,
+) -> Result<SessionRecord, ApiError> {
+    let (recorded_sender, recorded_receiver) = oneshot::channel();
+    tokio::spawn(async move {
+        let recorded = async {
+            let workflow = core.begin_workflow().await?;
+            let recorded = record(&core, &name, &branch, request).await?;
+            let record = core.record(&recorded.reference).await?;
+            Ok((workflow, recorded, record))
+        }
+        .await;
+        match recorded {
+            Ok((_workflow, recorded, record)) => {
+                let _ = recorded_sender.send(Ok(record));
+                // A failed setup is on the session, and logged, for whoever looks.
+                let _ = finish(&core, recorded).await;
+            }
+            Err(error) => {
+                let _ = recorded_sender.send(Err(error));
+            }
+        }
+    });
+    recorded_receiver.await.map_err(|_| {
+        ApiError::new(
+            ErrorKind::Failed,
+            "creating the session stopped before it was recorded",
+        )
+    })?
+}
+
+/// Checks everything that can be checked before the session exists, then records it as
+/// `creating` and announces it. Refuses with nothing created.
+async fn record(
+    core: &Core,
+    name: &ProjectName,
+    branch: &str,
+    request: Request,
+) -> Result<Recorded, ApiError> {
     let project = {
         let lookup = name.clone();
         core.store
@@ -73,35 +144,24 @@ pub(crate) async fn run(
             .await?
             .ok_or_else(|| ApiError::not_found(format!("there is no project {name}")))?
     };
-    if let Some((key, _)) = &agent {
+    if let Some((key, _)) = &request.agent {
         agent::check_detected(core, key).await?;
     }
-    let repo = &project.path;
-    if !git::is_valid_branch_name(&core.host_env, repo, branch)
-        .await
-        .map_err(|error| git_failed(&error))?
-    {
-        return Err(ApiError::invalid(format!(
-            "`{branch}` is not a valid branch name"
-        )));
+    let config = config::load(&project.path, &project.path).await;
+    if let Some(mode) = request.database {
+        let config = config.as_ref().map_err(config_failed)?;
+        if config.database.mode.is_none() {
+            return Err(no_database(name, mode));
+        }
     }
-    if git::branch_exists(&core.host_env, repo, branch)
-        .await
-        .map_err(|error| git_failed(&error))?
-    {
-        return Err(ApiError::conflict(format!(
-            "the branch {branch} already exists in {name}; Dailies starts sessions on new \
-             branches only, so it created and adopted nothing"
-        )));
-    }
-    let base = git::current_branch(&core.host_env, repo)
-        .await
-        .map_err(|error| git_failed(&error))?
-        .ok_or_else(|| {
-            ApiError::invalid(format!(
-                "the main checkout of {name} is not on a branch, so there is no base branch"
-            ))
-        })?;
+    let base = session_branch::base_branch(
+        core,
+        &project,
+        config.as_ref().ok(),
+        request.base_branch.as_deref(),
+    )
+    .await?;
+    let checkout = session_branch::check(core, &project, branch, &base).await?;
 
     let slug = free_slug(core, &project.name, project.id, branch).await?;
     let worktree = core.home.worktree(&project.name, &slug);
@@ -112,7 +172,7 @@ pub(crate) async fn run(
             branch.to_owned(),
             base.clone(),
             worktree.clone(),
-            agent.clone(),
+            request.agent.clone(),
         );
         core.store
             .run(move |store| {
@@ -128,12 +188,36 @@ pub(crate) async fn run(
             .await?
     };
     core.publish_created(&session);
-
     let reference = SessionRef {
         project: name.clone(),
         slug,
     };
-    match set_up(core, &session, &reference).await {
+    Ok(Recorded {
+        session,
+        reference,
+        checkout,
+        database: request.database,
+    })
+}
+
+/// Why `mode` is refused for a session of `project`, whose config gives it no database.
+pub(crate) fn no_database(project: &ProjectName, mode: DatabaseMode) -> ApiError {
+    ApiError::invalid(format!(
+        "the config of {project} gives its sessions no database, as it sets no [database] \
+         mode, so there is no database mode to choose; leave out `{mode}`"
+    ))
+}
+
+/// Sets the recorded session up, then starts its agent. Leaves the session `failed`, with
+/// why, when setup fails.
+async fn finish(core: &Core, recorded: Recorded) -> Result<SessionRecord, ApiError> {
+    let Recorded {
+        session,
+        reference,
+        checkout,
+        database,
+    } = recorded;
+    match set_up(core, &session, &reference, &checkout, database).await {
         Ok(processes) => {
             core.environments().insert(session.id, processes);
             set_setup(core, session.id, SetupState::Ready, None).await?;
@@ -175,18 +259,11 @@ async fn set_up(
     core: &Core,
     session: &SessionRow,
     reference: &SessionRef,
+    checkout: &Checkout,
+    database_mode: Option<DatabaseMode>,
 ) -> Result<ProcessGroup, SetupError> {
     let repo = &session.project.path;
-    git::create_branch(&core.host_env, repo, &session.branch, &session.base_branch)
-        .await
-        .map_err(SetupError::Branch)?;
-    record_owned(
-        core,
-        session.id,
-        ResourceKind::Branch,
-        session.branch.clone(),
-    )
-    .await?;
+    make_branch(core, session, checkout).await?;
 
     if let Some(parent) = session.worktree.parent() {
         tokio::fs::create_dir_all(parent)
@@ -207,7 +284,15 @@ async fn set_up(
     )
     .await?;
 
-    let config = load_config(session).await?;
+    let committed_to = checkout.committed_to(&session.branch, &session.base_branch);
+    let config = load_config_committed_to(session, committed_to).await?;
+    // The main checkout's config was checked before the session was recorded; the
+    // worktree's, an existing branch's own, may give it no database.
+    let database_mode = match (database_mode, &config.database.mode) {
+        (Some(_), None) => return Err(SetupError::NoDatabase),
+        (Some(chosen), Some(_)) => Some(chosen),
+        (None, configured) => configured.as_ref().map(|configured| configured.value),
+    };
     let skipped = env::bring_in(repo, &session.worktree, CopyList::from(config.copy)).await?;
     warn_skipped(reference, &skipped);
     let pairs = config.install.map(|pairs| pairs.value).unwrap_or_default();
@@ -221,6 +306,7 @@ async fn set_up(
         core,
         session,
         reference,
+        database_mode,
         &config.database,
         &env_file,
         &env_values,
@@ -264,6 +350,26 @@ async fn set_up(
         hooks::run(core, reference, hook, &config.hooks, &values).await?;
     }
     launch(core, reference, &specs, &routed, &values).await
+}
+
+/// Gives the session its branch as `checkout` says: a new one from the base branch, or a
+/// local one tracking a remote's, each recorded as owned; an existing local one as it is.
+async fn make_branch(
+    core: &Core,
+    session: &SessionRow,
+    checkout: &Checkout,
+) -> Result<(), SetupError> {
+    let (host_env, repo) = (&core.host_env, &session.project.path);
+    let branch = session.branch.as_str();
+    let made = match checkout {
+        Checkout::New => git::create_branch(host_env, repo, branch, &session.base_branch).await,
+        Checkout::Remote(remote) => {
+            git::create_tracking_branch(host_env, repo, branch, remote).await
+        }
+        Checkout::Local => return Ok(()),
+    };
+    made.map_err(SetupError::Branch)?;
+    record_owned(core, session.id, ResourceKind::Branch, branch.to_owned()).await
 }
 
 /// Starts every process, then routes the session URL to the `routed` process, when it is
@@ -410,12 +516,20 @@ fn warn_skipped(reference: &SessionRef, skipped: &[Skipped]) {
 
 /// The effective config of the session's worktree. Refuses a worktree whose branch lacks
 /// the main checkout's `.dailies.toml`, rather than setting up with less than the main
-/// checkout's config shows.
+/// checkout's config shows, saying to commit it to the base branch.
 pub(super) async fn load_config(session: &SessionRow) -> Result<Config, SetupError> {
+    load_config_committed_to(session, &session.base_branch).await
+}
+
+/// [`load_config`], saying to commit the file to `branch`.
+async fn load_config_committed_to(
+    session: &SessionRow,
+    branch: &str,
+) -> Result<Config, SetupError> {
     let main_checkout = &session.project.path;
     if config::is_file_only_in_main_checkout(&session.worktree, main_checkout).await? {
         return Err(SetupError::FileNotCommitted {
-            base: session.base_branch.clone(),
+            branch: branch.to_owned(),
         });
     }
     Ok(config::load(&session.worktree, main_checkout).await?)
@@ -568,24 +682,25 @@ enum Start {
     Empty,
 }
 
-/// Gives the session its database (EN-3) as `[database] mode` says, from the connection
-/// the worktree's copied env file names: a clone of the main checkout's, an empty one, or
-/// the main checkout's own. Nothing when no mode is set.
+/// Gives the session its database (EN-3) in `mode`, `[database] mode` or the one chosen
+/// for the session, from the connection the worktree's copied env file names: a clone of
+/// the main checkout's, an empty one, or the main checkout's own. Nothing without a mode.
 async fn set_up_database(
     core: &Core,
     session: &SessionRow,
     reference: &SessionRef,
+    mode: Option<DatabaseMode>,
     config: &DatabaseConfig,
     env_file: &CheckoutPath,
     env_values: &BTreeMap<EnvKey, Sourced<Template>>,
 ) -> Result<Option<DatabaseSetup>, SetupError> {
-    let Some(mode) = &config.mode else {
+    let Some(mode) = mode else {
         return Ok(None);
     };
     let (connection, env) =
         database::read_connection(config, &session.worktree, env_file, &session.project.path)
             .await?;
-    let start = match mode.value {
+    let start = match mode {
         DatabaseMode::Shared => return Ok(Some(share_main(session, reference, connection))),
         DatabaseMode::Clone => Start::CloneOfMain,
         DatabaseMode::Empty => Start::Empty,
@@ -991,7 +1106,7 @@ async fn wait_until_serving(core: &Core, process: &Process) -> Result<(), SetupE
 
 /// A slug for `branch` that no other session of the project uses and whose worktree folder
 /// doesn't exist yet, so Dailies never takes over a folder it didn't create.
-async fn free_slug(
+pub(super) async fn free_slug(
     core: &Core,
     project: &ProjectName,
     project_id: dailies_domain::project::ProjectId,
@@ -1053,10 +1168,6 @@ async fn set_setup(
         .await
 }
 
-fn git_failed(error: &GitError) -> ApiError {
-    ApiError::failed("git failed", error)
-}
-
 /// Why a setup step failed.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum SetupError {
@@ -1065,11 +1176,10 @@ pub(super) enum SetupError {
     /// Setting up with an empty config would leave the session without its env file,
     /// dependencies and processes, and say nothing about why.
     #[error(
-        "the main checkout has a {FILE} that isn't committed to {base}, the base branch, so \
-         the session's worktree has none; commit it to {base}, or move its settings to \
-         {LOCAL_FILE}"
+        "the main checkout has a {FILE} that isn't committed to {branch}, so the session's \
+         worktree has none; commit it to {branch}, or move its settings to {LOCAL_FILE}"
     )]
-    FileNotCommitted { base: String },
+    FileNotCommitted { branch: String },
     #[error(transparent)]
     Copy(#[from] CopyError),
     #[error(transparent)]
@@ -1102,6 +1212,11 @@ pub(super) enum SetupError {
          the main checkout's database; set one, such as DB_DATABASE = \"{{{{database}}}}\""
     )]
     DatabaseUnnamed { file: CheckoutPath },
+    #[error(
+        "a database mode was chosen for the session, but the config of its branch sets no \
+         [database] mode, so it gives the session no database"
+    )]
+    NoDatabase,
     #[error(transparent)]
     ReadConnection(#[from] ReadConnectionError),
     #[error(transparent)]

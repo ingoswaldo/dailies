@@ -18,8 +18,9 @@ use dailies_core::api::NewAgent;
 use dailies_core::client::ControlClient;
 use dailies_core::view_models::PromptArgumentView;
 use dailies_ffi::{
-    AgentStateView, ColourFamily, DailiesHost, EventListener, EventView, HostError, ProjectChoices,
-    SourcedStateView, StateSourceView, TerminalListener,
+    AgentStateView, BranchOutcome, ColourFamily, DailiesHost, EventListener, EventView, HostError,
+    ProjectChoices, SessionChoices, SessionStatus, SourcedStateView, StateSourceView,
+    TerminalListener,
 };
 use tempfile::TempDir;
 
@@ -65,9 +66,13 @@ async fn the_core_lists_what_quitting_stops() {
     core.add_project(repo.display().to_string(), ProjectChoices::default())
         .await
         .unwrap();
-    core.create_session("worker".to_owned(), "feat-x".to_owned(), None, None)
-        .await
-        .unwrap();
+    core.create_session(
+        "worker".to_owned(),
+        "feat-x".to_owned(),
+        SessionChoices::default(),
+    )
+    .await
+    .unwrap();
 
     let stops = core.quit_stops().await.unwrap();
 
@@ -102,9 +107,13 @@ async fn a_listener_receives_the_events_of_a_session_whose_process_prints_and_ex
     let (sender, events) = mpsc::channel();
     let subscription = core.subscribe(Arc::new(Forward(sender))).await.unwrap();
 
-    core.create_session("worker".to_owned(), "feat-x".to_owned(), None, None)
-        .await
-        .unwrap();
+    core.create_session(
+        "worker".to_owned(),
+        "feat-x".to_owned(),
+        SessionChoices::default(),
+    )
+    .await
+    .unwrap();
 
     let event = tokio::task::spawn_blocking(move || {
         loop {
@@ -155,9 +164,13 @@ async fn the_overview_shows_a_session_a_listener_heard_created() {
     let (sender, events) = mpsc::channel();
     let subscription = core.subscribe(Arc::new(Forward(sender))).await.unwrap();
 
-    core.create_session("worker".to_owned(), "feat-x".to_owned(), None, None)
-        .await
-        .unwrap();
+    core.create_session(
+        "worker".to_owned(),
+        "feat-x".to_owned(),
+        SessionChoices::default(),
+    )
+    .await
+    .unwrap();
 
     let created = tokio::task::spawn_blocking(move || {
         loop {
@@ -273,8 +286,11 @@ async fn a_terminal_listener_receives_the_agents_output_and_its_exit_and_its_sta
     core.create_session(
         "worker".to_owned(),
         "feat-x".to_owned(),
-        Some("fake".to_owned()),
-        Some("the prompt".to_owned()),
+        SessionChoices {
+            agent: Some("fake".to_owned()),
+            first_prompt: Some("the prompt".to_owned()),
+            ..SessionChoices::default()
+        },
     )
     .await
     .unwrap();
@@ -377,5 +393,42 @@ async fn a_folder_can_be_previewed_then_added_with_a_name_and_preset() {
         .unwrap();
     assert_eq!(added.project.name, "jobs");
     assert!(added.written_file.is_some());
+    host.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_core_previews_a_session_and_creates_one_on_an_existing_branch() {
+    let dir = TempDir::new().unwrap();
+    let host = start(&dir.path().join("home")).await.unwrap();
+    let core = host.core();
+    let repo = repo(&dir.path().join("worker"));
+    git(&repo, &["branch", "teammate"]);
+    core.add_project(repo.display().to_string(), ProjectChoices::default())
+        .await
+        .unwrap();
+
+    let preview = core
+        .preview_session(
+            "worker".to_owned(),
+            None,
+            "teammate".to_owned(),
+            SessionChoices::default(),
+        )
+        .await
+        .unwrap();
+    let created = core
+        .create_session_without_waiting(
+            "worker".to_owned(),
+            "teammate".to_owned(),
+            SessionChoices::default(),
+        )
+        .await
+        .unwrap();
+
+    let check = preview.branch.unwrap();
+    assert_eq!(check.outcome, BranchOutcome::Local);
+    assert!(preview.can_create);
+    assert_eq!(created.branch, "teammate");
+    assert_eq!(created.status, Some(SessionStatus::Creating));
     host.shutdown().await.unwrap();
 }

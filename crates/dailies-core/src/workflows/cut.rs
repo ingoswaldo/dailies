@@ -26,6 +26,7 @@ use crate::proxy::ca::CaError;
 use crate::store::{SessionRecord, SessionRow, StoreError};
 use crate::workflows::database::{self, ReadConnectionError};
 use crate::workflows::hooks::{self, HookError};
+use crate::workflows::session_branch;
 use crate::workflows::values::SessionValues;
 
 /// The exact list of what cutting the session `reference` names loses (NF-6): what it owns,
@@ -57,6 +58,27 @@ pub(crate) async fn losses(core: &Core, reference: &SessionRef) -> Result<Vec<Lo
         uncommitted: &uncommitted,
     };
     Ok(destructive::losses(&record.owned, &work, core.proxy_port))
+}
+
+/// The branch of the session `reference` names when it exists but Dailies doesn't own it,
+/// as it was a local branch before the session: a cut leaves it.
+pub(crate) async fn kept_branch(
+    core: &Core,
+    reference: &SessionRef,
+) -> Result<Option<String>, ApiError> {
+    let record = core.record_for(reference, WorktreeCall::Cut).await?;
+    let session = &record.row;
+    let is_owned = record
+        .owned
+        .iter()
+        .any(|resource| resource.kind == ResourceKind::Branch && resource.name == session.branch);
+    if is_owned {
+        return Ok(None);
+    }
+    let exists = git::branch_exists(&core.host_env, &session.project.path, &session.branch)
+        .await
+        .map_err(|error| session_branch::git_failed(&error))?;
+    Ok(exists.then(|| session.branch.clone()))
 }
 
 /// What git listed, or why it couldn't.

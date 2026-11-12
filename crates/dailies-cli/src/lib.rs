@@ -8,8 +8,8 @@ mod output;
 
 use std::path::PathBuf;
 
-use clap::{CommandFactory, Parser, Subcommand};
-use dailies_core::api::ProjectChoices;
+use clap::{Args, CommandFactory, Parser, Subcommand};
+use dailies_core::api::{ProjectChoices, SessionChoices};
 use dailies_core::host::{DEFAULT_HTTP_PORT, DEFAULT_PROXY_PORT};
 use dailies_core::view_models::PromptArgumentView;
 
@@ -127,33 +127,53 @@ enum ConfigCommand {
     },
 }
 
+// `dailies session create`'s arguments; its help is the Create variant's.
+#[derive(Debug, Args)]
+struct CreateSession {
+    /// The project's name.
+    project: String,
+    /// The branch: a new one, an existing local one Dailies leaves when the session is
+    /// cut, or a remote one Dailies makes a local tracking branch for. Not with
+    /// --single.
+    #[arg(required_unless_present = "single", conflicts_with = "single")]
+    branch: Option<String>,
+    /// The base branch, an existing local branch: where a new branch starts, and what
+    /// the session merges into when kept. By default, the config's `base_branch`, or
+    /// else the main checkout's branch.
+    #[arg(long, value_name = "BRANCH", conflicts_with = "single")]
+    base: Option<String>,
+    /// The session's database mode, in place of the config's [database] mode.
+    #[arg(
+        long,
+        value_name = "MODE",
+        value_parser = ["shared", "clone", "empty"],
+        conflicts_with = "single"
+    )]
+    database: Option<String>,
+    /// Create a single session, named `<agent> on <branch>`. Needs --agent.
+    #[arg(long, requires = "agent")]
+    single: bool,
+    /// The key of the session's agent (see `dailies agent list`). It must be found on
+    /// the PATH the Dailies host runs with.
+    #[arg(long, value_name = "KEY")]
+    agent: Option<String>,
+    /// The agent's first prompt, sent only on its first launch.
+    #[arg(long, value_name = "TEXT", requires = "agent")]
+    prompt: Option<String>,
+    /// With --single: start another single session even while one is active in the
+    /// same main checkout.
+    #[arg(long, requires = "single")]
+    anyway: bool,
+}
+
 #[derive(Debug, Subcommand)]
 enum SessionCommand {
-    /// Create a worktree session on a new branch, from the main checkout's current branch,
-    /// and start its processes, then its agent, if it has one. With --single, create a
-    /// single session instead: the agent works in the main checkout, on its current
+    /// Create a worktree session on a branch and start its processes, then its agent, if
+    /// it has one. A new branch starts from the base branch; an existing local branch, or
+    /// one exactly one remote has, works too, and nothing is fetched. With --single, create
+    /// a single session instead: the agent works in the main checkout, on its current
     /// branch, and Dailies changes nothing there.
-    Create {
-        /// The project's name.
-        project: String,
-        /// The new branch. It must not exist yet. Not with --single.
-        #[arg(required_unless_present = "single", conflicts_with = "single")]
-        branch: Option<String>,
-        /// Create a single session, named `<agent> on <branch>`. Needs --agent.
-        #[arg(long, requires = "agent")]
-        single: bool,
-        /// The key of the session's agent (see `dailies agent list`). It must be found on
-        /// the PATH the Dailies host runs with.
-        #[arg(long, value_name = "KEY")]
-        agent: Option<String>,
-        /// The agent's first prompt, sent only on its first launch.
-        #[arg(long, value_name = "TEXT", requires = "agent")]
-        prompt: Option<String>,
-        /// With --single: start another single session even while one is active in the
-        /// same main checkout.
-        #[arg(long, requires = "single")]
-        anyway: bool,
-    },
+    Create(CreateSession),
     /// End a single session: stop its agent, and the session leaves Dailies. The main
     /// checkout stays exactly as the agent left it.
     End {
@@ -315,23 +335,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
         }
         Command::Project(ProjectCommand::List) => commands::project::list(),
         Command::Config(ConfigCommand::Show { project }) => commands::config::show(&project),
-        Command::Session(SessionCommand::Create {
-            project,
-            branch,
-            single,
-            agent,
-            prompt,
-            anyway,
-        }) => match (single, branch, agent) {
-            (true, _, Some(agent)) => {
-                commands::session::create_single(&project, &agent, prompt.as_deref(), anyway)
-            }
-            (_, Some(branch), agent) => {
-                commands::session::create(&project, &branch, agent.as_deref(), prompt.as_deref())
-            }
-            // clap already requires --agent with --single, and a branch without it.
-            (_, None, _) => Err(anyhow::anyhow!("give a branch, or --single with --agent")),
-        },
+        Command::Session(SessionCommand::Create(create)) => create_session(create),
         Command::Session(SessionCommand::End { session }) => commands::session::end(&session),
         Command::Session(SessionCommand::Agent(SessionAgentCommand::Start { session })) => {
             commands::session::start_agent(&session)
@@ -381,5 +385,36 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
         }
         Command::Open { session } => commands::open::run(&session),
         Command::Trust { remove } => commands::trust::run(remove),
+    }
+}
+
+/// `dailies session create`: a worktree session, or with `--single` a single one.
+fn create_session(create: CreateSession) -> anyhow::Result<()> {
+    let CreateSession {
+        project,
+        branch,
+        base,
+        database,
+        single,
+        agent,
+        prompt,
+        anyway,
+    } = create;
+    match (single, branch, agent) {
+        (true, _, Some(agent)) => {
+            commands::session::create_single(&project, &agent, prompt.as_deref(), anyway)
+        }
+        (_, Some(branch), agent) => commands::session::create(
+            &project,
+            &branch,
+            &SessionChoices {
+                agent,
+                first_prompt: prompt,
+                base_branch: base,
+                database,
+            },
+        ),
+        // clap already requires --agent with --single, and a branch without it.
+        (_, None, _) => Err(anyhow::anyhow!("give a branch, or --single with --agent")),
     }
 }

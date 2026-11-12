@@ -6,7 +6,7 @@ mod support;
 
 use std::time::Duration;
 
-use dailies_core::api::{BeforeDelete, Events, ProjectChoices};
+use dailies_core::api::{BeforeDelete, Events, ProjectChoices, SessionChoices};
 use dailies_core::view_models::{EventView, SessionStatus};
 use support::{TestHost, commit_config};
 
@@ -100,7 +100,7 @@ async fn a_session_publishes_its_creation_status_changes_and_cut() {
     let mut events = host.core().subscribe();
 
     host.core()
-        .create_session("shop", "feat-x", None, None)
+        .create_session("shop", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     expect(&mut events, SOON, |event| {
@@ -158,7 +158,7 @@ async fn a_session_whose_setup_fails_publishes_that_it_failed() {
     let mut events = host.core().subscribe();
 
     host.core()
-        .create_session("shop", "feat-x", None, None)
+        .create_session("shop", "feat-x", &SessionChoices::default())
         .await
         .unwrap_err();
 
@@ -182,7 +182,7 @@ async fn a_process_that_crashes_turns_its_session_crashing_and_publishes_it() {
     let mut events = host.core().subscribe();
 
     host.core()
-        .create_session("shop", "feat-x", None, None)
+        .create_session("shop", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -210,7 +210,7 @@ async fn a_session_whose_process_gets_over_its_crash_publishes_that_it_runs_agai
     let mut events = host.core().subscribe();
 
     host.core()
-        .create_session("shop", "feat-x", None, None)
+        .create_session("shop", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     expect(

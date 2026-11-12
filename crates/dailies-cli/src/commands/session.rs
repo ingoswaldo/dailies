@@ -4,7 +4,7 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::bail;
-use dailies_core::api::{BeforeDelete, ErrorKind};
+use dailies_core::api::{BeforeDelete, ErrorKind, SessionChoices};
 use dailies_core::client::{ClientError, ControlClient};
 use dailies_core::view_models::{
     ListingView, LossView, LossesView, OwnedView, SessionModeView, SessionStatus, SessionView,
@@ -21,21 +21,33 @@ const STARTUP_WATCH: Duration = Duration::from_secs(2);
 /// Where a single session works, in place of a worktree and session URL.
 const IN_MAIN_CHECKOUT: &str = "in the main checkout";
 
-/// `dailies session create <project> <branch> [--agent <key> [--prompt <text>]]`.
-pub(crate) fn create(
-    project: &str,
-    branch: &str,
-    agent: Option<&str>,
-    prompt: Option<&str>,
-) -> anyhow::Result<()> {
+/// `dailies session create <project> <branch> [--base <branch>] [--database <mode>]
+/// [--agent <key> [--prompt <text>]]`.
+pub(crate) fn create(project: &str, branch: &str, choices: &SessionChoices) -> anyhow::Result<()> {
     let client = super::client()?;
-    let created = client.create_session(project, branch, agent, prompt)?;
+    let created = client.create_session(project, branch, choices)?;
     let session = watch_startup(&client, created)?;
+    let base = session.base_branch.as_deref().unwrap_or("-");
+    let is_branch_owned = session
+        .owned
+        .iter()
+        .any(|resource| resource.kind == "branch" && resource.name == session.branch);
+    let created = if is_branch_owned {
+        format!(
+            "on the branch {}, which Dailies created, with the base branch {base}; cutting \
+             the session removes it",
+            session.branch
+        )
+    } else {
+        format!(
+            "on the existing branch {}, with the base branch {base}; Dailies didn't create \
+             it, so cutting the session keeps it",
+            session.branch
+        )
+    };
     output::line(&format!(
-        "Created the session {} on the new branch {}, from {}",
-        session.reference(),
-        session.branch,
-        session.base_branch.as_deref().unwrap_or("-")
+        "Created the session {} {created}",
+        session.reference()
     ))?;
     details(&session)
 }
@@ -295,6 +307,11 @@ pub(crate) fn cut(reference: &str, yes: bool) -> anyhow::Result<()> {
     for resource in &cut.removed {
         output::line(&format!("  removed {}", resource_line(resource)))?;
     }
+    if let Some(branch) = &cut.kept_branch {
+        output::line(&format!(
+            "  kept    branch {branch}, which existed before the session"
+        ))?;
+    }
     if !cut.left.is_empty() {
         let mut message = vec![format!(
             "could not remove all of {}; it stays, stopped, and cutting it again retries what \
@@ -323,6 +340,12 @@ fn loss_list(losses: &LossesView) -> String {
     }
     if losses.losses.is_empty() {
         lines.push("  nothing else: Dailies created nothing for it".to_owned());
+    }
+    if let Some(branch) = &losses.kept_branch {
+        lines.push(format!(
+            "It keeps the branch {branch}: it existed before the session, so Dailies didn't \
+             create it"
+        ));
     }
     lines.join("\n")
 }

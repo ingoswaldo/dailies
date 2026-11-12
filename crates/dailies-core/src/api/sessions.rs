@@ -4,40 +4,69 @@
 use dailies_domain::agent::AgentKey;
 use dailies_domain::naming::{ProjectName, SessionRef};
 use dailies_domain::policies::conflict;
+use dailies_domain::session::SessionMode;
 use serde::{Deserialize, Serialize};
 
 use super::{ApiError, Core, parse};
 use crate::store::{SessionEntry, SessionRecord};
 use crate::view_models::{
-    ActiveSingleView, CutView, EndedView, LeftView, LossView, LossesView, OwnedView, SessionStatus,
-    SessionView, session_status,
+    ActiveSingleView, CutView, EndedView, LeftView, LossView, LossesView, OwnedView,
+    SessionPreviewView, SessionStatus, SessionView, session_status,
 };
-use crate::workflows::{create_single, create_worktree, cut, end, stop_start};
+use crate::workflows::{create_single, create_worktree, cut, end, preview_session, stop_start};
 
 impl Core {
-    /// Creates a worktree session of `project` on the new branch `branch` (SE-2): the
-    /// branch, its worktree, its processes and its route, then starts its agent, the one
-    /// `agent` names, if any (SE-10). Only the agent's first launch gets `first_prompt`.
+    /// Creates a worktree session of `project` on `branch` (SE-2, SE-12): the branch, unless
+    /// it exists, its worktree, its processes and its route, then starts its agent, the one
+    /// `choices` names, if any (SE-10). Only the agent's first launch gets the first prompt.
     /// An agent that doesn't exist or isn't detected, or a first prompt without an agent,
     /// is refused before anything is created. A setup that fails doesn't start the agent,
-    /// which the session keeps, so it can start anyway.
+    /// which the session keeps, so it can start anyway. Returns once setup has ended.
     pub async fn create_session(
         &self,
         project: &str,
         branch: &str,
-        agent: Option<&str>,
-        first_prompt: Option<&str>,
+        choices: &SessionChoices,
     ) -> Result<SessionView, ApiError> {
         let project: ProjectName = parse(project)?;
-        let agent: Option<AgentKey> = agent.map(parse).transpose()?;
-        if agent.is_none() && first_prompt.is_some() {
-            return Err(ApiError::invalid(
-                "a first prompt needs an agent to send it to",
-            ));
-        }
-        let agent = agent.map(|key| (key, first_prompt.map(str::to_owned)));
-        let record = create_worktree::run(self, &project, branch, agent).await?;
+        let request = choices.parse()?;
+        let record = create_worktree::run(self, &project, branch, request).await?;
         Ok(self.view(&record))
+    }
+
+    /// Creates a worktree session as [`create_session`](Self::create_session) does, but
+    /// returns as soon as the session is recorded, with status `creating`, while its setup
+    /// goes on in the core. A refusal before the session is recorded is returned; a setup
+    /// that fails after shows on the session, `failed`, with why.
+    pub async fn create_session_without_waiting(
+        &self,
+        project: &str,
+        branch: &str,
+        choices: &SessionChoices,
+    ) -> Result<SessionView, ApiError> {
+        let project: ProjectName = parse(project)?;
+        let request = choices.parse()?;
+        let record =
+            create_worktree::run_in_background(self.shared()?, project, branch.to_owned(), request)
+                .await?;
+        Ok(self.view(&record))
+    }
+
+    /// A session preview of `project` (SE-3, SE-11, SE-12, EN-3): everything the New
+    /// session dialog shows for `mode` (`worktree` or `single`, the project's default mode
+    /// when `None`), `branch` and `choices`. Creates, stores and writes nothing. A branch,
+    /// base branch, database mode, agent or config the user can fix is a problem in the
+    /// preview, not an error.
+    pub async fn preview_session(
+        &self,
+        project: &str,
+        mode: Option<&str>,
+        branch: &str,
+        choices: &SessionChoices,
+    ) -> Result<SessionPreviewView, ApiError> {
+        let project: ProjectName = parse(project)?;
+        let mode: Option<SessionMode> = mode.map(parse).transpose()?;
+        preview_session::run(self, &project, mode, branch, choices).await
     }
 
     /// Creates a single session of `project` (SE-1): the agent `agent` names works in the
@@ -123,9 +152,11 @@ impl Core {
         before_delete: BeforeDelete,
     ) -> Result<CutView, ApiError> {
         let reference: SessionRef = parse(reference)?;
+        let kept_branch = cut::kept_branch(self, &reference).await?;
         let outcome = cut::run(self, &reference, before_delete).await?;
         Ok(CutView {
             session: reference.to_string(),
+            kept_branch,
             removed: outcome.removed.iter().map(OwnedView::from).collect(),
             left: outcome
                 .left
@@ -141,12 +172,14 @@ impl Core {
     /// The exact list of what cutting the session `reference` (`<project>/<slug>`) names
     /// loses (NF-6), for the user to confirm: its session URL, its session database, its
     /// worktree with the files whose changes aren't committed, and its branch with the
-    /// commits its base branch doesn't have. Only what Dailies created is listed.
+    /// commits its base branch doesn't have. Only what Dailies created is listed; a branch
+    /// that existed before the session is named as kept.
     pub async fn cut_losses(&self, reference: &str) -> Result<LossesView, ApiError> {
         let reference: SessionRef = parse(reference)?;
         let losses = cut::losses(self, &reference).await?;
         Ok(LossesView {
             session: reference.to_string(),
+            kept_branch: cut::kept_branch(self, &reference).await?,
             losses: losses.into_iter().map(LossView::from).collect(),
         })
     }
@@ -274,6 +307,50 @@ impl WorktreeCall {
             "{reference} is a single session: it works in the main checkout, with no \
              environment of its own, so {then}"
         ))
+    }
+}
+
+/// What the user chose when creating a worktree session. Each is optional: with none, the
+/// session has no agent, its base branch and database mode come from the project's
+/// effective config, and a new branch starts from the base branch.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SessionChoices {
+    /// The key of the session's agent.
+    pub agent: Option<String>,
+    /// The agent's first prompt, sent only on its first launch. Needs an agent.
+    pub first_prompt: Option<String>,
+    /// An existing local branch: where a new branch starts, and what Keep merges into.
+    /// The config's `base_branch` when `None`, or else the main checkout's branch.
+    pub base_branch: Option<String>,
+    /// `shared`, `clone` or `empty`, in place of the config's `[database] mode` for this
+    /// session. Refused when the config gives the session no database.
+    pub database: Option<String>,
+}
+
+impl SessionChoices {
+    /// Only the agent `key`, with `first_prompt`.
+    pub fn with_agent(key: &str, first_prompt: Option<&str>) -> Self {
+        Self {
+            agent: Some(key.to_owned()),
+            first_prompt: first_prompt.map(str::to_owned),
+            ..Self::default()
+        }
+    }
+
+    /// The choices, parsed. A first prompt without an agent is refused.
+    fn parse(&self) -> Result<create_worktree::Request, ApiError> {
+        let agent: Option<AgentKey> = self.agent.as_deref().map(parse).transpose()?;
+        if agent.is_none() && self.first_prompt.is_some() {
+            return Err(ApiError::invalid(
+                "a first prompt needs an agent to send it to",
+            ));
+        }
+        Ok(create_worktree::Request {
+            agent: agent.map(|key| (key, self.first_prompt.clone())),
+            base_branch: self.base_branch.clone(),
+            database: self.database.as_deref().map(parse).transpose()?,
+        })
     }
 }
 

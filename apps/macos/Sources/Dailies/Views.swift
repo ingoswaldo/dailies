@@ -73,6 +73,9 @@ struct MainView: View {
         }
         .frame(minWidth: 860, minHeight: 540)
         .sheet(isPresented: $model.isAddingProject) { AddProjectDialog(model: model) }
+        .sheet(item: $model.newSession) { request in
+            NewSessionDialog(model: model, project: request.project)
+        }
         .alert(
             "Commit .dailies.toml to share it",
             isPresented: Binding(
@@ -98,12 +101,73 @@ struct SessionDetailView: View {
     let session: SessionView
 
     var body: some View {
-        TabView(selection: $model.sessionTab) {
-            AgentTab(model: model, session: session)
-                .tabItem { Text("Agent") }
-                .tag(SessionTab.agent)
+        VStack(alignment: .leading, spacing: 12) {
+            SetupBanner(model: model, session: session)
+                .id(session.reference)
+            TabView(selection: $model.sessionTab) {
+                AgentTab(model: model, session: session)
+                    .tabItem { Text("Agent") }
+                    .tag(SessionTab.agent)
+            }
         }
         .padding()
+    }
+}
+
+/// A worktree session's setup while it runs, or why it failed (SE-10): a failed session
+/// whose agent never started can start it anyway.
+struct SetupBanner: View {
+    @ObservedObject var model: HostModel
+    let session: SessionView
+    @State private var problem: String?
+
+    var body: some View {
+        switch session.status {
+        case .creating:
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Text(creatingText)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.quinary, in: RoundedRectangle(cornerRadius: 8))
+        case .failed:
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Setup failed").font(.headline).foregroundStyle(.red)
+                if let message = session.problem {
+                    Text(message).font(.callout.monospaced()).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let agent = session.agent, case .notStarted = agent.run {
+                    Button("Start agent anyway") { startAnyway() }
+                }
+                if let problem {
+                    Text(problem).foregroundStyle(.red).textSelection(.enabled)
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.red.opacity(0.4)))
+        default:
+            EmptyView()
+        }
+    }
+
+    private var creatingText: String {
+        let agent = session.agent.map { " \($0.name) starts once it's ready." } ?? ""
+        return "Setting up the environment: files, dependencies, database and processes.\(agent)"
+    }
+
+    private func startAnyway() {
+        Task {
+            do {
+                try await model.startAgent(session)
+                problem = nil
+            } catch {
+                problem = message(of: error)
+            }
+        }
     }
 }
 

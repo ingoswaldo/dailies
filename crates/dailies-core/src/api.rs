@@ -24,8 +24,8 @@ pub use agents::{AgentEdit, NewAgent};
 pub use environments::Events;
 pub(crate) use environments::{no_process, not_running};
 pub use projects::ProjectChoices;
-pub use sessions::BeforeDelete;
 pub(crate) use sessions::WorktreeCall;
+pub use sessions::{BeforeDelete, SessionChoices};
 pub use terminals::{Terminal, TerminalInput};
 
 pub use crate::app::Core;

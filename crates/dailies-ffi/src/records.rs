@@ -724,3 +724,198 @@ impl From<view_models::EventView> for EventView {
         }
     }
 }
+
+/// What the user chose for a new worktree session; each is optional.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct SessionChoices {
+    /// The key of the session's agent.
+    pub agent: Option<String>,
+    /// The agent's first prompt; needs an agent.
+    pub first_prompt: Option<String>,
+    /// An existing local branch; the default base branch when `None`.
+    pub base_branch: Option<String>,
+    /// `shared`, `clone` or `empty`; the config's `[database] mode` when `None`.
+    pub database: Option<String>,
+}
+
+impl From<SessionChoices> for api::SessionChoices {
+    fn from(choices: SessionChoices) -> Self {
+        Self {
+            agent: choices.agent,
+            first_prompt: choices.first_prompt,
+            base_branch: choices.base_branch,
+            database: choices.database,
+        }
+    }
+}
+
+/// A session preview: what the New session dialog shows for the choices made so far.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SessionPreviewView {
+    pub project: String,
+    pub default_mode: SessionMode,
+    pub mode: SessionMode,
+    pub base_branches: Vec<BaseBranchView>,
+    pub base_branch: Option<String>,
+    pub base_branch_problem: Option<String>,
+    pub branch: Option<BranchCheckView>,
+    pub database: Option<DatabasePreviewView>,
+    pub database_problem: Option<String>,
+    pub agents: Vec<AgentView>,
+    pub agent_problem: Option<String>,
+    pub main_checkout: String,
+    pub main_checkout_branch: String,
+    pub active_single_sessions: Vec<ActiveSingleView>,
+    pub single_warning: Option<String>,
+    pub config_problem: Option<String>,
+    pub can_create: bool,
+}
+
+impl From<view_models::SessionPreviewView> for SessionPreviewView {
+    fn from(view: view_models::SessionPreviewView) -> Self {
+        Self {
+            project: view.project,
+            default_mode: view.default_mode.into(),
+            mode: view.mode.into(),
+            base_branches: view.base_branches.into_iter().map(Into::into).collect(),
+            base_branch: view.base_branch,
+            base_branch_problem: view.base_branch_problem,
+            branch: view.branch.map(Into::into),
+            database: view.database.map(Into::into),
+            database_problem: view.database_problem,
+            agents: view.agents.into_iter().map(Into::into).collect(),
+            agent_problem: view.agent_problem,
+            main_checkout: view.main_checkout.display().to_string(),
+            main_checkout_branch: view.main_checkout_branch,
+            active_single_sessions: view
+                .active_single_sessions
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+            single_warning: view.single_warning,
+            config_problem: view.config_problem,
+            can_create: view.can_create,
+        }
+    }
+}
+
+/// A local branch a worktree session can start from.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct BaseBranchView {
+    pub name: String,
+    pub is_default: bool,
+}
+
+impl From<view_models::BaseBranchView> for BaseBranchView {
+    fn from(view: view_models::BaseBranchView) -> Self {
+        Self {
+            name: view.name,
+            is_default: view.is_default,
+        }
+    }
+}
+
+/// How a new worktree session gets its branch.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct BranchCheckView {
+    pub outcome: BranchOutcome,
+    pub remote: Option<String>,
+    pub message: String,
+    pub session_url: Option<String>,
+    pub is_slug_suffixed: bool,
+}
+
+impl From<view_models::BranchCheckView> for BranchCheckView {
+    fn from(view: view_models::BranchCheckView) -> Self {
+        Self {
+            outcome: view.outcome.into(),
+            remote: view.remote,
+            message: view.message,
+            session_url: view.session_url,
+            is_slug_suffixed: view.is_slug_suffixed,
+        }
+    }
+}
+
+/// What creating does with a worktree session's branch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum BranchOutcome {
+    New,
+    Local,
+    Remote,
+    Problem,
+}
+
+impl From<view_models::BranchOutcomeView> for BranchOutcome {
+    fn from(outcome: view_models::BranchOutcomeView) -> Self {
+        match outcome {
+            view_models::BranchOutcomeView::New => Self::New,
+            view_models::BranchOutcomeView::Local => Self::Local,
+            view_models::BranchOutcomeView::Remote => Self::Remote,
+            view_models::BranchOutcomeView::Problem => Self::Problem,
+        }
+    }
+}
+
+/// A worktree session's database.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DatabasePreviewView {
+    pub default_mode: String,
+    pub default_origin: String,
+    pub mode: String,
+    pub description: String,
+}
+
+impl From<view_models::DatabasePreviewView> for DatabasePreviewView {
+    fn from(view: view_models::DatabasePreviewView) -> Self {
+        Self {
+            default_mode: view.default_mode,
+            default_origin: view.default_origin,
+            mode: view.mode,
+            description: view.description,
+        }
+    }
+}
+
+/// An agent definition, with where its command was found; `found` is `None` when it isn't
+/// detected.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AgentView {
+    pub key: String,
+    pub name: String,
+    pub command: String,
+    pub built_in: bool,
+    pub found: Option<String>,
+}
+
+impl From<view_models::AgentView> for AgentView {
+    fn from(view: view_models::AgentView) -> Self {
+        Self {
+            key: view.key,
+            name: view.name,
+            command: view.command,
+            built_in: view.built_in,
+            found: view.found.map(|path| path.display().to_string()),
+        }
+    }
+}
+
+/// A single session that is active in its project's main checkout.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ActiveSingleView {
+    pub session: String,
+    pub name: String,
+    pub agent: String,
+    pub is_agent_running: bool,
+}
+
+impl From<view_models::ActiveSingleView> for ActiveSingleView {
+    fn from(view: view_models::ActiveSingleView) -> Self {
+        Self {
+            session: view.session,
+            name: view.name,
+            agent: view.agent,
+            is_agent_running: view.is_agent_running,
+        }
+    }
+}

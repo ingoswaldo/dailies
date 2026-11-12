@@ -18,7 +18,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
 
-use dailies_core::api::{Events, NewAgent, ProjectChoices, Terminal};
+use dailies_core::api::{Events, NewAgent, ProjectChoices, SessionChoices, Terminal};
 use dailies_core::host::{Host, LoginShell};
 use dailies_core::view_models::{
     AgentStateView, EventView, PromptArgumentView, SessionView, SourcedStateView, StateSourceView,
@@ -282,7 +282,11 @@ async fn claude_codes_hooks_report_its_state_one_event_per_change() {
 
     let session = host
         .core()
-        .create_session("shop", "feat-x", Some("claude-code"), Some("fix the cart"))
+        .create_session(
+            "shop",
+            "feat-x",
+            &SessionChoices::with_agent("claude-code", Some("fix the cart")),
+        )
         .await
         .unwrap();
     assert_eq!(agent_state(&session), Some(hooks(AgentStateView::Working)));
@@ -333,7 +337,11 @@ async fn the_hook_route_takes_only_the_current_hook_token_of_its_own_session() {
     let host = host().await;
     for branch in ["feat-x", "feat-y"] {
         host.core()
-            .create_session("shop", branch, Some("claude-code"), None)
+            .create_session(
+                "shop",
+                branch,
+                &SessionChoices::with_agent("claude-code", None),
+            )
             .await
             .unwrap();
     }
@@ -370,7 +378,11 @@ async fn the_hook_route_takes_only_the_current_hook_token_of_its_own_session() {
 async fn a_hook_token_is_refused_on_every_other_route() {
     let host = host().await;
     host.core()
-        .create_session("shop", "feat-x", Some("claude-code"), None)
+        .create_session(
+            "shop",
+            "feat-x",
+            &SessionChoices::with_agent("claude-code", None),
+        )
         .await
         .unwrap();
     let token = Viewer::attach(&host, "shop/feat-x")
@@ -403,7 +415,11 @@ async fn a_hook_token_is_refused_on_every_other_route() {
 async fn the_hook_route_takes_large_bodies_and_shrugs_off_bad_ones() {
     let host = host().await;
     host.core()
-        .create_session("shop", "feat-x", Some("claude-code"), None)
+        .create_session(
+            "shop",
+            "feat-x",
+            &SessionChoices::with_agent("claude-code", None),
+        )
         .await
         .unwrap();
     let token = Viewer::attach(&host, "shop/feat-x")
@@ -445,7 +461,11 @@ async fn the_hook_route_takes_large_bodies_and_shrugs_off_bad_ones() {
 async fn an_agent_that_exits_on_its_own_keeps_done_or_error_and_its_token_is_refused() {
     let host = host().await;
     host.core()
-        .create_session("shop", "feat-x", Some("claude-code"), Some("go"))
+        .create_session(
+            "shop",
+            "feat-x",
+            &SessionChoices::with_agent("claude-code", Some("go")),
+        )
         .await
         .unwrap();
     let mut viewer = Viewer::attach(&host, "shop/feat-x").await;
@@ -482,7 +502,11 @@ async fn an_agent_that_exits_on_its_own_keeps_done_or_error_and_its_token_is_ref
 async fn stopping_the_agent_clears_its_state_and_a_new_launch_gets_a_new_token() {
     let host = host().await;
     host.core()
-        .create_session("shop", "feat-x", Some("claude-code"), Some("go"))
+        .create_session(
+            "shop",
+            "feat-x",
+            &SessionChoices::with_agent("claude-code", Some("go")),
+        )
         .await
         .unwrap();
     let first = Viewer::attach(&host, "shop/feat-x")
@@ -544,7 +568,11 @@ async fn stopping_the_agent_clears_its_state_and_a_new_launch_gets_a_new_token()
 async fn stopping_the_session_clears_its_agent_state() {
     let host = host().await;
     host.core()
-        .create_session("shop", "feat-x", Some("fake"), Some("go"))
+        .create_session(
+            "shop",
+            "feat-x",
+            &SessionChoices::with_agent("fake", Some("go")),
+        )
         .await
         .unwrap();
 
@@ -560,7 +588,7 @@ async fn an_agent_without_hooks_gets_a_guessed_state_and_no_hook_token() {
 
     let session = host
         .core()
-        .create_session("shop", "feat-x", Some("fake"), None)
+        .create_session("shop", "feat-x", &SessionChoices::with_agent("fake", None))
         .await
         .unwrap();
     assert_eq!(
@@ -601,7 +629,11 @@ async fn an_agent_without_hooks_gets_a_guessed_state_and_no_hook_token() {
 async fn an_agent_without_hooks_that_exits_with_an_error_code_is_in_error() {
     let host = host().await;
     host.core()
-        .create_session("shop", "feat-x", Some("fake"), Some("go"))
+        .create_session(
+            "shop",
+            "feat-x",
+            &SessionChoices::with_agent("fake", Some("go")),
+        )
         .await
         .unwrap();
     let viewer = Viewer::attach(&host, "shop/feat-x").await;
@@ -623,7 +655,7 @@ async fn a_session_without_an_agent_has_no_agent_state() {
 
     let session = host
         .core()
-        .create_session("shop", "feat-x", None, None)
+        .create_session("shop", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -648,7 +680,11 @@ async fn sessions_that_need_input_are_listed_oldest_first_until_they_work_again(
     let mut viewers = Vec::new();
     for branch in ["feat-a", "feat-b"] {
         host.core()
-            .create_session("shop", branch, Some("claude-code"), Some("go"))
+            .create_session(
+                "shop",
+                branch,
+                &SessionChoices::with_agent("claude-code", Some("go")),
+            )
             .await
             .unwrap();
         let mut viewer = Viewer::attach(&host, &format!("shop/{branch}")).await;
@@ -696,7 +732,7 @@ async fn sessions_that_need_input_are_listed_oldest_first_until_they_work_again(
 async fn a_guessed_need_for_input_says_the_agent_may_need_it() {
     let host = host().await;
     host.core()
-        .create_session("shop", "feat-x", Some("fake"), None)
+        .create_session("shop", "feat-x", &SessionChoices::with_agent("fake", None))
         .await
         .unwrap();
     let mut viewer = Viewer::attach(&host, "shop/feat-x").await;

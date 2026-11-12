@@ -21,16 +21,17 @@ use tokio::runtime::Runtime;
 use tracing::debug;
 
 use crate::DailiesHome;
-use crate::api::{AgentEdit, ApiError, BeforeDelete, NewAgent, ProjectChoices};
+use crate::api::{AgentEdit, ApiError, BeforeDelete, NewAgent, ProjectChoices, SessionChoices};
 use crate::host::lock::HostInfo;
 use crate::proxy::auth::Token;
 use crate::proxy::control::{
-    self, CreateSession, CreateSingleSession, Cut, LogsQuery, ProjectRequest, Restart,
-    SetMainCheckoutUrl,
+    self, CreateSession, CreateSingleSession, Cut, LogsQuery, PreviewSession, ProjectRequest,
+    Restart, SetMainCheckoutUrl,
 };
 use crate::view_models::{
     ActiveSingleView, AddedProjectView, AgentView, ConfigView, CutView, EndedView, LogsView,
-    LossesView, OverviewView, ProjectPreviewView, ProjectView, QuitView, SessionView, TrustView,
+    LossesView, OverviewView, ProjectPreviewView, ProjectView, QuitView, SessionPreviewView,
+    SessionView, TrustView,
 };
 
 /// `path` made absolute against this process's current directory, not the host's.
@@ -162,22 +163,38 @@ impl ControlClient {
         self.call(Method::DELETE, &agent_path(key)?, None::<&()>)
     }
 
-    /// Creates a worktree session of `project` on the new branch `branch`, then starts
-    /// its agent, the one `agent` names, with `first_prompt`, if any (SE-10).
+    /// Creates a worktree session of `project` on `branch`, new or existing, with
+    /// `choices`, then starts its agent, if it has one (SE-10). Returns once setup ended.
     pub fn create_session(
         &self,
         project: &str,
         branch: &str,
-        agent: Option<&str>,
-        first_prompt: Option<&str>,
+        choices: &SessionChoices,
     ) -> Result<SessionView, ClientError> {
         let body = CreateSession {
             project: project.to_owned(),
             branch: branch.to_owned(),
-            agent: agent.map(str::to_owned),
-            prompt: first_prompt.map(str::to_owned),
+            choices: choices.clone(),
         };
         self.call(Method::POST, control::SESSIONS, Some(&body))
+    }
+
+    /// A session preview of `project` for `mode` (the project's default when `None`),
+    /// `branch` and `choices`. Creates, stores and writes nothing.
+    pub fn preview_session(
+        &self,
+        project: &str,
+        mode: Option<&str>,
+        branch: &str,
+        choices: &SessionChoices,
+    ) -> Result<SessionPreviewView, ClientError> {
+        let body = PreviewSession {
+            project: project.to_owned(),
+            mode: mode.map(str::to_owned),
+            branch: branch.to_owned(),
+            choices: choices.clone(),
+        };
+        self.call(Method::POST, control::SESSION_PREVIEW, Some(&body))
     }
 
     /// Creates a single session of `project` (SE-1), whose agent `agent` names starts in the

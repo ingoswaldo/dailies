@@ -7,7 +7,7 @@ mod support;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use dailies_core::api::{ErrorKind, ProjectChoices};
+use dailies_core::api::{ErrorKind, ProjectChoices, SessionChoices};
 use dailies_core::view_models::SessionStatus;
 use support::{TestHost, is_symlink, project, write};
 
@@ -67,7 +67,7 @@ async fn with_matching_lockfiles_the_folders_are_cloned_from_the_main_checkout_w
 
     let session = host
         .core()
-        .create_session("matching", "feat-x", None, None)
+        .create_session("matching", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -123,7 +123,7 @@ async fn after_a_clone_the_pairs_after_clone_command_runs_in_the_worktree() {
 
     let session = host
         .core()
-        .create_session("after-clone", "feat-x", None, None)
+        .create_session("after-clone", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -163,7 +163,7 @@ async fn after_an_install_the_pairs_after_clone_command_does_not_run() {
 
     let session = host
         .core()
-        .create_session("installed", "feat-x", None, None)
+        .create_session("installed", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -190,7 +190,7 @@ async fn a_left_out_pairs_after_clone_command_does_not_run() {
 
     let session = host
         .core()
-        .create_session("left-out", "feat-x", None, None)
+        .create_session("left-out", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -216,7 +216,7 @@ async fn a_failing_after_clone_command_fails_setup_naming_the_folder() {
 
     let error = host
         .core()
-        .create_session("after-clone-fails", "feat-x", None, None)
+        .create_session("after-clone-fails", "feat-x", &SessionChoices::default())
         .await
         .unwrap_err();
 
@@ -253,7 +253,11 @@ async fn an_after_clone_command_with_a_placeholder_fails_setup_as_it_runs_before
 
     let error = host
         .core()
-        .create_session("after-clone-placeholder", "feat-x", None, None)
+        .create_session(
+            "after-clone-placeholder",
+            "feat-x",
+            &SessionChoices::default(),
+        )
         .await
         .unwrap_err();
 
@@ -286,7 +290,7 @@ async fn with_a_lockfile_that_differs_from_the_main_checkouts_the_install_comman
 
     let session = host
         .core()
-        .create_session("differs", "feat-x", None, None)
+        .create_session("differs", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -323,7 +327,7 @@ async fn when_the_main_checkout_has_no_folder_the_install_command_makes_it() {
 
     let session = host
         .core()
-        .create_session("no-folder", "feat-x", None, None)
+        .create_session("no-folder", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -357,7 +361,7 @@ async fn a_failing_install_command_fails_setup_and_shows_its_last_output_lines()
 
     let error = host
         .core()
-        .create_session("install-fails", "feat-x", None, None)
+        .create_session("install-fails", "feat-x", &SessionChoices::default())
         .await
         .unwrap_err();
 
@@ -404,7 +408,7 @@ async fn an_install_command_with_a_placeholder_fails_setup_as_it_runs_before_the
 
     let error = host
         .core()
-        .create_session("placeholder", "feat-x", None, None)
+        .create_session("placeholder", "feat-x", &SessionChoices::default())
         .await
         .unwrap_err();
 
@@ -434,7 +438,7 @@ async fn a_pair_whose_lockfile_the_worktree_lacks_is_left_out_and_setup_goes_on(
 
     let session = host
         .core()
-        .create_session("no-lockfile", "feat-x", None, None)
+        .create_session("no-lockfile", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -464,7 +468,7 @@ async fn symlinks_in_node_modules_bin_still_work_after_cloning() {
 
     let session = host
         .core()
-        .create_session("bin-links", "feat-x", None, None)
+        .create_session("bin-links", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -516,7 +520,7 @@ async fn a_folder_the_worktree_already_has_is_kept_and_nothing_is_installed_into
 
     let session = host
         .core()
-        .create_session("linked", "feat-x", None, None)
+        .create_session("linked", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -552,7 +556,7 @@ async fn a_folder_that_leads_out_of_the_worktree_through_a_symlink_on_the_branch
 
     let error = host
         .core()
-        .create_session("escape", "feat-x", None, None)
+        .create_session("escape", "feat-x", &SessionChoices::default())
         .await
         .unwrap_err();
 
@@ -584,7 +588,7 @@ async fn a_folder_inside_a_linked_folder_is_neither_cloned_nor_installed_into_th
 
     let error = host
         .core()
-        .create_session("linked-parent", "feat-x", None, None)
+        .create_session("linked-parent", "feat-x", &SessionChoices::default())
         .await
         .unwrap_err();
 

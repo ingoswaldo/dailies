@@ -123,15 +123,19 @@ impl Host {
                 source,
             })?;
         let control_addr = control.local_addr();
-        let core = Arc::new(Core::new(
-            home,
-            SharedStore::new(store),
-            routes,
-            certificates,
-            proxy_addr.port(),
-            control_addr,
-            host_env,
-        ));
+        let store = SharedStore::new(store);
+        let core = Arc::new_cyclic(|this| {
+            Core::new(
+                home,
+                store,
+                routes,
+                certificates,
+                proxy_addr.port(),
+                control_addr,
+                host_env,
+                this.clone(),
+            )
+        });
 
         lock.publish(&HostInfo {
             pid: std::process::id(),

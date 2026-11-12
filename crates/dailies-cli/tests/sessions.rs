@@ -173,32 +173,6 @@ fn a_process_whose_command_is_missing_is_warned_about_at_create_and_shown_as_cra
 }
 
 #[test]
-fn a_session_on_a_branch_that_already_exists_is_refused_and_nothing_is_adopted() {
-    let sandbox = Sandbox::new();
-    let repo = sandbox.repo("existing");
-    git(&repo, &["branch", "feat-x"]);
-    let _serve = sandbox.serve();
-    assert_success(&sandbox.dailies(&["project", "add", repo.to_str().unwrap()]));
-
-    let created = sandbox.dailies(&["session", "create", "existing", "feat-x"]);
-
-    assert!(!created.status.success());
-    assert!(
-        stderr(&created).contains("the branch feat-x already exists"),
-        "{}",
-        stderr(&created)
-    );
-    assert_eq!(
-        stdout(&sandbox.dailies(&["session", "list"])),
-        "No sessions.\n"
-    );
-    assert_eq!(
-        git(&repo, &["branch", "--format=%(refname:short)"]),
-        "feat-x\nmain\n"
-    );
-}
-
-#[test]
 fn a_failed_setup_is_listed_and_cutting_it_removes_what_was_created_and_nothing_else() {
     let sandbox = Sandbox::new();
     let repo = sandbox.repo("halfway");

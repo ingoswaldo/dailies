@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use dailies_agents::runner::AgentRunner;
 use dailies_domain::session::SessionId;
@@ -55,9 +55,16 @@ pub struct Core {
     pub(crate) statuses: PublishedStatuses,
     /// True once the host has started to stop.
     stopping: watch::Sender<bool>,
+    /// The `Arc` the host holds this core in, for tasks that outlive the call that started
+    /// them, such as a setup that goes on after its session was recorded.
+    this: Weak<Core>,
 }
 
 impl Core {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each is one part the host wires the core from, at one call site"
+    )]
     pub(crate) fn new(
         home: DailiesHome,
         store: SharedStore,
@@ -66,6 +73,7 @@ impl Core {
         proxy_port: u16,
         control_addr: SocketAddr,
         host_env: HostEnv,
+        this: Weak<Core>,
     ) -> Self {
         let events = EventBus::new();
         Self {
@@ -83,7 +91,16 @@ impl Core {
             agents: Mutex::new(HashMap::new()),
             statuses: PublishedStatuses::default(),
             stopping: watch::Sender::new(false),
+            this,
         }
+    }
+
+    /// This core, shared, for a task that outlives the call that starts it. Fails only once
+    /// the host has dropped it.
+    pub(crate) fn shared(&self) -> Result<Arc<Core>, ApiError> {
+        self.this
+            .upgrade()
+            .ok_or_else(|| ApiError::new(ErrorKind::Failed, "the Dailies host has stopped"))
     }
 
     /// Waits for any other workflow to finish, then lets this one run. Refuses once the host

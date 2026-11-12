@@ -13,6 +13,12 @@ struct DailiesApp: App {
         Window("Dailies", id: MainWindow.id) {
             MainView(model: delegate.model)
         }
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("New Session…") { delegate.model.openNewSession() }
+                    .keyboardShortcut("n")
+            }
+        }
         MenuBarExtra("Dailies", systemImage: "square.stack.3d.up") {
             MenuBarMenu(model: delegate.model)
         }

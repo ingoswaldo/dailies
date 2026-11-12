@@ -11,7 +11,7 @@
     reason = "test helpers panic and print like tests do; clippy counts only #[test] code"
 )]
 
-use dailies_core::api::ProjectChoices;
+use dailies_core::api::{ProjectChoices, SessionChoices};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -351,7 +351,7 @@ pub async fn worker_port_while_listening_on(
 
     let session = host
         .core()
-        .create_session(project, "feat-x", None, None)
+        .create_session(project, "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -375,4 +375,34 @@ pub fn with_url(url: &str) -> ProjectChoices {
         url: Some(url.to_owned()),
         ..Default::default()
     }
+}
+
+/// Makes the local branch `branch` with one commit of its own, leaving `main` checked out.
+pub fn branch_with_commit(repo: &Path, branch: &str) {
+    git(repo, &["switch", "--quiet", "--create", branch]);
+    fs::write(repo.join(format!("{branch}.txt")), "work\n").unwrap();
+    commit_all(repo, &format!("work on {branch}"));
+    git(repo, &["switch", "--quiet", "main"]);
+}
+
+/// A bare repository added to `repo` as the remote `remote`, holding each of `pushed`,
+/// which `repo` then knows as remote-tracking branches only: the local ones are deleted.
+pub fn remote_with(host: &TestHost, repo: &Path, remote: &str, pushed: &[&str]) -> PathBuf {
+    let bare = host
+        .dir
+        .path()
+        .join("remotes")
+        .join(format!("{remote}.git"));
+    git(repo, &["init", "--quiet", "--bare", bare.to_str().unwrap()]);
+    git(repo, &["remote", "add", remote, bare.to_str().unwrap()]);
+    for branch in pushed {
+        if !branches(repo).iter().any(|name| name == branch) {
+            branch_with_commit(repo, branch);
+        }
+        git(repo, &["push", "--quiet", remote, branch]);
+    }
+    for branch in pushed {
+        git(repo, &["branch", "--quiet", "-D", branch]);
+    }
+    bare
 }

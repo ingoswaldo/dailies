@@ -62,6 +62,10 @@ _Avoid_: stack, instance, sandbox, workspace
 Where a worktree session is in its life: `creating` while setup runs, `failed` when setup failed, `running` when it is set up and its environment has processes, `crashing` when it is running but one of its processes crashed and hasn't run for 10 seconds since, or was given up on because its command wasn't found, `no processes` when it is set up but its config names no processes (valid, for a project without a stack preset), `stopped` when it is set up but its environment isn't up (you stopped it, or the host hasn't restored it yet), and `broken` when it is set up but its environment can't start, as when its worktree was deleted by hand or a cut couldn't remove everything it owns.
 _Avoid_: session state (an agent's is its agent state)
 
+**Session preview**:
+What creating a session would do, shown in the New session dialog before anything is created: the default mode, the base branches, the branch check (new, existing local, from a remote, or a problem) with the session URL, the database line, the agents, a single session's main checkout and SE-5 warning, and any config problem.
+_Avoid_: dry run, session check
+
 **Session database**:
 The database Dailies creates for one worktree session on the project's shared services, as a clone of the main checkout's database or empty.
 _Avoid_: branch database, child database
@@ -75,7 +79,7 @@ Something Dailies created and recorded (a session database, worktree, branch or 
 _Avoid_: managed resource
 
 **Base branch**:
-The branch a worktree session was created from, and the branch it merges into when kept.
+The branch a worktree session starts from when its branch is new, and the branch it merges into when kept. Chosen per session; by default the config's `base_branch`, or else the main checkout's branch.
 _Avoid_: parent branch, target branch
 
 **Process source**:

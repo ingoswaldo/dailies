@@ -10,7 +10,7 @@
 
 mod support;
 
-use dailies_core::api::ProjectChoices;
+use dailies_core::api::{ProjectChoices, SessionChoices};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -175,7 +175,7 @@ async fn environment_processes_run_with_the_login_shells_variables() {
 
     let session = host
         .core()
-        .create_session("shop", "feat-x", None, None)
+        .create_session("shop", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 

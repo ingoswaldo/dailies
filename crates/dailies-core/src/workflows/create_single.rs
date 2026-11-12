@@ -123,7 +123,10 @@ async fn check_main_checkout(core: &Core, project: &ProjectRow) -> Result<(), Ap
 }
 
 /// The branch the main checkout is on, or its short commit on a detached `HEAD`.
-async fn main_checkout_branch(core: &Core, project: &ProjectRow) -> Result<String, ApiError> {
+pub(crate) async fn main_checkout_branch(
+    core: &Core,
+    project: &ProjectRow,
+) -> Result<String, ApiError> {
     let failed = |error: git::GitError| {
         ApiError::failed(
             format!(

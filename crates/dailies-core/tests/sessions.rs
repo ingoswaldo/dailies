@@ -3,7 +3,7 @@
 
 mod support;
 
-use dailies_core::api::{BeforeDelete, ErrorKind, ProjectChoices};
+use dailies_core::api::{BeforeDelete, ErrorKind, ProjectChoices, SessionChoices};
 use dailies_core::view_models::SessionStatus;
 use support::{TestHost, branches, git, worktrees};
 
@@ -18,7 +18,7 @@ async fn a_session_gets_a_new_branch_from_the_main_checkouts_branch_in_its_own_w
 
     let session = host
         .core()
-        .create_session("new-branch", "feat-x", None, None)
+        .create_session("new-branch", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -51,7 +51,7 @@ async fn the_base_branch_is_whatever_the_main_checkout_has_checked_out() {
 
     let session = host
         .core()
-        .create_session("base-branch", "feat-x", None, None)
+        .create_session("base-branch", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -77,7 +77,7 @@ async fn what_a_session_creates_is_recorded_as_owned() {
 
     let session = host
         .core()
-        .create_session("owned", "feat-x", None, None)
+        .create_session("owned", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -94,31 +94,6 @@ async fn what_a_session_creates_is_recorded_as_owned() {
 }
 
 #[tokio::test]
-async fn a_branch_that_already_exists_is_refused_and_nothing_is_adopted() {
-    let host = TestHost::start().await;
-    let repo = host.repo("existing");
-    git(&repo, &["branch", "feat-x"]);
-    let tip = git(&repo, &["rev-parse", "feat-x"]);
-    host.core()
-        .add_project(&repo, ProjectChoices::default())
-        .await
-        .unwrap();
-
-    let error = host
-        .core()
-        .create_session("existing", "feat-x", None, None)
-        .await
-        .unwrap_err();
-
-    assert_eq!(error.kind, ErrorKind::Conflict);
-    assert!(error.message.contains("already exists"), "{error}");
-    assert_eq!(host.core().sessions().await.unwrap(), Vec::new());
-    assert_eq!(worktrees(&repo), std::slice::from_ref(&repo));
-    assert_eq!(git(&repo, &["rev-parse", "feat-x"]), tip);
-    assert!(!host.home().join("worktrees/existing/feat-x").exists());
-}
-
-#[tokio::test]
 async fn an_invalid_branch_name_is_refused() {
     let host = TestHost::start().await;
     let repo = host.repo("invalid-branch");
@@ -130,7 +105,7 @@ async fn an_invalid_branch_name_is_refused() {
     for branch in ["feat..x", "-x", "HEAD", "feat x", ""] {
         let error = host
             .core()
-            .create_session("invalid-branch", branch, None, None)
+            .create_session("invalid-branch", branch, &SessionChoices::default())
             .await
             .unwrap_err();
         assert_eq!(error.kind, ErrorKind::Invalid, "{branch:?}: {error}");
@@ -144,7 +119,7 @@ async fn a_session_of_an_unknown_project_is_refused() {
 
     let error = host
         .core()
-        .create_session("nope", "feat-x", None, None)
+        .create_session("nope", "feat-x", &SessionChoices::default())
         .await
         .unwrap_err();
 
@@ -165,7 +140,7 @@ async fn a_worktree_folder_dailies_did_not_create_is_left_alone() {
 
     let session = host
         .core()
-        .create_session("stray", "feat-x", None, None)
+        .create_session("stray", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -188,12 +163,12 @@ async fn branches_whose_slugs_collide_get_different_slugs() {
 
     let first = host
         .core()
-        .create_session("collide", "feat/x", None, None)
+        .create_session("collide", "feat/x", &SessionChoices::default())
         .await
         .unwrap();
     let second = host
         .core()
-        .create_session("collide", "feat-x", None, None)
+        .create_session("collide", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -220,7 +195,7 @@ async fn processes_run_in_the_worktree_with_their_ports_filled_in() {
 
     let session = host
         .core()
-        .create_session("processes", "feat-x", None, None)
+        .create_session("processes", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -254,7 +229,7 @@ async fn a_set_up_session_whose_config_has_no_processes_has_no_processes_not_run
 
     let created = host
         .core()
-        .create_session("empty", "feat-x", None, None)
+        .create_session("empty", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -283,7 +258,7 @@ async fn a_web_process_that_exits_during_setup_fails_it_and_keeps_what_was_creat
 
     let error = host
         .core()
-        .create_session("web-exits", "feat-x", None, None)
+        .create_session("web-exits", "feat-x", &SessionChoices::default())
         .await
         .unwrap_err();
 
@@ -324,7 +299,7 @@ async fn an_invalid_config_fails_setup_after_the_branch_and_worktree() {
 
     let error = host
         .core()
-        .create_session("bad-config", "feat-x", None, None)
+        .create_session("bad-config", "feat-x", &SessionChoices::default())
         .await
         .unwrap_err();
 
@@ -354,7 +329,7 @@ async fn a_dailies_toml_the_base_branch_does_not_have_fails_setup_saying_how_to_
 
     let error = host
         .core()
-        .create_session("uncommitted", "feat-x", None, None)
+        .create_session("uncommitted", "feat-x", &SessionChoices::default())
         .await
         .unwrap_err();
 
@@ -382,7 +357,7 @@ async fn cutting_a_session_whose_branch_lacks_the_dailies_toml_removes_what_was_
         .await
         .unwrap();
     host.core()
-        .create_session("uncommitted", "feat-x", None, None)
+        .create_session("uncommitted", "feat-x", &SessionChoices::default())
         .await
         .unwrap_err();
 
@@ -414,7 +389,7 @@ async fn a_worktree_with_its_own_dailies_toml_reads_it_even_when_the_main_checko
 
     let session = host
         .core()
-        .create_session("changed", "feat-x", None, None)
+        .create_session("changed", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -439,7 +414,7 @@ async fn a_project_with_only_a_local_file_sets_up_from_it() {
 
     let session = host
         .core()
-        .create_session("local-only", "feat-x", None, None)
+        .create_session("local-only", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -460,7 +435,7 @@ async fn the_session_url_serves_the_web_process_of_the_worktree_through_the_prox
 
     let session = host
         .core()
-        .create_session("routed", "feat-x", None, None)
+        .create_session("routed", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -508,7 +483,7 @@ async fn the_local_file_of_the_main_checkout_adds_to_the_processes_of_a_session(
 
     let session = host
         .core()
-        .create_session("local-file", "feat-x", None, None)
+        .create_session("local-file", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -553,7 +528,7 @@ async fn the_process_the_proxy_table_names_receives_the_session_url() {
         .unwrap();
 
     host.core()
-        .create_session("proxy-process", "feat-x", None, None)
+        .create_session("proxy-process", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -580,7 +555,7 @@ async fn process_commands_can_use_the_session_placeholders() {
 
     let session = host
         .core()
-        .create_session("placeholders", "Feat/X", None, None)
+        .create_session("placeholders", "Feat/X", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -609,7 +584,7 @@ async fn cutting_a_session_removes_its_route_worktree_branch_and_processes_and_n
         .unwrap();
     let session = host
         .core()
-        .create_session("cut", "feat-x", None, None)
+        .create_session("cut", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     let worker: i32 =
@@ -664,7 +639,7 @@ async fn cutting_a_session_whose_setup_failed_removes_what_was_created_and_nothi
         .await
         .unwrap();
     host.core()
-        .create_session("cut-failed", "feat-x", None, None)
+        .create_session("cut-failed", "feat-x", &SessionChoices::default())
         .await
         .unwrap_err();
 
@@ -689,7 +664,7 @@ async fn a_cut_session_can_be_created_again_with_the_same_slug() {
         .await
         .unwrap();
     host.core()
-        .create_session("again", "feat-x", None, None)
+        .create_session("again", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     host.core()
@@ -699,7 +674,7 @@ async fn a_cut_session_can_be_created_again_with_the_same_slug() {
 
     let session = host
         .core()
-        .create_session("again", "feat-x", None, None)
+        .create_session("again", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -742,7 +717,7 @@ async fn cutting_a_session_whose_worktree_folder_is_gone_leaves_other_worktrees_
         .unwrap();
     let session = host
         .core()
-        .create_session("gone", "feat-x", None, None)
+        .create_session("gone", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     std::fs::remove_dir_all(session.worktree.as_deref().unwrap()).unwrap();

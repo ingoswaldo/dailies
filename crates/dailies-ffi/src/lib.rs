@@ -25,11 +25,12 @@ use tokio::task::AbortHandle;
 
 pub use listener::{EventListener, Subscription};
 pub use records::{
-    AddedProjectView, AgentRunView, AgentStateView, ColourFamily, ConfigFileView, CoreError,
+    ActiveSingleView, AddedProjectView, AgentRunView, AgentStateView, AgentView, BaseBranchView,
+    BranchCheckView, BranchOutcome, ColourFamily, ConfigFileView, CoreError, DatabasePreviewView,
     ErrorKind, EventView, HostError, MainCheckoutView, NeedsInputView, OverviewView, OwnedView,
     ProcessView, ProjectChoices, ProjectOverviewView, ProjectPreviewView, ProjectView, QuitView,
-    RowStateView, SessionAgentView, SessionRowView, SessionStatus, SessionView, SourcedStateView,
-    StateSourceView,
+    RowStateView, SessionAgentView, SessionChoices, SessionPreviewView, SessionRowView,
+    SessionStatus, SessionView, SourcedStateView, StateSourceView,
 };
 pub use terminal_stream::{TerminalListener, TerminalStream};
 
@@ -244,17 +245,67 @@ impl DailiesCore {
             .into()))
     }
 
-    /// Creates a worktree session of `project` on the new branch `branch`, then starts its
-    /// agent, the one `agent` names, with `first_prompt`, if any.
+    /// Creates a worktree session of `project` on `branch`, new or existing, with
+    /// `choices`, then starts its agent, if it has one. Returns once setup has ended.
     pub async fn create_session(
         &self,
         project: String,
         branch: String,
-        agent: Option<String>,
-        first_prompt: Option<String>,
+        choices: SessionChoices,
     ) -> Result<SessionView, CoreError> {
         core_call!(self, |core| Ok(core
-            .create_session(&project, &branch, agent.as_deref(), first_prompt.as_deref())
+            .create_session(&project, &branch, &choices.into())
+            .await?
+            .into()))
+    }
+
+    /// Creates a worktree session as `create_session` does, but returns as soon as it is
+    /// recorded, `creating`; a setup that fails after shows on the session.
+    pub async fn create_session_without_waiting(
+        &self,
+        project: String,
+        branch: String,
+        choices: SessionChoices,
+    ) -> Result<SessionView, CoreError> {
+        core_call!(self, |core| Ok(core
+            .create_session_without_waiting(&project, &branch, &choices.into())
+            .await?
+            .into()))
+    }
+
+    /// A session preview of `project` for `mode` (`worktree` or `single`; the project's
+    /// default when `None`), `branch` and `choices`: what the New session dialog shows.
+    /// Creates, stores and writes nothing; a choice the user can fix is a problem in it.
+    pub async fn preview_session(
+        &self,
+        project: String,
+        mode: Option<String>,
+        branch: String,
+        choices: SessionChoices,
+    ) -> Result<SessionPreviewView, CoreError> {
+        core_call!(self, |core| Ok(core
+            .preview_session(&project, mode.as_deref(), &branch, &choices.into())
+            .await?
+            .into()))
+    }
+
+    /// Creates a single session of `project`, whose agent `agent` names starts in the main
+    /// checkout with `first_prompt`. Refused with `ErrorKind::SingleSessionActive` while
+    /// another single session of the project is active, unless `acknowledge_active`.
+    pub async fn create_single_session(
+        &self,
+        project: String,
+        agent: String,
+        first_prompt: Option<String>,
+        acknowledge_active: bool,
+    ) -> Result<SessionView, CoreError> {
+        core_call!(self, |core| Ok(core
+            .create_single_session(
+                &project,
+                &agent,
+                first_prompt.as_deref(),
+                acknowledge_active
+            )
             .await?
             .into()))
     }
