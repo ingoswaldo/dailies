@@ -267,7 +267,7 @@ struct AddProjectDialog: View {
 }
 
 /// A labelled form field with its problem, if any, under it.
-private struct Field<Content: View>: View {
+struct Field<Content: View>: View {
     let label: String
     let problem: String?
     @ViewBuilder let content: Content

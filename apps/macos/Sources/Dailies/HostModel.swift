@@ -19,6 +19,12 @@ enum Selection: Hashable {
     case session(String)
 }
 
+/// The New session dialog, open for `project` when one was picked to open it from.
+struct NewSessionRequest: Identifiable {
+    let id = UUID()
+    var project: String?
+}
+
 /// The tabs of a session's screen.
 enum SessionTab: Hashable {
     case agent
@@ -45,6 +51,8 @@ final class HostModel: ObservableObject {
     @Published var sessionTab: SessionTab = .agent
     /// The Add project dialog is open.
     @Published var isAddingProject = false
+    /// The New session dialog, while it is open.
+    @Published var newSession: NewSessionRequest?
     /// Shown once after adding a project whose `.dailies.toml` Dailies wrote: new worktree
     /// sessions won't read it until it is committed.
     @Published var addedNote: String?
@@ -140,16 +148,70 @@ final class HostModel: ObservableObject {
         await refresh()
     }
 
+    /// The core, or why there is none to call.
+    private func runningCore() throws -> DailiesCore {
+        guard let core else { throw CoreError.Api(kind: .failed, message: "the Dailies host isn't running") }
+        return core
+    }
+
+    /// The projects, as the sidebar and Home show them; none until the host runs.
+    var projects: [ProjectOverviewView] {
+        if case .running(let snapshot) = state { snapshot.overview.projects } else { [] }
+    }
+
+    /// Opens the New session dialog with `project` preselected, or the first project. Does
+    /// nothing until there is a project.
+    func openNewSession(project: String? = nil) {
+        guard !projects.isEmpty else { return }
+        newSession = NewSessionRequest(project: project)
+    }
+
+    /// A session preview of `project`: what the New session dialog shows for `mode`,
+    /// `branch` and `choices`. Creates, stores and writes nothing.
+    func previewSession(
+        project: String, mode: String?, branch: String, choices: SessionChoices
+    ) async throws -> SessionPreviewView {
+        let core = try runningCore()
+        return try await core.previewSession(project: project, mode: mode, branch: branch, choices: choices)
+    }
+
+    /// Creates a worktree session and selects it once it is recorded, `creating`; its setup
+    /// goes on in the core, and how it ends shows on the session.
+    func createSession(project: String, branch: String, choices: SessionChoices) async throws {
+        let core = try runningCore()
+        let session = try await core.createSessionWithoutWaiting(
+            project: project, branch: branch, choices: choices)
+        await show(session)
+    }
+
+    /// Creates a single session, whose agent starts in the main checkout at once, and selects
+    /// it. `acknowledgeActive` says the user knows another single session is active (SE-5).
+    func createSingleSession(
+        project: String, agent: String, firstPrompt: String?, acknowledgeActive: Bool
+    ) async throws {
+        let core = try runningCore()
+        let session = try await core.createSingleSession(
+            project: project, agent: agent, firstPrompt: firstPrompt,
+            acknowledgeActive: acknowledgeActive)
+        await show(session)
+    }
+
+    /// Reads the core, so the snapshot has `session`, then shows its Agent tab.
+    private func show(_ session: SessionView) async {
+        await refresh()
+        openTerminal(of: session.reference)
+    }
+
     /// A project preview of the folder at `path` with `choices`. Stores and writes nothing.
     func previewProject(path: String, choices: ProjectChoices) async throws -> ProjectPreviewView {
-        guard let core else { throw CoreError.Api(kind: .failed, message: "the Dailies host isn't running") }
+        let core = try runningCore()
         return try await core.previewProject(path: path, choices: choices)
     }
 
     /// Adds the project; the sidebar and Home show it when the core says it was added.
     /// Notes once that a `.dailies.toml` Dailies wrote isn't committed.
     func addProject(path: String, choices: ProjectChoices) async throws {
-        guard let core else { throw CoreError.Api(kind: .failed, message: "the Dailies host isn't running") }
+        let core = try runningCore()
         let added = try await core.addProject(path: path, choices: choices)
         if added.writtenFile != nil, let note = added.note { addedNote = note }
     }
@@ -168,9 +230,12 @@ final class HostModel: ObservableObject {
             refreshAgain = false
             do {
                 let snapshot = try await read(core)
-                guard case .running = state else { return }
+                guard case .running(let previous) = state else { return }
                 state = .running(snapshot)
-                if case .session(let reference) = selection, snapshot.session(reference) == nil {
+                // Only a session that is gone: one just created may be newer than this read.
+                if case .session(let reference) = selection, snapshot.session(reference) == nil,
+                    previous.session(reference) != nil
+                {
                     selection = .home
                 }
             } catch {

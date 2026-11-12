@@ -23,6 +23,14 @@ struct Sidebar: View {
                         SessionSidebarRow(session: session)
                             .tag(Selection.session(session.session))
                     }
+                    Button {
+                        model.openNewSession(project: project.name)
+                    } label: {
+                        Label("New session in \(project.name)", systemImage: "plus")
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(.borderless)
+                    .selectionDisabled()
                 }
             }
         }

@@ -20,6 +20,13 @@ struct HomeView: View {
                     }
                     Spacer()
                     Button("Add project") { model.isAddingProject = true }
+                    Button {
+                        model.openNewSession()
+                    } label: {
+                        Label("New session", systemImage: "plus")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(overview.projects.isEmpty)
                 }
                 ForEach(overview.needingInput, id: \.session) { entry in
                     NeedsInputBanner(entry: entry) { model.openTerminal(of: entry.session) }
@@ -33,7 +40,10 @@ struct HomeView: View {
                         spacing: 16
                     ) {
                         ForEach(overview.projects, id: \.name) { project in
-                            ProjectCard(project: project) { model.selection = .session($0) }
+                            ProjectCard(
+                                project: project,
+                                select: { model.selection = .session($0) },
+                                newSession: { model.openNewSession(project: project.name) })
                         }
                     }
                 }
@@ -89,6 +99,7 @@ private struct EmptyHome: View {
 private struct ProjectCard: View {
     let project: ProjectOverviewView
     let select: (String) -> Void
+    let newSession: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -122,6 +133,16 @@ private struct ProjectCard: View {
                     .foregroundStyle(.secondary)
                     .padding(16)
             }
+            Divider()
+            Button(action: newSession) {
+                Label("New session in \(project.name)", systemImage: "plus")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.tint)
         }
         .background(.quinary, in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(.quaternary))
