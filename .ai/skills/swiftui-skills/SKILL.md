@@ -21,10 +21,12 @@ Taken from [SwiftUI-Agent-Skill](https://github.com/AvdLee/SwiftUI-Agent-Skill) 
 
 ## Dailies context
 
-- The app lives in `apps/macos`: a Swift package targeting **macOS 14** in the **Swift 5 language mode**. Gate anything newer than macOS 14 with `#available` and a fallback.
-- It is a SwiftUI shell around the Rust core, which it reaches through the generated `DailiesBindings`. Keep business logic in the core; views render state and send intents.
-- Use the app's theme instead of raw values: colours from `ColorToken` (`Theme.swift`), and the shared styles in `Controls.swift` (`DailiesButtonStyle`, `IconButtonStyle`, `FieldTextFieldStyle`, boxes and cards).
+- The app lives in `apps/macos`: one Swift package targeting **macOS 14** in the **Swift 6 language mode**, split into `DailiesDesign`, `DailiesModel`, `DailiesUI` and a thin `Dailies` app target (ADR-0012). Where a file goes and what each target may import: `.ai/rules/macos-structure.md`. Gate anything newer than macOS 14 with `#available` and a fallback.
+- It is a SwiftUI shell around the Rust core. Views reach the core only through `HostModel` (`DailiesModel`), which holds it as the generated `DailiesCoreProtocol`. Keep business logic in the core; views render state and send intents.
+- `HostModel` is `@Observable`: views take it as `let`, or `@Bindable` when they need bindings. State only views need, such as the agent terminals (`TerminalStore`), is handed down with `.environment`.
+- Use the design system instead of raw values: colours from `ColorToken` and the shared styles (`.primary`, `.secondary`, `.danger`, `.icon`, `.close`, `.field`, `fieldPicker()`, `fieldEditor()`, `box(_:)`, `card()`), all in `DailiesDesign`.
 - AppKit bridging is already used where SwiftUI falls short (for example the SwiftTerm terminal view). Bridge only when needed.
+- Every view file has a `#Preview` built from `PreviewData` and `HostModel(previewing:)`, with no running host.
 - Verify the way CI does: `scripts/build-apple --debug`, then `swift build --package-path apps/macos` and `swift test --package-path apps/macos`.
 
 ## Operating Rules
