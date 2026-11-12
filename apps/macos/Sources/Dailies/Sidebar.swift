@@ -13,10 +13,10 @@ struct Sidebar: View {
             Label("Dailies", systemImage: "film.stack")
                 .font(.title3.weight(.semibold))
                 .tag(Selection.home)
-            Section("Projects") {
-                ForEach(overview.projects, id: \.name) { project in
-                    ProjectHeader(project: project)
-                        .selectionDisabled()
+            // One section per project, so each `ForEach` element is one view and every
+            // row in it is one row.
+            ForEach(overview.projects, id: \.name) { project in
+                Section {
                     MainCheckoutRow(mainCheckout: project.mainCheckout)
                         .selectionDisabled()
                     ForEach(project.sessions, id: \.session) { session in
@@ -32,6 +32,8 @@ struct Sidebar: View {
                     .buttonStyle(.borderless)
                     .foregroundStyle(.tint)
                     .selectionDisabled()
+                } header: {
+                    ProjectHeader(project: project)
                 }
             }
         }
