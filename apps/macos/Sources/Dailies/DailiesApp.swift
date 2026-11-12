@@ -1,5 +1,7 @@
 import AppKit
 import DailiesBindings
+import DailiesModel
+import DailiesUI
 import SwiftUI
 
 /// The app is the Dailies host (ADR-0001): it starts one when it opens, which restores the
@@ -12,6 +14,7 @@ struct DailiesApp: App {
     var body: some Scene {
         Window("Dailies", id: MainWindow.id) {
             MainView(model: delegate.model)
+                .environment(delegate.terminals)
                 // Amber, not system blue, for links, borderless buttons and toggles, in
                 // the window and its sheets. The text shade, as most of what it colours is
                 // text; filled buttons use the button styles.
@@ -31,10 +34,6 @@ struct DailiesApp: App {
     }
 }
 
-enum MainWindow {
-    static let id = "main"
-}
-
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Whether quitting goes ahead without asking.
@@ -47,10 +46,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     let model = HostModel()
+    /// The agent terminals, attached again as the model's agents start.
+    let terminals: TerminalStore
     private var sigtermSource: DispatchSourceSignal?
     /// A quit came while the host was starting: quit once it has.
     private var quitWhenStarted = false
     private var confirmation = Confirmation.notAsked
+
+    override init() {
+        terminals = TerminalStore(model: model)
+        super.init()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Run from `swift run`, the executable isn't in an .app bundle; show it as an app.
@@ -103,6 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return .terminateCancel
         }
+        terminals.detachAll()
         guard let host = model.stop() else { return .terminateNow }
         // While AppKit waits for the reply, the main run loop runs only in its modal panel
         // mode, where neither main-actor tasks nor the main queue run: shut down off the
