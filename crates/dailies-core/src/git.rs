@@ -61,7 +61,18 @@ pub(crate) async fn is_committed(
     repo: &Path,
     path: &str,
 ) -> Result<bool, GitError> {
-    let object = format!("HEAD:{path}");
+    has_file_at(host_env, repo, "HEAD", path).await
+}
+
+/// Whether the commit `revision` names in `repo` has the file at `path`, relative to the
+/// top of the work tree.
+pub(crate) async fn has_file_at(
+    host_env: &HostEnv,
+    repo: &Path,
+    revision: &str,
+    path: &str,
+) -> Result<bool, GitError> {
+    let object = format!("{revision}:{path}");
     let found = git_if(
         host_env,
         repo,
@@ -69,6 +80,90 @@ pub(crate) async fn is_committed(
     )
     .await?;
     Ok(found.is_some())
+}
+
+/// The local branches of `repo`, sorted by name.
+pub(crate) async fn local_branches(
+    host_env: &HostEnv,
+    repo: &Path,
+) -> Result<Vec<String>, GitError> {
+    let listed = git(
+        host_env,
+        repo,
+        ["for-each-ref", "--format=%(refname)", "refs/heads"],
+    )
+    .await?;
+    Ok(listed
+        .lines()
+        .filter_map(|line| line.strip_prefix("refs/heads/"))
+        .map(str::to_owned)
+        .collect())
+}
+
+/// Where `branch` is checked out among the work trees of `repo`, the main checkout's
+/// first: the folder of each work tree that has it checked out.
+pub(crate) async fn checked_out_at(
+    host_env: &HostEnv,
+    repo: &Path,
+    branch: &str,
+) -> Result<Vec<PathBuf>, GitError> {
+    let list = git(host_env, repo, ["worktree", "list", "--porcelain"]).await?;
+    let wanted = format!("refs/heads/{branch}");
+    let mut found = Vec::new();
+    let mut folder = None;
+    for line in list.lines() {
+        if let Some(path) = line.strip_prefix("worktree ") {
+            folder = Some(PathBuf::from(path));
+        } else if line.strip_prefix("branch ") == Some(wanted.as_str())
+            && let Some(path) = folder.take()
+        {
+            found.push(path);
+        }
+    }
+    Ok(found)
+}
+
+/// The remotes of `repo` with a remote-tracking branch `branch`, as the last fetch left
+/// them. Nothing is fetched.
+pub(crate) async fn remotes_with_branch(
+    host_env: &HostEnv,
+    repo: &Path,
+    branch: &str,
+) -> Result<Vec<String>, GitError> {
+    let remotes = git(host_env, repo, ["remote"]).await?;
+    let mut found = Vec::new();
+    for remote in remotes.lines().filter(|remote| !remote.is_empty()) {
+        let reference = format!("refs/remotes/{remote}/{branch}");
+        if git_if(
+            host_env,
+            repo,
+            ["show-ref", "--verify", "--quiet", reference.as_str()],
+        )
+        .await?
+        .is_some()
+        {
+            found.push(remote.to_owned());
+        }
+    }
+    Ok(found)
+}
+
+/// Creates the local `branch` at the tip of `remote`'s branch of the same name, tracking
+/// it.
+pub(crate) async fn create_tracking_branch(
+    host_env: &HostEnv,
+    repo: &Path,
+    branch: &str,
+    remote: &str,
+) -> Result<(), GitError> {
+    let upstream = format!("refs/remotes/{remote}/{branch}");
+    git(
+        host_env,
+        repo,
+        ["branch", "--track", branch, upstream.as_str()],
+    )
+    .await
+    .map(drop)
 }
 
 /// Whether git accepts `name` as the name of a new branch.

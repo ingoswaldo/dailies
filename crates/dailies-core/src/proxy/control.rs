@@ -24,7 +24,9 @@ use tokio::net::TcpListener;
 use tracing::{debug, warn};
 
 use super::auth::{self, Token};
-use crate::api::{AgentEdit, ApiError, BeforeDelete, Core, ErrorKind, NewAgent, ProjectChoices};
+use crate::api::{
+    AgentEdit, ApiError, BeforeDelete, Core, ErrorKind, NewAgent, ProjectChoices, SessionChoices,
+};
 
 /// The largest request body the endpoint reads, except on the hook route.
 const MAX_BODY_BYTES: usize = 64 * 1024;
@@ -74,6 +76,9 @@ pub(crate) fn agent_path(key: &str) -> String {
 /// `GET /v1/sessions` lists sessions; `POST` creates one.
 pub(crate) const SESSIONS: &str = "/v1/sessions";
 
+/// `POST /v1/sessions/preview` previews creating one.
+pub(crate) const SESSION_PREVIEW: &str = "/v1/sessions/preview";
+
 /// `POST /v1/single-sessions` creates a single session.
 pub(crate) const SINGLE_SESSIONS: &str = "/v1/single-sessions";
 
@@ -110,12 +115,22 @@ pub(crate) struct SetMainCheckoutUrl {
 pub(crate) struct CreateSession {
     pub(crate) project: String,
     pub(crate) branch: String,
-    /// The key of the session's agent.
+    #[serde(flatten)]
+    pub(crate) choices: SessionChoices,
+}
+
+/// The body of `POST /v1/sessions/preview`.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct PreviewSession {
+    pub(crate) project: String,
+    /// `worktree` or `single`; the project's default mode when `None`.
     #[serde(default)]
-    pub(crate) agent: Option<String>,
-    /// The agent's first prompt.
+    pub(crate) mode: Option<String>,
+    /// The branch typed so far, if any.
     #[serde(default)]
-    pub(crate) prompt: Option<String>,
+    pub(crate) branch: String,
+    #[serde(flatten)]
+    pub(crate) choices: SessionChoices,
 }
 
 /// The body of `POST /v1/single-sessions`.
@@ -271,16 +286,12 @@ async fn handle(request: Request<Incoming>, token: &Token, core: &Core) -> Respo
         (&Method::POST, ["v1", "sessions"]) => match read_json::<CreateSession>(body).await {
             Ok(create) => reply(
                 StatusCode::CREATED,
-                core.create_session(
-                    &create.project,
-                    &create.branch,
-                    create.agent.as_deref(),
-                    create.prompt.as_deref(),
-                )
-                .await,
+                core.create_session(&create.project, &create.branch, &create.choices)
+                    .await,
             ),
             Err(failure) => error(&failure),
         },
+        (&Method::POST, ["v1", "sessions", "preview"]) => preview_session(body, core).await,
         (&Method::POST, ["v1", "single-sessions"]) => create_single_session(body, core).await,
         (&Method::POST, ["v1", "sessions", project, slug, "end"]) => reply(
             StatusCode::OK,
@@ -335,6 +346,23 @@ async fn handle(request: Request<Incoming>, token: &Token, core: &Core) -> Respo
             "the control endpoint has no {} {path}",
             parts.method
         ))),
+    }
+}
+
+/// `POST /v1/sessions/preview`.
+async fn preview_session(body: Incoming, core: &Core) -> Response<Full<Bytes>> {
+    match read_json::<PreviewSession>(body).await {
+        Ok(preview) => reply(
+            StatusCode::OK,
+            core.preview_session(
+                &preview.project,
+                preview.mode.as_deref(),
+                &preview.branch,
+                &preview.choices,
+            )
+            .await,
+        ),
+        Err(failure) => error(&failure),
     }
 }
 

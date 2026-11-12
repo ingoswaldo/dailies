@@ -14,7 +14,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use dailies_core::api::{BeforeDelete, ErrorKind, Events, NewAgent, ProjectChoices, Terminal};
+use dailies_core::api::{
+    BeforeDelete, ErrorKind, Events, NewAgent, ProjectChoices, SessionChoices, Terminal,
+};
 use dailies_core::view_models::{
     AgentRunView, ColourFamily, EventView, PromptArgumentView, SessionModeView, SessionView,
     TerminalOutputView,
@@ -321,7 +323,7 @@ async fn another_single_session_needs_the_active_one_acknowledged() {
 async fn worktree_sessions_are_never_active_single_sessions() {
     let (host, _repo) = host_with_project().await;
     host.core()
-        .create_session("shop", "feat-x", None, None)
+        .create_session("shop", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -361,7 +363,7 @@ async fn ending_a_single_session_stops_its_agent_and_removes_it_leaving_the_main
 async fn end_refuses_a_worktree_session_and_stop_and_cut_refuse_a_single_one() {
     let (host, _repo) = host_with_project().await;
     host.core()
-        .create_session("shop", "feat-x", None, None)
+        .create_session("shop", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     create(&host, None, false).await;

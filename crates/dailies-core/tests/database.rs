@@ -7,7 +7,7 @@ mod support;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use dailies_core::api::{BeforeDelete, ErrorKind};
+use dailies_core::api::{BeforeDelete, ErrorKind, SessionChoices};
 use dailies_core::view_models::{OwnedView, SessionView};
 use rusqlite::{Connection, OpenFlags};
 use support::{TestHost, project, write};
@@ -98,7 +98,7 @@ async fn a_cloned_session_database_has_the_main_checkouts_data_and_keeps_its_wri
 
     let session = host
         .core()
-        .create_session("clone", "feat-x", None, None)
+        .create_session("clone", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -147,7 +147,7 @@ async fn after_runs_against_the_session_database_once_the_env_file_names_it() {
 
     let session = host
         .core()
-        .create_session("after", "feat-x", None, None)
+        .create_session("after", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -172,7 +172,7 @@ async fn an_empty_session_database_starts_with_no_tables_and_after_migrates_it()
 
     let session = host
         .core()
-        .create_session("empty", "feat-x", None, None)
+        .create_session("empty", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -187,13 +187,108 @@ async fn an_empty_session_database_starts_with_no_tables_and_after_migrates_it()
 }
 
 #[tokio::test]
+async fn a_database_mode_chosen_for_the_session_replaces_the_configs() {
+    require_sqlite3();
+    let host = TestHost::start().await;
+    let repo = sqlite_project(&host, "chosen", "clone", MIGRATE).await;
+
+    let session = host
+        .core()
+        .create_session(
+            "chosen",
+            "feat-x",
+            &SessionChoices {
+                database: Some("empty".to_owned()),
+                ..SessionChoices::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let file = session
+        .worktree
+        .as_deref()
+        .unwrap()
+        .join("database/database.sqlite");
+    assert_eq!(tables(&file), ["migrations"]);
+    assert_eq!(tables(&repo.join("database/database.sqlite")), ["products"]);
+}
+
+#[tokio::test]
+async fn a_database_mode_for_a_project_whose_sessions_get_no_database_is_refused() {
+    let host = TestHost::start().await;
+    let repo = project(&host, "no-database", &[], "").await;
+
+    let error = host
+        .core()
+        .create_session(
+            "no-database",
+            "feat-x",
+            &SessionChoices {
+                database: Some("clone".to_owned()),
+                ..SessionChoices::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    let unknown = host
+        .core()
+        .create_session(
+            "no-database",
+            "feat-x",
+            &SessionChoices {
+                database: Some("copy".to_owned()),
+                ..SessionChoices::default()
+            },
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.kind, ErrorKind::Invalid);
+    assert!(error.message.contains("no database"), "{error}");
+    assert_eq!(unknown.kind, ErrorKind::Invalid);
+    assert_eq!(host.core().sessions().await.unwrap(), Vec::new());
+    assert_eq!(support::branches(&repo), ["main"]);
+}
+
+#[tokio::test]
+async fn a_database_mode_for_a_branch_whose_own_config_gives_no_database_fails_setup() {
+    let host = TestHost::start().await;
+    let repo = sqlite_project(&host, "branch-config", "clone", "").await;
+    support::git(&repo, &["switch", "--quiet", "--create", "teammate"]);
+    support::commit_config(&repo, "");
+    support::git(&repo, &["switch", "--quiet", "main"]);
+
+    let error = host
+        .core()
+        .create_session(
+            "branch-config",
+            "teammate",
+            &SessionChoices {
+                database: Some("empty".to_owned()),
+                ..SessionChoices::default()
+            },
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.kind, ErrorKind::Failed);
+    assert!(
+        error.message.contains("gives the session no database"),
+        "{error}"
+    );
+    let session = host.core().session("branch-config/teammate").await.unwrap();
+    assert!(!owned_kinds(&session).contains(&"database".to_owned()));
+}
+
+#[tokio::test]
 async fn a_shared_session_uses_the_main_checkouts_file_owns_no_database_and_skips_after() {
     let host = TestHost::start().await;
     let repo = sqlite_project(&host, "shared", "shared", MIGRATE).await;
 
     let session = host
         .core()
-        .create_session("shared", "feat-x", None, None)
+        .create_session("shared", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -234,7 +329,7 @@ async fn cutting_removes_the_session_database_and_leaves_the_main_checkouts() {
     let repo = sqlite_project(&host, "cut", "clone", "").await;
     let session = host
         .core()
-        .create_session("cut", "feat-x", None, None)
+        .create_session("cut", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     let file = session
@@ -260,7 +355,7 @@ async fn cutting_never_deletes_the_main_checkouts_file_when_the_sessions_path_no
     let repo = sqlite_project(&host, "relinked", "clone", "").await;
     let session = host
         .core()
-        .create_session("relinked", "feat-x", None, None)
+        .create_session("relinked", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     // Something in the session swaps its database folder for a link to the main checkout's.
@@ -295,7 +390,7 @@ async fn a_worktree_that_already_has_the_database_file_fails_setup_and_main_stay
 
     let error = host
         .core()
-        .create_session("linked", "feat-x", None, None)
+        .create_session("linked", "feat-x", &SessionChoices::default())
         .await
         .unwrap_err();
 
@@ -329,7 +424,7 @@ async fn a_session_database_no_env_value_names_fails_setup_before_after_could_re
 
     let error = host
         .core()
-        .create_session("unnamed", "feat-x", None, None)
+        .create_session("unnamed", "feat-x", &SessionChoices::default())
         .await
         .unwrap_err();
 
@@ -344,7 +439,7 @@ async fn a_database_that_cannot_be_removed_is_reported_and_the_rest_of_the_cut_s
     let repo = sqlite_project(&host, "stuck", "clone", "").await;
     let session = host
         .core()
-        .create_session("stuck", "feat-x", None, None)
+        .create_session("stuck", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     let file = session
@@ -404,7 +499,7 @@ async fn cutting_leaves_the_main_checkouts_files_branch_and_database_as_they_wer
     write(&repo.join("README.md"), "# changed in main\n");
     let session = host
         .core()
-        .create_session("untouched", "feat-x", None, None)
+        .create_session("untouched", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     write(

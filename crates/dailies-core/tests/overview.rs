@@ -2,7 +2,7 @@
 
 mod support;
 
-use dailies_core::api::ProjectChoices;
+use dailies_core::api::{ProjectChoices, SessionChoices};
 use dailies_core::view_models::{ColourFamily, RowStateView};
 use support::{TestHost, commit_config, git, with_url};
 
@@ -24,11 +24,11 @@ async fn projects_come_in_the_order_added_and_their_sessions_oldest_first() {
         .await
         .unwrap();
     host.core()
-        .create_session("shop", "zeta", None, None)
+        .create_session("shop", "zeta", &SessionChoices::default())
         .await
         .unwrap();
     host.core()
-        .create_session("shop", "alpha", None, None)
+        .create_session("shop", "alpha", &SessionChoices::default())
         .await
         .unwrap();
 

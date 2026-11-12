@@ -254,7 +254,15 @@ impl DailiesCore {
         first_prompt: Option<String>,
     ) -> Result<SessionView, CoreError> {
         core_call!(self, |core| Ok(core
-            .create_session(&project, &branch, agent.as_deref(), first_prompt.as_deref())
+            .create_session(
+                &project,
+                &branch,
+                &dailies_core::api::SessionChoices {
+                    agent,
+                    first_prompt,
+                    ..Default::default()
+                }
+            )
             .await?
             .into()))
     }

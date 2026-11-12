@@ -4,7 +4,7 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::bail;
-use dailies_core::api::{BeforeDelete, ErrorKind};
+use dailies_core::api::{BeforeDelete, ErrorKind, SessionChoices};
 use dailies_core::client::{ClientError, ControlClient};
 use dailies_core::view_models::{
     ListingView, LossView, LossesView, OwnedView, SessionModeView, SessionStatus, SessionView,
@@ -29,7 +29,12 @@ pub(crate) fn create(
     prompt: Option<&str>,
 ) -> anyhow::Result<()> {
     let client = super::client()?;
-    let created = client.create_session(project, branch, agent, prompt)?;
+    let choices = SessionChoices {
+        agent: agent.map(str::to_owned),
+        first_prompt: prompt.map(str::to_owned),
+        ..SessionChoices::default()
+    };
+    let created = client.create_session(project, branch, &choices)?;
     let session = watch_startup(&client, created)?;
     output::line(&format!(
         "Created the session {} on the new branch {}, from {}",

@@ -10,7 +10,7 @@
 mod support;
 
 use dailies_core::DailiesHome;
-use dailies_core::api::ProjectChoices;
+use dailies_core::api::{ProjectChoices, SessionChoices};
 use dailies_core::client::ControlClient;
 use dailies_core::view_models::SessionStatus;
 use support::{TestHost, commit_config};
@@ -33,7 +33,7 @@ async fn quitting_stops_each_running_session_with_its_processes() {
     let host = TestHost::start().await;
     sleeping_project(&host, "shop").await;
     host.core()
-        .create_session("shop", "feat-x", None, None)
+        .create_session("shop", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -67,7 +67,7 @@ async fn quitting_leaves_out_a_stopped_session() {
     let host = TestHost::start().await;
     sleeping_project(&host, "shop").await;
     host.core()
-        .create_session("shop", "feat-x", None, None)
+        .create_session("shop", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     host.core().stop_session("shop/feat-x").await.unwrap();
@@ -87,7 +87,7 @@ async fn quitting_leaves_out_a_session_whose_environment_has_no_processes() {
         .await
         .unwrap();
     host.core()
-        .create_session("bare", "feat-x", None, None)
+        .create_session("bare", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -112,9 +112,11 @@ async fn quitting_stops_a_session_whose_setup_is_running() {
         .unwrap();
     let home = DailiesHome::new(host.home());
     let _create = tokio::task::spawn_blocking(move || {
-        ControlClient::connect(&home)
-            .unwrap()
-            .create_session("slow", "feat-x", None, None)
+        ControlClient::connect(&home).unwrap().create_session(
+            "slow",
+            "feat-x",
+            &SessionChoices::default(),
+        )
     });
     support::wait_for_file(&host.home().join("worktrees/slow/feat-x/worker.pid")).await;
 
@@ -138,7 +140,7 @@ async fn a_client_sees_what_quitting_the_host_stops() {
     sleeping_project(&host, "shop").await;
     let created = host
         .core()
-        .create_session("shop", "feat-x", None, None)
+        .create_session("shop", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     let home = DailiesHome::new(host.home());

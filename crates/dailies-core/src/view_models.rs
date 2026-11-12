@@ -78,6 +78,120 @@ impl SessionModeView {
     }
 }
 
+impl From<session::SessionMode> for SessionModeView {
+    fn from(mode: session::SessionMode) -> Self {
+        match mode {
+            session::SessionMode::Worktree => Self::Worktree,
+            session::SessionMode::Single => Self::Single,
+        }
+    }
+}
+
+/// A session preview: what creating a session of a project with the choices made so far
+/// would do, shown before anything is created.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionPreviewView {
+    pub project: String,
+    /// The effective config's `default_mode`, or a worktree session when it sets none.
+    pub default_mode: SessionModeView,
+    /// The mode previewed: the one chosen, or the default.
+    pub mode: SessionModeView,
+    /// The repository's local branches, by name, for a worktree session's base branch.
+    pub base_branches: Vec<BaseBranchView>,
+    /// The base branch a worktree session gets: the one chosen, or the default. `None`
+    /// when there is a base branch problem.
+    pub base_branch: Option<String>,
+    /// Why there is no base branch: the one chosen or configured doesn't exist, or the
+    /// main checkout is detached and none is chosen or configured.
+    pub base_branch_problem: Option<String>,
+    /// How a worktree session gets the branch typed, once one is typed and there is a
+    /// base branch.
+    pub branch: Option<BranchCheckView>,
+    /// A worktree session's database; `None` when the config gives sessions none (no
+    /// `[database] mode`), or can't be read.
+    pub database: Option<DatabasePreviewView>,
+    /// Why the database mode chosen can't be used: it isn't one, or the config gives
+    /// sessions no database.
+    pub database_problem: Option<String>,
+    /// Every agent definition, built in first, each with where its command was found:
+    /// one whose `found` is `None` isn't detected.
+    pub agents: Vec<AgentView>,
+    /// Why the agent chosen can't be the session's: unknown or not detected; or, for a
+    /// single session, that it needs one.
+    pub agent_problem: Option<String>,
+    /// The main checkout, where a single session's agent works.
+    pub main_checkout: PathBuf,
+    /// The main checkout's branch, or its short commit on a detached `HEAD`: a single
+    /// session's.
+    pub main_checkout_branch: String,
+    /// The project's single sessions that are active (SE-5), oldest first.
+    pub active_single_sessions: Vec<ActiveSingleView>,
+    /// The SE-5 warning, while another single session is active: creating one more needs
+    /// the caller's acknowledgement.
+    pub single_warning: Option<String>,
+    /// Why a worktree session's setup would fail for its config, said as `dailies config
+    /// show` says it: the config is invalid or unreadable, or the main checkout has a
+    /// `.dailies.toml` the branch the worktree checks out doesn't.
+    pub config_problem: Option<String>,
+    /// Whether creating the session in the mode previewed would be refused for none of
+    /// the problems here. A single session while another is active still needs the
+    /// caller's acknowledgement (SE-5).
+    pub can_create: bool,
+}
+
+/// How a new worktree session gets its branch (SE-12).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchCheckView {
+    pub outcome: BranchOutcomeView,
+    /// The remote a [`Remote`](BranchOutcomeView::Remote) branch comes from.
+    pub remote: Option<String>,
+    /// One line for the user: what creating does with the branch, or why it can't.
+    pub message: String,
+    /// The session URL the branch's slug gives; `None` for a problem.
+    pub session_url: Option<String>,
+    /// Another session of the project has the branch's slug, so a suffix is added to it.
+    pub is_slug_suffixed: bool,
+}
+
+/// A worktree session's database (EN-3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabasePreviewView {
+    /// The config's `[database] mode`: `shared`, `clone` or `empty`.
+    pub default_mode: String,
+    /// Where the default came from: the stack preset, `.dailies.toml` or
+    /// `.dailies.local.toml`.
+    pub default_origin: String,
+    /// The mode previewed: the one chosen, or the default.
+    pub mode: String,
+    /// One line saying what setup does for the database in that mode, such as "Clones
+    /// `shop` into `shop_feat_x` on 127.0.0.1:3306, then runs `php artisan migrate
+    /// --force`." (without the backticks).
+    pub description: String,
+}
+
+/// What creating does with a worktree session's branch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BranchOutcomeView {
+    /// A new branch from the base branch, which Dailies owns.
+    New,
+    /// An existing local branch, checked out as it is; Dailies doesn't own it.
+    Local,
+    /// A new local branch tracking a remote's branch, which Dailies owns.
+    Remote,
+    /// The session can't use the branch.
+    Problem,
+}
+
+/// A local branch a worktree session can start from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BaseBranchView {
+    pub name: String,
+    /// The base branch when none is chosen: the config's `base_branch`, or else the main
+    /// checkout's branch.
+    pub is_default: bool,
+}
+
 impl SessionView {
     /// The view of `record`, whose processes run in `environment` when its environment is
     /// up and whose agent ran last in `agent`, in `agent_state`, served by a proxy on
@@ -688,6 +802,9 @@ pub struct CutView {
     /// with it; otherwise the session stays, stopped, and cutting it again retries these.
     #[serde(default)]
     pub left: Vec<LeftView>,
+    /// The session's branch, which the cut left as it existed before the session.
+    #[serde(default)]
+    pub kept_branch: Option<String>,
 }
 
 /// An owned resource a cut couldn't remove.
@@ -704,6 +821,10 @@ pub struct LeftView {
 pub struct LossesView {
     pub session: String,
     pub losses: Vec<LossView>,
+    /// The session's branch, which the cut leaves: it existed before the session, so
+    /// Dailies doesn't own it.
+    #[serde(default)]
+    pub kept_branch: Option<String>,
 }
 
 /// One thing cutting a session loses.

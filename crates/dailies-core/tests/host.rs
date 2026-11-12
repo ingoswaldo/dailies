@@ -2,7 +2,7 @@
 
 mod support;
 
-use dailies_core::api::ProjectChoices;
+use dailies_core::api::{ProjectChoices, SessionChoices};
 use std::time::{Duration, Instant};
 
 use dailies_core::DailiesHome;
@@ -56,7 +56,7 @@ async fn stopping_the_host_stops_every_session_process() {
         .unwrap();
     let session = host
         .core()
-        .create_session("host-stops", "feat-x", None, None)
+        .create_session("host-stops", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     let worker: i32 =
@@ -92,8 +92,7 @@ async fn stopping_the_host_during_a_setup_stops_the_processes_it_started() {
         ControlClient::connect(&home).unwrap().create_session(
             "stop-during-setup",
             "feat-x",
-            None,
-            None,
+            &SessionChoices::default(),
         )
     });
     let worktree = host.home().join("worktrees/stop-during-setup/feat-x");

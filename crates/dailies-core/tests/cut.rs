@@ -5,7 +5,7 @@ mod support;
 
 use std::fs;
 
-use dailies_core::api::{BeforeDelete, ErrorKind, ProjectChoices};
+use dailies_core::api::{BeforeDelete, ErrorKind, ProjectChoices, SessionChoices};
 use dailies_core::view_models::{ListingView, LossView, LossesView};
 use support::{TestHost, git};
 
@@ -47,7 +47,7 @@ async fn the_loss_list_names_the_unmerged_commits_and_the_uncommitted_files() {
         .unwrap();
     let session = host
         .core()
-        .create_session("losses", "feat-x", None, None)
+        .create_session("losses", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     let worktree = session.worktree.as_deref().unwrap();
@@ -113,7 +113,7 @@ async fn a_branch_without_an_ownership_record_is_neither_listed_nor_removed() {
         .unwrap();
     let session = host
         .core()
-        .create_session("unrecorded", "feat-x", None, None)
+        .create_session("unrecorded", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     fs::write(
@@ -156,7 +156,7 @@ async fn a_half_created_session_lists_and_cuts_only_what_its_setup_made() {
         .await
         .unwrap();
     host.core()
-        .create_session("half", "feat-x", None, None)
+        .create_session("half", "feat-x", &SessionChoices::default())
         .await
         .unwrap_err();
 
@@ -193,7 +193,7 @@ async fn a_worktree_git_cannot_read_is_listed_as_unknown_and_the_session_can_sti
         .unwrap();
     let session = host
         .core()
-        .create_session("unreadable", "feat-x", None, None)
+        .create_session("unreadable", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     fs::remove_file(session.worktree.as_deref().unwrap().join(".git")).unwrap();
