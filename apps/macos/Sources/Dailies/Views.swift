@@ -56,7 +56,10 @@ struct MainView: View {
                     switch model.selection {
                     case .session(let reference):
                         if let session = snapshot.session(reference) {
+                            // A new view per session, so what one session's screen holds
+                            // (an error, its terminal) doesn't show on the next one.
                             SessionDetailView(model: model, session: session)
+                                .id(session.reference)
                         } else {
                             HomeView(model: model, overview: snapshot.overview)
                         }
@@ -108,7 +111,6 @@ struct SessionDetailView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             SetupBanner(model: model, session: session)
-                .id(session.reference)
             TabView(selection: $model.sessionTab) {
                 AgentTab(model: model, session: session)
                     .tabItem { Text("Agent") }
@@ -183,6 +185,8 @@ struct AgentTab: View {
     @ObservedObject var model: HostModel
     let session: SessionView
     @State private var problem: String?
+    /// The session's agent terminal, once the model has made it.
+    @State private var terminal: AgentTerminal?
 
     var body: some View {
         if let agent = session.agent {
@@ -210,10 +214,12 @@ struct AgentTab: View {
                 if let problem {
                     Text(problem).foregroundStyle(Color(.signalDanger)).textSelection(.enabled)
                 }
-                if let terminal = model.terminal(for: session) {
+                if let terminal {
                     TerminalHost(terminal: terminal)
                 }
             }
+            // Out of `body`: making a terminal changes the model and attaches it.
+            .task(id: session.reference) { terminal = model.terminal(for: session) }
         } else {
             Text("This session has no agent.").foregroundStyle(Color(.textMuted))
         }
