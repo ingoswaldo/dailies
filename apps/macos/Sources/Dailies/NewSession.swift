@@ -85,6 +85,7 @@ struct NewSessionDialog: View {
             footer
         }
         .frame(minWidth: 620, idealWidth: 680, minHeight: 600, idealHeight: 760)
+        .background(Color(.surfacePanel))
         .task(id: inputs) { await refreshPreview() }
     }
 
@@ -93,7 +94,7 @@ struct NewSessionDialog: View {
             Text("New session").font(.title.weight(.bold))
             Spacer()
             Button { dismiss() } label: { Image(systemName: "xmark") }
-                .buttonStyle(.borderless)
+                .buttonStyle(.close)
                 .accessibilityLabel("Close")
         }
         .padding(24)
@@ -106,7 +107,7 @@ struct NewSessionDialog: View {
                     Text(projectLabel(project)).tag(project.name)
                 }
             }
-            .labelsHidden()
+            .fieldPicker()
         }
     }
 
@@ -133,12 +134,13 @@ struct NewSessionDialog: View {
         HStack(alignment: .top, spacing: 12) {
             Field(label: "Branch · new, or a teammate's", problem: nil) {
                 TextField("feat-checkout-v2", text: $branch)
+                    .textFieldStyle(.field)
                     .font(.body.monospaced())
                     .onChange(of: branch) { createProblem = nil }
                 if let check = preview.branch, previewed?.branch == branch {
                     Text(check.message)
                         .font(.callout)
-                        .foregroundStyle(check.outcome == .problem ? .red : .secondary)
+                        .foregroundStyle(Color(check.outcome == .problem ? .signalDanger : .textMuted))
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -150,13 +152,13 @@ struct NewSessionDialog: View {
                             .tag(String?.some(base.name))
                     }
                 }
-                .labelsHidden()
                 .font(.body.monospaced())
+                .fieldPicker()
             }
             .frame(maxWidth: .infinity)
         }
         if let problem = preview.configProblem {
-            Text(problem).font(.callout).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            Text(problem).font(.callout).foregroundStyle(Color(.signalDanger)).fixedSize(horizontal: false, vertical: true)
         }
         if preview.database != nil || preview.databaseProblem != nil {
             Field(label: "Database", problem: preview.databaseProblem) {
@@ -170,11 +172,11 @@ struct NewSessionDialog: View {
                     }
                     Text(shown.description)
                         .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color(.textMuted))
                         .fixedSize(horizontal: false, vertical: true)
                     Text("Default: \(shown.defaultMode), from the \(shown.defaultOrigin)")
                         .font(.caption)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Color(.textFaint))
                 }
             }
         }
@@ -188,18 +190,19 @@ struct NewSessionDialog: View {
     private func singleFields(_ preview: SessionPreviewView) -> some View {
         Text("Works in \(tilde(preview.mainCheckout)), on \(preview.mainCheckoutBranch).")
             .font(.callout)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color(.textMuted))
         if let warning = preview.singleWarning {
             HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color(.accentIcon))
                 VStack(alignment: .leading, spacing: 8) {
                     Text(warning).fixedSize(horizontal: false, vertical: true)
                     Toggle("Start anyway", isOn: $isActiveAcknowledged)
+                        // Checkboxes take the amber fill, not the darker text shade.
+                        .tint(Color(.accentFill))
                 }
             }
             .padding(12)
-            .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.orange.opacity(0.4)))
+            .box(.warning)
         }
     }
 
@@ -222,7 +225,7 @@ struct NewSessionDialog: View {
             }
             Text(agentHint(detected: detected))
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color(.textMuted))
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -242,24 +245,26 @@ struct NewSessionDialog: View {
         Field(label: "First prompt (optional)", problem: nil) {
             TextEditor(text: $prompt)
                 .font(.body)
-                .frame(minHeight: 60, maxHeight: 120)
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(.quaternary))
+                .fieldEditor()
+                .frame(maxHeight: 120)
                 .disabled(agent == nil)
-                .opacity(agent == nil ? 0.5 : 1)
+                .opacity(agent == nil ? 0.45 : 1)
         }
     }
 
     private var footer: some View {
         HStack {
             if let problem = createProblem ?? previewProblem {
-                Text(problem).foregroundStyle(.red).textSelection(.enabled).lineLimit(3)
+                Text(problem).foregroundStyle(Color(.signalDanger)).textSelection(.enabled).lineLimit(3)
             }
             Spacer()
             Button("Cancel") { dismiss() }
                 .keyboardShortcut(.cancelAction)
+                .buttonStyle(.secondary)
                 .controlSize(.large)
             Button("Create session", action: create)
                 .keyboardShortcut(.defaultAction)
+                .buttonStyle(.primary)
                 .controlSize(.large)
                 .disabled(!canCreate)
         }
@@ -389,10 +394,10 @@ private struct FlowStrip: View {
             if preview.mode == .worktree {
                 HStack(spacing: 8) {
                     Text("Worktree and branch")
-                    Image(systemName: "arrow.right").foregroundStyle(.tertiary)
+                    Image(systemName: "arrow.right").foregroundStyle(Color(.textFaint))
                     Text("Environment: files, dependencies, database, processes")
                     if let agentName {
-                        Image(systemName: "arrow.right").foregroundStyle(.tertiary)
+                        Image(systemName: "arrow.right").foregroundStyle(Color(.textFaint))
                         Text("\(agentName) starts once it's ready").fontWeight(.medium)
                     }
                 }
@@ -401,11 +406,11 @@ private struct FlowStrip: View {
                         ? " · another session has this name, so a suffix is added" : ""
                     Text("Live at \(url)\(suffixed)")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color(.textMuted))
                 }
             } else {
                 HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "house").foregroundStyle(.secondary)
+                    Image(systemName: "house").foregroundStyle(Color(.textMuted))
                     Text(
                         "\(agentName ?? "The agent") starts in \(tilde(preview.mainCheckout)) right away, with no setup. Dailies doesn't change the main checkout."
                     )
@@ -416,10 +421,10 @@ private struct FlowStrip: View {
         .font(.callout)
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
+        .background(Color(.surfaceApp), in: RoundedRectangle(cornerRadius: 10))
         .overlay(
-            RoundedRectangle(cornerRadius: 8).strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4]))
-                .foregroundStyle(.quaternary))
+            RoundedRectangle(cornerRadius: 10).strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4]))
+                .foregroundStyle(Color(.lineDashed)))
     }
 }
 
@@ -434,16 +439,14 @@ private struct ChoiceCard: View {
         Button(action: pick) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.headline)
-                Text(text).font(.callout).foregroundStyle(.secondary)
+                Text(text).font(.callout).foregroundStyle(Color(.textMuted))
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .background(
-                isOn ? Color.orange.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 8)
-            )
+            .background(Color(isOn ? .accentTint : .surfaceApp), in: RoundedRectangle(cornerRadius: 10))
             .overlay(
-                RoundedRectangle(cornerRadius: 8).stroke(isOn ? Color.orange : Color.secondary.opacity(0.3)))
+                RoundedRectangle(cornerRadius: 10).strokeBorder(Color(isOn ? .accentFill : .lineStrong)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -462,9 +465,9 @@ private struct Chip: View {
             Text(isOn ? "✓ \(label)" : label)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-                .foregroundStyle(isOn ? Color.black : Color.primary)
-                .background(isOn ? Color.orange : Color.clear, in: Capsule())
-                .overlay(Capsule().stroke(isOn ? Color.orange : Color.secondary.opacity(0.4)))
+                .foregroundStyle(Color(isOn ? .accentOnFill : .textSoft))
+                .background(Color(isOn ? .accentFill : .surfaceApp), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color(isOn ? .accentFill : .lineStrong)))
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)

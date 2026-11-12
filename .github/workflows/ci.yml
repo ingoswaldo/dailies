@@ -82,6 +82,8 @@ jobs:
         run: scripts/build-apple --debug
       - name: Build the app
         run: swift build --package-path apps/macos
+      - name: Test the app
+        run: swift test --package-path apps/macos
       - name: Run the app as the host
         run: scripts/smoke-macos-app
 

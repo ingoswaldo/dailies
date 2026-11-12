@@ -49,6 +49,9 @@ struct MainView: View {
                 NavigationSplitView {
                     Sidebar(model: model, overview: snapshot.overview)
                         .navigationSplitViewColumnWidth(min: 220, ideal: 260)
+                        .toolbar(removing: .sidebarToggle)
+                        .scrollContentBackground(.hidden)
+                        .background(Color(.surfaceSidebar))
                 } detail: {
                     switch model.selection {
                     case .session(let reference):
@@ -72,6 +75,8 @@ struct MainView: View {
             }
         }
         .frame(minWidth: 860, minHeight: 540)
+        .foregroundStyle(Color(.textPrimary))
+        .background(Color(.surfaceApp))
         .sheet(isPresented: $model.isAddingProject) { AddProjectDialog(model: model) }
         .sheet(item: $model.newSession) { request in
             NewSessionDialog(model: model, project: request.project)
@@ -130,25 +135,26 @@ struct SetupBanner: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.quinary, in: RoundedRectangle(cornerRadius: 8))
+            .card()
         case .failed:
             VStack(alignment: .leading, spacing: 8) {
-                Text("Setup failed").font(.headline).foregroundStyle(.red)
+                Text("Setup failed").font(.headline).foregroundStyle(Color(.signalDanger))
                 if let message = session.problem {
                     Text(message).font(.callout.monospaced()).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let agent = session.agent, case .notStarted = agent.run {
                     Button("Start agent anyway") { startAnyway() }
+                        .buttonStyle(.secondary)
+                        .controlSize(.small)
                 }
                 if let problem {
-                    Text(problem).foregroundStyle(.red).textSelection(.enabled)
+                    Text(problem).foregroundStyle(Color(.signalDanger)).textSelection(.enabled)
                 }
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.red.opacity(0.4)))
+            .box(.error)
         default:
             EmptyView()
         }
@@ -189,25 +195,27 @@ struct AgentTab: View {
                     if let state = agent.state {
                         Text(state.label)
                             .font(.subheadline)
-                            .foregroundStyle(state.state == .error ? .red : .secondary)
+                            .foregroundStyle(Color(state.state == .error ? .signalDanger : .textMuted))
                     }
                     Spacer()
                     if case .running = agent.run {
                         Button("Stop agent") { act { try await model.stopAgent(session) } }
+                            .buttonStyle(.danger)
                     } else {
-                        Text(agent.run.notice).foregroundStyle(.secondary)
+                        Text(agent.run.notice).foregroundStyle(Color(.textMuted))
                         Button("Start agent") { act { try await model.startAgent(session) } }
+                            .buttonStyle(.primary)
                     }
                 }
                 if let problem {
-                    Text(problem).foregroundStyle(.red).textSelection(.enabled)
+                    Text(problem).foregroundStyle(Color(.signalDanger)).textSelection(.enabled)
                 }
                 if let terminal = model.terminal(for: session) {
                     TerminalHost(terminal: terminal)
                 }
             }
         } else {
-            Text("This session has no agent.").foregroundStyle(.secondary)
+            Text("This session has no agent.").foregroundStyle(Color(.textMuted))
         }
     }
 
