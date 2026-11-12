@@ -7,7 +7,7 @@ import SwiftUI
 /// Every change previews again through the core, which checks the folder and name and
 /// builds the draft and the effective config; this view only shows what it returns.
 struct AddProjectDialog: View {
-    @ObservedObject var model: HostModel
+    let model: HostModel
     @Environment(\.dismiss) private var dismiss
 
     @State private var path = ""

@@ -5,7 +5,7 @@ import SwiftUI
 /// main checkout and its sessions. Only Home and sessions can be selected, so the arrow keys
 /// move between them.
 struct Sidebar: View {
-    @ObservedObject var model: HostModel
+    @Bindable var model: HostModel
     let overview: OverviewView
 
     var body: some View {

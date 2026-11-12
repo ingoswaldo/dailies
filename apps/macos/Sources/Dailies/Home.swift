@@ -4,7 +4,7 @@ import SwiftUI
 /// Home (prototype screen 01): the sessions needing input, then one card per project with
 /// its main checkout and its sessions.
 struct HomeView: View {
-    @ObservedObject var model: HostModel
+    let model: HostModel
     let overview: OverviewView
 
     var body: some View {

@@ -7,7 +7,7 @@ import SwiftUI
 /// session URL and describes the database; this view only shows what it returns. Creating
 /// closes the dialog once the session is recorded, before its setup ends.
 struct NewSessionDialog: View {
-    @ObservedObject var model: HostModel
+    let model: HostModel
     @Environment(\.dismiss) private var dismiss
 
     @State private var project: String

@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The menu-bar item's menu: the way back to the window, what runs, and Quit.
 struct MenuBarMenu: View {
-    @ObservedObject var model: HostModel
+    let model: HostModel
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -38,7 +38,7 @@ struct MenuBarMenu: View {
 /// again whenever the window becomes active, as the main checkout's branch changes outside
 /// Dailies.
 struct MainView: View {
-    @ObservedObject var model: HostModel
+    @Bindable var model: HostModel
 
     var body: some View {
         Group {
@@ -105,7 +105,7 @@ struct MainView: View {
 
 /// One session, by tabs.
 struct SessionDetailView: View {
-    @ObservedObject var model: HostModel
+    @Bindable var model: HostModel
     let session: SessionView
 
     var body: some View {
@@ -124,7 +124,7 @@ struct SessionDetailView: View {
 /// A worktree session's setup while it runs, or why it failed (SE-10): a failed session
 /// whose agent never started can start it anyway.
 struct SetupBanner: View {
-    @ObservedObject var model: HostModel
+    let model: HostModel
     let session: SessionView
     @State private var problem: String?
 
@@ -182,7 +182,7 @@ struct SetupBanner: View {
 /// The session's agent terminal (AG-2): the agent's own interface, with Start and Stop, under
 /// the agent's state (AG-5).
 struct AgentTab: View {
-    @ObservedObject var model: HostModel
+    let model: HostModel
     let session: SessionView
     @State private var problem: String?
     /// The session's agent terminal, once the model has made it.
