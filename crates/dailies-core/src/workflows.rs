@@ -8,6 +8,7 @@ pub(crate) mod create_worktree;
 pub(crate) mod cut;
 mod database;
 pub(crate) mod end;
+pub(crate) mod findings;
 mod hooks;
 pub(crate) mod open_session;
 pub(crate) mod preview_project;

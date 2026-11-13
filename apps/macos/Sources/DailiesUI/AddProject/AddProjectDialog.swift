@@ -145,8 +145,13 @@ struct AddProjectDialog: View {
     private var panels: some View {
         if let preview, preview.folderProblem == nil {
             HStack(alignment: .top, spacing: 16) {
-                ConfigFilePanel(file: preview.configFile, stack: stack)
-                    .frame(maxWidth: .infinity)
+                VStack(alignment: .leading, spacing: 16) {
+                    if !preview.findings.isEmpty {
+                        FindingsCard(findings: preview.findings)
+                    }
+                    ConfigFilePanel(file: preview.configFile, stack: stack)
+                }
+                .frame(maxWidth: .infinity)
                 EffectiveConfigPanel(text: preview.effectiveConfig, problem: preview.configProblem)
                     .frame(maxWidth: .infinity)
             }
@@ -277,6 +282,48 @@ struct AddProjectDialog: View {
     }
 }
 
+/// The project preview's findings, what the folder showed, as the prototype's card: a ✓
+/// row per finding, with its evidence under it. Its heading keeps the prototype's word.
+private struct FindingsCard: View {
+    let findings: [FindingView]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Detected").font(.system(size: 13, weight: .semibold))
+            VStack(alignment: .leading, spacing: 9) {
+                ForEach(findings, id: \.label) { finding in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text("✓")
+                            .foregroundStyle(Color(.signalSuccess))
+                            .frame(width: 16, alignment: .leading)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(finding.label).font(.system(size: 13, weight: .medium))
+                            Text(finding.evidence)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .foregroundStyle(Color(.textFaint))
+                                .textSelection(.enabled)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("Found \(finding.label), \(finding.evidence)")
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.surfaceApp), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color(.lineDefault)))
+    }
+}
+
 #Preview("Add project") {
     AddProjectDialog(model: PreviewData.model())
+}
+
+#Preview("Findings") {
+    FindingsCard(findings: PreviewData.findings)
+        .padding()
+        .frame(width: 460)
 }

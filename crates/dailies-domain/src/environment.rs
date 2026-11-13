@@ -100,6 +100,13 @@ impl ProcessSourceKind {
         }
     }
 
+    /// The dev runner the source is, as the user would run it themselves.
+    pub fn runner(self) -> &'static str {
+        match self {
+            Self::ArtisanDev => "php artisan dev",
+        }
+    }
+
     /// The command, run in the checkout, that prints the source's processes as JSON.
     pub fn list_command(self) -> &'static str {
         match self {

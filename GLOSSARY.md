@@ -25,7 +25,7 @@ The address the user's own setup serves the main checkout at, such as `https://s
 _Avoid_: main URL, project URL, site URL
 
 **Project preview**:
-What adding a folder as a project would do, shown before anything is stored or written: the folder and name checks, the suggested name and stack preset, the `.dailies.toml` (the repository's own, or the draft adding would write) and the effective config.
+What adding a folder as a project would do, shown before anything is stored or written: the folder and name checks, the suggested name and stack preset, what the folder showed (its stack, database, processes and dependencies, each with its evidence), the `.dailies.toml` (the repository's own, or the draft adding would write) and the effective config.
 _Avoid_: dry run, add check
 
 **Shared services**:

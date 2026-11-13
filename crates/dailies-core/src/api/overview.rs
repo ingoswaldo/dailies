@@ -15,6 +15,7 @@ use crate::view_models::{
     AgentRunView, AgentStateView, MainCheckoutView, NeedsInputView, OverviewView,
     ProjectOverviewView, RowStateView, SessionRowView, SessionView, StateSourceView,
 };
+use crate::workflows::findings;
 
 /// What a session row says when the session has no agent.
 const NO_AGENT: &str = "No agent";
@@ -23,7 +24,8 @@ const NO_AGENT: &str = "No agent";
 const IN_MAIN_CHECKOUT: &str = "in the main checkout";
 
 impl Core {
-    /// Every project, in the order added, with its stack preset, its main checkout (whose
+    /// Every project, in the order added, with its chips (stack preset, database and process
+    /// source, read without running a command), its main checkout (whose
     /// branch is read from git each time) and its sessions, oldest first, each with its row
     /// state; and every session whose agent needs input, oldest first. A main checkout git
     /// can't read shows a problem instead of a branch, and never fails the overview.
@@ -48,9 +50,12 @@ impl Core {
                 .filter(|(entry, _)| entry.project() == &project.name)
                 .map(|(_, view)| session_row(view))
                 .collect();
+            let chips = chips(&project.path).await;
             overviews.push(ProjectOverviewView {
                 name: project.name.to_string(),
-                preset: preset(&project.path).await,
+                preset: chips.preset,
+                database: chips.database,
+                process_source: chips.process_source,
                 main_checkout: self.main_checkout(project).await,
                 sessions,
             });
@@ -114,11 +119,31 @@ impl Core {
     }
 }
 
-/// The name of the stack preset the main checkout at `path` names, if its config can be
-/// read and names one.
-async fn preset(path: &Path) -> Option<String> {
-    let config = config::load(path, path).await.ok()?;
-    config.stack.map(|stack| stack.value.to_string())
+/// What a project card shows beside the project's name, each `None` when it can't be read.
+#[derive(Debug, Default)]
+struct Chips {
+    preset: Option<String>,
+    database: Option<String>,
+    process_source: Option<String>,
+}
+
+/// The chips of the project whose main checkout is at `path`, from its effective config
+/// and its env file.
+async fn chips(path: &Path) -> Chips {
+    let config = match config::load(path, path).await {
+        Ok(config) => config,
+        Err(error) => {
+            debug!(path = %path.display(), %error, "no chips: could not read the config");
+            return Chips::default();
+        }
+    };
+    Chips {
+        preset: config.stack.as_ref().map(|stack| stack.value.to_string()),
+        database: findings::database(&config, path)
+            .await
+            .map(|database| database.label),
+        process_source: findings::process_source(&config),
+    }
 }
 
 fn session_row(view: &SessionView) -> SessionRowView {

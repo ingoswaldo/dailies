@@ -156,3 +156,88 @@ async fn a_main_checkout_that_is_no_longer_a_git_repository_shows_a_problem() {
         Some("git can't read it")
     );
 }
+
+/// The `.env` of a Laravel app on Sail's MySQL container, forwarded to 33060.
+const SAIL_ENV: &str =
+    "DB_CONNECTION=mysql\nDB_HOST=mysql\nDB_PORT=3306\nDB_DATABASE=shop\nFORWARD_DB_PORT=33060\n";
+
+/// The database and process source chips of the project at `repo`, added with `config`
+/// committed and `env` as its `.env` (none for `None`).
+async fn chips(config: &str, env: Option<&str>) -> (Option<String>, Option<String>) {
+    let host = TestHost::start().await;
+    let repo = host.repo("shop");
+    commit_config(&repo, config);
+    if let Some(env) = env {
+        std::fs::write(repo.join(".env"), env).expect("write .env");
+    }
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .expect("the project is added");
+
+    let overview = host.core().overview().await.expect("an overview");
+    let project = overview.projects.into_iter().next().expect("one project");
+    (project.database, project.process_source)
+}
+
+#[tokio::test]
+async fn a_laravel_project_on_sail_shows_its_database_and_process_source_chips() {
+    let (database, process_source) = chips("stack = \"laravel\"\n", Some(SAIL_ENV)).await;
+
+    assert_eq!(database.as_deref(), Some("MySQL on Sail"));
+    assert_eq!(process_source.as_deref(), Some("php artisan dev"));
+}
+
+#[tokio::test]
+async fn the_database_chip_names_the_engine_the_env_file_names() {
+    for (env, expected) in [
+        (
+            "DB_CONNECTION=mysql\nDB_HOST=127.0.0.1\nDB_DATABASE=shop\n",
+            Some("MySQL"),
+        ),
+        ("DB_CONNECTION=sqlite\n", Some("SQLite")),
+        ("DB_CONNECTION=pgsql\nDB_DATABASE=shop\n", None),
+    ] {
+        let (database, _) = chips("stack = \"laravel\"\n", Some(env)).await;
+
+        assert_eq!(database.as_deref(), expected, "{env}");
+    }
+}
+
+#[tokio::test]
+async fn without_an_env_file_there_is_no_database_chip_and_no_error() {
+    let (database, process_source) = chips("stack = \"laravel\"\n", None).await;
+
+    assert_eq!(database, None);
+    assert_eq!(process_source.as_deref(), Some("php artisan dev"));
+}
+
+#[tokio::test]
+async fn the_database_chip_shows_when_a_database_mode_is_set_too() {
+    let config = "stack = \"laravel\"\n[database]\nmode = \"clone\"\n";
+
+    let (database, _) = chips(config, Some(SAIL_ENV)).await;
+
+    assert_eq!(database.as_deref(), Some("MySQL on Sail"));
+}
+
+#[tokio::test]
+async fn processes_listed_in_the_config_show_as_their_process_source() {
+    let (database, process_source) = chips(SLEEPER, Some(SAIL_ENV)).await;
+
+    assert_eq!(
+        process_source.as_deref(),
+        Some("processes in .dailies.toml")
+    );
+    assert_eq!(
+        database, None,
+        "no [database.connection] keys without a preset"
+    );
+}
+
+#[tokio::test]
+async fn a_project_without_a_preset_or_processes_shows_no_chips() {
+    let (database, process_source) = chips("", None).await;
+
+    assert_eq!((database, process_source), (None, None));
+}

@@ -24,6 +24,12 @@ pub struct ProjectOverviewView {
     pub name: String,
     /// Its stack preset's name; `None` without one, or when its config can't be read.
     pub preset: Option<String>,
+    /// What its main checkout's database is, such as `MySQL on Sail` or `SQLite`, read from
+    /// its env file; `None` when the config, the env file or the engine can't be read.
+    pub database: Option<String>,
+    /// Where its processes come from, such as `php artisan dev`; `None` when its config
+    /// names neither a process source nor any `[processes]`.
+    pub process_source: Option<String>,
     pub main_checkout: MainCheckoutView,
     /// Oldest first.
     pub sessions: Vec<SessionRowView>,

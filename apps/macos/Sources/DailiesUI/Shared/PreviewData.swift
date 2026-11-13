@@ -24,7 +24,17 @@ enum PreviewData {
         path: "/Users/me/Code/shop", branch: "main", problem: nil, url: "https://shop.test", label: "main")
 
     static let project = ProjectOverviewView(
-        name: "shop", preset: "laravel", mainCheckout: mainCheckout, sessions: [running, waiting, single])
+        name: "shop", preset: "laravel", database: "MySQL on Sail", processSource: "php artisan dev",
+        mainCheckout: mainCheckout, sessions: [running, waiting, single])
+
+    /// What a project preview of a Laravel 13 folder on Sail finds.
+    static let findings = [
+        FindingView(label: "Laravel 13", evidence: "artisan · composer.lock → laravel stack preset"),
+        FindingView(label: "MySQL on Sail", evidence: ".env DB_HOST=mysql → 127.0.0.1:3306"),
+        FindingView(label: "Processes", evidence: "php artisan dev:list --json"),
+        FindingView(
+            label: "Dependencies", evidence: "composer.lock → vendor · package-lock.json → node_modules"),
+    ]
 
     static let overview = OverviewView(
         projects: [project],

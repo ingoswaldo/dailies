@@ -404,6 +404,9 @@ pub struct ProjectPreviewView {
     pub config_file: Option<ConfigFileView>,
     pub effective_config: Option<String>,
     pub config_problem: Option<String>,
+    /// What the folder showed, in order: stack, database, processes, dependencies; only
+    /// what was found. Empty with a folder or config problem.
+    pub findings: Vec<FindingView>,
 }
 
 impl From<view_models::ProjectPreviewView> for ProjectPreviewView {
@@ -417,6 +420,25 @@ impl From<view_models::ProjectPreviewView> for ProjectPreviewView {
             config_file: view.config_file.map(ConfigFileView::from),
             effective_config: view.effective_config,
             config_problem: view.config_problem,
+            findings: view.findings.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// One thing a project preview found in the folder, and the evidence for it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FindingView {
+    /// Such as `Laravel 13` or `MySQL on Sail`.
+    pub label: String,
+    /// One line naming what showed it, such as `.env DB_HOST=mysql → 127.0.0.1:3306`.
+    pub evidence: String,
+}
+
+impl From<view_models::FindingView> for FindingView {
+    fn from(view: view_models::FindingView) -> Self {
+        Self {
+            label: view.label,
+            evidence: view.evidence,
         }
     }
 }
@@ -462,6 +484,10 @@ impl From<view_models::OverviewView> for OverviewView {
 pub struct ProjectOverviewView {
     pub name: String,
     pub preset: Option<String>,
+    /// The database chip, such as `MySQL on Sail`; `None` when it can't be read.
+    pub database: Option<String>,
+    /// The process source chip, such as `php artisan dev`; `None` without one.
+    pub process_source: Option<String>,
     pub main_checkout: MainCheckoutView,
     pub sessions: Vec<SessionRowView>,
 }
@@ -471,6 +497,8 @@ impl From<view_models::ProjectOverviewView> for ProjectOverviewView {
         Self {
             name: view.name,
             preset: view.preset,
+            database: view.database,
+            process_source: view.process_source,
             main_checkout: view.main_checkout.into(),
             sessions: view.sessions.into_iter().map(Into::into).collect(),
         }

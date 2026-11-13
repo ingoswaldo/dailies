@@ -32,7 +32,7 @@ final class SnapshotTests: XCTestCase {
 
 private func project(_ name: String, url: String? = nil, rows: [SessionRowView] = []) -> ProjectOverviewView {
     ProjectOverviewView(
-        name: name, preset: nil,
+        name: name, preset: nil, database: nil, processSource: nil,
         mainCheckout: MainCheckoutView(path: "/code/\(name)", branch: "main", problem: nil, url: url, label: "main"),
         sessions: rows)
 }

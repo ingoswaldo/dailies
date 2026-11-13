@@ -1016,6 +1016,19 @@ pub struct ProjectPreviewView {
     pub effective_config: Option<String>,
     /// Why the config is invalid or unreadable, as `dailies config show` says it.
     pub config_problem: Option<String>,
+    /// What the folder showed, in order: the stack, the database, the processes and the
+    /// dependencies, each left out when it wasn't found. Read from its files and the
+    /// effective config, never by running a command. Empty with a folder or config problem.
+    pub findings: Vec<FindingView>,
+}
+
+/// One thing a project preview found in the folder, and the evidence for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FindingView {
+    /// Such as `Laravel 13` or `MySQL on Sail`.
+    pub label: String,
+    /// One line naming what showed it, such as `.env DB_HOST=mysql → 127.0.0.1:3306`.
+    pub evidence: String,
 }
 
 /// A project preview's `.dailies.toml`.

@@ -27,9 +27,9 @@ pub use listener::{EventListener, Subscription};
 pub use records::{
     ActiveSingleView, AddedProjectView, AgentRunView, AgentStateView, AgentView, BaseBranchView,
     BranchCheckView, BranchOutcome, ColourFamily, ConfigFileView, CoreError, DatabasePreviewView,
-    ErrorKind, EventView, HostError, MainCheckoutView, NeedsInputView, OverviewView, OwnedView,
-    ProcessView, ProjectChoices, ProjectOverviewView, ProjectPreviewView, ProjectView, QuitView,
-    RowStateView, SessionAgentView, SessionChoices, SessionPreviewView, SessionRowView,
+    ErrorKind, EventView, FindingView, HostError, MainCheckoutView, NeedsInputView, OverviewView,
+    OwnedView, ProcessView, ProjectChoices, ProjectOverviewView, ProjectPreviewView, ProjectView,
+    QuitView, RowStateView, SessionAgentView, SessionChoices, SessionPreviewView, SessionRowView,
     SessionStatus, SessionView, SourcedStateView, StateSourceView,
 };
 pub use terminal_stream::{TerminalListener, TerminalStream};
