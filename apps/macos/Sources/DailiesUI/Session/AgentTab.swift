@@ -3,69 +3,81 @@ import DailiesDesign
 import DailiesModel
 import SwiftUI
 
-/// The session's agent terminal (AG-2): the agent's own interface, with Start and Stop, under
-/// the agent's state (AG-5).
+/// The Agent tab (prototype screens 02 and 06): the agent's terminal card and, for a worktree
+/// session, its summary beside it, wrapping under it on a narrow window. The terminal fills
+/// the height left; when the columns need more, the tab scrolls.
+///
+/// The shell terminal under the agent's comes with #31.
 struct AgentTab: View {
     let model: HostModel
     let session: SessionView
-    @Environment(TerminalStore.self) private var terminals
-    @State private var problem: String?
-    /// The session's agent terminal, once the store has made it.
-    @State private var terminal: AgentTerminal?
 
     var body: some View {
-        if let agent = session.agent {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("\(agent.name) · \(session.worktree ?? "in the main checkout")")
-                        .font(.headline)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    if let state = agent.state {
-                        Text(state.label)
-                            .font(.subheadline)
-                            .foregroundStyle(Color(state.state == .error ? .signalDanger : .textMuted))
+        GeometryReader { proxy in
+            ScrollView(.vertical) {
+                SplitColumns(spacing: 20, mainMinWidth: 480, sideWidth: 280, sideMinWidth: 260, mainMinHeight: 240) {
+                    Group {
+                        if let agent = session.agent {
+                            AgentTerminalCard(model: model, session: session, agent: agent)
+                        } else {
+                            NoAgentCard()
+                        }
                     }
-                    Spacer()
-                    if case .running = agent.run {
-                        Button("Stop agent") { act { try await model.stopAgent(session) } }
-                            .buttonStyle(.danger)
-                    } else {
-                        Text(agent.run.notice).foregroundStyle(Color(.textMuted))
-                        Button("Start agent") { act { try await model.startAgent(session) } }
-                            .buttonStyle(.primary)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Agent")
+                    if session.mode == .worktree {
+                        SessionSummary(session: session)
                     }
                 }
-                if let problem {
-                    Text(problem).foregroundStyle(Color(.signalDanger)).textSelection(.enabled)
-                }
-                if let terminal {
-                    TerminalHost(terminal: terminal)
-                }
+                .frame(minHeight: proxy.size.height)
             }
-            // Out of `body`: making a terminal changes the store and attaches it.
-            .task(id: session.reference) { terminal = terminals.terminal(for: session.reference) }
-        } else {
-            Text("This session has no agent.").foregroundStyle(Color(.textMuted))
-        }
-    }
-
-    private func act(_ action: @escaping () async throws -> Void) {
-        Task {
-            do {
-                try await action()
-                problem = nil
-            } catch {
-                problem = String(describing: error)
-            }
+            .scrollBounceBehavior(.basedOnSize)
         }
     }
 }
 
-#Preview("Agent tab") {
+/// Where the agent's terminal would be, for a worktree session made without one.
+private struct NoAgentCard: View {
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "terminal")
+                .font(.system(size: 20))
+                .foregroundStyle(Color(.textFaint))
+                .accessibilityHidden(true)
+            Text("This session has no agent.")
+                .font(.system(size: 13))
+                .foregroundStyle(Color(.textMuted))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .terminalCard()
+    }
+}
+
+#Preview("Worktree session") {
     let model = PreviewData.model()
     AgentTab(model: model, session: PreviewData.session)
         .environment(TerminalStore(model: model))
-        .padding()
-        .frame(width: 800, height: 500)
+        .padding(EdgeInsets(top: 20, leading: 24, bottom: 24, trailing: 24))
+        .frame(width: 1000, height: 560)
+        .background(Color(.surfaceApp))
+}
+
+#Preview("Narrow window") {
+    let model = PreviewData.model()
+    AgentTab(model: model, session: PreviewData.session)
+        .environment(TerminalStore(model: model))
+        .padding(EdgeInsets(top: 20, leading: 24, bottom: 24, trailing: 24))
+        .frame(width: 640, height: 700)
+        .background(Color(.surfaceApp))
+}
+
+#Preview("No agent") {
+    var session = PreviewData.session
+    session.agent = nil
+    let model = PreviewData.model()
+    return AgentTab(model: model, session: session)
+        .environment(TerminalStore(model: model))
+        .padding(EdgeInsets(top: 20, leading: 24, bottom: 24, trailing: 24))
+        .frame(width: 1000, height: 560)
+        .background(Color(.surfaceApp))
 }
