@@ -82,6 +82,7 @@ private struct MainCheckoutRow: View {
                 .truncationMode(.middle)
         }
         .foregroundStyle(Color(.textMuted))
+        .help(mainCheckout.branch.map { "On \($0), run by you" } ?? "Run by you")
     }
 }
 

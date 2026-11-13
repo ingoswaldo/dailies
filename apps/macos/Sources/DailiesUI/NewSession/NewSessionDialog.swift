@@ -78,7 +78,7 @@ struct NewSessionDialog: View {
                         }
                         agentField(preview)
                         promptField
-                        FlowStrip(preview: preview, agentName: agentName(preview))
+                        FlowStrip(preview: preview, agentName: agentName(preview), mainCheckoutURL: mainCheckoutURL)
                     }
                 }
                 .padding(24)
@@ -318,6 +318,11 @@ struct NewSessionDialog: View {
         return preview.agents.first { $0.key == agent }?.name
     }
 
+    /// The main checkout URL of the chosen project, if the user set one.
+    private var mainCheckoutURL: String? {
+        model.projects.first { $0.name == project }?.mainCheckout.url
+    }
+
     private func projectLabel(_ project: ProjectOverviewView) -> String {
         let preset = project.preset.map { "\($0.prefix(1).uppercased())\($0.dropFirst()) · " } ?? ""
         return "\(project.name) — \(preset)\(tilde(project.mainCheckout.path))"
@@ -390,6 +395,14 @@ struct NewSessionDialog: View {
 private struct FlowStrip: View {
     let preview: SessionPreviewView
     let agentName: String?
+    /// Where the user's own setup serves the main checkout, named for a single session.
+    var mainCheckoutURL: String?
+
+    /// Where the user's app stays while a single session works in the main checkout.
+    private var mainCheckoutNote: String {
+        mainCheckoutURL.map { "Your app stays at \($0); Dailies doesn't run or change it." }
+            ?? "Dailies doesn't change the main checkout."
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -414,7 +427,7 @@ private struct FlowStrip: View {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "house").foregroundStyle(Color(.textMuted))
                     Text(
-                        "\(agentName ?? "The agent") starts in \(tilde(preview.mainCheckout)) right away, with no setup. Dailies doesn't change the main checkout."
+                        "\(agentName ?? "The agent") starts in \(tilde(preview.mainCheckout)) right away, with no setup. \(mainCheckoutNote)"
                     )
                     .fixedSize(horizontal: false, vertical: true)
                 }
