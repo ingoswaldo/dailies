@@ -21,7 +21,7 @@ final class AgentTerminal {
     init(session: String, model: HostModel) {
         self.session = session
         self.model = model
-        view = TerminalView(frame: .zero)
+        view = AgentTerminalView()
         let (typed, continuation) = AsyncStream<Data>.makeStream()
         self.typed = continuation
         delegate = TerminalDelegate(typed: continuation)
