@@ -318,6 +318,40 @@ extension View {
         return background(Color(.surfacePanel), in: shape)
             .overlay(shape.strokeBorder(Color(.lineDefault)))
     }
+
+    /// The prototype's `.term`: a card on `surface.terminal`, clipped to its 12pt corners.
+    public func terminalCard() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12)
+        return background(Color(.surfaceTerminal))
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(Color(.lineDefault)))
+    }
+
+    /// The prototype's `.infobar`: a full-width strip of 12.5pt muted text under a session's
+    /// tab bar, with a hairline under it.
+    public func infoBar() -> some View {
+        font(.system(size: 12.5))
+            .foregroundStyle(Color(.textMuted))
+            .lineSpacing(3)
+            .padding(.vertical, 10)
+            .padding(.horizontal, 24)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .bottomBorder()
+    }
+}
+
+/// A 1pt hairline across a card: under its header (`line.default`) or between its rows
+/// (`line.row`).
+public struct Hairline: View {
+    let token: ColorToken
+
+    public init(_ token: ColorToken = .lineDefault) {
+        self.token = token
+    }
+
+    public var body: some View {
+        Rectangle().fill(Color(token)).frame(height: 1)
+    }
 }
 
 /// Which callout box.
@@ -357,6 +391,9 @@ public enum BoxKind: Sendable {
         Text("A warning box").padding(12).box(.warning)
         Text("An error box").padding(12).box(.error)
         Text("A card").padding(16).frame(maxWidth: .infinity, alignment: .leading).card()
+        Text("A terminal card").padding(16).frame(maxWidth: .infinity, alignment: .leading).terminalCard()
+        Text("An info bar").infoBar()
+        Hairline()
     }
     .padding(24)
     .frame(width: 520)
