@@ -112,8 +112,14 @@ private struct ProjectCard: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
-                if let preset = project.preset {
-                    Text("\(preset) preset").badge()
+                let chips = [project.preset.map { "\($0) preset" }, project.database, project.processSource]
+                    .compactMap { $0 }
+                if !chips.isEmpty {
+                    // One row while they fit, as the prototype's wrapping chips row.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) { chipViews(chips) }
+                        VStack(alignment: .leading, spacing: 6) { chipViews(chips) }
+                    }
                 }
             }
             .padding(16)
@@ -141,6 +147,12 @@ private struct ProjectCard: View {
             .foregroundStyle(.tint)
         }
         .card()
+    }
+}
+
+extension ProjectCard {
+    private func chipViews(_ chips: [String]) -> some View {
+        ForEach(chips, id: \.self) { Text($0).badge() }
     }
 }
 
