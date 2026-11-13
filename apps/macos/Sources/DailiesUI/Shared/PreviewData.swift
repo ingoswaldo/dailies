@@ -2,8 +2,8 @@
 import DailiesBindings
 import DailiesModel
 
-/// Self-contained data for the `#Preview`s: a project with a running and a waiting session.
-/// No host, no core.
+/// Self-contained data for the `#Preview`s: a project with a running and a waiting worktree
+/// session, and a single session. No host, no core.
 enum PreviewData {
     static let running = SessionRowView(
         session: "shop/checkout-v2", name: "checkout-v2", mode: "worktree", agent: "Claude Code",
@@ -15,11 +15,16 @@ enum PreviewData {
         detail: "Codex", url: "https://fix-cart.shop.localhost",
         state: RowStateView(label: "Needs input", colour: .amber, guess: false))
 
+    static let single = SessionRowView(
+        session: "shop/claude-code-on-main", name: "Claude Code on main", mode: "single", agent: "Claude Code",
+        detail: "Claude Code · in the main checkout", url: nil,
+        state: RowStateView(label: "Done", colour: .green, guess: false))
+
     static let mainCheckout = MainCheckoutView(
         path: "/Users/me/Code/shop", branch: "main", problem: nil, url: "https://shop.test", label: "main")
 
     static let project = ProjectOverviewView(
-        name: "shop", preset: "laravel", mainCheckout: mainCheckout, sessions: [running, waiting])
+        name: "shop", preset: "laravel", mainCheckout: mainCheckout, sessions: [running, waiting, single])
 
     static let overview = OverviewView(
         projects: [project],
@@ -45,7 +50,15 @@ enum PreviewData {
         return session
     }
 
-    static let snapshot = Snapshot(overview: overview, sessions: [session])
+    static let singleSession = SessionView(
+        project: "shop", slug: "claude-code-on-main", name: "Claude Code on main", mode: .single, branch: "main",
+        baseBranch: nil, worktree: nil, mainCheckout: mainCheckout.path, status: nil, problem: nil, url: nil,
+        processes: [], owned: [],
+        agent: SessionAgentView(
+            key: "claude", name: "Claude Code", run: .running(pid: 4343),
+            state: SourcedStateView(state: .done, source: .hooks)))
+
+    static let snapshot = Snapshot(overview: overview, sessions: [session, singleSession])
 
     @MainActor static func model() -> HostModel { HostModel(previewing: snapshot) }
 }
