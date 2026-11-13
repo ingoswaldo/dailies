@@ -97,6 +97,9 @@ pub enum Connection {
 pub struct Mysql {
     /// Where the server listens, as the host reaches it.
     pub server: Server,
+    /// The host the env file names, as written: the server's host, or the name of a Sail
+    /// container. `None` when it names none, and the server is on loopback.
+    pub named_host: Option<String>,
     /// The main checkout's database.
     pub database: String,
     /// The app's own login, which gets access to the session database.
@@ -111,6 +114,16 @@ pub struct Mysql {
 pub struct Server {
     pub host: String,
     pub port: u16,
+}
+
+impl Mysql {
+    /// Whether the env file names a Sail database container as the host, which the host
+    /// reaches on loopback at the port Sail forwards to it.
+    pub fn is_sail(&self) -> bool {
+        self.named_host
+            .as_deref()
+            .is_some_and(|host| SAIL_HOSTS.contains(&host))
+    }
 }
 
 impl fmt::Display for Server {
@@ -139,9 +152,7 @@ impl fmt::Debug for Login {
 /// names through `keys`, the `[database.connection] keys` such as `DB_*`: the engine in
 /// `<prefix>CONNECTION`, and for SQLite the file in `<prefix>DATABASE`.
 pub fn connection(keys: &str, env: &str, checkout: &Path) -> Result<Connection, ConnectionError> {
-    let prefix = keys
-        .strip_suffix('*')
-        .ok_or_else(|| ConnectionError::Keys(keys.to_owned()))?;
+    let prefix = key_prefix(keys).ok_or_else(|| ConnectionError::Keys(keys.to_owned()))?;
     let connection_key = format!("{prefix}CONNECTION");
     let engine = env_file::value(env, &connection_key).ok_or(ConnectionError::NoConnection {
         key: connection_key,
@@ -154,6 +165,12 @@ pub fn connection(keys: &str, env: &str, checkout: &Path) -> Result<Connection, 
         "mysql" => mysql(prefix, env).map(Connection::Mysql),
         _ => Err(ConnectionError::Unsupported(engine)),
     }
+}
+
+/// What every key `keys`, the `[database.connection] keys`, names starts with: `DB_` for
+/// `DB_*`. `None` when `keys` isn't a prefix followed by `*`.
+pub fn key_prefix(keys: &str) -> Option<&str> {
+    keys.strip_suffix('*')
 }
 
 /// The MySQL connection `env` names through the keys that start with `prefix`, with
@@ -173,7 +190,8 @@ fn mysql(prefix: &str, env: &str) -> Result<Mysql, ConnectionError> {
             value,
         }),
     };
-    let host = read("HOST").unwrap_or_else(|| LOOPBACK.to_owned());
+    let named_host = read("HOST");
+    let host = named_host.clone().unwrap_or_else(|| LOOPBACK.to_owned());
     let (server, env_values) = if SAIL_HOSTS.contains(&host.as_str()) {
         // Sail's compose file publishes the container's port at FORWARD_DB_PORT.
         let server = Server {
@@ -200,6 +218,7 @@ fn mysql(prefix: &str, env: &str) -> Result<Mysql, ConnectionError> {
     };
     Ok(Mysql {
         server,
+        named_host,
         database: read("DATABASE").ok_or_else(|| ConnectionError::NoDatabase {
             key: key("DATABASE"),
         })?,
@@ -468,6 +487,7 @@ mod tests {
                     host: "127.0.0.1".to_owned(),
                     port: 3307
                 },
+                named_host: Some("127.0.0.1".to_owned()),
                 database: "shop".to_owned(),
                 app: login("shop_app", "s3cret pass"),
                 env_values: BTreeMap::new(),
@@ -503,6 +523,8 @@ mod tests {
                 env_values(&[("DB_HOST", "127.0.0.1"), ("DB_PORT", "33060")]),
                 "{host}"
             );
+            assert_eq!(mysql.named_host.as_deref(), Some(host));
+            assert!(mysql.is_sail(), "{host}");
         }
     }
 
@@ -524,6 +546,22 @@ mod tests {
         assert_eq!(mysql.server.to_string(), "127.0.0.1:3306");
         assert_eq!(mysql.app, login("root", ""));
         assert!(mysql.env_values.is_empty());
+        assert_eq!(mysql.named_host, None);
+        assert!(!mysql.is_sail());
+    }
+
+    #[test]
+    fn a_host_that_is_no_sail_container_is_not_sail() {
+        let mysql = mysql("DB_CONNECTION=mysql\nDB_HOST=db.internal\nDB_DATABASE=shop\n");
+
+        assert_eq!(mysql.named_host.as_deref(), Some("db.internal"));
+        assert!(!mysql.is_sail());
+    }
+
+    #[test]
+    fn the_key_prefix_is_the_keys_without_their_star() {
+        assert_eq!(key_prefix("DB_*"), Some("DB_"));
+        assert_eq!(key_prefix("DB_"), None);
     }
 
     #[test]
