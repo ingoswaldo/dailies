@@ -113,13 +113,7 @@ private struct ProjectCard: View {
                         .truncationMode(.middle)
                 }
                 if let preset = project.preset {
-                    Text("\(preset) preset")
-                        .font(.caption)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .foregroundStyle(Color(.textSoft))
-                        .background(Color(.surfaceRaised), in: Capsule())
-                        .overlay(Capsule().strokeBorder(Color(.lineStrong)))
+                    Text("\(preset) preset").badge()
                 }
             }
             .padding(16)
