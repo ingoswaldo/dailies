@@ -36,8 +36,12 @@ public struct MainView: View {
                         if let session = snapshot.session(reference) {
                             // A new view per session, so what one session's screen holds
                             // (an error, its terminal) doesn't show on the next one.
-                            SessionDetailView(model: model, session: session)
-                                .id(session.reference)
+                            SessionDetailView(
+                                model: model, session: session,
+                                rowState: snapshot.row(session.reference)?.state,
+                                mainCheckoutURL: snapshot.project(session.project)?.mainCheckout.url
+                            )
+                            .id(session.reference)
                         } else {
                             HomeView(model: model, overview: snapshot.overview)
                         }

@@ -201,6 +201,27 @@ extension View {
             .overlay(shape.strokeBorder(Color(tokens.border)))
     }
 
+    /// A `line.default` hairline along the bottom edge: the prototype's headers, tab bars
+    /// and info bars.
+    public func bottomBorder() -> some View {
+        overlay(alignment: .bottom) {
+            Rectangle().fill(Color(.lineDefault)).frame(height: 1)
+        }
+    }
+
+    /// The prototype's `.badge`: 11pt text in a capsule, outlined, in `text.soft` unless
+    /// the content sets its own colour.
+    public func badge(fill: ColorToken = .surfaceRaised, border: ColorToken = .lineStrong) -> some View {
+        font(.system(size: 11))
+            .lineLimit(1)
+            .padding(.vertical, 3)
+            .padding(.horizontal, 8)
+            .foregroundStyle(Color(.textSoft))
+            .background(Color(fill), in: .capsule)
+            .overlay(Capsule().strokeBorder(Color(border)))
+            .fixedSize()
+    }
+
     /// The prototype's `.card`: a panel with a hairline border and 12pt corners.
     public func card() -> some View {
         let shape = RoundedRectangle(cornerRadius: 12)

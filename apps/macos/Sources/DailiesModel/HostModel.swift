@@ -17,6 +17,17 @@ public struct Snapshot: Sendable {
     public func session(_ reference: String) -> SessionView? {
         sessions.first { $0.reference == reference }
     }
+
+    /// The overview's row of the session `reference` names: its row state, as the core words
+    /// and colours it.
+    public func row(_ reference: String) -> SessionRowView? {
+        overview.projects.lazy.flatMap(\.sessions).first { $0.session == reference }
+    }
+
+    /// The project `name` names, with its main checkout.
+    public func project(_ name: String) -> ProjectOverviewView? {
+        overview.projects.first { $0.name == name }
+    }
 }
 
 /// What the window shows: Home, or one session's screen.
