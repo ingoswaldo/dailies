@@ -22,6 +22,9 @@ struct SessionDetailView: View {
             if session.mode == .single, let mainCheckout = session.mainCheckout {
                 SingleSessionInfoBar(mainCheckout: mainCheckout)
             }
+            if session.status == .creating {
+                SetupProgressBar(session: session)
+            }
             VStack(alignment: .leading, spacing: 12) {
                 SetupBanner(model: model, session: session)
                 switch model.sessionTab {
