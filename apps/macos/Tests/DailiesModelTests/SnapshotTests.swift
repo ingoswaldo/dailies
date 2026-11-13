@@ -28,6 +28,33 @@ final class SnapshotTests: XCTestCase {
         XCTAssertEqual(snapshot.project("billing")?.mainCheckout.url, "https://billing.test")
         XCTAssertNil(snapshot.project("missing"))
     }
+
+    func testArrowKeysMoveFromHomeThroughEachProjectsSessionsAndStopAtTheEnds() {
+        let snapshot = Snapshot(
+            overview: OverviewView(
+                projects: [
+                    project("shop", rows: [row("shop/checkout", "Working"), row("shop/cart", "Done")]),
+                    project("docs"),
+                    project("billing", rows: [row("billing/tax", "Done")]),
+                ],
+                needingInput: []),
+            sessions: [])
+
+        XCTAssertEqual(snapshot.selection(from: .home, by: 1), .session("shop/checkout"))
+        XCTAssertEqual(snapshot.selection(from: .session("shop/cart"), by: 1), .session("billing/tax"))
+        XCTAssertEqual(snapshot.selection(from: .session("billing/tax"), by: -1), .session("shop/cart"))
+        XCTAssertEqual(snapshot.selection(from: .session("shop/checkout"), by: -1), .home)
+        XCTAssertEqual(snapshot.selection(from: .home, by: -1), .home)
+        XCTAssertEqual(snapshot.selection(from: .session("billing/tax"), by: 1), .session("billing/tax"))
+    }
+
+    func testArrowKeysFromAGoneSessionStartAtHome() {
+        let snapshot = Snapshot(
+            overview: OverviewView(projects: [project("shop", rows: [row("shop/checkout", "Working")])], needingInput: []),
+            sessions: [])
+
+        XCTAssertEqual(snapshot.selection(from: .session("shop/gone"), by: 1), .home)
+    }
 }
 
 private func project(_ name: String, url: String? = nil, rows: [SessionRowView] = []) -> ProjectOverviewView {
