@@ -140,12 +140,12 @@ private struct ProjectCard: View {
         VStack(alignment: .leading, spacing: 0) {
             ProjectCardHeader(name: project.name, path: project.mainCheckout.path)
             ProjectChips(project: project)
-            CardSeparator(token: .lineDefault)
+            Hairline()
             MainCheckoutCardRow(mainCheckout: project.mainCheckout)
-            CardSeparator()
+            Hairline(.lineRow)
             ForEach(project.sessions, id: \.session) { session in
                 SessionCardRow(session: session) { select(session.session) }
-                CardSeparator()
+                Hairline(.lineRow)
             }
             if project.sessions.isEmpty {
                 Text("No sessions yet")
@@ -153,7 +153,7 @@ private struct ProjectCard: View {
                     .foregroundStyle(Color(.textMuted))
                     .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
                     .cardRowPadding()
-                CardSeparator()
+                Hairline(.lineRow)
             }
             Button(action: newSession) {
                 Text("+ New session in \(project.name)")
@@ -208,15 +208,6 @@ private struct ProjectChips: View {
             .padding(.horizontal, 18)
             .padding(.bottom, 14)
         }
-    }
-}
-
-/// A hairline across a card, between its rows (`line.row`) or under its header.
-private struct CardSeparator: View {
-    var token: ColorToken = .lineRow
-
-    var body: some View {
-        Rectangle().fill(Color(token)).frame(height: 1)
     }
 }
 

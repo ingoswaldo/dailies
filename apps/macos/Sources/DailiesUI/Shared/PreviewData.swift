@@ -47,7 +47,13 @@ enum PreviewData {
     static let session = SessionView(
         project: "shop", slug: "checkout-v2", name: "checkout-v2", mode: .worktree, branch: "checkout-v2",
         baseBranch: "main", worktree: "~/.dailies/worktrees/shop/checkout-v2", mainCheckout: nil,
-        status: .running, problem: nil, url: "https://checkout-v2.shop.localhost", processes: [], owned: [],
+        status: .running, problem: nil, url: "https://checkout-v2.shop.localhost",
+        processes: [
+            ProcessView(name: "server", port: 41231, running: true, pid: 501),
+            ProcessView(name: "vite", port: 41232, running: true, pid: 502),
+            ProcessView(name: "queue", port: 41233, running: false, pid: nil),
+        ],
+        owned: [OwnedView(kind: "database", name: "/Users/me/.dailies/databases/shop/checkout-v2.sqlite")],
         agent: SessionAgentView(
             key: "claude", name: "Claude Code", run: .running(pid: 4242),
             state: SourcedStateView(state: .working, source: .hooks)))

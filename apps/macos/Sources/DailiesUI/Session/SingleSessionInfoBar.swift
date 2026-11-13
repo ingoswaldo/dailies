@@ -17,13 +17,7 @@ struct SingleSessionInfoBar: View {
             )
             .fixedSize(horizontal: false, vertical: true)
         }
-        .font(.system(size: 12.5))
-        .foregroundStyle(Color(.textMuted))
-        .lineSpacing(3)
-        .padding(.vertical, 10)
-        .padding(.horizontal, 24)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .bottomBorder()
+        .infoBar()
     }
 }
 
