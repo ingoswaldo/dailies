@@ -21,7 +21,7 @@ enum PreviewData {
         state: RowStateView(label: "Done", colour: .green, guess: false))
 
     static let mainCheckout = MainCheckoutView(
-        path: "/Users/me/Code/shop", branch: "main", problem: nil, url: "https://shop.test", label: "main")
+        path: "/Users/me/Code/shop", branch: "main", problem: nil, url: "https://shop.test", label: "shop.test")
 
     static let project = ProjectOverviewView(
         name: "shop", preset: "laravel", database: "MySQL on Sail", processSource: "php artisan dev",

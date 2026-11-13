@@ -28,8 +28,6 @@ public struct MainView: View {
                     Sidebar(model: model, overview: snapshot.overview)
                         .navigationSplitViewColumnWidth(min: 220, ideal: 260)
                         .toolbar(removing: .sidebarToggle)
-                        .scrollContentBackground(.hidden)
-                        .background(Color(.surfaceSidebar))
                 } detail: {
                     switch model.selection {
                     case .session(let reference):
