@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// The prototype's buttons (`.btn`): primary, secondary and danger. `.controlSize` picks the
-/// size: `.small` is the prototype's `sm`, `.large` its `lg`.
+/// size: `.small` is the prototype's `sm`, `.large` its `lg`; `height(_:)` sets another
+/// height, as the prototype's 36pt buttons inside banners and chips.
 public struct DailiesButtonStyle: ButtonStyle {
     public enum Kind: Sendable {
         /// Amber fill: the screen's main action.
@@ -13,9 +14,22 @@ public struct DailiesButtonStyle: ButtonStyle {
     }
 
     let kind: Kind
+    /// Replaces the control size's height.
+    private var height: CGFloat?
+
+    init(kind: Kind) {
+        self.kind = kind
+    }
+
+    /// The same button, `height` points tall whatever the control size.
+    public func height(_ height: CGFloat) -> Self {
+        var style = self
+        style.height = height
+        return style
+    }
 
     public func makeBody(configuration: Configuration) -> some View {
-        DailiesButton(kind: kind, configuration: configuration)
+        DailiesButton(kind: kind, height: height, configuration: configuration)
     }
 }
 
@@ -27,6 +41,7 @@ extension ButtonStyle where Self == DailiesButtonStyle {
 
 private struct DailiesButton: View {
     let kind: DailiesButtonStyle.Kind
+    let height: CGFloat?
     let configuration: ButtonStyleConfiguration
     @Environment(\.controlSize) private var controlSize
     @Environment(\.isEnabled) private var isEnabled
@@ -50,7 +65,7 @@ private struct DailiesButton: View {
             .font(.system(size: metrics.text, weight: kind == .primary ? .semibold : .medium))
             .lineLimit(1)
             .padding(.horizontal, metrics.padding)
-            .frame(minHeight: metrics.height)
+            .frame(minHeight: height ?? metrics.height)
             .foregroundStyle(Color(foreground))
             .background(fill.map { Color($0) } ?? .clear, in: shape)
             .overlay(shape.strokeBorder(Color(border)))
@@ -118,6 +133,67 @@ private struct IconButton: View {
             .overlay(shape.strokeBorder(isFilled ? Color(.lineStrong) : .clear))
             .contentShape(shape)
             .opacity(isEnabled ? 1 : 0.45)
+            .onHover { isHovered = $0 }
+    }
+}
+
+/// A link that runs an action: the prototype's `a`, amber text, lighter on hover.
+public struct AccentLinkButtonStyle: ButtonStyle {
+    public func makeBody(configuration: Configuration) -> some View {
+        AccentLink(configuration: configuration)
+    }
+}
+
+extension ButtonStyle where Self == AccentLinkButtonStyle {
+    public static var accentLink: Self { AccentLinkButtonStyle() }
+}
+
+private struct AccentLink: View {
+    let configuration: ButtonStyleConfiguration
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovered = false
+
+    var body: some View {
+        let isHighlighted = isEnabled && (isHovered || configuration.isPressed)
+        configuration.label
+            .foregroundStyle(Color(isHighlighted ? .accentTextHover : .accentText))
+            .contentShape(Rectangle())
+            .opacity(isEnabled ? 1 : 0.45)
+            .onHover { isHovered = $0 }
+    }
+}
+
+/// A row of the sidebar (the prototype's `.sess`): 13pt `text.soft` on a 6pt-corner row,
+/// `surface.hover` under the pointer, and `surface.selected` with `text.selected` once
+/// selected. The label sets its own padding and height.
+public struct SidebarRowButtonStyle: ButtonStyle {
+    let isSelected: Bool
+
+    public func makeBody(configuration: Configuration) -> some View {
+        SidebarRow(isSelected: isSelected, configuration: configuration)
+    }
+}
+
+extension ButtonStyle where Self == SidebarRowButtonStyle {
+    public static func sidebarRow(isSelected: Bool = false) -> Self { SidebarRowButtonStyle(isSelected: isSelected) }
+}
+
+private struct SidebarRow: View {
+    let isSelected: Bool
+    let configuration: ButtonStyleConfiguration
+    @State private var isHovered = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 6)
+        let isHighlighted = isHovered || configuration.isPressed
+        configuration.label
+            .font(.system(size: 13))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .foregroundStyle(Color(isSelected ? .textSelected : isHighlighted ? .textPrimary : .textSoft))
+            .background(
+                isSelected ? Color(.surfaceSelected) : isHighlighted ? Color(.surfaceHover) : .clear, in: shape
+            )
+            .contentShape(shape)
             .onHover { isHovered = $0 }
     }
 }
@@ -204,8 +280,22 @@ extension View {
     /// A `line.default` hairline along the bottom edge: the prototype's headers, tab bars
     /// and info bars.
     public func bottomBorder() -> some View {
-        overlay(alignment: .bottom) {
-            Rectangle().fill(Color(.lineDefault)).frame(height: 1)
+        edgeBorder(.bottom)
+    }
+
+    /// A 1pt `token` hairline along one edge: the sidebar's right edge and its footer's top.
+    public func edgeBorder(_ edge: Edge, _ token: ColorToken = .lineDefault) -> some View {
+        let isVertical = edge == .leading || edge == .trailing
+        let alignment: Alignment =
+            switch edge {
+            case .top: .top
+            case .bottom: .bottom
+            case .leading: .leading
+            case .trailing: .trailing
+            }
+        return overlay(alignment: alignment) {
+            Rectangle().fill(Color(token))
+                .frame(width: isVertical ? 1 : nil, height: isVertical ? nil : 1)
         }
     }
 
@@ -249,7 +339,16 @@ public enum BoxKind: Sendable {
             Button("Large") {}.buttonStyle(.primary).controlSize(.large)
             Button { } label: { Label("Add", systemImage: "plus") }.buttonStyle(.icon)
             Button { } label: { Image(systemName: "xmark") }.buttonStyle(.close)
+            Button("36pt") {}.buttonStyle(.primary.height(36))
+            Button("+ A link") {}.buttonStyle(.accentLink)
         }
+        VStack(spacing: 2) {
+            Button {} label: { Text("A sidebar row").padding(.horizontal, 14).frame(minHeight: 34) }
+                .buttonStyle(.sidebarRow())
+            Button {} label: { Text("Selected").padding(.horizontal, 14).frame(minHeight: 34) }
+                .buttonStyle(.sidebarRow(isSelected: true))
+        }
+        .frame(width: 240)
         TextField("feat-checkout-v2", text: .constant("")).textFieldStyle(.field)
         Picker("Project", selection: .constant("shop")) {
             Text("shop").tag("shop")

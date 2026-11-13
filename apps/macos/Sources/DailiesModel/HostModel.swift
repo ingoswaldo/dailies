@@ -28,6 +28,15 @@ public struct Snapshot: Sendable {
     public func project(_ name: String) -> ProjectOverviewView? {
         overview.projects.first { $0.name == name }
     }
+
+    /// What the sidebar selects `offset` rows away from `selection` with the arrow keys:
+    /// Home, then each project's sessions in order, stopping at either end. From a session
+    /// that is gone, Home.
+    public func selection(from selection: Selection, by offset: Int) -> Selection {
+        let order = [Selection.home] + overview.projects.flatMap(\.sessions).map { .session($0.session) }
+        guard let index = order.firstIndex(of: selection) else { return .home }
+        return order[min(max(index + offset, 0), order.count - 1)]
+    }
 }
 
 /// What the window shows: Home, or one session's screen.
@@ -156,6 +165,12 @@ public final class HostModel {
             refreshScheduled = false
             await refresh()
         }
+    }
+
+    /// Selects the row `offset` rows away in the sidebar, as the arrow keys do.
+    public func moveSelection(by offset: Int) {
+        guard case .running(let snapshot) = state else { return }
+        selection = snapshot.selection(from: selection, by: offset)
     }
 
     /// Shows the session `reference` names, with its Agent tab.

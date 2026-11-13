@@ -31,6 +31,21 @@ final class HostModelTests: XCTestCase {
         XCTAssertEqual(model.selection, .home)
     }
 
+    func testArrowKeysMoveTheSelectionThroughTheSidebar() async throws {
+        let core = FakeCore(
+            sessions: [session("shop", "checkout"), session("shop", "cart")],
+            projects: [project("shop", rows: ["shop/checkout", "shop/cart"])])
+        let model = HostModel()
+        try await model.run(core)
+
+        model.moveSelection(by: 1)
+        XCTAssertEqual(model.selection, .session("shop/checkout"))
+        model.moveSelection(by: 1)
+        XCTAssertEqual(model.selection, .session("shop/cart"))
+        model.moveSelection(by: -2)
+        XCTAssertEqual(model.selection, .home)
+    }
+
     func testRefreshKeepsASessionNewerThanTheLastRead() async throws {
         // Just created: the core has recorded it, but the model's last read didn't have it.
         let core = FakeCore(sessions: [])
@@ -71,16 +86,30 @@ private func session(_ project: String, _ slug: String) -> SessionView {
         owned: [], agent: nil)
 }
 
-/// A core whose overview has no projects and whose sessions the test sets. Calls a test
-/// doesn't make fail it.
+/// A project of the overview with a row for each of `rows`.
+private func project(_ name: String, rows: [String]) -> ProjectOverviewView {
+    ProjectOverviewView(
+        name: name, preset: nil, database: nil, processSource: nil,
+        mainCheckout: MainCheckoutView(path: "/code/\(name)", branch: "main", problem: nil, url: nil, label: "main"),
+        sessions: rows.map {
+            SessionRowView(
+                session: $0, name: $0, mode: "worktree", agent: "Claude Code", detail: "Claude Code", url: nil,
+                state: RowStateView(label: "Working", colour: .blue, guess: false))
+        })
+}
+
+/// A core whose overview projects and sessions the test sets, with no projects unless it
+/// says. Calls a test doesn't make fail it.
 private final class FakeCore: DailiesCoreProtocol, @unchecked Sendable {
     var sessions: [SessionView]
+    var projects: [ProjectOverviewView]
 
-    init(sessions: [SessionView]) {
+    init(sessions: [SessionView], projects: [ProjectOverviewView] = []) {
         self.sessions = sessions
+        self.projects = projects
     }
 
-    func overview() async throws -> OverviewView { OverviewView(projects: [], needingInput: []) }
+    func overview() async throws -> OverviewView { OverviewView(projects: projects, needingInput: []) }
     func sessions() async throws -> [SessionView] { sessions }
     func quitStops() async throws -> QuitView { QuitView(sessions: []) }
 
