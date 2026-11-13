@@ -11,13 +11,11 @@ use dailies_domain::config::presets::Stack;
 use dailies_domain::session::SessionMode;
 
 use super::add_project::{check_folder, check_name, suggested_name};
+use super::findings::{self, LARAVEL_MARKER};
 use crate::api::{ApiError, Chain, ErrorKind};
 use crate::app::Core;
 use crate::config;
 use crate::view_models::{ConfigFileView, ProjectPreviewView};
-
-/// The file at the top of a Laravel repository that makes Laravel the suggested preset.
-const LARAVEL_MARKER: &str = "artisan";
 
 pub(crate) async fn run(
     core: &Core,
@@ -55,9 +53,8 @@ pub(crate) async fn run(
             return Ok(preview);
         }
     };
-    preview.suggested_stack = top_level
-        .contains(LARAVEL_MARKER)
-        .then(|| Stack::Laravel.to_string());
+    let suggested = top_level.contains(LARAVEL_MARKER).then_some(Stack::Laravel);
+    preview.suggested_stack = suggested.map(|stack| stack.to_string());
 
     let file_path = path.join(FILE);
     let file = match config::read_text(&file_path).await {
@@ -79,7 +76,10 @@ pub(crate) async fn run(
         Err(error) => Err(error),
     };
     match effective {
-        Ok(config) => preview.effective_config = Some(config.to_string()),
+        Ok(config) => {
+            preview.effective_config = Some(config.to_string());
+            preview.findings = findings::findings(&config, suggested, &path, &top_level).await;
+        }
         Err(error) => preview.config_problem = Some(shown_failed(&error)),
     }
     preview.config_file = Some(file);

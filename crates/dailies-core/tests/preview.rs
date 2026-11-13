@@ -227,3 +227,208 @@ async fn a_preview_leaves_the_folder_and_the_store_unchanged() {
     assert!(!repo.join(".dailies.toml").exists());
     assert_eq!(host.core().overview().await.unwrap().projects, vec![]);
 }
+
+/// A `composer.lock` that locks `laravel/framework` at `version`.
+fn composer_lock(version: &str) -> String {
+    format!(
+        r#"{{"packages": [
+            {{"name": "brick/math", "version": "0.12.1"}},
+            {{"name": "laravel/framework", "version": "{version}"}}
+        ], "packages-dev": []}}"#
+    )
+}
+
+/// The findings of a Laravel preview of `repo`, as `(label, evidence)` pairs.
+async fn findings(host: &TestHost, repo: &std::path::Path) -> Vec<(String, String)> {
+    host.core()
+        .preview_project(repo, &choices(None, Some("laravel"), None))
+        .await
+        .expect("a preview")
+        .findings
+        .into_iter()
+        .map(|finding| (finding.label, finding.evidence))
+        .collect()
+}
+
+fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
+    expected
+        .iter()
+        .map(|(label, evidence)| ((*label).to_owned(), (*evidence).to_owned()))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_laravel_13_folder_on_sail_lists_what_it_showed() {
+    let host = TestHost::start().await;
+    let repo = host.repo("shop");
+    fs::write(repo.join("artisan"), "").unwrap();
+    fs::write(repo.join("composer.lock"), composer_lock("v13.2.0")).unwrap();
+    fs::write(repo.join("package.json"), "{}").unwrap();
+    fs::write(repo.join("package-lock.json"), "{}").unwrap();
+    fs::write(
+        repo.join(".env"),
+        "DB_CONNECTION=mysql\nDB_HOST=mysql\nDB_DATABASE=shop\nFORWARD_DB_PORT=33060\n",
+    )
+    .unwrap();
+
+    assert_eq!(
+        findings(&host, &repo).await,
+        pairs(&[
+            (
+                "Laravel 13",
+                "artisan · composer.lock → laravel stack preset"
+            ),
+            ("MySQL on Sail", ".env DB_HOST=mysql → 127.0.0.1:33060"),
+            ("Processes", "php artisan dev:list --json"),
+            (
+                "Dependencies",
+                "composer.lock → vendor · package-lock.json → node_modules"
+            ),
+        ])
+    );
+}
+
+#[tokio::test]
+async fn without_a_lockfile_or_env_file_those_rows_are_left_out() {
+    let host = TestHost::start().await;
+    let repo = host.repo("shop");
+    fs::write(repo.join("artisan"), "").unwrap();
+
+    assert_eq!(
+        findings(&host, &repo).await,
+        pairs(&[
+            ("Laravel", "artisan → laravel stack preset"),
+            ("Processes", "php artisan dev:list --json"),
+        ])
+    );
+}
+
+#[tokio::test]
+async fn the_database_row_names_the_key_that_decided_it_and_where_it_leads() {
+    let host = TestHost::start().await;
+    for (folder, env, expected) in [
+        (
+            "mysql",
+            "DB_CONNECTION=mysql\nDB_HOST=127.0.0.1\nDB_DATABASE=shop\n",
+            ("MySQL", ".env DB_HOST=127.0.0.1 → 127.0.0.1:3306"),
+        ),
+        (
+            "default-host",
+            "DB_CONNECTION=mysql\nDB_DATABASE=shop\nDB_PORT=3307\n",
+            ("MySQL", ".env DB_CONNECTION=mysql → 127.0.0.1:3307"),
+        ),
+        (
+            "sqlite",
+            "DB_CONNECTION=sqlite\n",
+            (
+                "SQLite",
+                ".env DB_CONNECTION=sqlite → database/database.sqlite",
+            ),
+        ),
+    ] {
+        let repo = host.repo(folder);
+        fs::write(repo.join(".env"), env).unwrap();
+
+        let found = findings(&host, &repo).await;
+
+        assert_eq!(found[0], pairs(&[expected])[0], "{folder}");
+    }
+}
+
+#[tokio::test]
+async fn the_database_row_uses_the_configured_env_file_and_keys() {
+    let host = TestHost::start().await;
+    let repo = host.repo("shop");
+    fs::write(
+        repo.join(".dailies.toml"),
+        "stack = \"laravel\"\n[env]\nfile = \".env.local\"\n\
+         [database.connection]\nkeys = \"APP_DB_*\"\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.join(".env.local"),
+        "APP_DB_CONNECTION=mysql\nAPP_DB_HOST=mariadb\nAPP_DB_DATABASE=shop\n",
+    )
+    .unwrap();
+
+    let found = findings(&host, &repo).await;
+
+    assert_eq!(
+        found[0],
+        pairs(&[(
+            "MySQL on Sail",
+            ".env.local APP_DB_HOST=mariadb → 127.0.0.1:3306"
+        )])[0]
+    );
+}
+
+#[tokio::test]
+async fn processes_without_a_source_name_the_config_entries() {
+    let host = TestHost::start().await;
+    let repo = host.repo("shop");
+    fs::write(
+        repo.join(".dailies.toml"),
+        "[processes]\nweb = \"php -S 127.0.0.1:{{ports.web}}\"\nqueue = \"php worker.php\"\n",
+    )
+    .unwrap();
+
+    assert_eq!(
+        findings(&host, &repo).await,
+        pairs(&[("Processes", "[processes] queue · web")])
+    );
+}
+
+#[tokio::test]
+async fn a_folder_or_config_problem_gives_no_findings() {
+    let host = TestHost::start().await;
+    let plain = host.dir.path().join("plain");
+    fs::create_dir(&plain).unwrap();
+    fs::write(plain.join("artisan"), "").unwrap();
+    let invalid = host.repo("invalid");
+    fs::write(invalid.join("artisan"), "").unwrap();
+    fs::write(invalid.join(".dailies.toml"), "nonsense = 1\n").unwrap();
+
+    for repo in [&plain, &invalid] {
+        assert_eq!(findings(&host, repo).await, [], "{}", repo.display());
+    }
+}
+
+#[tokio::test]
+async fn the_laravel_version_and_composer_lock_are_left_out_when_it_does_not_say_one() {
+    let host = TestHost::start().await;
+    for (folder, lock) in [
+        ("no-framework", r#"{"packages": []}"#.to_owned()),
+        ("unreadable", "not json".to_owned()),
+        ("branch", composer_lock("dev-main")),
+    ] {
+        let repo = host.repo(folder);
+        fs::write(repo.join("artisan"), "").unwrap();
+        fs::write(repo.join("composer.lock"), lock).unwrap();
+
+        let found = findings(&host, &repo).await;
+
+        assert_eq!(
+            found[0],
+            pairs(&[("Laravel", "artisan → laravel stack preset")])[0],
+            "{folder}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_dev_version_of_laravel_still_shows_its_major_version() {
+    let host = TestHost::start().await;
+    let repo = host.repo("shop");
+    fs::write(repo.join("artisan"), "").unwrap();
+    fs::write(repo.join("composer.lock"), composer_lock("13.x-dev")).unwrap();
+
+    let found = findings(&host, &repo).await;
+
+    assert_eq!(
+        found[0],
+        pairs(&[(
+            "Laravel 13",
+            "artisan · composer.lock → laravel stack preset"
+        )])[0]
+    );
+}
