@@ -86,6 +86,14 @@ _Avoid_: parent branch, target branch
 Where an environment's list of processes comes from: the project's own dev runner (`php artisan dev`, `Procfile.dev`) or the `[processes]` table in `.dailies.toml`.
 _Avoid_: process config, Procfile (when meaning the general idea)
 
+**Process state**:
+Where one process of an environment is: running, crashed (starts again on its own), gave up, or stopped.
+_Avoid_: process status (session status is the session's)
+
+**Setup step**:
+One step of setting up a worktree session's environment, such as cloning its session database. Dailies records each with its outcome and how long it took.
+_Avoid_: stage, phase
+
 **Lifecycle hook**:
 Commands from `[hooks]` that Dailies runs in a worktree session's worktree at a point of its life: `after_create`, `before_start` or `before_delete`.
 _Avoid_: agent hook (an agent's own hooks, which report its agent state), script
@@ -97,7 +105,7 @@ _Avoid_: conflict (reserved for git merge conflicts)
 ### Session outcomes
 
 **Stop**:
-Pause a session: stop its agent and processes, keeping its worktree, branch, session database and session URL so it can start again.
+Pause a session: stop its agent and processes, keeping its worktree, branch, session database and session URL so it can start again. Stopping only the environment, from the Environment tab, leaves the agent running.
 _Avoid_: pause, suspend, end
 
 **Keep**:
