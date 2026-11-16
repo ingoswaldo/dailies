@@ -1,10 +1,14 @@
 //! The view models and errors the exports return, as `UniFFI` records, enums and errors.
 //! They mirror `dailies-core`'s field for field; paths cross as strings.
 
+mod review;
+
 use std::fmt::Display;
 
 use dailies_core::api::Chain;
 use dailies_core::{api, host, view_models};
+
+pub use review::*;
 
 /// Why the host couldn't start or shut down.
 #[derive(Debug, thiserror::Error, uniffi::Error)]

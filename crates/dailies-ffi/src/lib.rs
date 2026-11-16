@@ -28,13 +28,15 @@ pub use listener::{EventListener, Subscription};
 pub use log_stream::{LogListener, LogStream};
 pub use records::{
     ActiveSingleView, AddedProjectView, AgentRunView, AgentStateView, AgentView, BaseBranchView,
-    BranchCheckView, BranchOutcome, ColourFamily, ConfigFileView, CoreError, DatabaseEngine,
-    DatabaseMode, DatabasePreviewView, DatabaseView, EnvValueView, EnvValuesView, EnvironmentView,
-    ErrorKind, EventView, FindingView, HostError, LogLineView, LogSource, MainCheckoutView,
-    NeedsInputView, OverviewView, OwnedView, ProcessState, ProcessView, ProjectChoices,
-    ProjectOverviewView, ProjectPreviewView, ProjectView, QuitView, RowStateView, SessionAgentView,
-    SessionChoices, SessionPreviewView, SessionRowView, SessionStatus, SessionView,
-    SetupStepOutcome, SetupStepView, SourcedStateView, StateSourceView,
+    BranchCheckView, BranchCommitView, BranchOutcome, ChangedFileView, ChangesKind, ChangesView,
+    ColourFamily, CommittedView, ConfigFileView, CoreError, DatabaseEngine, DatabaseMode,
+    DatabasePreviewView, DatabaseView, DiffLineKind, DiffLineView, DiffView, EnvValueView,
+    EnvValuesView, EnvironmentView, ErrorKind, EventView, FileKind, FindingView, HostError,
+    HunkView, LogLineView, LogSource, MainCheckoutView, NeedsInputView, OverviewView, OwnedView,
+    ProcessState, ProcessView, ProjectChoices, ProjectOverviewView, ProjectPreviewView,
+    ProjectView, QuitView, RowStateView, SessionAgentView, SessionChoices, SessionPreviewView,
+    SessionRowView, SessionStatus, SessionView, SetupStepOutcome, SetupStepView, SourcedStateView,
+    SplitRowView, StagingState, StateSourceView,
 };
 pub use terminal_stream::{TerminalListener, TerminalStream};
 
@@ -373,6 +375,74 @@ impl DailiesCore {
     /// it.
     pub async fn database_url(&self, session: String) -> Result<String, CoreError> {
         core_call!(self, |core| Ok(core.database_url(&session).await?))
+    }
+
+    /// The `view` of the changes of `session`: its files, totals and, for branch changes,
+    /// the commits on its branch. A missing checkout or base branch is the view's problem.
+    pub async fn changes(
+        &self,
+        session: String,
+        view: ChangesKind,
+    ) -> Result<ChangesView, CoreError> {
+        core_call!(self, |core| Ok(core
+            .changes(&session, view.into())
+            .await?
+            .into()))
+    }
+
+    /// The diff of `path`, a file the `view` of the changes of `session` lists.
+    pub async fn file_diff(
+        &self,
+        session: String,
+        view: ChangesKind,
+        path: String,
+    ) -> Result<DiffView, CoreError> {
+        core_call!(self, |core| Ok(core
+            .file_diff(&session, view.into(), &path)
+            .await?
+            .into()))
+    }
+
+    /// Stages `paths` of the uncommitted changes of `session`, or all of them when `None`.
+    pub async fn stage(
+        &self,
+        session: String,
+        paths: Option<Vec<String>>,
+    ) -> Result<(), CoreError> {
+        core_call!(self, |core| Ok(core
+            .stage(&session, paths.as_deref())
+            .await?))
+    }
+
+    /// Takes `paths` of the uncommitted changes of `session`, or all of them when `None`,
+    /// out of the index.
+    pub async fn unstage(
+        &self,
+        session: String,
+        paths: Option<Vec<String>>,
+    ) -> Result<(), CoreError> {
+        core_call!(self, |core| Ok(core
+            .unstage(&session, paths.as_deref())
+            .await?))
+    }
+
+    /// Returns `paths` of the uncommitted changes of `session` to `HEAD`, which can't be
+    /// undone.
+    pub async fn discard(&self, session: String, paths: Vec<String>) -> Result<(), CoreError> {
+        core_call!(self, |core| Ok(core.discard(&session, &paths).await?))
+    }
+
+    /// Commits what is staged in the checkout of `session` with `message`. A failing hook's
+    /// output is in the error.
+    pub async fn commit(
+        &self,
+        session: String,
+        message: String,
+    ) -> Result<CommittedView, CoreError> {
+        core_call!(self, |core| Ok(core
+            .commit(&session, &message)
+            .await?
+            .into()))
     }
 
     /// Attaches `listener` to the logs of `process` of `session`, or of every process when

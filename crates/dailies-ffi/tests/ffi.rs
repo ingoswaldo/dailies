@@ -18,9 +18,9 @@ use dailies_core::api::NewAgent;
 use dailies_core::client::ControlClient;
 use dailies_core::view_models::PromptArgumentView;
 use dailies_ffi::{
-    AgentStateView, BranchOutcome, ColourFamily, DailiesHost, EventListener, EventView, HostError,
-    LogLineView, LogListener, LogSource, ProjectChoices, SessionChoices, SessionStatus,
-    SourcedStateView, StateSourceView, TerminalListener,
+    AgentStateView, BranchOutcome, ChangesKind, ColourFamily, DailiesHost, EventListener,
+    EventView, HostError, LogLineView, LogListener, LogSource, ProjectChoices, SessionChoices,
+    SessionStatus, SourcedStateView, StagingState, StateSourceView, TerminalListener,
 };
 use tempfile::TempDir;
 
@@ -83,6 +83,78 @@ async fn the_core_lists_what_quitting_stops() {
         .collect();
     assert_eq!(listed, [("worker", "feat-x")]);
     assert_eq!(stops.sessions[0].processes[0].name, "worker");
+    host.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_core_reads_a_sessions_changes_and_a_listener_hears_when_they_change() {
+    let dir = TempDir::new().unwrap();
+    let host = start(&dir.path().join("home")).await.unwrap();
+    let core = host.core();
+    let repo = repo(&dir.path().join("worker"));
+    core.add_project(repo.display().to_string(), ProjectChoices::default())
+        .await
+        .unwrap();
+    let session = core
+        .create_session(
+            "worker".to_owned(),
+            "feat-x".to_owned(),
+            SessionChoices::default(),
+        )
+        .await
+        .unwrap();
+    let worktree = Path::new(session.worktree.as_deref().unwrap()).to_owned();
+    let (sender, events) = mpsc::channel();
+    let _subscription = core.subscribe(Arc::new(Forward(sender))).await.unwrap();
+
+    fs::write(worktree.join("notes.txt"), "a\nb\n").unwrap();
+
+    let update = tokio::task::spawn_blocking(move || {
+        loop {
+            if let EventView::ChangesUpdated {
+                session,
+                uncommitted,
+                branch,
+            } = events.recv_timeout(Duration::from_secs(10))?
+            {
+                return Ok::<_, mpsc::RecvTimeoutError>((session, uncommitted, branch));
+            }
+        }
+    })
+    .await
+    .unwrap()
+    .expect("no changes-updated event within ten seconds");
+    assert_eq!(update, ("worker/feat-x".to_owned(), 1, Some(1)));
+    let changes = core
+        .changes("worker/feat-x".to_owned(), ChangesKind::Uncommitted)
+        .await
+        .unwrap();
+    let files: Vec<(&str, &str, Option<u32>, Option<StagingState>)> = changes
+        .files
+        .iter()
+        .map(|file| {
+            (
+                file.path.as_str(),
+                file.letter.as_str(),
+                file.added,
+                file.staging,
+            )
+        })
+        .collect();
+    assert_eq!(
+        files,
+        [("notes.txt", "U", Some(2), Some(StagingState::Unstaged))]
+    );
+    assert!(changes.live);
+    let diff = core
+        .file_diff(
+            "worker/feat-x".to_owned(),
+            ChangesKind::Uncommitted,
+            "notes.txt".to_owned(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(diff.hunks[0].lines.len(), 2);
     host.shutdown().await.unwrap();
 }
 
