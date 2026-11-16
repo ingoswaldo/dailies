@@ -1047,6 +1047,15 @@ pub enum DatabaseEngine {
     Mysql,
 }
 
+impl From<dailies_domain::database::Engine> for DatabaseEngine {
+    fn from(engine: dailies_domain::database::Engine) -> Self {
+        match engine {
+            dailies_domain::database::Engine::Sqlite => Self::Sqlite,
+            dailies_domain::database::Engine::Mysql => Self::Mysql,
+        }
+    }
+}
+
 impl DatabaseEngine {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -1318,6 +1327,13 @@ pub struct EnvironmentView {
     pub ready_in_ms: Option<u64>,
     /// In the order they were listed in.
     pub processes: Vec<ProcessView>,
+    /// How many of `processes` run.
+    pub running_processes: u32,
+    /// Whether its environment is up, so it can be restarted or stopped, and its
+    /// processes restarted, stopped or started one by one.
+    pub can_stop: bool,
+    /// Whether its environment is stopped, so it can be started.
+    pub can_start: bool,
     /// The process the session URL routes to, when the environment has it.
     pub routed_process: Option<String>,
     /// `None` when the session's config gives it no database.
@@ -1359,6 +1375,8 @@ pub struct DatabaseView {
     pub after: Option<String>,
     /// Dailies created it, so cutting the session removes it.
     pub is_owned: bool,
+    /// The session has a database of its own, so it has a connection URL to copy.
+    pub has_connection_url: bool,
 }
 
 /// How a worktree session got its database (EN-3).

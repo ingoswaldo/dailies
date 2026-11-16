@@ -73,10 +73,11 @@ enum PreviewData {
     static let environment = EnvironmentView(
         session: "shop/checkout-v2", status: .running, problem: nil, preset: "laravel",
         configFiles: [".dailies.toml"], processSource: "php artisan dev", readyInMs: 21_400,
-        processes: [server, vite, queue], routedProcess: "server",
+        processes: [server, vite, queue], runningProcesses: 2, canStop: true, canStart: false,
+        routedProcess: "server",
         database: DatabaseView(
             engine: .mysql, name: "shop_checkout_v2", server: "127.0.0.1:3306", mode: .clone, source: "shop",
-            after: "php artisan migrate --force", isOwned: true),
+            after: "php artisan migrate --force", isOwned: true, hasConnectionUrl: true),
         env: EnvValuesView(
             file: ".env",
             values: [

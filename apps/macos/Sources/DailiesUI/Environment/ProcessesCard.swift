@@ -87,9 +87,7 @@ struct ProcessesCard: View {
     }
 
     /// Whether the environment is up, so its processes can be acted on and have logs.
-    private var isUp: Bool {
-        [.running, .crashing].contains(environment.status)
-    }
+    private var isUp: Bool { environment.canStop }
 
     /// What the logs pane follows; a change attaches it again.
     private struct LogTarget: Equatable {

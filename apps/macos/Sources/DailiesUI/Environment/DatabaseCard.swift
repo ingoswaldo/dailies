@@ -29,7 +29,7 @@ struct DatabaseCard: View {
             if let database {
                 details(database)
                 WrappingHStack(spacing: 8, lineSpacing: 8) {
-                    if hasOwnDatabase(database) {
+                    if database.hasConnectionUrl {
                         Button(copied ? "Copied" : "Copy connection URL", action: copyURL)
                     }
                     Button {} label: { HStack(spacing: 8) { Text("Re-clone from main"); LaterTag() } }
@@ -83,11 +83,6 @@ struct DatabaseCard: View {
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
-    }
-
-    /// Whether the session has a database of its own, which a connection URL leads to.
-    private func hasOwnDatabase(_ database: DatabaseView) -> Bool {
-        database.name != nil && database.mode != .shared
     }
 
     /// A MySQL database's name, or a SQLite file's name.
@@ -153,7 +148,7 @@ struct DatabaseCard: View {
             model: PreviewData.model(), session: "shop/checkout-v2",
             database: DatabaseView(
                 engine: .mysql, name: "shop", server: "127.0.0.1:3306", mode: .shared, source: nil, after: nil,
-                isOwned: false))
+                isOwned: false, hasConnectionUrl: false))
         DatabaseCard(model: PreviewData.model(), session: "shop/checkout-v2", database: nil)
     }
     .padding(24)

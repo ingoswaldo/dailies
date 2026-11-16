@@ -1063,6 +1063,9 @@ pub struct EnvironmentView {
     pub process_source: Option<String>,
     pub ready_in_ms: Option<u64>,
     pub processes: Vec<ProcessView>,
+    pub running_processes: u32,
+    pub can_stop: bool,
+    pub can_start: bool,
     pub routed_process: Option<String>,
     pub database: Option<DatabaseView>,
     pub env: Option<EnvValuesView>,
@@ -1090,6 +1093,9 @@ impl From<view_models::EnvironmentView> for EnvironmentView {
             process_source: view.process_source,
             ready_in_ms: view.ready_in_ms,
             processes: view.processes.into_iter().map(Into::into).collect(),
+            running_processes: view.running_processes,
+            can_stop: view.can_stop,
+            can_start: view.can_start,
             routed_process: view.routed_process,
             database: view.database.map(Into::into),
             env: view.env.map(Into::into),
@@ -1115,6 +1121,7 @@ pub struct DatabaseView {
     pub source: Option<String>,
     pub after: Option<String>,
     pub is_owned: bool,
+    pub has_connection_url: bool,
 }
 
 impl From<view_models::DatabaseView> for DatabaseView {
@@ -1134,6 +1141,7 @@ impl From<view_models::DatabaseView> for DatabaseView {
             source: view.source,
             after: view.after,
             is_owned: view.is_owned,
+            has_connection_url: view.has_connection_url,
         }
     }
 }

@@ -132,6 +132,35 @@ impl fmt::Display for Server {
     }
 }
 
+impl FromStr for Server {
+    type Err = ServerError;
+
+    /// Reads `host:port`, as [`Display`](fmt::Display) writes it.
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let invalid = || ServerError(text.to_owned());
+        let (host, port) = text.rsplit_once(':').ok_or_else(invalid)?;
+        if host.is_empty() {
+            return Err(invalid());
+        }
+        Ok(Self {
+            host: host.to_owned(),
+            port: port.parse().map_err(|_| invalid())?,
+        })
+    }
+}
+
+/// Text that isn't a server's `host:port`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerError(String);
+
+impl fmt::Display for ServerError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "`{}` is not a server's host:port", self.0)
+    }
+}
+
+impl Error for ServerError {}
+
 /// A database user and its password.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Login {

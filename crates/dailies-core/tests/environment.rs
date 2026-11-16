@@ -595,6 +595,7 @@ async fn the_database_of_a_clone_names_its_source_and_after_command() {
     assert_eq!(database.source.as_deref(), Some(main_file.as_str()));
     assert_eq!(database.after.as_deref(), Some("echo migrated"));
     assert!(database.is_owned);
+    assert!(database.has_connection_url);
 }
 
 #[tokio::test]
@@ -631,6 +632,7 @@ async fn a_shared_session_names_the_main_checkouts_database_and_owns_none() {
     assert_eq!(database.name.as_deref(), Some(main_file.as_str()));
     assert_eq!(database.after, None);
     assert!(!database.is_owned);
+    assert!(!database.has_connection_url);
     assert!(
         labels(&view).contains(&"Shared the main checkout's database"),
         "{:?}",
@@ -887,4 +889,29 @@ async fn env_values_come_in_the_order_the_config_sets_them() {
 
     let keys: Vec<&str> = env.values.iter().map(|value| value.key.as_str()).collect();
     assert_eq!(keys, ["SESSION_DOMAIN", "APP_URL", "DB_DATABASE"]);
+}
+
+#[tokio::test]
+async fn the_view_says_what_the_environment_can_do_and_how_many_processes_run() {
+    let (host, _) = running_session().await;
+    host.core()
+        .stop_environment("shop/feat-x", Some("queue"))
+        .await
+        .unwrap();
+
+    let up = environment(&host, "shop/feat-x").await;
+    assert_eq!(
+        (up.can_stop, up.can_start, up.running_processes),
+        (true, false, 1)
+    );
+
+    host.core()
+        .stop_environment("shop/feat-x", None)
+        .await
+        .unwrap();
+    let down = environment(&host, "shop/feat-x").await;
+    assert_eq!(
+        (down.can_stop, down.can_start, down.running_processes),
+        (false, true, 0)
+    );
 }

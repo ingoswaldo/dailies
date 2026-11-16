@@ -44,7 +44,7 @@ struct SessionDetailView: View {
                 .padding(EdgeInsets(top: 20, leading: 24, bottom: 24, trailing: 24))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             case .environment:
-                EnvironmentTab(model: model, session: session)
+                EnvironmentTab(model: model, session: session.reference)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
         }

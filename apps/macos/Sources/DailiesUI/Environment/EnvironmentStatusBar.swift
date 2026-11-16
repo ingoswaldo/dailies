@@ -51,22 +51,19 @@ struct EnvironmentStatusBar: View {
         .bottomBorder()
     }
 
+    /// The buttons the core says the environment's status allows.
     @ViewBuilder private var buttons: some View {
-        switch environment.status {
-        case .running, .crashing, .noProcesses:
-            HStack(spacing: 8) {
+        HStack(spacing: 8) {
+            if environment.canStop {
                 Button("Restart all") { act { try await model.restart(environment.session) } }
                 Button("Stop environment") { act { try await model.stopEnvironment(of: environment.session) } }
             }
-            .buttonStyle(.secondary.height(36))
-            .disabled(isActing)
-        case .stopped:
-            Button("Start environment") { act { try await model.startEnvironment(of: environment.session) } }
-                .buttonStyle(.secondary.height(36))
-                .disabled(isActing)
-        case .creating, .failed, .broken:
-            EmptyView()
+            if environment.canStart {
+                Button("Start environment") { act { try await model.startEnvironment(of: environment.session) } }
+            }
         }
+        .buttonStyle(.secondary.height(36))
+        .disabled(isActing)
     }
 
     /// `Environment running · ready in 21 s · 2 of 3 processes running`.
@@ -77,10 +74,9 @@ struct EnvironmentStatusBar: View {
         {
             parts.append("ready in \(duration(ready))")
         }
-        let isUp = [.running, .crashing].contains(environment.status)
-        let running = environment.processes.filter(\.state.isRunning).count
-        if isUp && running < environment.processes.count {
-            parts.append("\(running) of \(environment.processes.count) processes running")
+        let all = environment.processes.count
+        if environment.canStop && Int(environment.runningProcesses) < all {
+            parts.append("\(environment.runningProcesses) of \(all) processes running")
         }
         return parts.joined(separator: " · ")
     }

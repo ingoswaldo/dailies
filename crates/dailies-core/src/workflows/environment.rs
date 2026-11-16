@@ -8,7 +8,7 @@ use std::path::Path;
 
 use dailies_domain::checkout_path::CheckoutPath;
 use dailies_domain::config::{FILE, LOCAL_FILE};
-use dailies_domain::database::{Connection, DatabaseMode, Engine, Server, mysql_url};
+use dailies_domain::database::{Connection, DatabaseMode, Engine, mysql_url};
 use dailies_domain::env_file;
 use dailies_domain::naming::SessionRef;
 use dailies_domain::session::{ResourceKind, SetupState};
@@ -20,7 +20,7 @@ use crate::config;
 use crate::env;
 use crate::store::{DatabaseDetails, EnvironmentRecord, SessionRecord};
 use crate::view_models::{
-    DatabaseEngine, DatabaseView, EnvValueView, EnvValuesView, EnvironmentView, SetupStepView,
+    DatabaseView, EnvValueView, EnvValuesView, EnvironmentView, SessionStatus, SetupStepView,
     process_views, ready_in,
 };
 use crate::workflows::create_worktree::{default_routed_process, load_config};
@@ -56,12 +56,17 @@ pub(crate) async fn view(
         (processes, routed)
     };
     let view = core.view(record);
+    let status = core.status(record);
+    let running = processes
+        .iter()
+        .filter(|process| process.is_running())
+        .count();
     let has_database_config = config
         .as_ref()
         .is_some_and(|config| config.database.mode.is_some());
     Ok(EnvironmentView {
         session: reference.to_string(),
-        status: core.status(record),
+        status,
         problem: view.problem,
         preset: config
             .as_ref()
@@ -73,6 +78,12 @@ pub(crate) async fn view(
         ready_in_ms: (session.setup == SetupState::Ready)
             .then(|| ready_in(&recorded.steps))
             .flatten(),
+        running_processes: u32::try_from(running).unwrap_or(u32::MAX),
+        can_stop: matches!(
+            status,
+            SessionStatus::Running | SessionStatus::Crashing | SessionStatus::NoProcesses
+        ),
+        can_start: status == SessionStatus::Stopped,
         processes,
         routed_process: routed,
         database: database_view(record, &recorded, has_database_config),
@@ -108,10 +119,7 @@ fn database_view(
         return None;
     }
     Some(DatabaseView {
-        engine: details.map(|details| match details.engine {
-            Engine::Sqlite => DatabaseEngine::Sqlite,
-            Engine::Mysql => DatabaseEngine::Mysql,
-        }),
+        engine: details.map(|details| details.engine.into()),
         name,
         server: details.map(|details| details.server.clone()),
         mode: details.map(|details| details.mode.into()),
@@ -121,6 +129,8 @@ fn database_view(
             .owned
             .iter()
             .any(|resource| resource.kind == ResourceKind::Database),
+        has_connection_url: record.row.database.is_some()
+            && details.is_none_or(|details| details.mode != DatabaseMode::Shared),
     })
 }
 
@@ -207,18 +217,9 @@ pub(crate) async fn database_url(
         Connection::Sqlite(_) => Ok(name.clone()),
         Connection::Mysql(mysql) => {
             let server = details
-                .and_then(|details| parse_server(&details.server))
+                .and_then(|details| details.server.parse().ok())
                 .unwrap_or(mysql.server);
             Ok(mysql_url(&mysql.app, &server, name))
         }
     }
-}
-
-/// `host:port`, as setup recorded a MySQL server.
-fn parse_server(text: &str) -> Option<Server> {
-    let (host, port) = text.rsplit_once(':')?;
-    Some(Server {
-        host: host.to_owned(),
-        port: port.parse().ok()?,
-    })
 }

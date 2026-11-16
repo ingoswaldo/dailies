@@ -9,7 +9,8 @@ import SwiftUI
 /// environment changed, and never polls.
 struct EnvironmentTab: View {
     let model: HostModel
-    let session: SessionView
+    /// `<project>/<slug>`.
+    let session: String
     /// What the core last said, and when it said it, for the waits a crashed process counts
     /// down. Kept while the next read runs, so the tab doesn't flash empty.
     @State private var read: Read?
@@ -22,15 +23,14 @@ struct EnvironmentTab: View {
         let at: Date
     }
 
-    private var revision: Int { model.environmentRevisions[session.reference] ?? 0 }
+    private var revision: Int { model.environmentRevisions[session] ?? 0 }
 
     var body: some View {
         VStack(spacing: 0) {
             if let read {
                 EnvironmentStatusBar(model: model, environment: read.environment)
                 ScrollView(.vertical) {
-                    cards(read)
-                        .padding(EdgeInsets(top: 16, leading: 24, bottom: 24, trailing: 24))
+                    EnvironmentCards(model: model, environment: read.environment, readAt: read.at)
                 }
                 .scrollBounceBehavior(.basedOnSize)
             } else if let problem {
@@ -47,21 +47,6 @@ struct EnvironmentTab: View {
         .task(id: revision) { await load() }
     }
 
-    private func cards(_ read: Read) -> some View {
-        let environment = read.environment
-        return VStack(alignment: .leading, spacing: 16) {
-            ProcessesCard(model: model, environment: environment, readAt: read.at)
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 300), spacing: 16, alignment: .top)],
-                alignment: .leading, spacing: 16
-            ) {
-                DatabaseCard(model: model, session: environment.session, database: environment.database)
-                EnvValuesCard(env: environment.env)
-                SetupStepsCard(steps: environment.setupSteps, readyInMs: environment.readyInMs)
-            }
-        }
-    }
-
     private func load() async {
         // A burst of events, such as a setup's steps, reads the core once.
         if read != nil {
@@ -69,7 +54,7 @@ struct EnvironmentTab: View {
         }
         guard !Task.isCancelled else { return }
         do {
-            let environment = try await model.environment(of: session.reference)
+            let environment = try await model.environment(of: session)
             guard !Task.isCancelled else { return }
             read = Read(environment: environment, at: .now)
             problem = nil
@@ -80,34 +65,38 @@ struct EnvironmentTab: View {
     }
 }
 
-#Preview("Environment tab") {
-    EnvironmentTabPreview()
-        .frame(width: 1100, height: 900)
-        .background(Color(.surfaceApp))
-}
+/// The tab's cards: the processes across the top, then the database, the env values and
+/// the setup steps side by side, wrapping on a narrow window.
+struct EnvironmentCards: View {
+    let model: HostModel
+    let environment: EnvironmentView
+    /// When the core said what `environment` holds.
+    let readAt: Date
 
-/// The tab as it looks once the core has answered: previews have no core to ask.
-private struct EnvironmentTabPreview: View {
     var body: some View {
-        let environment = PreviewData.environment
-        VStack(spacing: 0) {
-            EnvironmentStatusBar(model: PreviewData.model(), environment: environment)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    ProcessesCard(model: PreviewData.model(), environment: environment, readAt: .now)
-                    LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 300), spacing: 16, alignment: .top)],
-                        alignment: .leading, spacing: 16
-                    ) {
-                        DatabaseCard(
-                            model: PreviewData.model(), session: environment.session,
-                            database: environment.database)
-                        EnvValuesCard(env: environment.env)
-                        SetupStepsCard(steps: environment.setupSteps, readyInMs: environment.readyInMs)
-                    }
-                }
-                .padding(EdgeInsets(top: 16, leading: 24, bottom: 24, trailing: 24))
+        VStack(alignment: .leading, spacing: 16) {
+            ProcessesCard(model: model, environment: environment, readAt: readAt)
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 300), spacing: 16, alignment: .top)],
+                alignment: .leading, spacing: 16
+            ) {
+                DatabaseCard(model: model, session: environment.session, database: environment.database)
+                EnvValuesCard(env: environment.env)
+                SetupStepsCard(steps: environment.setupSteps, readyInMs: environment.readyInMs)
             }
         }
+        .padding(EdgeInsets(top: 16, leading: 24, bottom: 24, trailing: 24))
     }
+}
+
+#Preview("Environment tab") {
+    // As the tab looks once the core has answered: previews have no core to ask.
+    VStack(spacing: 0) {
+        EnvironmentStatusBar(model: PreviewData.model(), environment: PreviewData.environment)
+        ScrollView {
+            EnvironmentCards(model: PreviewData.model(), environment: PreviewData.environment, readAt: .now)
+        }
+    }
+    .frame(width: 1100, height: 900)
+    .background(Color(.surfaceApp))
 }

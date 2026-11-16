@@ -105,14 +105,11 @@ fn header(view: &EnvironmentView) -> String {
     if let Some(ready_in) = view.ready_in_ms {
         parts.push(format!("ready in {}", duration(ready_in)));
     }
-    let running = view
-        .processes
-        .iter()
-        .filter(|process| process.is_running())
-        .count();
-    if running != view.processes.len() {
+    if usize::try_from(view.running_processes).is_ok_and(|running| running != view.processes.len())
+    {
         parts.push(format!(
-            "{running} of {} processes running",
+            "{} of {} processes running",
+            view.running_processes,
             view.processes.len()
         ));
     }
