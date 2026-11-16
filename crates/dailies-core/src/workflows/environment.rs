@@ -11,7 +11,7 @@ use dailies_domain::config::{FILE, LOCAL_FILE};
 use dailies_domain::database::{Connection, DatabaseMode, Engine, Server, mysql_url};
 use dailies_domain::env_file;
 use dailies_domain::naming::SessionRef;
-use dailies_domain::session::ResourceKind;
+use dailies_domain::session::{ResourceKind, SetupState};
 use tracing::debug;
 
 use crate::api::{ApiError, Chain};
@@ -69,7 +69,10 @@ pub(crate) async fn view(
             .map(|stack| stack.value.to_string()),
         config_files: config_files(&session.worktree, &session.project.path).await,
         process_source: recorded.process_source.clone(),
-        ready_in_ms: ready_in(&recorded.steps),
+        // Only a setup that finished is ready, whatever its steps say.
+        ready_in_ms: (session.setup == SetupState::Ready)
+            .then(|| ready_in(&recorded.steps))
+            .flatten(),
         processes,
         routed_process: routed,
         database: database_view(record, &recorded, has_database_config),

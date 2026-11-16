@@ -93,8 +93,12 @@ impl SetupSteps {
         );
     }
 
-    /// Ends the running step, if there is one, as failed with `error`.
+    /// Ends the running step as failed with `error`. When setup failed between steps, so
+    /// none is running, records a failed step of its own, so the failure shows among them.
     pub(crate) async fn fail(&mut self, core: &Core, error: &str) {
+        if self.running.is_none() {
+            self.start(core, "Setup stopped", "").await;
+        }
         let Some(running) = self.running.take() else {
             return;
         };

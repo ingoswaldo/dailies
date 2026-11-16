@@ -835,3 +835,34 @@ async fn a_log_stream_ends_once_the_environment_stops() {
 
     assert!(ended.is_ok(), "the stream outlived the environment");
 }
+
+#[tokio::test]
+async fn a_setup_that_fails_between_steps_records_a_failed_step_and_is_not_ready() {
+    let host = TestHost::start().await;
+    let repo = host.repo("shop");
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
+    // In the main checkout only, so the worktree's branch has none: setup refuses it right
+    // after the worktree step.
+    write(
+        &repo.join(".dailies.toml"),
+        "[processes]\nworker = \"exec sleep 60\"\n",
+    );
+
+    let failed = host
+        .core()
+        .create_session("shop", "feat-x", &SessionChoices::default())
+        .await;
+    assert!(failed.is_err());
+
+    let view = environment(&host, "shop/feat-x").await;
+    assert_eq!(view.ready_in_ms, None);
+    assert_eq!(view.setup_steps.len(), 2, "{:?}", view.setup_steps);
+    assert_eq!(view.setup_steps[0].outcome, SetupStepOutcome::Done);
+    match &view.setup_steps[1].outcome {
+        SetupStepOutcome::Failed { error } => assert!(error.contains("isn't committed"), "{error}"),
+        other => panic!("no failed step: {other:?}"),
+    }
+}
