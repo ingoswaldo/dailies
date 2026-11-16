@@ -73,6 +73,11 @@ final class LogConsole {
         lineCount = 0
     }
 
+    #if DEBUG
+    /// Shows `lines` as if the core had sent them: for previews.
+    func show(_ lines: [LogLineView]) { append(lines) }
+    #endif
+
     private func append(_ lines: [LogLineView]) {
         guard let storage = textView.textStorage, !lines.isEmpty else { return }
         let isAtBottom = isScrolledToBottom
@@ -166,4 +171,18 @@ struct LogConsoleView: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView { console.scrollView }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {}
+}
+
+#Preview("Log console") {
+    let console = LogConsole()
+    LogConsoleView(console: console)
+        .frame(width: 520, height: 160)
+        .background(Color(.surfaceTerminal))
+        .task {
+            console.show([
+                LogLineView(number: 1, process: "server", source: .process, text: "GET /checkout ........ 200 · 41 ms"),
+                LogLineView(number: 2, process: "server", source: .process, text: "POST /checkout ....... 302 · 188 ms"),
+                LogLineView(number: 3, process: "server", source: .dailies, text: "crashed (exit status: 1); starting again in 1s"),
+            ])
+        }
 }
