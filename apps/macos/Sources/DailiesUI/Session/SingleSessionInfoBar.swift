@@ -15,7 +15,7 @@ struct SingleSessionInfoBar: View {
             Text(
                 "No environment of its own: the agent works in \(Text(tilde(mainCheckout)).monospaced()), which you run yourself. \(Text("End").bold().foregroundStyle(Color(.textSoft))) stops the agent and leaves the main checkout exactly as it is."
             )
-            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .infoBar()
     }
