@@ -87,7 +87,7 @@ struct DatabaseCard: View {
 
     /// Whether the session has a database of its own, which a connection URL leads to.
     private func hasOwnDatabase(_ database: DatabaseView) -> Bool {
-        database.name != nil && database.mode != "shared"
+        database.name != nil && database.mode != .shared
     }
 
     /// A MySQL database's name, or a SQLite file's name.
@@ -100,7 +100,8 @@ struct DatabaseCard: View {
         switch (database.engine, database.server) {
         case (.mysql, let server?): "MySQL · \(server)"
         case (.mysql, nil): "MySQL"
-        case (.sqlite, _): "SQLite file"
+        case (.sqlite, let file?): "SQLite · \(tilde(file))"
+        case (.sqlite, nil): "SQLite"
         case (nil, let server?): server
         case (nil, nil): "—"
         }
@@ -110,21 +111,21 @@ struct DatabaseCard: View {
     private func mode(_ database: DatabaseView) -> String {
         let then = database.after.map { ", then \($0)" } ?? ""
         switch database.mode {
-        case "clone":
+        case .clone:
             let source = database.source.map { database.engine == .sqlite ? tilde($0) : $0 }
             return "Clone of \(source ?? "the main checkout's")\(then)"
-        case "empty": return "Empty\(then)"
-        case "shared": return "Shared with the main checkout"
-        default: return "—"
+        case .empty: return "Empty\(then)"
+        case .shared: return "Shared with the main checkout"
+        case nil: return "—"
         }
     }
 
     /// What becomes of the main checkout's database.
     private func mainCheckout(_ database: DatabaseView) -> (text: String, colour: ColorToken)? {
         switch database.mode {
-        case "clone", "empty": ("Its database is never touched", .signalSuccess)
-        case "shared": ("This session uses its database: migrations here change it", .stateAmberText)
-        default: nil
+        case .clone, .empty: ("Its database is never touched", .signalSuccess)
+        case .shared: ("This session uses its database: migrations here change it", .stateAmberText)
+        case nil: nil
         }
     }
 
@@ -151,7 +152,7 @@ struct DatabaseCard: View {
         DatabaseCard(
             model: PreviewData.model(), session: "shop/checkout-v2",
             database: DatabaseView(
-                engine: .mysql, name: "shop", server: "127.0.0.1:3306", mode: "shared", source: nil, after: nil,
+                engine: .mysql, name: "shop", server: "127.0.0.1:3306", mode: .shared, source: nil, after: nil,
                 isOwned: false))
         DatabaseCard(model: PreviewData.model(), session: "shop/checkout-v2", database: nil)
     }

@@ -114,7 +114,7 @@ fn database_view(
         }),
         name,
         server: details.map(|details| details.server.clone()),
-        mode: details.map(|details| details.mode.as_str().to_owned()),
+        mode: details.map(|details| details.mode.into()),
         source: details.and_then(|details| details.source.clone()),
         after: details.and_then(|details| details.after.clone()),
         is_owned: record

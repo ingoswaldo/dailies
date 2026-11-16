@@ -1111,8 +1111,7 @@ pub struct DatabaseView {
     pub engine: Option<DatabaseEngine>,
     pub name: Option<String>,
     pub server: Option<String>,
-    /// `shared`, `clone` or `empty`.
-    pub mode: Option<String>,
+    pub mode: Option<DatabaseMode>,
     pub source: Option<String>,
     pub after: Option<String>,
     pub is_owned: bool,
@@ -1127,12 +1126,27 @@ impl From<view_models::DatabaseView> for DatabaseView {
             }),
             name: view.name,
             server: view.server,
-            mode: view.mode,
+            mode: view.mode.map(|mode| match mode {
+                view_models::DatabaseModeView::Shared => DatabaseMode::Shared,
+                view_models::DatabaseModeView::Clone => DatabaseMode::Clone,
+                view_models::DatabaseModeView::Empty => DatabaseMode::Empty,
+            }),
             source: view.source,
             after: view.after,
             is_owned: view.is_owned,
         }
     }
+}
+
+/// How a worktree session got its database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DatabaseMode {
+    /// It uses the main checkout's database.
+    Shared,
+    /// Its session database started as a copy of the main checkout's.
+    Clone,
+    /// Its session database started empty.
+    Empty,
 }
 
 /// The env values Dailies wrote to a session's env file.

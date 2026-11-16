@@ -3,8 +3,8 @@
 //! Never prints the session database's connection URL.
 
 use dailies_core::view_models::{
-    DatabaseEngine, DatabaseView, EnvValuesView, EnvironmentView, ProcessStateView, ProcessView,
-    SetupStepOutcome, SetupStepView,
+    DatabaseEngine, DatabaseModeView, DatabaseView, EnvValuesView, EnvironmentView,
+    ProcessStateView, ProcessView, SetupStepOutcome, SetupStepView,
 };
 
 use crate::output;
@@ -158,12 +158,12 @@ fn database(database: Option<&DatabaseView>) -> Vec<String> {
         .as_ref()
         .map(|after| format!(", then {after}"))
         .unwrap_or_default();
-    let mode = match (database.mode.as_deref(), &database.source) {
-        (Some("clone"), Some(source)) => format!("clone of {source}{then}"),
-        (Some("shared"), _) => {
+    let mode = match (database.mode, &database.source) {
+        (Some(DatabaseModeView::Clone), Some(source)) => format!("clone of {source}{then}"),
+        (Some(DatabaseModeView::Shared), _) => {
             format!("shared: the main checkout's database {name}; migrations here change it")
         }
-        (Some(mode), _) => format!("{mode}{then}"),
+        (Some(mode), _) => format!("{}{then}", mode.as_str()),
         (None, _) => NONE.to_owned(),
     };
     let owner = if database.is_owned {

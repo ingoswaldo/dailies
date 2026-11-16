@@ -1351,14 +1351,48 @@ pub struct DatabaseView {
     pub name: Option<String>,
     /// `host:port` of the MySQL server; the database file for SQLite.
     pub server: Option<String>,
-    /// `shared`, `clone` or `empty`.
-    pub mode: Option<String>,
+    /// `None` for sessions made before it was recorded.
+    pub mode: Option<DatabaseModeView>,
     /// The main checkout's database a `clone` copied.
     pub source: Option<String>,
     /// The `[database] after` command that ran, as the config writes it.
     pub after: Option<String>,
     /// Dailies created it, so cutting the session removes it.
     pub is_owned: bool,
+}
+
+/// How a worktree session got its database (EN-3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DatabaseModeView {
+    /// It uses the main checkout's database.
+    Shared,
+    /// Its session database started as a copy of the main checkout's.
+    Clone,
+    /// Its session database started empty.
+    Empty,
+}
+
+impl DatabaseModeView {
+    /// `shared`, `clone` or `empty`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Shared => "shared",
+            Self::Clone => "clone",
+            Self::Empty => "empty",
+        }
+    }
+}
+
+impl From<dailies_domain::database::DatabaseMode> for DatabaseModeView {
+    fn from(mode: dailies_domain::database::DatabaseMode) -> Self {
+        use dailies_domain::database::DatabaseMode;
+        match mode {
+            DatabaseMode::Shared => Self::Shared,
+            DatabaseMode::Clone => Self::Clone,
+            DatabaseMode::Empty => Self::Empty,
+        }
+    }
 }
 
 /// The env values Dailies wrote to a session's env file.

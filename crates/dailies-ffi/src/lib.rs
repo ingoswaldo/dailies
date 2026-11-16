@@ -29,12 +29,12 @@ pub use log_stream::{LogListener, LogStream};
 pub use records::{
     ActiveSingleView, AddedProjectView, AgentRunView, AgentStateView, AgentView, BaseBranchView,
     BranchCheckView, BranchOutcome, ColourFamily, ConfigFileView, CoreError, DatabaseEngine,
-    DatabasePreviewView, DatabaseView, EnvValueView, EnvValuesView, EnvironmentView, ErrorKind,
-    EventView, FindingView, HostError, LogLineView, LogSource, MainCheckoutView, NeedsInputView,
-    OverviewView, OwnedView, ProcessState, ProcessView, ProjectChoices, ProjectOverviewView,
-    ProjectPreviewView, ProjectView, QuitView, RowStateView, SessionAgentView, SessionChoices,
-    SessionPreviewView, SessionRowView, SessionStatus, SessionView, SetupStepOutcome,
-    SetupStepView, SourcedStateView, StateSourceView,
+    DatabaseMode, DatabasePreviewView, DatabaseView, EnvValueView, EnvValuesView, EnvironmentView,
+    ErrorKind, EventView, FindingView, HostError, LogLineView, LogSource, MainCheckoutView,
+    NeedsInputView, OverviewView, OwnedView, ProcessState, ProcessView, ProjectChoices,
+    ProjectOverviewView, ProjectPreviewView, ProjectView, QuitView, RowStateView, SessionAgentView,
+    SessionChoices, SessionPreviewView, SessionRowView, SessionStatus, SessionView,
+    SetupStepOutcome, SetupStepView, SourcedStateView, StateSourceView,
 };
 pub use terminal_stream::{TerminalListener, TerminalStream};
 

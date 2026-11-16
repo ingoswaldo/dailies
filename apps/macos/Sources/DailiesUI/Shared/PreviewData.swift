@@ -75,7 +75,7 @@ enum PreviewData {
         configFiles: [".dailies.toml"], processSource: "php artisan dev", readyInMs: 21_400,
         processes: [server, vite, queue], routedProcess: "server",
         database: DatabaseView(
-            engine: .mysql, name: "shop_checkout_v2", server: "127.0.0.1:3306", mode: "clone", source: "shop",
+            engine: .mysql, name: "shop_checkout_v2", server: "127.0.0.1:3306", mode: .clone, source: "shop",
             after: "php artisan migrate --force", isOwned: true),
         env: EnvValuesView(
             file: ".env",

@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use dailies_core::api::{ErrorKind, Events, ProjectChoices, SessionChoices};
 use dailies_core::view_models::{
-    DatabaseEngine, EnvironmentView, EventView, LogLineView, ProcessStateView, ProcessView,
-    SessionStatus, SessionView, SetupStepOutcome,
+    DatabaseEngine, DatabaseModeView, EnvironmentView, EventView, LogLineView, ProcessStateView,
+    ProcessView, SessionStatus, SessionView, SetupStepOutcome,
 };
 use support::{TestHost, commit_config, pid_of, project, write};
 
@@ -588,7 +588,7 @@ async fn the_database_of_a_clone_names_its_source_and_after_command() {
         .display()
         .to_string();
     assert_eq!(database.engine, Some(DatabaseEngine::Sqlite));
-    assert_eq!(database.mode.as_deref(), Some("clone"));
+    assert_eq!(database.mode, Some(DatabaseModeView::Clone));
     assert_eq!(database.name.as_deref(), Some(file.as_str()));
     assert_eq!(database.server.as_deref(), Some(file.as_str()));
     let main_file = repo.join("database/database.sqlite").display().to_string();
@@ -608,7 +608,7 @@ async fn the_database_of_an_empty_session_has_no_source() {
 
     let database = environment(&host, "shop/feat-x").await.database.unwrap();
 
-    assert_eq!(database.mode.as_deref(), Some("empty"));
+    assert_eq!(database.mode, Some(DatabaseModeView::Empty));
     assert_eq!(database.source, None);
     assert_eq!(database.after, None);
     assert!(database.is_owned);
@@ -627,7 +627,7 @@ async fn a_shared_session_names_the_main_checkouts_database_and_owns_none() {
 
     let database = view.database.clone().unwrap();
     let main_file = repo.join("database/database.sqlite").display().to_string();
-    assert_eq!(database.mode.as_deref(), Some("shared"));
+    assert_eq!(database.mode, Some(DatabaseModeView::Shared));
     assert_eq!(database.name.as_deref(), Some(main_file.as_str()));
     assert_eq!(database.after, None);
     assert!(!database.is_owned);

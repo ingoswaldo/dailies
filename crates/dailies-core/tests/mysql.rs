@@ -823,7 +823,10 @@ async fn the_environment_view_shows_a_cloned_mysql_database_and_no_step_shows_it
         database.server,
         Some(format!("{}:{}", server.host, server.port))
     );
-    assert_eq!(database.mode.as_deref(), Some("clone"));
+    assert_eq!(
+        database.mode,
+        Some(dailies_core::view_models::DatabaseModeView::Clone)
+    );
     assert_eq!(database.source.as_deref(), Some(shop.main.as_str()));
     assert_eq!(database.after.as_deref(), Some("cp .env after.env"));
     assert!(database.is_owned);
@@ -887,7 +890,10 @@ async fn a_shared_mysql_session_names_the_main_database_and_has_no_connection_ur
         .unwrap();
     let refused = host.core().database_url(&session).await.unwrap_err();
 
-    assert_eq!(database.mode.as_deref(), Some("shared"));
+    assert_eq!(
+        database.mode,
+        Some(dailies_core::view_models::DatabaseModeView::Shared)
+    );
     assert_eq!(database.name.as_deref(), Some(shop.main.as_str()));
     assert!(!database.is_owned);
     assert_eq!(refused.kind, ErrorKind::Invalid, "{refused:?}");
