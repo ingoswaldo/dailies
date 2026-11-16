@@ -1,0 +1,75 @@
+//! A session's changes (RV-1, RV-2): its uncommitted changes and, for a worktree session,
+//! its branch changes, each file's diff, and staging, discarding and committing its
+//! uncommitted changes. Dailies changes a checkout only through these actions, when the
+//! user calls one, never on its own.
+
+use dailies_domain::naming::SessionRef;
+
+use super::{ApiError, Core, parse};
+use crate::view_models::{ChangesKindView, ChangesView, CommittedView, DiffView};
+use crate::workflows::changes;
+
+impl Core {
+    /// The `view` of the changes of the session `reference` (`<project>/<slug>`) names:
+    /// each file with its kind, its line counts and, in the uncommitted view, its staging
+    /// state, the totals, both views' file counts, and, in the branch view, the commits on
+    /// the branch. A single session has only uncommitted changes, so its branch view is
+    /// refused. A missing checkout, or a base branch that is gone, is the view's problem,
+    /// not an error. Starts watching the checkout if nothing does.
+    pub async fn changes(
+        &self,
+        reference: &str,
+        view: ChangesKindView,
+    ) -> Result<ChangesView, ApiError> {
+        let reference: SessionRef = parse(reference)?;
+        changes::view(self, &reference, view.into()).await
+    }
+
+    /// The diff of `path`, a file the `view` of the changes of the session `reference`
+    /// names lists: its hunks, with their lines and split rows, or that it is binary. Only
+    /// the first 10,000 lines are kept.
+    pub async fn file_diff(
+        &self,
+        reference: &str,
+        view: ChangesKindView,
+        path: &str,
+    ) -> Result<DiffView, ApiError> {
+        let reference: SessionRef = parse(reference)?;
+        changes::diff(self, &reference, view.into(), path).await
+    }
+
+    /// Stages `paths`, files the uncommitted changes of the session `reference` names list,
+    /// or every one of them when `paths` is `None`. Any other path is refused, with nothing
+    /// staged.
+    pub async fn stage(&self, reference: &str, paths: Option<&[String]>) -> Result<(), ApiError> {
+        let reference: SessionRef = parse(reference)?;
+        changes::stage(self, &reference, paths).await
+    }
+
+    /// Takes `paths`, files the uncommitted changes of the session `reference` names list,
+    /// or every one of them when `paths` is `None`, out of the index, leaving the files as
+    /// they are. Any other path is refused, with nothing unstaged.
+    pub async fn unstage(&self, reference: &str, paths: Option<&[String]>) -> Result<(), ApiError> {
+        let reference: SessionRef = parse(reference)?;
+        changes::unstage(self, &reference, paths).await
+    }
+
+    /// Returns `paths`, files the uncommitted changes of the session `reference` names
+    /// list, to `HEAD`, which can't be undone: a tracked file's index and working tree, a
+    /// staged new file removed and deleted, a rename's old path back and its new path gone,
+    /// an untracked file deleted. Any other path is refused, with nothing discarded.
+    pub async fn discard(&self, reference: &str, paths: &[String]) -> Result<(), ApiError> {
+        let reference: SessionRef = parse(reference)?;
+        changes::discard(self, &reference, paths).await
+    }
+
+    /// Commits what is staged in the checkout of the session `reference` names, with
+    /// `message`, on its branch: a worktree session's, or the main checkout's current one.
+    /// The repository's hooks run, and a failing one stops the commit with its output. Uses
+    /// the user's git identity; never amends or pushes. Refused with an empty message or
+    /// nothing staged.
+    pub async fn commit(&self, reference: &str, message: &str) -> Result<CommittedView, ApiError> {
+        let reference: SessionRef = parse(reference)?;
+        changes::commit(self, &reference, message).await
+    }
+}

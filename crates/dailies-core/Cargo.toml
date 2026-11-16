@@ -17,6 +17,7 @@ hyper.workspace = true
 hyper-util.workspace = true
 indexmap.workspace = true
 nix.workspace = true
+notify.workspace = true
 rcgen.workspace = true
 reflink-copy.workspace = true
 ring.workspace = true

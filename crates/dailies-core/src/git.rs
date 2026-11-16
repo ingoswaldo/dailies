@@ -1,5 +1,6 @@
 //! Git, by running the `git` binary with the host's variables (architecture §4.2).
 
+pub(crate) mod changes;
 mod status;
 
 use std::ffi::OsStr;
@@ -11,7 +12,7 @@ use tracing::debug;
 
 use crate::host::env::HostEnv;
 
-pub(crate) use status::{uncommitted_files, unmerged_commits};
+pub(crate) use status::{uncommitted_files, unmerged_commits, unmerged_log};
 
 /// The top-level folder of the work tree that contains `path`.
 pub(crate) async fn toplevel(host_env: &HostEnv, path: &Path) -> Result<PathBuf, GitError> {

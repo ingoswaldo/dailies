@@ -9,6 +9,7 @@ mod host;
 mod launch;
 mod overview;
 mod projects;
+mod review;
 mod sessions;
 mod terminals;
 mod trust;

@@ -2,6 +2,7 @@
 //! (architecture §4.10).
 
 mod overview;
+mod review;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -14,8 +15,8 @@ use dailies_domain::agent::{
 use dailies_domain::database::DbRef;
 use dailies_domain::environment::ProcessName;
 use dailies_domain::events::{
-    AgentChange, AgentEvent, Event, ProcessChange, ProcessEvent, ProjectChange, ProjectEvent,
-    SessionChange, SessionEvent, SetupStepChange, SetupStepEvent,
+    AgentChange, AgentEvent, ChangesEvent, Event, ProcessChange, ProcessEvent, ProjectChange,
+    ProjectEvent, SessionChange, SessionEvent, SetupStepChange, SetupStepEvent,
 };
 use dailies_domain::policies::destructive::{Commit, Listing, Loss};
 use dailies_domain::session::{self, OwnedResource, ResourceKind, SetupState};
@@ -26,6 +27,7 @@ use crate::procs::{Crash, LineSource, LogLine, ProcessGroup, ProcessState};
 use crate::store::{ProjectRow, SessionAgent, SessionRecord, SingleRow, StepOutcome, StepRow};
 
 pub use overview::*;
+pub use review::*;
 
 /// A session: a worktree session, with its own branch, worktree and environment, or a
 /// single session, whose agent works in the main checkout. A single session has none of
@@ -735,6 +737,14 @@ pub enum EventView {
         label: String,
         error: String,
     },
+    /// Files in the checkout of `session` changed and settled, or its index, `HEAD` or
+    /// branches did (RV-1): its uncommitted changes now list `uncommitted` files, and its
+    /// branch changes `branch`, `None` for a single session or when they can't be read.
+    ChangesUpdated {
+        session: String,
+        uncommitted: u32,
+        branch: Option<u32>,
+    },
 }
 
 impl From<SetupStepEvent> for EventView {
@@ -797,6 +807,15 @@ impl From<Event> for EventView {
             }
             Event::Process(event) => event.into(),
             Event::SetupStep(event) => event.into(),
+            Event::Changes(ChangesEvent {
+                session,
+                uncommitted,
+                branch,
+            }) => Self::ChangesUpdated {
+                session: session.to_string(),
+                uncommitted,
+                branch,
+            },
             Event::Agent(AgentEvent { session, change }) => {
                 let session = session.to_string();
                 match change {

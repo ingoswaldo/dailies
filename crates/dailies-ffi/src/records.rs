@@ -742,6 +742,13 @@ pub enum EventView {
         label: String,
         error: String,
     },
+    /// Files in the checkout of `session` changed and settled; its views now list this
+    /// many files.
+    ChangesUpdated {
+        session: String,
+        uncommitted: u32,
+        branch: Option<u32>,
+    },
 }
 
 impl From<view_models::EventView> for EventView {
@@ -851,6 +858,15 @@ impl From<view_models::EventView> for EventView {
                 position,
                 label,
                 error,
+            },
+            Core::ChangesUpdated {
+                session,
+                uncommitted,
+                branch,
+            } => Self::ChangesUpdated {
+                session,
+                uncommitted,
+                branch,
             },
         }
     }

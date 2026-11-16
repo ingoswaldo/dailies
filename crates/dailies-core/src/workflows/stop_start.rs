@@ -13,6 +13,7 @@ use crate::api::{ApiError, ErrorKind, WorktreeCall};
 use crate::app::Core;
 use crate::procs::ProcessGroup;
 use crate::store::{SessionEntry, SessionRecord, SessionRow, StoreError};
+use crate::workflows::changes;
 use crate::workflows::create_worktree::{
     SetupError, allocate_ports, default_routed_process, launch, list_specs, load_config,
     prepare_route, record_listing,
@@ -67,6 +68,7 @@ async fn start_now(
         core.store
             .run(move |store| store.set_broken(id, Some(&recorded)))
             .await?;
+        changes::stop_watching(core, id);
         core.refresh_status(reference).await;
         return Err(ApiError::new(
             ErrorKind::Failed,
@@ -82,6 +84,14 @@ async fn start_now(
         return Err(error.into());
     }
     core.environments().insert(session.id, processes);
+    // A session that was broken is no longer, so its worktree is watched again.
+    if !core.watches.is_watching(session.id) {
+        let started = SessionRow {
+            broken: None,
+            ..session.clone()
+        };
+        changes::start_watching(core, changes::Checkout::of_worktree(&started)).await;
+    }
     info!(session = %reference, "started a worktree session");
     // Read again: a process that had no port yet has one now.
     let record = core.record(reference).await?;
