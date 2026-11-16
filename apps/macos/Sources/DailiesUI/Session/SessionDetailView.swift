@@ -12,27 +12,41 @@ struct SessionDetailView: View {
     /// The project's main checkout URL, for a single session's header.
     let mainCheckoutURL: String?
 
-    /// The tabs that exist so far: Changes (#28) and Environment (#27) join as they land.
-    private static let tabs: [SessionTabBar.Item] = [.init(tab: .agent, title: "Agent")]
+    /// The tabs that exist so far: Changes joins with #28. A single session has no
+    /// environment of its own, so no Environment tab.
+    private var tabs: [SessionTabBar.Item] {
+        var tabs: [SessionTabBar.Item] = [.init(tab: .agent, title: "Agent")]
+        if session.mode == .worktree { tabs.append(.init(tab: .environment, title: "Environment")) }
+        return tabs
+    }
+
+    /// The tab shown: the Agent tab of a single session, whatever was selected before.
+    private var shownTab: SessionTab {
+        session.mode == .worktree ? model.sessionTab : .agent
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             SessionHeader(session: session, rowState: rowState, mainCheckoutURL: mainCheckoutURL)
-            SessionTabBar(selection: $model.sessionTab, tabs: Self.tabs)
+            SessionTabBar(selection: $model.sessionTab, tabs: tabs)
             if session.mode == .single, let mainCheckout = session.mainCheckout {
                 SingleSessionInfoBar(mainCheckout: mainCheckout)
             }
             if session.status == .creating {
                 SetupProgressBar(session: session)
             }
-            VStack(alignment: .leading, spacing: 12) {
-                SetupBanner(model: model, session: session)
-                switch model.sessionTab {
-                case .agent: AgentTab(model: model, session: session)
+            switch shownTab {
+            case .agent:
+                VStack(alignment: .leading, spacing: 12) {
+                    SetupBanner(model: model, session: session)
+                    AgentTab(model: model, session: session)
                 }
+                .padding(EdgeInsets(top: 20, leading: 24, bottom: 24, trailing: 24))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            case .environment:
+                EnvironmentTab(model: model, session: session)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            .padding(EdgeInsets(top: 20, leading: 24, bottom: 24, trailing: 24))
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 }
