@@ -1050,3 +1050,190 @@ impl From<view_models::ActiveSingleView> for ActiveSingleView {
         }
     }
 }
+
+/// Everything the Environment tab shows of one worktree session. It can hold credentials:
+/// never log it.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EnvironmentView {
+    pub session: String,
+    pub status: SessionStatus,
+    pub problem: Option<String>,
+    pub preset: Option<String>,
+    pub config_files: Vec<String>,
+    pub process_source: Option<String>,
+    pub ready_in_ms: Option<u64>,
+    pub processes: Vec<ProcessView>,
+    pub routed_process: Option<String>,
+    pub database: Option<DatabaseView>,
+    pub env: Option<EnvValuesView>,
+    pub setup_steps: Vec<SetupStepView>,
+}
+
+impl std::fmt::Debug for EnvironmentView {
+    /// Leaves out the env values and setup details, which can hold credentials.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EnvironmentView")
+            .field("session", &self.session)
+            .field("status", &self.status)
+            .finish_non_exhaustive()
+    }
+}
+
+impl From<view_models::EnvironmentView> for EnvironmentView {
+    fn from(view: view_models::EnvironmentView) -> Self {
+        Self {
+            session: view.session,
+            status: view.status.into(),
+            problem: view.problem,
+            preset: view.preset,
+            config_files: view.config_files,
+            process_source: view.process_source,
+            ready_in_ms: view.ready_in_ms,
+            processes: view.processes.into_iter().map(Into::into).collect(),
+            routed_process: view.routed_process,
+            database: view.database.map(Into::into),
+            env: view.env.map(Into::into),
+            setup_steps: view.setup_steps.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// The engine of a session database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DatabaseEngine {
+    Sqlite,
+    Mysql,
+}
+
+/// A worktree session's database, as setup recorded it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DatabaseView {
+    pub engine: Option<DatabaseEngine>,
+    pub name: Option<String>,
+    pub server: Option<String>,
+    /// `shared`, `clone` or `empty`.
+    pub mode: Option<String>,
+    pub source: Option<String>,
+    pub after: Option<String>,
+    pub is_owned: bool,
+}
+
+impl From<view_models::DatabaseView> for DatabaseView {
+    fn from(view: view_models::DatabaseView) -> Self {
+        Self {
+            engine: view.engine.map(|engine| match engine {
+                view_models::DatabaseEngine::Sqlite => DatabaseEngine::Sqlite,
+                view_models::DatabaseEngine::Mysql => DatabaseEngine::Mysql,
+            }),
+            name: view.name,
+            server: view.server,
+            mode: view.mode,
+            source: view.source,
+            after: view.after,
+            is_owned: view.is_owned,
+        }
+    }
+}
+
+/// The env values Dailies wrote to a session's env file.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EnvValuesView {
+    pub file: String,
+    pub values: Vec<EnvValueView>,
+}
+
+impl From<view_models::EnvValuesView> for EnvValuesView {
+    fn from(view: view_models::EnvValuesView) -> Self {
+        Self {
+            file: view.file,
+            values: view.values.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// One env value Dailies wrote, next to the main checkout's.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EnvValueView {
+    pub key: String,
+    pub session: Option<String>,
+    pub main_checkout: Option<String>,
+}
+
+impl From<view_models::EnvValueView> for EnvValueView {
+    fn from(view: view_models::EnvValueView) -> Self {
+        Self {
+            key: view.key,
+            session: view.session,
+            main_checkout: view.main_checkout,
+        }
+    }
+}
+
+/// One step of a worktree session's setup.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SetupStepView {
+    pub position: u32,
+    pub label: String,
+    pub detail: String,
+    pub duration_ms: Option<u64>,
+    pub outcome: SetupStepOutcome,
+}
+
+impl From<view_models::SetupStepView> for SetupStepView {
+    fn from(view: view_models::SetupStepView) -> Self {
+        Self {
+            position: view.position,
+            label: view.label,
+            detail: view.detail,
+            duration_ms: view.duration_ms,
+            outcome: match view.outcome {
+                view_models::SetupStepOutcome::Running => SetupStepOutcome::Running,
+                view_models::SetupStepOutcome::Done => SetupStepOutcome::Done,
+                view_models::SetupStepOutcome::Failed { error } => {
+                    SetupStepOutcome::Failed { error }
+                }
+            },
+        }
+    }
+}
+
+/// How a setup step ended, or that it is running.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum SetupStepOutcome {
+    Running,
+    Done,
+    Failed { error: String },
+}
+
+/// One line of a process's logs.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LogLineView {
+    /// Counts up across the session's processes, in the order lines came.
+    pub number: u64,
+    pub process: String,
+    pub source: LogSource,
+    pub text: String,
+}
+
+impl From<view_models::LogLineView> for LogLineView {
+    fn from(view: view_models::LogLineView) -> Self {
+        Self {
+            number: view.number,
+            process: view.process,
+            source: match view.source {
+                view_models::LogSource::Process => LogSource::Process,
+                view_models::LogSource::Dailies => LogSource::Dailies,
+            },
+            text: view.text,
+        }
+    }
+}
+
+/// Who wrote a log line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum LogSource {
+    /// The process, on its stdout or stderr.
+    Process,
+    /// Dailies, about the process: that it crashed, started again or stopped.
+    Dailies,
+}
