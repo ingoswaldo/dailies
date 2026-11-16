@@ -2,6 +2,7 @@
 
 pub(crate) mod agent;
 pub(crate) mod config;
+pub(crate) mod env;
 pub(crate) mod logs;
 pub(crate) mod open;
 pub(crate) mod project;
