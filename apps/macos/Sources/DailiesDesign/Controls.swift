@@ -354,6 +354,28 @@ public struct Hairline: View {
     }
 }
 
+/// The prototype's `.later`: a small uppercase tag in a dashed outline, marking what comes
+/// after the macOS MVP.
+public struct LaterTag: View {
+    public init() {}
+
+    public var body: some View {
+        Text("Later")
+            .textCase(.uppercase)
+            .font(.system(size: 10.5, weight: .semibold))
+            .tracking(0.5)
+            .foregroundStyle(Color(.textMuted))
+            .padding(.vertical, 2)
+            .padding(.horizontal, 6)
+            .overlay(
+                RoundedRectangle(cornerRadius: 5)
+                    .strokeBorder(Color(.lineDashed), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+            )
+            .fixedSize()
+            .help("After the macOS MVP")
+    }
+}
+
 /// Which callout box.
 public enum BoxKind: Sendable {
     case warning
@@ -393,6 +415,7 @@ public enum BoxKind: Sendable {
         Text("A card").padding(16).frame(maxWidth: .infinity, alignment: .leading).card()
         Text("A terminal card").padding(16).frame(maxWidth: .infinity, alignment: .leading).terminalCard()
         Text("An info bar").infoBar()
+        LaterTag()
         Hairline()
     }
     .padding(24)
