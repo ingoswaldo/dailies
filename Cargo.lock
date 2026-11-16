@@ -475,6 +475,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "indexmap",
  "nix 0.31.3",
  "rcgen",
  "reflink-copy",
@@ -498,6 +499,7 @@ dependencies = [
 name = "dailies-domain"
 version = "0.1.0"
 dependencies = [
+ "indexmap",
  "insta",
  "serde",
  "syn 3.0.9",

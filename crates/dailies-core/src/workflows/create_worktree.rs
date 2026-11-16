@@ -29,6 +29,7 @@ use dailies_domain::environment::{
 use dailies_domain::naming::{ProjectName, SessionDatabaseName, SessionRef, SessionSlug};
 use dailies_domain::session::{OwnedResource, ResourceKind, SessionId, SetupState};
 use dailies_domain::session_url::SessionHost;
+use indexmap::IndexMap;
 use tokio::net::TcpStream;
 use tokio::sync::oneshot;
 use tracing::{debug, info, warn};
@@ -462,7 +463,7 @@ async fn make_database(
     mode: Option<DatabaseMode>,
     config: &DatabaseConfig,
     env_file: &CheckoutPath,
-    env_values: &BTreeMap<EnvKey, Sourced<Template>>,
+    env_values: &IndexMap<EnvKey, Sourced<Template>>,
     steps: &mut SetupSteps,
 ) -> Result<Option<DatabaseSetup>, SetupError> {
     let SetupOf {
@@ -758,7 +759,7 @@ pub(super) async fn launch(
 struct EnvFile<'a> {
     file: CheckoutPath,
     /// `[env.set]`.
-    set: BTreeMap<EnvKey, Sourced<Template>>,
+    set: IndexMap<EnvKey, Sourced<Template>>,
     database: Option<&'a DatabaseSetup>,
 }
 
@@ -1125,7 +1126,7 @@ async fn set_up_database(
     mode: Option<DatabaseMode>,
     config: &DatabaseConfig,
     env_file: &CheckoutPath,
-    env_values: &BTreeMap<EnvKey, Sourced<Template>>,
+    env_values: &IndexMap<EnvKey, Sourced<Template>>,
 ) -> Result<Option<DatabaseSetup>, SetupError> {
     let Some(mode) = mode else {
         return Ok(None);
@@ -1431,7 +1432,14 @@ async fn rewrite_env_file(
         rendered.insert(key.clone(), value);
     }
     let shown = env.file.to_string();
-    let keys: Vec<String> = rendered.keys().map(ToString::to_string).collect();
+    // In config order, then the keys only the database sets.
+    let keys: Vec<String> = env
+        .set
+        .keys()
+        .filter(|key| rendered.contains_key(*key))
+        .chain(rendered.keys().filter(|key| !env.set.contains_key(*key)))
+        .map(ToString::to_string)
+        .collect();
     match env::rewrite(&values.session.worktree, env.file.clone(), rendered).await? {
         Replaced::Nothing | Replaced::File => match pass {
             Pass::BeforeProcesses => debug!(

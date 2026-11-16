@@ -866,3 +866,25 @@ async fn a_setup_that_fails_between_steps_records_a_failed_step_and_is_not_ready
         other => panic!("no failed step: {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn env_values_come_in_the_order_the_config_sets_them() {
+    let host = TestHost::start().await;
+    let repo = sqlite_project(&host, "shop", "empty", "").await;
+    commit_config(
+        &repo,
+        &sqlite_config("empty", "").replace(
+            "[env.set]\n",
+            "[env.set]\nSESSION_DOMAIN = \"{{domain}}\"\n",
+        ),
+    );
+    host.core()
+        .create_session("shop", "feat-x", &SessionChoices::default())
+        .await
+        .unwrap();
+
+    let env = environment(&host, "shop/feat-x").await.env.unwrap();
+
+    let keys: Vec<&str> = env.values.iter().map(|value| value.key.as_str()).collect();
+    assert_eq!(keys, ["SESSION_DOMAIN", "APP_URL", "DB_DATABASE"]);
+}
