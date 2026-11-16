@@ -2,7 +2,7 @@
 //! processes and takes its route out of the proxy, keeping its worktree, branch, session
 //! database, ports and session URL. Starting runs its `before_start` hooks and its processes
 //! again with the config its worktree has now, each process on the port it had, but not its
-//! agent.
+//! agent. Stopping only its environment, from the Environment tab, leaves its agent running.
 
 use dailies_domain::environment::LifecycleHook;
 use dailies_domain::naming::SessionRef;
@@ -141,21 +141,41 @@ async fn bring_up(
     launch(core, reference, &specs, &routed, &values).await
 }
 
-/// Stops the session `reference` names and returns it. Stopping a session that isn't
-/// running changes nothing.
-pub(crate) async fn stop(core: &Core, reference: &SessionRef) -> Result<SessionRecord, ApiError> {
+/// What a stop stops.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stopping {
+    /// The session: its agent, then its environment.
+    Session,
+    /// Only its environment: its processes and route. Its agent keeps running.
+    Environment,
+}
+
+/// Stops the session `reference` names, or only its environment, as `what` says, and
+/// returns it. Stopping a session that isn't running changes nothing.
+pub(crate) async fn stop(
+    core: &Core,
+    reference: &SessionRef,
+    what: Stopping,
+) -> Result<SessionRecord, ApiError> {
     let _workflow = core.begin_workflow().await?;
     let record = core.record_for(reference, WorktreeCall::Stop).await?;
     let session = &record.row;
     refuse_unless_set_up(reference, session.setup)?;
-    core.stop_agent_of(session.id).await;
+    if what == Stopping::Session {
+        core.stop_agent_of(session.id).await;
+    }
     core.routes.remove(session.host().as_str());
     let processes = core.environments().remove(&session.id);
     if let Some(processes) = processes {
         processes.stop().await;
     }
     record_stopped(core, session.id).await?;
-    info!(session = %reference, "stopped a worktree session");
+    match what {
+        Stopping::Session => info!(session = %reference, "stopped a worktree session"),
+        Stopping::Environment => {
+            info!(session = %reference, "stopped a worktree session's environment");
+        }
+    }
     let record = core.record(reference).await?;
     core.publish_status(&record);
     Ok(record)

@@ -1,5 +1,5 @@
-//! A worktree session's environment while it runs (EN-9): restarting its processes, their
-//! logs, and the events they publish.
+//! A worktree session's environment (EN-9): stopping, starting and restarting it or one of
+//! its processes, their logs, and the events they publish.
 
 use dailies_domain::environment::ProcessName;
 use dailies_domain::events::Event;
@@ -9,7 +9,8 @@ use tracing::warn;
 
 use super::{ApiError, Core, WorktreeCall, parse};
 use crate::view_models::{EventView, LogLineView, LogsView, SessionView};
-use crate::workflows::restart;
+use crate::workflows::process_control::{self, Action};
+use crate::workflows::stop_start::{self, Stopping};
 
 impl Core {
     /// Restarts `process` of the session `reference` (`<project>/<slug>`) names, or every
@@ -23,7 +24,52 @@ impl Core {
         let reference: SessionRef = parse(reference)?;
         let process: Option<ProcessName> = process.map(parse).transpose()?;
         let record = self.record_for(&reference, WorktreeCall::Restart).await?;
-        restart::run(self, &reference, &record, process.as_ref()).await?;
+        process_control::run(self, &reference, &record, process.as_ref(), Action::Restart).await?;
+        Ok(self.view(&record))
+    }
+
+    /// Stops `process` of the session `reference` (`<project>/<slug>`) names, which stays
+    /// down until it is started, restarted, or the environment starts again; or, when
+    /// `process` is `None`, the whole environment: its processes and its route. Its agent
+    /// keeps running either way. A stopped environment stays stopped when the host starts
+    /// again. Stopping what is stopped changes nothing.
+    pub async fn stop_environment(
+        &self,
+        reference: &str,
+        process: Option<&str>,
+    ) -> Result<SessionView, ApiError> {
+        let reference: SessionRef = parse(reference)?;
+        let process: Option<ProcessName> = process.map(parse).transpose()?;
+        let record = match &process {
+            Some(name) => {
+                let record = self.record_for(&reference, WorktreeCall::Stop).await?;
+                process_control::run(self, &reference, &record, Some(name), Action::Stop).await?;
+                record
+            }
+            None => stop_start::stop(self, &reference, Stopping::Environment).await?,
+        };
+        Ok(self.view(&record))
+    }
+
+    /// Starts `process` of the session `reference` names on its own port, when it is down;
+    /// or, when `process` is `None`, the whole environment: its `before_start` hooks, its
+    /// processes and its route, as starting the session does. Never starts its agent.
+    /// Starting what runs changes nothing.
+    pub async fn start_environment(
+        &self,
+        reference: &str,
+        process: Option<&str>,
+    ) -> Result<SessionView, ApiError> {
+        let reference: SessionRef = parse(reference)?;
+        let process: Option<ProcessName> = process.map(parse).transpose()?;
+        let record = match &process {
+            Some(name) => {
+                let record = self.record_for(&reference, WorktreeCall::Start).await?;
+                process_control::run(self, &reference, &record, Some(name), Action::Start).await?;
+                record
+            }
+            None => stop_start::start(self, &reference).await?,
+        };
         Ok(self.view(&record))
     }
 

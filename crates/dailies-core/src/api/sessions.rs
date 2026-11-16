@@ -189,7 +189,7 @@ impl Core {
     /// included. It stays stopped when the host starts again.
     pub async fn stop_session(&self, reference: &str) -> Result<SessionView, ApiError> {
         let reference: SessionRef = parse(reference)?;
-        let record = stop_start::stop(self, &reference).await?;
+        let record = stop_start::stop(self, &reference, stop_start::Stopping::Session).await?;
         Ok(self.view(&record))
     }
 

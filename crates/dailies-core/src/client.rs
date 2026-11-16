@@ -25,8 +25,8 @@ use crate::api::{AgentEdit, ApiError, BeforeDelete, NewAgent, ProjectChoices, Se
 use crate::host::lock::HostInfo;
 use crate::proxy::auth::Token;
 use crate::proxy::control::{
-    self, CreateSession, CreateSingleSession, Cut, LogsQuery, PreviewSession, ProjectRequest,
-    Restart, SetMainCheckoutUrl,
+    self, CreateSession, CreateSingleSession, Cut, LogsQuery, PreviewSession, ProcessChoice,
+    ProjectRequest, SetMainCheckoutUrl,
 };
 use crate::view_models::{
     ActiveSingleView, AddedProjectView, AgentView, ConfigView, CutView, EndedView, LogsView,
@@ -304,8 +304,39 @@ impl ControlClient {
         reference: &str,
         process: Option<&str>,
     ) -> Result<SessionView, ClientError> {
-        let path = format!("{}/restart", session_path(reference)?);
-        let body = Restart {
+        self.process_call(reference, "restart", process)
+    }
+
+    /// Stops `process` of the session `reference` (`<project>/<slug>`) names, which stays
+    /// down until it is started, or its whole environment when `process` is `None`. Its
+    /// agent keeps running.
+    pub fn stop_environment(
+        &self,
+        reference: &str,
+        process: Option<&str>,
+    ) -> Result<SessionView, ClientError> {
+        self.process_call(reference, "environment/stop", process)
+    }
+
+    /// Starts `process` of the session `reference` names, or its whole environment when
+    /// `process` is `None`, as starting the session does but never its agent.
+    pub fn start_environment(
+        &self,
+        reference: &str,
+        process: Option<&str>,
+    ) -> Result<SessionView, ClientError> {
+        self.process_call(reference, "environment/start", process)
+    }
+
+    /// `POST …/<action>` with the process to act on.
+    fn process_call(
+        &self,
+        reference: &str,
+        action: &str,
+        process: Option<&str>,
+    ) -> Result<SessionView, ClientError> {
+        let path = format!("{}/{action}", session_path(reference)?);
+        let body = ProcessChoice {
             process: process.map(process_name).transpose()?,
         };
         self.call(Method::POST, &path, Some(&body))

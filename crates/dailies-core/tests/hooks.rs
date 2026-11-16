@@ -14,7 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use dailies_core::api::{BeforeDelete, ErrorKind, ProjectChoices, SessionChoices};
-use dailies_core::view_models::SessionStatus;
+use dailies_core::view_models::{ProcessView, SessionStatus};
 use support::{TestHost, project, wait_for_file, write};
 
 /// The `.dailies.toml` of a project on SQLite with an empty session database, whose
@@ -153,7 +153,10 @@ before_start = ["echo before_start >> hooks.log"]
     let [session] = host.core().sessions().await.unwrap().try_into().unwrap();
     assert_eq!(session.status, Some(SessionStatus::Failed));
     assert!(
-        session.processes.iter().all(|process| !process.running),
+        session
+            .processes
+            .iter()
+            .all(|process| !process.is_running()),
         "{:?}",
         session.processes
     );
@@ -190,7 +193,10 @@ before_start = ["echo cache is cold; false"]
     let [session] = host.core().sessions().await.unwrap().try_into().unwrap();
     assert_eq!(session.status, Some(SessionStatus::Failed));
     assert!(
-        session.processes.iter().all(|process| !process.running),
+        session
+            .processes
+            .iter()
+            .all(|process| !process.is_running()),
         "{:?}",
         session.processes
     );
@@ -349,7 +355,7 @@ async fn a_failing_before_delete_hook_stops_the_cut_until_it_is_told_to_go_on_wi
     let session = host.core().session("cut-fails/feat-x").await.unwrap();
     assert_eq!(support::owned(&session), support::owned(&created));
     assert!(
-        session.processes.iter().all(|process| process.running),
+        session.processes.iter().all(ProcessView::is_running),
         "the processes were stopped: {:?}",
         session.processes
     );

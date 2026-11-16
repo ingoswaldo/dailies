@@ -300,7 +300,9 @@ impl From<view_models::SessionStatus> for SessionStatus {
 pub struct ProcessView {
     pub name: String,
     pub port: u16,
-    pub running: bool,
+    /// What it runs, with its placeholders filled in; `None` while its environment is down.
+    pub command: Option<String>,
+    pub state: ProcessState,
     pub pid: Option<u32>,
 }
 
@@ -309,8 +311,51 @@ impl From<view_models::ProcessView> for ProcessView {
         Self {
             name: view.name,
             port: view.port,
-            running: view.running,
+            command: view.command,
+            state: view.state.into(),
             pid: view.pid,
+        }
+    }
+}
+
+/// Where one process of an environment is.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum ProcessState {
+    Running,
+    /// It crashed, and starts again on its own in `restart_in_ms`.
+    Crashed {
+        status: String,
+        crashes: u32,
+        restart_in_ms: u64,
+        last_line: Option<String>,
+    },
+    /// Its command wasn't found, so it stays down until it is started.
+    GaveUp {
+        status: String,
+        last_line: Option<String>,
+    },
+    /// Stopped by the user, or because its environment is down.
+    Stopped,
+}
+
+impl From<view_models::ProcessStateView> for ProcessState {
+    fn from(state: view_models::ProcessStateView) -> Self {
+        use view_models::ProcessStateView as Core;
+        match state {
+            Core::Running => Self::Running,
+            Core::Crashed {
+                status,
+                crashes,
+                restart_in_ms,
+                last_line,
+            } => Self::Crashed {
+                status,
+                crashes,
+                restart_in_ms,
+                last_line,
+            },
+            Core::GaveUp { status, last_line } => Self::GaveUp { status, last_line },
+            Core::Stopped => Self::Stopped,
         }
     }
 }

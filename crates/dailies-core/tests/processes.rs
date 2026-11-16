@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use dailies_core::api::{BeforeDelete, ErrorKind, Events, ProjectChoices, SessionChoices};
-use dailies_core::view_models::{EventView, SessionStatus, SessionView};
+use dailies_core::view_models::{EventView, ProcessView, SessionStatus, SessionView};
 use support::{TestHost, commit_all, commit_config, pid_of, write};
 
 /// The `dev:list` of a Laravel 13 app that registers queue listeners and drops `server`
@@ -191,7 +191,10 @@ async fn the_processes_come_from_artisan_dev_list_run_after_the_env_file_names_t
         names(&session),
         ["logs", "queue", "queue-exports", "server", "vite"]
     );
-    assert!(session.processes.iter().all(|p| p.running), "{session:?}");
+    assert!(
+        session.processes.iter().all(ProcessView::is_running),
+        "{session:?}"
+    );
     assert_eq!(session.status, Some(SessionStatus::Running));
     let server = port_of(&session, "server");
     let page = host.get("feat-x.shop.localhost").await;
@@ -462,7 +465,7 @@ async fn a_process_killed_from_outside_starts_again_and_both_are_events() {
         i32::try_from(restarted).unwrap()
     );
     assert_ne!(pid_of(&session, "worker"), first);
-    assert!(session.processes[0].running);
+    assert!(session.processes[0].is_running());
     assert!(!support::process_exists(first));
 }
 
@@ -568,7 +571,7 @@ async fn a_process_whose_command_is_not_found_is_given_up_on_until_it_is_restart
         "{problem}"
     );
     assert!(problem.contains("run.sh"), "{problem}");
-    assert!(!down.processes[0].running);
+    assert!(!down.processes[0].is_running());
     let logs = host
         .core()
         .logs("missing/feat-x", Some("worker"), None)
@@ -592,7 +595,7 @@ async fn a_process_whose_command_is_not_found_is_given_up_on_until_it_is_restart
 
     assert_eq!(back.status, Some(SessionStatus::Running));
     assert_eq!(back.problem, None);
-    assert!(back.processes[0].running);
+    assert!(back.processes[0].is_running());
 }
 
 /// The processes `pid` started, and the ones they started, from `ps`.

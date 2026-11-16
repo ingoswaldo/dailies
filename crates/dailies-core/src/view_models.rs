@@ -3,6 +3,7 @@
 
 mod overview;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use dailies_agents::runner::AgentRunner;
@@ -21,7 +22,7 @@ use dailies_domain::session::{self, OwnedResource, ResourceKind, SetupState};
 use dailies_domain::session_url::SessionHost;
 use serde::{Deserialize, Serialize};
 
-use crate::procs::{Crash, LineSource, LogLine, ProcessGroup};
+use crate::procs::{Crash, LineSource, LogLine, ProcessGroup, ProcessState};
 use crate::store::{ProjectRow, SessionAgent, SessionRecord, SingleRow};
 
 pub use overview::*;
@@ -226,15 +227,7 @@ impl SessionView {
                 .or_else(|| row.broken.clone())
                 .or_else(|| crash_report(&crashes)),
             url,
-            processes: ports
-                .iter()
-                .map(|(name, port)| ProcessView {
-                    name: name.to_string(),
-                    port: *port,
-                    running: environment.is_some_and(|group| group.is_running(name.as_str())),
-                    pid: environment.and_then(|group| group.pid(name.as_str())),
-                })
-                .collect(),
+            processes: process_views(ports, environment),
             owned: owned.iter().map(OwnedView::from).collect(),
             agent: row
                 .agent
@@ -272,6 +265,38 @@ impl SessionView {
     pub fn reference(&self) -> String {
         format!("{}/{}", self.project, self.slug)
     }
+}
+
+/// Each process of a session with `ports`, whose processes run in `environment` when its
+/// environment is up: in the order they started, then any the environment doesn't run, by
+/// name.
+pub(crate) fn process_views(
+    ports: &BTreeMap<ProcessName, u16>,
+    environment: Option<&ProcessGroup>,
+) -> Vec<ProcessView> {
+    let mut views: Vec<ProcessView> = environment
+        .into_iter()
+        .flat_map(ProcessGroup::processes)
+        .map(|process| ProcessView {
+            name: process.name().to_string(),
+            port: process.port(),
+            command: Some(process.command().to_owned()),
+            state: ProcessStateView::from(process.state()),
+            pid: process.pid(),
+        })
+        .collect();
+    for (name, port) in ports {
+        if !views.iter().any(|view| view.name == name.as_str()) {
+            views.push(ProcessView {
+                name: name.to_string(),
+                port: *port,
+                command: None,
+                state: ProcessStateView::Stopped,
+                pid: None,
+            });
+        }
+    }
+    views
 }
 
 /// Where the session `record` holds is in its life, with its processes in `environment`
@@ -538,9 +563,78 @@ pub struct QuitView {
 pub struct ProcessView {
     pub name: String,
     pub port: u16,
-    pub running: bool,
+    /// What it runs, with its placeholders filled in; `None` while its environment is down.
+    #[serde(default)]
+    pub command: Option<String>,
+    pub state: ProcessStateView,
     /// The process's id while it runs.
     pub pid: Option<u32>,
+}
+
+impl ProcessView {
+    pub fn is_running(&self) -> bool {
+        self.state == ProcessStateView::Running
+    }
+}
+
+/// Where one process of an environment is (the glossary's process state).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum ProcessStateView {
+    Running,
+    /// It crashed, and starts again on its own in `restart_in_ms`. `crashes` counts its
+    /// crashes in a row; `last_line` is the last line it wrote.
+    Crashed {
+        status: String,
+        crashes: u32,
+        restart_in_ms: u64,
+        last_line: Option<String>,
+    },
+    /// Its command wasn't found, so it stays down until it is started.
+    GaveUp {
+        status: String,
+        last_line: Option<String>,
+    },
+    /// Stopped by the user, or because its environment is down.
+    Stopped,
+}
+
+impl ProcessStateView {
+    /// `running`, `crashed`, `gave up` or `stopped`.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Crashed { .. } => "crashed",
+            Self::GaveUp { .. } => "gave up",
+            Self::Stopped => "stopped",
+        }
+    }
+}
+
+impl From<ProcessState> for ProcessStateView {
+    fn from(state: ProcessState) -> Self {
+        match state {
+            ProcessState::Running { .. } => Self::Running,
+            ProcessState::Crashed {
+                status,
+                crashes,
+                restart_in,
+                last_line,
+            } => Self::Crashed {
+                status,
+                crashes,
+                restart_in_ms: millis(restart_in),
+                last_line,
+            },
+            ProcessState::GaveUp { status, last_line } => Self::GaveUp { status, last_line },
+            ProcessState::Stopped => Self::Stopped,
+        }
+    }
+}
+
+/// `duration` in whole milliseconds.
+fn millis(duration: std::time::Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// Something that happened in the host (EN-9), as [`Core::subscribe`](crate::api::Core::subscribe)
@@ -680,7 +774,7 @@ impl From<ProcessEvent> for EventView {
                 process,
                 status,
                 crashes,
-                restart_in_ms: u64::try_from(restart_in.as_millis()).unwrap_or(u64::MAX),
+                restart_in_ms: millis(restart_in),
             },
             ProcessChange::GaveUp { status } => Self::ProcessGaveUp {
                 session,
