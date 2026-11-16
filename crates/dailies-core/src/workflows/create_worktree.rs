@@ -46,7 +46,6 @@ use crate::procs::{self, CommandError, Listed, Process, ProcessGroup, SourceErro
 use crate::proxy::ca::{CaError, TlsFiles};
 use crate::store::{DatabaseDetails, NewSession, SessionRecord, SessionRow, StoreError};
 use crate::workflows::OUTPUT_SHOWN;
-use crate::workflows::agent;
 use crate::workflows::database::{self, ReadConnectionError};
 use crate::workflows::hooks::{self, HookError};
 use crate::workflows::session_branch::{self, Checkout};
@@ -56,6 +55,7 @@ use crate::workflows::setup_steps::{
 };
 use crate::workflows::show_config::config_failed;
 use crate::workflows::values::{SessionValues, path_name};
+use crate::workflows::{agent, changes};
 
 /// The process the session URL routes to when the config's `[proxy] process` names none
 /// (EN-5).
@@ -410,6 +410,7 @@ async fn make_worktree(
         path_name(&session.worktree),
     )
     .await?;
+    changes::start_watching(core, changes::Checkout::of_worktree(session)).await;
     steps
         .done(core, done, &format!("{worktree_shown} {place}"))
         .await;

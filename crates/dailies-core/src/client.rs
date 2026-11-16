@@ -25,13 +25,13 @@ use crate::api::{AgentEdit, ApiError, BeforeDelete, NewAgent, ProjectChoices, Se
 use crate::host::lock::HostInfo;
 use crate::proxy::auth::Token;
 use crate::proxy::control::{
-    self, CreateSession, CreateSingleSession, Cut, LogsQuery, PreviewSession, ProcessChoice,
-    ProjectRequest, SetMainCheckoutUrl,
+    self, CommitRequest, CreateSession, CreateSingleSession, Cut, DiffRequest, DiscardRequest,
+    FilesChoice, LogsQuery, PreviewSession, ProcessChoice, ProjectRequest, SetMainCheckoutUrl,
 };
 use crate::view_models::{
-    ActiveSingleView, AddedProjectView, AgentView, ConfigView, CutView, EndedView, EnvironmentView,
-    LogsView, LossesView, OverviewView, ProjectPreviewView, ProjectView, QuitView,
-    SessionPreviewView, SessionView, TrustView,
+    ActiveSingleView, AddedProjectView, AgentView, ChangesKindView, ChangesView, CommittedView,
+    ConfigView, CutView, DiffView, EndedView, EnvironmentView, LogsView, LossesView, OverviewView,
+    ProjectPreviewView, ProjectView, QuitView, SessionPreviewView, SessionView, TrustView,
 };
 
 /// `path` made absolute against this process's current directory, not the host's.
@@ -368,6 +368,81 @@ impl ControlClient {
         let query = LogsQuery { process, after };
         let path = format!("{}/logs{}", session_path(reference)?, query.to_query());
         self.call(Method::GET, &path, None::<&()>)
+    }
+
+    /// The `view` of the changes of the session `reference` names (RV-1).
+    pub fn changes(
+        &self,
+        reference: &str,
+        view: ChangesKindView,
+    ) -> Result<ChangesView, ClientError> {
+        let path = format!(
+            "{}/changes{}",
+            session_path(reference)?,
+            control::changes_query(view)
+        );
+        self.call(Method::GET, &path, None::<&()>)
+    }
+
+    /// The diff of `file`, which the `view` of the changes of the session `reference` names
+    /// lists.
+    pub fn file_diff(
+        &self,
+        reference: &str,
+        view: ChangesKindView,
+        file: &str,
+    ) -> Result<DiffView, ClientError> {
+        let body = DiffRequest {
+            view,
+            path: file.to_owned(),
+        };
+        self.changes_call(reference, "diff", &body)
+    }
+
+    /// Stages `paths` of the uncommitted changes of the session `reference` names, or all of
+    /// them when `None` (RV-2).
+    pub fn stage(&self, reference: &str, paths: Option<&[String]>) -> Result<(), ClientError> {
+        let body = FilesChoice {
+            paths: paths.map(<[String]>::to_vec),
+        };
+        self.changes_call(reference, "stage", &body)
+    }
+
+    /// Takes `paths` of the uncommitted changes of the session `reference` names, or all of
+    /// them when `None`, out of the index.
+    pub fn unstage(&self, reference: &str, paths: Option<&[String]>) -> Result<(), ClientError> {
+        let body = FilesChoice {
+            paths: paths.map(<[String]>::to_vec),
+        };
+        self.changes_call(reference, "unstage", &body)
+    }
+
+    /// Returns `paths` of the uncommitted changes of the session `reference` names to
+    /// `HEAD`. It can't be undone.
+    pub fn discard(&self, reference: &str, paths: &[String]) -> Result<(), ClientError> {
+        let body = DiscardRequest {
+            paths: paths.to_vec(),
+        };
+        self.changes_call(reference, "discard", &body)
+    }
+
+    /// Commits what is staged in the checkout of the session `reference` names.
+    pub fn commit(&self, reference: &str, message: &str) -> Result<CommittedView, ClientError> {
+        let body = CommitRequest {
+            message: message.to_owned(),
+        };
+        self.changes_call(reference, "commit", &body)
+    }
+
+    /// `POST …/changes/<action>` with `body`.
+    fn changes_call<T: DeserializeOwned, B: Serialize>(
+        &self,
+        reference: &str,
+        action: &str,
+        body: &B,
+    ) -> Result<T, ClientError> {
+        let path = format!("{}/changes/{action}", session_path(reference)?);
+        self.call(Method::POST, &path, Some(body))
     }
 
     fn call<T, B>(&self, method: Method, path: &str, body: Option<&B>) -> Result<T, ClientError>

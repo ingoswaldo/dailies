@@ -52,6 +52,12 @@ enum Command {
     /// values and setup. Stopping or starting it leaves the session's agent running.
     #[command(subcommand)]
     Env(EnvCommand),
+    /// Review a session's changes: its uncommitted changes, or a worktree session's branch
+    /// changes against its base branch, each file's diff, and staging, discarding and
+    /// committing its uncommitted changes. A single session's changes are in the main
+    /// checkout, on its current branch.
+    #[command(subcommand)]
+    Changes(ChangesCommand),
     /// Print the output of a session's processes, each line after its process's name. Dailies
     /// keeps the last 2,000 lines of each process while its session runs; its own notes about
     /// a process (it crashed, started again or stopped) start with [dailies].
@@ -263,6 +269,74 @@ enum EnvCommand {
 }
 
 #[derive(Debug, Subcommand)]
+enum ChangesCommand {
+    /// List the changed files: each one's kind (M, A, D, R or U for untracked), staging
+    /// state, path and lines added and removed, then the totals. With --branch, the branch
+    /// changes and the commits on the branch.
+    List {
+        /// The session, as <project>/<slug>.
+        session: String,
+        /// The branch changes since the branch split from its base branch, uncommitted
+        /// work included, instead of the uncommitted changes.
+        #[arg(long)]
+        branch: bool,
+    },
+    /// Print one changed file's diff.
+    Diff {
+        /// The session, as <project>/<slug>.
+        session: String,
+        /// The file, as `changes list` shows it.
+        file: String,
+        /// Its diff in the branch changes instead of the uncommitted changes.
+        #[arg(long)]
+        branch: bool,
+    },
+    /// Stage changed files, or all of them.
+    Stage {
+        /// The session, as <project>/<slug>.
+        session: String,
+        /// The files, as `changes list` shows them.
+        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        files: Vec<String>,
+        /// Every changed file.
+        #[arg(long)]
+        all: bool,
+    },
+    /// Unstage changed files, or all of them, leaving the files as they are.
+    Unstage {
+        /// The session, as <project>/<slug>.
+        session: String,
+        /// The files, as `changes list` shows them.
+        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        files: Vec<String>,
+        /// Every changed file.
+        #[arg(long)]
+        all: bool,
+    },
+    /// Return changed files to their last commit, which can't be undone: an untracked or
+    /// new file is deleted, a rename goes back to its old path.
+    Discard {
+        /// The session, as <project>/<slug>.
+        session: String,
+        /// The files, as `changes list` shows them.
+        #[arg(required = true)]
+        files: Vec<String>,
+        /// Don't ask for confirmation.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Commit the staged changes on the session's branch, running the repository's git
+    /// hooks, as your git identity.
+    Commit {
+        /// The session, as <project>/<slug>.
+        session: String,
+        /// The commit message.
+        #[arg(long, short)]
+        message: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 enum SessionAgentCommand {
     /// Start the session's agent with its agent definition as it is now, without the first
     /// prompt once it has launched before. A session whose setup failed starts it anyway.
@@ -391,6 +465,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             commands::session::restart(&session, process.as_deref())
         }
         Command::Env(command) => env(command),
+        Command::Changes(command) => changes(command),
         Command::Agent(AgentCommand::List) => commands::agent::list(),
         Command::Agent(AgentCommand::Add {
             name,
@@ -439,6 +514,36 @@ fn env(command: EnvCommand) -> anyhow::Result<()> {
         }
         EnvCommand::Restart { session, process } => {
             commands::env::restart(&session, process.as_deref())
+        }
+    }
+}
+
+/// `dailies changes …`.
+fn changes(command: ChangesCommand) -> anyhow::Result<()> {
+    match command {
+        ChangesCommand::List { session, branch } => commands::changes::list(&session, branch),
+        ChangesCommand::Diff {
+            session,
+            file,
+            branch,
+        } => commands::changes::diff(&session, &file, branch),
+        ChangesCommand::Stage {
+            session,
+            files,
+            all,
+        } => commands::changes::stage(&session, &files, all),
+        ChangesCommand::Unstage {
+            session,
+            files,
+            all,
+        } => commands::changes::unstage(&session, &files, all),
+        ChangesCommand::Discard {
+            session,
+            files,
+            yes,
+        } => commands::changes::discard(&session, &files, yes),
+        ChangesCommand::Commit { session, message } => {
+            commands::changes::commit(&session, &message)
         }
     }
 }

@@ -24,6 +24,7 @@ use crate::git::{self, GitError};
 use crate::host::env::HostEnv;
 use crate::proxy::ca::CaError;
 use crate::store::{SessionRecord, SessionRow, StoreError};
+use crate::workflows::changes;
 use crate::workflows::database::{self, ReadConnectionError};
 use crate::workflows::hooks::{self, HookError};
 use crate::workflows::session_branch;
@@ -171,6 +172,7 @@ pub(crate) async fn run(
     }
 
     core.stop_agent_of(session.id).await;
+    changes::stop_watching(core, session.id);
     let processes = core.environments().remove(&session.id);
     if let Some(processes) = processes {
         processes.stop().await;

@@ -27,6 +27,7 @@ use super::auth::{self, Token};
 use crate::api::{
     AgentEdit, ApiError, BeforeDelete, Core, ErrorKind, NewAgent, ProjectChoices, SessionChoices,
 };
+use crate::view_models::{ChangesKindView, UnknownChangesKind};
 
 /// The largest request body the endpoint reads, except on the hook route.
 const MAX_BODY_BYTES: usize = 64 * 1024;
@@ -88,7 +89,9 @@ pub(crate) const SINGLE_SESSIONS: &str = "/v1/single-sessions";
 /// its processes; `POST …/environment/stop` and `…/environment/start` stop and start its
 /// environment or one process, leaving its agent alone; `GET …/logs` reads their logs;
 /// `GET …/environment` shows its environment and `GET …/database-url` its session
-/// database's connection URL; `POST …/end` ends a single session.
+/// database's connection URL; `POST …/end` ends a single session; `GET …/changes` shows its
+/// changes, `POST …/changes/diff` one file's diff, and `POST …/changes/stage`, `…/unstage`,
+/// `…/discard` and `…/commit` act on its uncommitted changes.
 pub(crate) fn session_path(project: &str, slug: &str) -> String {
     format!("{SESSIONS}/{project}/{slug}")
 }
@@ -162,6 +165,58 @@ pub(crate) struct Cut {
 pub(crate) struct ProcessChoice {
     /// The process to act on; every process, or the whole environment, when `None`.
     pub(crate) process: Option<String>,
+}
+
+/// The query of `GET …/changes`: `?view=uncommitted` or `?view=branch`, uncommitted when
+/// it is left out.
+pub(crate) fn changes_query(view: ChangesKindView) -> String {
+    format!("?view={}", view.as_str())
+}
+
+fn parse_changes_query(query: Option<&str>) -> Result<ChangesKindView, ApiError> {
+    let mut view = ChangesKindView::Uncommitted;
+    for pair in query
+        .unwrap_or_default()
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+    {
+        match pair.split_once('=') {
+            Some(("view", text)) => {
+                view = text
+                    .parse()
+                    .map_err(|error: UnknownChangesKind| ApiError::invalid(error.to_string()))?;
+            }
+            _ => return Err(ApiError::invalid(format!("unknown query `{pair}`"))),
+        }
+    }
+    Ok(view)
+}
+
+/// The body of `POST …/changes/diff`: a file one view lists. Paths go in the body, so they
+/// never need escaping in a URL.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct DiffRequest {
+    pub(crate) view: ChangesKindView,
+    pub(crate) path: String,
+}
+
+/// The body of `POST …/changes/stage` and `…/unstage`: the files, or every one when `None`.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct FilesChoice {
+    #[serde(default)]
+    pub(crate) paths: Option<Vec<String>>,
+}
+
+/// The body of `POST …/changes/discard`.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct DiscardRequest {
+    pub(crate) paths: Vec<String>,
+}
+
+/// The body of `POST …/changes/commit`.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct CommitRequest {
+    pub(crate) message: String,
 }
 
 /// The query of `GET …/logs`: `?process=<name>&after=<number>`, both optional. Process names
@@ -326,6 +381,18 @@ async fn handle(request: Request<Incoming>, token: &Token, core: &Core) -> Respo
                 Err(failure) => error(&failure),
             }
         }
+        (&Method::GET, ["v1", "sessions", project, slug, "changes"]) => {
+            match parse_changes_query(parts.uri.query()) {
+                Ok(view) => reply(
+                    StatusCode::OK,
+                    core.changes(&format!("{project}/{slug}"), view).await,
+                ),
+                Err(failure) => error(&failure),
+            }
+        }
+        (&Method::POST, ["v1", "sessions", project, slug, "changes", action]) => {
+            changes_action(action, &format!("{project}/{slug}"), body, core).await
+        }
         (&Method::POST, ["v1", "sessions", project, slug, action @ ..]) => {
             session_action(action, &format!("{project}/{slug}"), body, core).await
         }
@@ -442,6 +509,54 @@ async fn session_action(
         ))),
     };
     reply(StatusCode::OK, result)
+}
+
+/// `POST /v1/sessions/<project>/<slug>/changes/<action>`: a file's diff, and the actions on
+/// uncommitted changes.
+async fn changes_action(
+    action: &str,
+    reference: &str,
+    body: Incoming,
+    core: &Core,
+) -> Response<Full<Bytes>> {
+    match action {
+        "diff" => match read_json::<DiffRequest>(body).await {
+            Ok(diff) => reply(
+                StatusCode::OK,
+                core.file_diff(reference, diff.view, &diff.path).await,
+            ),
+            Err(failure) => error(&failure),
+        },
+        "stage" | "unstage" => match read_json::<FilesChoice>(body).await {
+            Ok(choice) => {
+                let paths = choice.paths.as_deref();
+                let result = if action == "stage" {
+                    core.stage(reference, paths).await
+                } else {
+                    core.unstage(reference, paths).await
+                };
+                reply(StatusCode::OK, result)
+            }
+            Err(failure) => error(&failure),
+        },
+        "discard" => match read_json::<DiscardRequest>(body).await {
+            Ok(discard) => reply(
+                StatusCode::OK,
+                core.discard(reference, &discard.paths).await,
+            ),
+            Err(failure) => error(&failure),
+        },
+        "commit" => match read_json::<CommitRequest>(body).await {
+            Ok(commit) => reply(
+                StatusCode::OK,
+                core.commit(reference, &commit.message).await,
+            ),
+            Err(failure) => error(&failure),
+        },
+        _ => error(&ApiError::not_found(format!(
+            "the control endpoint has no POST {SESSIONS}/{reference}/changes/{action}"
+        ))),
+    }
 }
 
 /// The session `<project>/<slug>` when `request` is `POST …/<project>/<slug>/agent/hook`.
@@ -618,6 +733,23 @@ mod tests {
             let text = query.to_query();
             let parsed = LogsQuery::parse(text.strip_prefix('?')).unwrap();
             assert_eq!(parsed, query, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_changes_query_reads_back_as_its_view_and_defaults_to_uncommitted() {
+        for view in [ChangesKindView::Uncommitted, ChangesKindView::Branch] {
+            let query = changes_query(view);
+            assert_eq!(
+                parse_changes_query(query.strip_prefix('?')),
+                Ok(view),
+                "{query}"
+            );
+        }
+        assert_eq!(parse_changes_query(None), Ok(ChangesKindView::Uncommitted));
+        for query in ["view=staged", "files=all"] {
+            let error = parse_changes_query(Some(query)).unwrap_err();
+            assert_eq!(error.kind, ErrorKind::Invalid, "{query}");
         }
     }
 

@@ -3,6 +3,7 @@
 
 pub(crate) mod add_project;
 pub(crate) mod agent;
+pub(crate) mod changes;
 pub(crate) mod create_single;
 pub(crate) mod create_worktree;
 pub(crate) mod cut;

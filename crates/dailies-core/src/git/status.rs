@@ -4,7 +4,8 @@ use std::path::Path;
 
 use dailies_domain::policies::destructive::Commit;
 
-use super::{GitError, HostEnv, branch_exists, git, git_untrimmed};
+use super::changes::{LoggedCommit, log};
+use super::{GitError, HostEnv, branch_exists, git_untrimmed};
 
 /// The commits on `branch` that `base` doesn't have, newest first. When `base` no longer
 /// exists, the commits no other local branch has.
@@ -14,37 +15,38 @@ pub(crate) async fn unmerged_commits(
     branch: &str,
     base: &str,
 ) -> Result<Vec<Commit>, GitError> {
-    let format = "--format=%h%x00%s";
+    Ok(unmerged_log(host_env, repo, branch, base)
+        .await?
+        .into_iter()
+        .map(|commit| Commit {
+            id: commit.id,
+            subject: commit.subject,
+        })
+        .collect())
+}
+
+/// [`unmerged_commits`], with who made each commit and when: the commits on a worktree
+/// session's branch that the Changes tab lists.
+pub(crate) async fn unmerged_log(
+    host_env: &HostEnv,
+    repo: &Path,
+    branch: &str,
+    base: &str,
+) -> Result<Vec<LoggedCommit>, GitError> {
     let branch_ref = format!("refs/heads/{branch}");
-    let log = if branch_exists(host_env, repo, base).await? {
+    if branch_exists(host_env, repo, base).await? {
         let range = format!("refs/heads/{base}..{branch_ref}");
-        git(host_env, repo, ["log", format, range.as_str(), "--"]).await?
+        log(host_env, repo, &[range.as_str()]).await
     } else {
         // Relative to refs/heads, as --branches wants it; a branch name has no glob characters.
         let others = format!("--exclude={branch}");
-        git(
+        log(
             host_env,
             repo,
-            [
-                "log",
-                format,
-                branch_ref.as_str(),
-                "--not",
-                others.as_str(),
-                "--branches",
-                "--",
-            ],
+            &[branch_ref.as_str(), "--not", others.as_str(), "--branches"],
         )
-        .await?
-    };
-    Ok(log
-        .lines()
-        .filter_map(|line| line.split_once('\0'))
-        .map(|(id, subject)| Commit {
-            id: id.to_owned(),
-            subject: subject.to_owned(),
-        })
-        .collect())
+        .await
+    }
 }
 
 /// The files in the worktree at `worktree` whose changes aren't committed, staged or not,

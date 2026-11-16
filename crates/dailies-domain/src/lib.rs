@@ -6,6 +6,7 @@
 //! runtime.
 
 pub mod agent;
+pub mod changes;
 pub mod checkout_path;
 pub mod config;
 pub mod database;

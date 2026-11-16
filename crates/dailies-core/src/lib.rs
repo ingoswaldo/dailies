@@ -22,6 +22,7 @@ mod proxy;
 mod session_events;
 mod store;
 pub mod view_models;
+mod watch;
 mod workflows;
 
 pub use home::{DailiesHome, HomeError};

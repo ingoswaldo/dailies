@@ -98,6 +98,14 @@ _Avoid_: stage, phase
 Commands from `[hooks]` that Dailies runs in a worktree session's worktree at a point of its life: `after_create`, `before_start` or `before_delete`.
 _Avoid_: agent hook (an agent's own hooks, which report its agent state), script
 
+**Uncommitted changes**:
+What a session's checkout holds that isn't committed yet: staged, unstaged and untracked files, ignored files left out.
+_Avoid_: working changes, dirty files
+
+**Branch changes**:
+Everything a worktree session's branch changes against its base branch since they split, uncommitted changes included: what Keep would merge.
+_Avoid_: branch diff, PR diff
+
 **Overlap**:
 Two open sessions of the same project have changed the same file. A warning, not a git merge conflict.
 _Avoid_: conflict (reserved for git merge conflicts)

@@ -39,6 +39,9 @@ reflink-copy = "0.1.32"
 # `[env.set]` in the order the config writes it, so the env values Dailies writes are
 # listed that way. toml's `preserve_order` reads tables in document order.
 indexmap = { version = "2.14.2", features = ["serde"] }
+# Watches each session's checkout for the Changes tab's live updates (RV-1): FSEvents on
+# macOS, inotify on Linux, so CI tests it too.
+notify = "8.2.2"
 # The pseudo-terminal each session's agent runs in (AG-2), from WezTerm.
 portable-pty = "0.9.0"
 # The SHA-256 fingerprint that names the CA in the macOS keychain. Already built for rustls.

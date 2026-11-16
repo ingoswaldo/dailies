@@ -8,6 +8,7 @@ use tracing::info;
 use crate::api::ApiError;
 use crate::app::Core;
 use crate::store::{SessionEntry, SingleRow};
+use crate::workflows::changes;
 
 /// Ends the single session `reference` names, and returns it as it was.
 pub(crate) async fn run(core: &Core, reference: &SessionRef) -> Result<SingleRow, ApiError> {
@@ -22,6 +23,7 @@ pub(crate) async fn run(core: &Core, reference: &SessionRef) -> Result<SingleRow
         }
     };
     core.stop_agent_of(row.id).await;
+    changes::stop_watching(core, row.id);
     let id = row.id;
     core.store
         .run(move |store| store.delete_session(id))

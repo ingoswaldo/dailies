@@ -1,6 +1,6 @@
 //! The host (ADR-0001): the one process that runs the core. It holds the host lock, opens
-//! the store, restores the sessions that were running when the last host stopped (SE-7),
-//! and runs the proxy and the control endpoint until it is told to stop.
+//! the store, watches each session's checkout for its changes (RV-1), restores the sessions
+//! that were running when the last host stopped (SE-7), and runs the proxy and the control endpoint until it is told to stop.
 
 pub(crate) mod env;
 pub(crate) mod lock;
@@ -27,7 +27,7 @@ use crate::proxy::control::ControlServer;
 use crate::proxy::{Proxy, Redirect, Routes};
 use crate::session_events;
 use crate::store::{SharedStore, Store, StoreError};
-use crate::workflows::restore;
+use crate::workflows::{changes, restore};
 use crate::{DailiesHome, HomeError};
 
 /// The port the proxy serves session URLs on over HTTPS, unless told otherwise (EN-6).
@@ -143,11 +143,14 @@ impl Host {
             proxy: proxy_addr,
         })
         .map_err(HostError::Prepare)?;
+        let watching = Arc::clone(&core);
         let tasks = vec![
             tokio::spawn(proxy.run()),
             tokio::spawn(redirect.run()),
             tokio::spawn(control.run(Arc::clone(&core))),
             tokio::spawn(session_events::watch(Arc::clone(&core))),
+            // Beside restoring, so neither waits for the other.
+            tokio::spawn(async move { changes::watch_all(&watching).await }),
         ];
         info!(proxy = %proxy_addr, http = %http_addr, control = %control_addr, "the Dailies host is running");
         // In the background, so the host answers, and can stop, while sessions start.

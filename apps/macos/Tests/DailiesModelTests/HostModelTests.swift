@@ -98,6 +98,85 @@ private func session(_ project: String, _ slug: String) -> SessionView {
         owned: [], agent: nil)
 }
 
+@MainActor
+final class ChangesModelTests: XCTestCase {
+    func testAChangesUpdatedEventKeepsTheCountsAndAsksTheTabToReadAgain() async throws {
+        let model = HostModel()
+        try await model.run(FakeCore(sessions: [session("shop", "checkout")]))
+
+        model.handle(.changesUpdated(session: "shop/checkout", uncommitted: 4, branch: 12))
+
+        XCTAssertEqual(model.changeCounts["shop/checkout"], ChangeCounts(uncommitted: 4, branch: 12))
+        XCTAssertEqual(model.changesRevisions["shop/checkout"], 1)
+        XCTAssertNil(model.environmentRevisions["shop/checkout"])
+    }
+
+    func testAWorktreeSessionStartsOnItsBranchChangesAndKeepsTheViewChosen() async throws {
+        let model = HostModel()
+        let worktree = session("shop", "checkout")
+        var single = session("shop", "on-main")
+        single.mode = .single
+
+        XCTAssertEqual(model.changesKind(of: worktree), .branch)
+        XCTAssertEqual(model.changesKind(of: single), .uncommitted)
+        model.setChangesKind(.uncommitted, of: worktree)
+        XCTAssertEqual(model.changesKind(of: worktree), .uncommitted)
+    }
+
+    func testTheBadgeCountsTheFilesOfTheViewShown() async throws {
+        let model = HostModel()
+        let worktree = session("shop", "checkout")
+        model.handle(.changesUpdated(session: "shop/checkout", uncommitted: 4, branch: 12))
+
+        XCTAssertEqual(model.changeCount(of: worktree), 12)
+        model.setChangesKind(.uncommitted, of: worktree)
+        XCTAssertEqual(model.changeCount(of: worktree), 4)
+    }
+
+    func testReadingTheChangesKeepsTheirCounts() async throws {
+        let core = FakeCore(sessions: [session("shop", "checkout")])
+        core.changes = changesView(files: ["a.txt"], uncommitted: 1, branch: 3)
+        let model = HostModel()
+        try await model.run(core)
+
+        _ = try await model.changes(of: "shop/checkout", view: .branch)
+
+        XCTAssertEqual(model.changeCounts["shop/checkout"], ChangeCounts(uncommitted: 1, branch: 3))
+    }
+
+    func testStagingCallsTheCoreAndReadsTheChangesAgain() async throws {
+        let core = FakeCore(sessions: [session("shop", "checkout")])
+        let model = HostModel()
+        try await model.run(core)
+
+        try await model.stage(in: "shop/checkout", paths: ["a.txt"])
+        try await model.unstage(in: "shop/checkout", paths: nil)
+
+        XCTAssertEqual(core.calls, ["stage shop/checkout [\"a.txt\"]", "unstage shop/checkout all"])
+        XCTAssertEqual(model.changesRevisions["shop/checkout"], 2)
+    }
+
+    func testTheSelectedFileStaysWhileListedAndMovesToTheFirstOnceGone() {
+        XCTAssertEqual(ChangesSelection.keeping("b.txt", in: ["a.txt", "b.txt"]), "b.txt")
+        XCTAssertEqual(ChangesSelection.keeping("gone.txt", in: ["a.txt", "b.txt"]), "a.txt")
+        XCTAssertEqual(ChangesSelection.keeping(nil, in: ["a.txt"]), "a.txt")
+        XCTAssertNil(ChangesSelection.keeping("a.txt", in: []))
+    }
+}
+
+/// A view of changes listing `files`.
+private func changesView(files: [String], uncommitted: UInt32, branch: UInt32?) -> ChangesView {
+    ChangesView(
+        session: "shop/checkout", view: .branch, baseBranch: "main",
+        files: files.map {
+            ChangedFileView(
+                path: $0, oldPath: nil, kind: .modified, letter: "M", added: 1, removed: 0, binary: false,
+                staging: nil, discard: nil)
+        },
+        added: 1, removed: 0, uncommittedCount: uncommitted, branchCount: branch, stagedCount: 0, commits: [],
+        live: true, problem: nil)
+}
+
 /// A project of the overview with a row for each of `rows`.
 private func project(_ name: String, rows: [String]) -> ProjectOverviewView {
     ProjectOverviewView(
@@ -115,6 +194,9 @@ private func project(_ name: String, rows: [String]) -> ProjectOverviewView {
 private final class FakeCore: DailiesCoreProtocol, @unchecked Sendable {
     var sessions: [SessionView]
     var projects: [ProjectOverviewView]
+    var changes: ChangesView?
+    /// The changes actions called, in order.
+    var calls: [String] = []
 
     init(sessions: [SessionView], projects: [ProjectOverviewView] = []) {
         self.sessions = sessions
@@ -149,6 +231,19 @@ private final class FakeCore: DailiesCoreProtocol, @unchecked Sendable {
     func startEnvironment(session: String, process: String?) async throws -> SessionView { unused() }
     func restart(session: String, process: String?) async throws -> SessionView { unused() }
     func databaseUrl(session: String) async throws -> String { unused() }
+    func changes(session: String, view: ChangesKind) async throws -> ChangesView {
+        guard let changes else { unused() }
+        return changes
+    }
+    func fileDiff(session: String, view: ChangesKind, path: String) async throws -> DiffView { unused() }
+    func stage(session: String, paths: [String]?) async throws {
+        calls.append("stage \(session) \(paths.map { "\($0)" } ?? "all")")
+    }
+    func unstage(session: String, paths: [String]?) async throws {
+        calls.append("unstage \(session) \(paths.map { "\($0)" } ?? "all")")
+    }
+    func discard(session: String, paths: [String]) async throws { unused() }
+    func commit(session: String, message: String) async throws -> CommittedView { unused() }
     func attachLogs(session: String, process: String?, listener: LogListener) async throws -> LogStream {
         unused()
     }

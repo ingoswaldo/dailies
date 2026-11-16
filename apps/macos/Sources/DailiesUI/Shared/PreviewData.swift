@@ -132,6 +132,86 @@ enum PreviewData {
             key: "claude", name: "Claude Code", run: .running(pid: 4343),
             state: SourcedStateView(state: .done, source: .hooks)))
 
+    /// A changed file of `session`, as the Changes tab lists it.
+    static func changed(
+        _ path: String, _ kind: FileKind, _ letter: String, _ added: UInt32, _ removed: UInt32,
+        _ staging: StagingState? = nil
+    ) -> ChangedFileView {
+        ChangedFileView(
+            path: path, oldPath: nil, kind: kind, letter: letter, added: added, removed: removed, binary: false,
+            staging: staging, discard: staging.map { _ in "\(path) goes back to how it was last committed" })
+    }
+
+    /// The branch changes of `session`, as screen 03 shows them.
+    static let changes = ChangesView(
+        session: "shop/checkout-v2", view: .branch, baseBranch: "main",
+        files: [
+            changed("app/Http/Controllers/CheckoutController.php", .modified, "M", 42, 8),
+            changed("app/Models/Order.php", .modified, "M", 6, 1),
+            changed("database/migrations/2026_11_02_add_payment_intent_to_orders.php", .added, "A", 28, 0),
+            changed("resources/js/Pages/Checkout.vue", .modified, "M", 96, 41),
+            changed("resources/js/Components/PaymentElement.vue", .added, "A", 118, 0),
+            changed("routes/web.php", .modified, "M", 3, 0),
+            ChangedFileView(
+                path: "public/images/stripe.png", oldPath: nil, kind: .untracked, letter: "U", added: nil,
+                removed: nil, binary: true, staging: nil, discard: nil),
+        ],
+        added: 293, removed: 50, uncommittedCount: 4, branchCount: 7, stagedCount: 0,
+        commits: [
+            BranchCommitView(
+                id: "a1c4e9f", subject: "Add payment_intent_id to orders", author: "Claude Code",
+                time: 1_794_830_000),
+            BranchCommitView(
+                id: "7d02b3a", subject: "Create PaymentIntent on checkout behind feature flag",
+                author: "Claude Code", time: 1_794_829_600),
+        ],
+        live: true, problem: nil)
+
+    /// The uncommitted changes of `session`, one staged and one partly.
+    static let uncommittedChanges = ChangesView(
+        session: "shop/checkout-v2", view: .uncommitted, baseBranch: "main",
+        files: [
+            changed("app/Http/Controllers/CheckoutController.php", .modified, "M", 12, 3, .partly),
+            changed("app/Models/Order.php", .modified, "M", 6, 1, .staged),
+            changed("resources/js/Components/PaymentElement.vue", .untracked, "U", 118, 0, .unstaged),
+            changed("routes/old.php", .deleted, "D", 0, 14, .unstaged),
+        ],
+        added: 136, removed: 18, uncommittedCount: 4, branchCount: 7, stagedCount: 2, commits: [], live: true,
+        problem: nil)
+
+    private static func line(_ kind: DiffLineKind, _ text: String, _ old: UInt32?, _ new: UInt32?) -> DiffLineView {
+        DiffLineView(kind: kind, text: text, old: old, new: new, noNewline: false)
+    }
+
+    /// The diff of `CheckoutController.php`, as screen 03 shows it.
+    static let diff = DiffView(
+        session: "shop/checkout-v2", view: .branch, file: changes.files[0],
+        hunks: [
+            HunkView(
+                header: "@@ -28,6 +28,12 @@ class CheckoutController extends Controller",
+                lines: [
+                    line(.context, "    public function store(CheckoutRequest $request): RedirectResponse", 28, 28),
+                    line(.context, "    {", 29, 29),
+                    line(.context, "        $order = $this->orders->createFromCart($request->user()->cart);", 30, 30),
+                    line(.removed, "        $charge = $this->legacyGateway->charge($order, $request->card());", 31, nil),
+                    line(.removed, "        return redirect()->route('orders.show', $order);", 32, nil),
+                    line(.added, "        if (Feature::active('legacy-card-form')) {", nil, 31),
+                    line(.added, "            $charge = $this->legacyGateway->charge($order, $request->card());", nil, 32),
+                    line(.added, "            return redirect()->route('orders.show', $order);", nil, 33),
+                    line(.added, "        }", nil, 34),
+                    line(.added, "", nil, 35),
+                    line(.added, "        $intent = $this->stripe->paymentIntents->create([", nil, 36),
+                    line(.context, "    }", 33, 37),
+                ],
+                split: [
+                    SplitRowView(left: 0, right: 0), SplitRowView(left: 1, right: 1), SplitRowView(left: 2, right: 2),
+                    SplitRowView(left: 3, right: 5), SplitRowView(left: 4, right: 6), SplitRowView(left: nil, right: 7),
+                    SplitRowView(left: nil, right: 8), SplitRowView(left: nil, right: 9),
+                    SplitRowView(left: nil, right: 10), SplitRowView(left: 11, right: 11),
+                ])
+        ],
+        binary: false, truncated: false)
+
     static let snapshot = Snapshot(overview: overview, sessions: [session, singleSession])
 
     @MainActor static func model() -> HostModel { HostModel(previewing: snapshot) }

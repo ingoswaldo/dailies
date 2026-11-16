@@ -14,7 +14,7 @@ use crate::api::{ApiError, ErrorKind};
 use crate::app::Core;
 use crate::git;
 use crate::store::{NewSingleSession, ProjectRow, SessionEntry, SingleRow};
-use crate::workflows::agent;
+use crate::workflows::{agent, changes};
 
 /// Creates a single session of the project `project_name` names, whose agent `key` names
 /// starts with `first_prompt`. Refused while another single session of the project is
@@ -95,6 +95,7 @@ pub(crate) async fn run(
         return Err(error);
     }
     core.publish_single_created(row.id, &reference);
+    changes::start_watching(core, changes::Checkout::of_single(&row)).await;
     info!(session = %reference, "created a single session");
     Ok(row)
 }

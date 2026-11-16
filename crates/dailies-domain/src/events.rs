@@ -3,9 +3,10 @@
 //! created, a worktree session changing status or being cut and a single session being
 //! ended (SE-1, SE-2, SE-8), a worktree session's setup steps starting and finishing, an
 //! environment's processes starting, crashing and stopping (EN-9), and a session's agent
-//! starting and exiting (AG-2) and its agent state changing (AG-5). An agent terminal's
-//! output is never an event, nor are process log lines, nor is the main checkout's branch,
-//! which changes outside Dailies.
+//! starting and exiting (AG-2) and its agent state changing (AG-5), and a session's changes
+//! updating as files in its checkout change (RV-1). An agent terminal's output is never an
+//! event, nor are process log lines, nor are file contents or diffs, nor is the main
+//! checkout's branch, which changes outside Dailies.
 
 use std::time::Duration;
 
@@ -23,6 +24,13 @@ pub enum Event {
     Process(ProcessEvent),
     Agent(AgentEvent),
     SetupStep(SetupStepEvent),
+    Changes(ChangesEvent),
+}
+
+impl From<ChangesEvent> for Event {
+    fn from(event: ChangesEvent) -> Self {
+        Self::Changes(event)
+    }
 }
 
 impl From<SetupStepEvent> for Event {
@@ -157,4 +165,17 @@ pub enum SetupStepChange {
     Finished { detail: String, took: Duration },
     /// It failed, and setup with it.
     Failed { error: String },
+}
+
+/// A session's changes updated: files in its checkout, or its index, `HEAD` or branches,
+/// changed and settled (RV-1). Says only how many files each view lists now; a shell reads
+/// the views again for the rest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangesEvent {
+    pub session: SessionRef,
+    /// Files in the session's uncommitted changes.
+    pub uncommitted: u32,
+    /// Files in its branch changes; `None` for a single session, or when they can't be
+    /// read, such as when the base branch is gone.
+    pub branch: Option<u32>,
 }

@@ -21,6 +21,7 @@ use crate::proxy::Routes;
 use crate::proxy::ca::Certificates;
 use crate::session_events::PublishedStatuses;
 use crate::store::SharedStore;
+use crate::watch::Watches;
 
 /// What shells and the CLI (through the control endpoint) call to act on projects and
 /// sessions. The host owns the only one.
@@ -53,6 +54,8 @@ pub struct Core {
     pub(crate) agent_states: AgentStates,
     /// The status each session was last published in, so only changes are.
     pub(crate) statuses: PublishedStatuses,
+    /// The task watching each session's checkout for its changes (RV-1).
+    pub(crate) watches: Watches,
     /// True once the host has started to stop.
     stopping: watch::Sender<bool>,
     /// The `Arc` the host holds this core in, for tasks that outlive the call that started
@@ -90,6 +93,7 @@ impl Core {
             environments: Mutex::new(HashMap::new()),
             agents: Mutex::new(HashMap::new()),
             statuses: PublishedStatuses::default(),
+            watches: Watches::default(),
             stopping: watch::Sender::new(false),
             this,
         }
@@ -155,11 +159,12 @@ impl Core {
     }
 
     /// Stops the core for the host's shutdown: a setup in progress gives up and stops what
-    /// it started, then every session's agent stops, then every session's processes, each
-    /// all at once.
+    /// it started, no checkout is watched any more, then every session's agent stops, then
+    /// every session's processes, each all at once.
     pub(crate) async fn stop(&self) {
         self.stopping.send_replace(true);
         let _workflow = self.workflows.lock().await;
+        self.watches.stop_all();
         self.agent_states.clear_all();
         let agents: Vec<AgentRunner> = self
             .agent_runners()
