@@ -69,6 +69,18 @@ final class HostModelTests: XCTestCase {
         XCTAssertEqual(started, ["shop/checkout"])
     }
 
+    func testEventsAboutASessionsEnvironmentBumpItsRevision() async throws {
+        let model = HostModel()
+        try await model.run(FakeCore(sessions: []))
+
+        model.handle(.processStopped(session: "shop/checkout", process: "queue", status: "stopped"))
+        model.handle(.setupStepStarted(session: "shop/checkout", position: 0, label: "Creating", detail: ""))
+        model.handle(.agentStarted(session: "shop/checkout", pid: 42))
+        model.handle(.processStarted(session: "shop/cart", process: "web", pid: 7))
+
+        XCTAssertEqual(model.environmentRevisions, ["shop/checkout": 2, "shop/cart": 1])
+    }
+
     func testOpenNewSessionWaitsForAProject() async throws {
         let model = HostModel()
         try await model.run(FakeCore(sessions: []))
@@ -132,6 +144,14 @@ private final class FakeCore: DailiesCoreProtocol, @unchecked Sendable {
     func startAgent(session: String) async throws -> SessionView { unused() }
     func stopAgent(session: String) async throws -> SessionView { unused() }
     func subscribe(listener: EventListener) async throws -> Subscription { unused() }
+    func environment(session: String) async throws -> EnvironmentView { unused() }
+    func stopEnvironment(session: String, process: String?) async throws -> SessionView { unused() }
+    func startEnvironment(session: String, process: String?) async throws -> SessionView { unused() }
+    func restart(session: String, process: String?) async throws -> SessionView { unused() }
+    func databaseUrl(session: String) async throws -> String { unused() }
+    func attachLogs(session: String, process: String?, listener: LogListener) async throws -> LogStream {
+        unused()
+    }
 
     private func unused(_ function: String = #function) -> Never {
         fatalError("FakeCore.\(function) isn't used by these tests")

@@ -49,14 +49,71 @@ enum PreviewData {
         baseBranch: "main", worktree: "~/.dailies/worktrees/shop/checkout-v2", mainCheckout: nil,
         status: .running, problem: nil, url: "https://checkout-v2.shop.localhost",
         processes: [
-            ProcessView(name: "server", port: 41231, running: true, pid: 501),
-            ProcessView(name: "vite", port: 41232, running: true, pid: 502),
-            ProcessView(name: "queue", port: 41233, running: false, pid: nil),
+            server, vite, queue,
         ],
         owned: [OwnedView(kind: "database", name: "/Users/me/.dailies/databases/shop/checkout-v2.sqlite")],
         agent: SessionAgentView(
             key: "claude", name: "Claude Code", run: .running(pid: 4242),
             state: SourcedStateView(state: .working, source: .hooks)))
+
+    static let server = ProcessView(
+        name: "server", port: 41231, command: "php -S 127.0.0.1:41231 -t public vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php",
+        state: .running, pid: 501)
+    static let vite = ProcessView(
+        name: "vite", port: 41232, command: "npm run dev -- --host 127.0.0.1 --port 41232 --strictPort",
+        state: .running, pid: 502)
+    static let queue = ProcessView(
+        name: "queue", port: 41233, command: "php artisan queue:listen --tries=1",
+        state: .crashed(
+            status: "exit status: 1", crashes: 2, restartInMs: 4_000,
+            lastLine: "Connection refused [tcp://127.0.0.1:6379]"),
+        pid: nil)
+
+    /// The Environment tab of `session`, as screen 04 shows it.
+    static let environment = EnvironmentView(
+        session: "shop/checkout-v2", status: .running, problem: nil, preset: "laravel",
+        configFiles: [".dailies.toml"], processSource: "php artisan dev", readyInMs: 21_400,
+        processes: [server, vite, queue], routedProcess: "server",
+        database: DatabaseView(
+            engine: .mysql, name: "shop_checkout_v2", server: "127.0.0.1:3306", mode: "clone", source: "shop",
+            after: "php artisan migrate --force", isOwned: true),
+        env: EnvValuesView(
+            file: ".env",
+            values: [
+                EnvValueView(
+                    key: "APP_URL", session: "https://checkout-v2.shop.localhost:7443",
+                    mainCheckout: "https://shop.test"),
+                EnvValueView(key: "DB_DATABASE", session: "shop_checkout_v2", mainCheckout: "shop"),
+                EnvValueView(
+                    key: "SESSION_DOMAIN", session: "checkout-v2.shop.localhost", mainCheckout: "shop.test"),
+                EnvValueView(key: "SERVER_PORT", session: "41231", mainCheckout: nil),
+            ]),
+        setupSteps: [
+            SetupStepView(
+                position: 0, label: "Created worktree and branch",
+                detail: "~/.dailies/worktrees/shop/checkout-v2 from main", durationMs: 412, outcome: .done),
+            SetupStepView(
+                position: 1, label: "Copied and linked files", detail: ".env copied · storage/app/public linked",
+                durationMs: 38, outcome: .done),
+            SetupStepView(
+                position: 2, label: "Reused vendor/ and node_modules/",
+                detail: "vendor/ copy-on-write clone, then composer run-script post-autoload-dump · node_modules/ copy-on-write clone",
+                durationMs: 3_120, outcome: .done),
+            SetupStepView(
+                position: 3, label: "Cloned database", detail: "shop → shop_checkout_v2", durationMs: 2_450,
+                outcome: .done),
+            SetupStepView(
+                position: 4, label: "Rewrote .env", detail: "5 keys for this session", durationMs: 4, outcome: .done),
+            SetupStepView(
+                position: 5, label: "Ran [database] after", detail: "php artisan migrate --force", durationMs: 6_200,
+                outcome: .done),
+            SetupStepView(
+                position: 6, label: "Ran after_create hooks", detail: "php artisan storage:link", durationMs: 610,
+                outcome: .done),
+            SetupStepView(
+                position: 7, label: "Started 3 processes and the session URL",
+                detail: "checkout-v2.shop.localhost:7443", durationMs: 8_100, outcome: .done),
+        ])
 
     static var failedSession: SessionView {
         var session = session
