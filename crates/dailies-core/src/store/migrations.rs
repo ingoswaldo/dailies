@@ -144,6 +144,36 @@ const MIGRATIONS: &[&str] = &[
     DROP TABLE sessions;
     ALTER TABLE sessions_new RENAME TO sessions;
     ",
+    // 9: what the Environment tab shows of a worktree session's setup (EN-3, EN-4, EN-9):
+    // each setup step with its outcome and timing (milliseconds since the Unix epoch); the
+    // session database's details, recorded at setup so a later config change doesn't
+    // rewrite them; the env file and the keys Dailies last wrote to it, as a JSON array; the
+    // process source of the last process listing; and the order processes were listed in.
+    // Sessions made before have none of these.
+    "
+    CREATE TABLE setup_steps (
+        session_id  INTEGER NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+        position    INTEGER NOT NULL,
+        label       TEXT NOT NULL,
+        detail      TEXT NOT NULL DEFAULT '',
+        started_at  INTEGER NOT NULL,
+        finished_at INTEGER,
+        outcome     TEXT NOT NULL CHECK (outcome IN ('running', 'done', 'failed')),
+        error       TEXT CHECK ((outcome = 'failed') = (error IS NOT NULL)),
+        PRIMARY KEY (session_id, position)
+    );
+    ALTER TABLE sessions ADD COLUMN database_engine TEXT
+        CHECK (database_engine IN ('sqlite', 'mysql'));
+    ALTER TABLE sessions ADD COLUMN database_server TEXT;
+    ALTER TABLE sessions ADD COLUMN database_mode TEXT
+        CHECK (database_mode IN ('shared', 'clone', 'empty'));
+    ALTER TABLE sessions ADD COLUMN database_source TEXT;
+    ALTER TABLE sessions ADD COLUMN database_after TEXT;
+    ALTER TABLE sessions ADD COLUMN env_file TEXT;
+    ALTER TABLE sessions ADD COLUMN env_keys TEXT;
+    ALTER TABLE sessions ADD COLUMN process_source TEXT;
+    ALTER TABLE port_allocations ADD COLUMN position INTEGER;
+    ",
 ];
 
 /// Runs the migrations `connection` hasn't run yet, all in one transaction. Foreign keys
@@ -381,6 +411,31 @@ mod tests {
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap()
+    }
+
+    #[test]
+    fn the_environment_migration_leaves_older_sessions_without_steps_or_details() {
+        let mut connection = before_single_sessions();
+        migrate(&mut connection).unwrap();
+
+        let steps: i64 = connection
+            .query_row("SELECT count(*) FROM setup_steps", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(steps, 0);
+        let details: (Option<String>, Option<String>, Option<String>) = connection
+            .query_row(
+                "SELECT database_engine, env_keys, process_source FROM sessions",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(details, (None, None, None));
+        let failed_without_error = connection.execute(
+            "INSERT INTO setup_steps (session_id, position, label, started_at, outcome)
+                 VALUES (1, 0, 'x', 0, 'failed')",
+            [],
+        );
+        assert!(failed_without_error.is_err());
     }
 
     #[test]

@@ -1,10 +1,11 @@
 //! What happens in the host as it runs, which shells show as it happens (architecture §4.1,
 //! §6): a project being added or its main checkout URL changing (PR-1), a session being
 //! created, a worktree session changing status or being cut and a single session being
-//! ended (SE-1, SE-2, SE-8), an environment's processes starting,
-//! crashing and stopping (EN-9), and a session's agent starting and exiting (AG-2) and its
-//! agent state changing (AG-5). An agent terminal's output is never an event, nor is the
-//! main checkout's branch, which changes outside Dailies.
+//! ended (SE-1, SE-2, SE-8), a worktree session's setup steps starting and finishing, an
+//! environment's processes starting, crashing and stopping (EN-9), and a session's agent
+//! starting and exiting (AG-2) and its agent state changing (AG-5). An agent terminal's
+//! output is never an event, nor are process log lines, nor is the main checkout's branch,
+//! which changes outside Dailies.
 
 use std::time::Duration;
 
@@ -21,6 +22,13 @@ pub enum Event {
     Session(SessionEvent),
     Process(ProcessEvent),
     Agent(AgentEvent),
+    SetupStep(SetupStepEvent),
+}
+
+impl From<SetupStepEvent> for Event {
+    fn from(event: SetupStepEvent) -> Self {
+        Self::SetupStep(event)
+    }
 }
 
 impl From<ProjectEvent> for Event {
@@ -127,4 +135,26 @@ pub enum ProcessChange {
     GaveUp { status: String },
     /// Dailies stopped it: to restart it, or because its environment stopped.
     Stopped { status: String },
+}
+
+/// Something that happened to one setup step of a worktree session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetupStepEvent {
+    pub session: SessionRef,
+    /// Where the step is among the session's setup steps, from 0.
+    pub position: u32,
+    /// The step's short label, as it is now: it can change once the step finishes.
+    pub label: String,
+    pub change: SetupStepChange,
+}
+
+/// What happened to the setup step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SetupStepChange {
+    /// It started; `detail` says what it does.
+    Started { detail: String },
+    /// It finished after `took`; `detail` says what it did.
+    Finished { detail: String, took: Duration },
+    /// It failed, and setup with it.
+    Failed { error: String },
 }

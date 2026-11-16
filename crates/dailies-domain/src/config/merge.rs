@@ -7,6 +7,8 @@
 //! the `[copy]` lists add up, so a project that copies one more file keeps the preset's.
 
 use std::collections::BTreeMap;
+
+use indexmap::IndexMap;
 use std::fmt;
 
 use super::placeholders::Template;
@@ -106,7 +108,7 @@ fn names(paths: &[Sourced<CheckoutPath>], path: &CheckoutPath) -> bool {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EnvConfig {
     pub file: Option<Sourced<CheckoutPath>>,
-    pub set: BTreeMap<EnvKey, Sourced<Template>>,
+    pub set: IndexMap<EnvKey, Sourced<Template>>,
 }
 
 /// `[database]`.
@@ -215,7 +217,10 @@ impl Config {
         replace(&mut self.base_branch, base_branch, origin);
         self.copy.add(copy, origin);
         replace(&mut self.env.file, file, origin);
-        merge_entries(&mut self.env.set, set, origin);
+        // A key already set keeps its place; a new one goes after the others.
+        for (key, value) in set {
+            self.env.set.insert(key, Sourced { value, origin });
+        }
         replace(&mut self.database.mode, mode, origin);
         replace(&mut self.database.after, after, origin);
         replace(&mut self.database.connection.keys, keys, origin);

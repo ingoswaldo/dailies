@@ -123,7 +123,7 @@ async fn stopping_a_session_stops_its_processes_and_keeps_everything_else() {
 
     assert_gone(worker).await;
     assert_eq!(stopped.status, Some(SessionStatus::Stopped));
-    assert!(!stopped.processes[0].running);
+    assert!(!stopped.processes[0].is_running());
     assert_eq!(stopped.processes[0].port, created.processes[0].port);
     assert_eq!(stopped.owned, created.owned);
     assert!(created.worktree.as_deref().unwrap().is_dir());
@@ -160,7 +160,7 @@ async fn starting_a_stopped_session_runs_its_before_start_hooks_and_its_processe
     let started = host.core().start_session("start/feat-x").await.unwrap();
 
     assert_eq!(started.status, Some(SessionStatus::Running));
-    assert!(started.processes[0].running);
+    assert!(started.processes[0].is_running());
     assert_eq!(started.processes[0].port, port);
     assert_ne!(pid_of(&started, "worker"), pid_of(&created, "worker"));
     let runs = worker_runs(&started, 2).await;
@@ -232,7 +232,7 @@ async fn a_new_host_brings_back_the_sessions_that_were_running_on_the_same_ports
         session
             .processes
             .iter()
-            .map(|process| (process.name.clone(), process.port, process.running))
+            .map(|process| (process.name.clone(), process.port, process.is_running()))
             .collect::<Vec<_>>()
     };
     assert_eq!(ports(&restored), ports(&created));
@@ -265,7 +265,7 @@ async fn a_session_stopped_before_the_host_stopped_stays_stopped() {
 
     let session = host.core().session("kept-stopped/feat-x").await.unwrap();
     assert_eq!(session.status, Some(SessionStatus::Stopped));
-    assert!(!session.processes[0].running);
+    assert!(!session.processes[0].is_running());
 }
 
 #[tokio::test]

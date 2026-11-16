@@ -132,6 +132,35 @@ impl fmt::Display for Server {
     }
 }
 
+impl FromStr for Server {
+    type Err = ServerError;
+
+    /// Reads `host:port`, as [`Display`](fmt::Display) writes it.
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let invalid = || ServerError(text.to_owned());
+        let (host, port) = text.rsplit_once(':').ok_or_else(invalid)?;
+        if host.is_empty() {
+            return Err(invalid());
+        }
+        Ok(Self {
+            host: host.to_owned(),
+            port: port.parse().map_err(|_| invalid())?,
+        })
+    }
+}
+
+/// Text that isn't a server's `host:port`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerError(String);
+
+impl fmt::Display for ServerError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "`{}` is not a server's host:port", self.0)
+    }
+}
+
+impl Error for ServerError {}
+
 /// A database user and its password.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Login {
@@ -228,6 +257,77 @@ fn mysql(prefix: &str, env: &str) -> Result<Mysql, ConnectionError> {
         },
         env_values,
     })
+}
+
+/// The engine of a session database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Engine {
+    Sqlite,
+    Mysql,
+}
+
+impl Engine {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Sqlite => "sqlite",
+            Self::Mysql => "mysql",
+        }
+    }
+}
+
+impl FromStr for Engine {
+    type Err = UnknownEngine;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text {
+            "sqlite" => Ok(Self::Sqlite),
+            "mysql" => Ok(Self::Mysql),
+            _ => Err(UnknownEngine(text.to_owned())),
+        }
+    }
+}
+
+/// An engine name [`Engine`] doesn't know.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownEngine(String);
+
+impl fmt::Display for UnknownEngine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "`{}` is not a database engine", self.0)
+    }
+}
+
+impl Error for UnknownEngine {}
+
+/// The URL a database client such as a GUI client or `mysql` connects to `database` on
+/// `server` with: `mysql://<user>:<password>@<host>:<port>/<database>`, each part
+/// percent-encoded so any character reads back as itself. It holds the password, so it is
+/// never logged.
+pub fn mysql_url(login: &Login, server: &Server, database: &str) -> String {
+    format!(
+        "{MYSQL_SCHEME}{}:{}@{}:{}/{}",
+        percent_encode(&login.user),
+        percent_encode(&login.password),
+        server.host,
+        server.port,
+        percent_encode(database)
+    )
+}
+
+/// `text` with every byte but RFC 3986's unreserved characters percent-encoded.
+fn percent_encode(text: &str) -> String {
+    use std::fmt::Write as _;
+
+    let mut encoded = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            encoded.push(char::from(byte));
+        } else {
+            // Writing to a String can't fail.
+            let _ = write!(encoded, "%{byte:02X}");
+        }
+    }
+    encoded
 }
 
 /// A session database as its ownership record names it (NF-6).

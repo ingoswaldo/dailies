@@ -19,8 +19,8 @@ use dailies_core::client::ControlClient;
 use dailies_core::view_models::PromptArgumentView;
 use dailies_ffi::{
     AgentStateView, BranchOutcome, ColourFamily, DailiesHost, EventListener, EventView, HostError,
-    ProjectChoices, SessionChoices, SessionStatus, SourcedStateView, StateSourceView,
-    TerminalListener,
+    LogLineView, LogListener, LogSource, ProjectChoices, SessionChoices, SessionStatus,
+    SourcedStateView, StateSourceView, TerminalListener,
 };
 use tempfile::TempDir;
 
@@ -332,6 +332,82 @@ async fn a_terminal_listener_receives_the_agents_output_and_its_exit_and_its_sta
 }
 
 /// A git repository at `path` whose only process, `worker`, prints a line and exits.
+/// Sends each batch of log lines it receives down a channel.
+struct ForwardLines(mpsc::Sender<Vec<LogLineView>>);
+
+impl LogListener for ForwardLines {
+    fn on_lines(&self, lines: Vec<LogLineView>) {
+        let _ = self.0.send(lines);
+    }
+
+    fn on_end(&self) {}
+}
+
+#[tokio::test]
+async fn a_log_listener_receives_a_batch_of_lines_and_an_event_listener_a_setup_step() {
+    let dir = TempDir::new().unwrap();
+    let host = start(&dir.path().join("home")).await.unwrap();
+    let core = host.core();
+    let repo = repo(&dir.path().join("worker"));
+    core.add_project(repo.display().to_string(), ProjectChoices::default())
+        .await
+        .unwrap();
+    let (sender, events) = mpsc::channel();
+    let subscription = core.subscribe(Arc::new(Forward(sender))).await.unwrap();
+    core.create_session(
+        "worker".to_owned(),
+        "feat-x".to_owned(),
+        SessionChoices::default(),
+    )
+    .await
+    .unwrap();
+    let (line_sender, batches) = mpsc::channel();
+
+    let stream = core
+        .attach_logs(
+            "worker/feat-x".to_owned(),
+            Some("worker".to_owned()),
+            Arc::new(ForwardLines(line_sender)),
+        )
+        .await
+        .unwrap();
+
+    let hello = tokio::task::spawn_blocking(move || {
+        loop {
+            let batch = batches.recv_timeout(Duration::from_secs(10))?;
+            if let Some(line) = batch
+                .into_iter()
+                .find(|line| line.source == LogSource::Process)
+            {
+                return Ok::<_, mpsc::RecvTimeoutError>(line);
+            }
+        }
+    })
+    .await
+    .unwrap()
+    .expect("no log line within ten seconds");
+    assert_eq!(
+        (hello.process.as_str(), hello.text.as_str()),
+        ("worker", "hello")
+    );
+    let step = tokio::task::spawn_blocking(move || {
+        loop {
+            if let EventView::SetupStepFinished { label, .. } =
+                events.recv_timeout(Duration::from_secs(10))?
+            {
+                return Ok::<_, mpsc::RecvTimeoutError>(label);
+            }
+        }
+    })
+    .await
+    .unwrap()
+    .expect("no setup step event within ten seconds");
+    assert_eq!(step, "Created worktree and branch");
+    stream.detach();
+    subscription.cancel();
+    host.shutdown().await.unwrap();
+}
+
 fn repo(path: &Path) -> std::path::PathBuf {
     fs::create_dir_all(path).unwrap();
     fs::write(

@@ -3,6 +3,7 @@
 
 mod overview;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use dailies_agents::runner::AgentRunner;
@@ -14,15 +15,15 @@ use dailies_domain::database::DbRef;
 use dailies_domain::environment::ProcessName;
 use dailies_domain::events::{
     AgentChange, AgentEvent, Event, ProcessChange, ProcessEvent, ProjectChange, ProjectEvent,
-    SessionChange, SessionEvent,
+    SessionChange, SessionEvent, SetupStepChange, SetupStepEvent,
 };
 use dailies_domain::policies::destructive::{Commit, Listing, Loss};
 use dailies_domain::session::{self, OwnedResource, ResourceKind, SetupState};
 use dailies_domain::session_url::SessionHost;
 use serde::{Deserialize, Serialize};
 
-use crate::procs::{Crash, LineSource, LogLine, ProcessGroup};
-use crate::store::{ProjectRow, SessionAgent, SessionRecord, SingleRow};
+use crate::procs::{Crash, LineSource, LogLine, ProcessGroup, ProcessState};
+use crate::store::{ProjectRow, SessionAgent, SessionRecord, SingleRow, StepOutcome, StepRow};
 
 pub use overview::*;
 
@@ -203,7 +204,12 @@ impl SessionView {
         agent_state: Option<SourcedState>,
         proxy_port: u16,
     ) -> Self {
-        let SessionRecord { row, owned, ports } = record;
+        let SessionRecord {
+            row,
+            owned,
+            ports,
+            order,
+        } = record;
         let crashes = environment.map(ProcessGroup::crashes).unwrap_or_default();
         let status = SessionStatus::from(session_status(record, environment));
         let url = owned
@@ -226,15 +232,7 @@ impl SessionView {
                 .or_else(|| row.broken.clone())
                 .or_else(|| crash_report(&crashes)),
             url,
-            processes: ports
-                .iter()
-                .map(|(name, port)| ProcessView {
-                    name: name.to_string(),
-                    port: *port,
-                    running: environment.is_some_and(|group| group.is_running(name.as_str())),
-                    pid: environment.and_then(|group| group.pid(name.as_str())),
-                })
-                .collect(),
+            processes: process_views(ports, order, environment),
             owned: owned.iter().map(OwnedView::from).collect(),
             agent: row
                 .agent
@@ -272,6 +270,41 @@ impl SessionView {
     pub fn reference(&self) -> String {
         format!("{}/{}", self.project, self.slug)
     }
+}
+
+/// Each process of a session with `ports`, whose processes run in `environment` when its
+/// environment is up: in the order they started, then any the environment doesn't run, in
+/// `order`, the order they were last listed in.
+pub(crate) fn process_views(
+    ports: &BTreeMap<ProcessName, u16>,
+    order: &[ProcessName],
+    environment: Option<&ProcessGroup>,
+) -> Vec<ProcessView> {
+    let mut views: Vec<ProcessView> = environment
+        .into_iter()
+        .flat_map(ProcessGroup::processes)
+        .map(|process| ProcessView {
+            name: process.name().to_string(),
+            port: process.port(),
+            command: Some(process.command().to_owned()),
+            state: ProcessStateView::from(process.state()),
+            pid: process.pid(),
+        })
+        .collect();
+    let listed = order.iter().filter(|name| ports.contains_key(*name));
+    let unlisted = ports.keys().filter(|name| !order.contains(name));
+    for name in listed.chain(unlisted) {
+        if !views.iter().any(|view| view.name == name.as_str()) {
+            views.push(ProcessView {
+                name: name.to_string(),
+                port: ports[name],
+                command: None,
+                state: ProcessStateView::Stopped,
+                pid: None,
+            });
+        }
+    }
+    views
 }
 
 /// Where the session `record` holds is in its life, with its processes in `environment`
@@ -538,9 +571,78 @@ pub struct QuitView {
 pub struct ProcessView {
     pub name: String,
     pub port: u16,
-    pub running: bool,
+    /// What it runs, with its placeholders filled in; `None` while its environment is down.
+    #[serde(default)]
+    pub command: Option<String>,
+    pub state: ProcessStateView,
     /// The process's id while it runs.
     pub pid: Option<u32>,
+}
+
+impl ProcessView {
+    pub fn is_running(&self) -> bool {
+        self.state == ProcessStateView::Running
+    }
+}
+
+/// Where one process of an environment is (the glossary's process state).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum ProcessStateView {
+    Running,
+    /// It crashed, and starts again on its own in `restart_in_ms`. `crashes` counts its
+    /// crashes in a row; `last_line` is the last line it wrote.
+    Crashed {
+        status: String,
+        crashes: u32,
+        restart_in_ms: u64,
+        last_line: Option<String>,
+    },
+    /// Its command wasn't found, so it stays down until it is started.
+    GaveUp {
+        status: String,
+        last_line: Option<String>,
+    },
+    /// Stopped by the user, or because its environment is down.
+    Stopped,
+}
+
+impl ProcessStateView {
+    /// `running`, `crashed`, `gave up` or `stopped`.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Crashed { .. } => "crashed",
+            Self::GaveUp { .. } => "gave up",
+            Self::Stopped => "stopped",
+        }
+    }
+}
+
+impl From<ProcessState> for ProcessStateView {
+    fn from(state: ProcessState) -> Self {
+        match state {
+            ProcessState::Running { .. } => Self::Running,
+            ProcessState::Crashed {
+                status,
+                crashes,
+                restart_in,
+                last_line,
+            } => Self::Crashed {
+                status,
+                crashes,
+                restart_in_ms: millis(restart_in),
+                last_line,
+            },
+            ProcessState::GaveUp { status, last_line } => Self::GaveUp { status, last_line },
+            ProcessState::Stopped => Self::Stopped,
+        }
+    }
+}
+
+/// `duration` in whole milliseconds.
+fn millis(duration: std::time::Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// Something that happened in the host (EN-9), as [`Core::subscribe`](crate::api::Core::subscribe)
@@ -610,6 +712,62 @@ pub enum EventView {
         session: String,
         state: Option<SourcedStateView>,
     },
+    /// A setup step of the worktree session `session` started, while it is `creating`.
+    /// `position` counts the session's steps from 0.
+    SetupStepStarted {
+        session: String,
+        position: u32,
+        label: String,
+        detail: String,
+    },
+    /// A setup step finished after `took_ms`.
+    SetupStepFinished {
+        session: String,
+        position: u32,
+        label: String,
+        detail: String,
+        took_ms: u64,
+    },
+    /// A setup step failed with `error`, and setup with it.
+    SetupStepFailed {
+        session: String,
+        position: u32,
+        label: String,
+        error: String,
+    },
+}
+
+impl From<SetupStepEvent> for EventView {
+    fn from(event: SetupStepEvent) -> Self {
+        let SetupStepEvent {
+            session,
+            position,
+            label,
+            change,
+        } = event;
+        let session = session.to_string();
+        match change {
+            SetupStepChange::Started { detail } => Self::SetupStepStarted {
+                session,
+                position,
+                label,
+                detail,
+            },
+            SetupStepChange::Finished { detail, took } => Self::SetupStepFinished {
+                session,
+                position,
+                label,
+                detail,
+                took_ms: millis(took),
+            },
+            SetupStepChange::Failed { error } => Self::SetupStepFailed {
+                session,
+                position,
+                label,
+                error,
+            },
+        }
+    }
 }
 
 impl From<Event> for EventView {
@@ -638,6 +796,7 @@ impl From<Event> for EventView {
                 }
             }
             Event::Process(event) => event.into(),
+            Event::SetupStep(event) => event.into(),
             Event::Agent(AgentEvent { session, change }) => {
                 let session = session.to_string();
                 match change {
@@ -680,7 +839,7 @@ impl From<ProcessEvent> for EventView {
                 process,
                 status,
                 crashes,
-                restart_in_ms: u64::try_from(restart_in.as_millis()).unwrap_or(u64::MAX),
+                restart_in_ms: millis(restart_in),
             },
             ProcessChange::GaveUp { status } => Self::ProcessGaveUp {
                 session,
@@ -886,6 +1045,15 @@ impl<T, U: Into<T>> From<Listing<U>> for ListingView<T> {
 pub enum DatabaseEngine {
     Sqlite,
     Mysql,
+}
+
+impl From<dailies_domain::database::Engine> for DatabaseEngine {
+    fn from(engine: dailies_domain::database::Engine) -> Self {
+        match engine {
+            dailies_domain::database::Engine::Sqlite => Self::Sqlite,
+            dailies_domain::database::Engine::Mysql => Self::Mysql,
+        }
+    }
 }
 
 impl DatabaseEngine {
@@ -1134,4 +1302,188 @@ impl From<PromptArgumentView> for Option<PromptArgument> {
             PromptArgumentView::Flag { flag } => Some(PromptArgument::Flag(flag)),
         }
     }
+}
+
+/// Everything the Environment tab shows of one worktree session (EN-9), as one view model:
+/// the shells only render it. It can hold env values and setup details that carry
+/// credentials, so it is never logged.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnvironmentView {
+    /// `<project>/<slug>`.
+    pub session: String,
+    pub status: SessionStatus,
+    /// Why setup failed, why the session is broken, or which of its processes crashed.
+    pub problem: Option<String>,
+    /// The stack preset's name, when the config names one.
+    pub preset: Option<String>,
+    /// The config files the project has: `.dailies.toml` in the session's worktree,
+    /// `.dailies.local.toml` in the main checkout.
+    pub config_files: Vec<String>,
+    /// Where the last process listing came from: `php artisan dev`, `[processes]`, or the
+    /// stack preset's defaults.
+    pub process_source: Option<String>,
+    /// How long setup took, from its first step's start to its last step's end; `None`
+    /// until it is done, and for sessions made before setup steps were recorded.
+    pub ready_in_ms: Option<u64>,
+    /// In the order they were listed in.
+    pub processes: Vec<ProcessView>,
+    /// How many of `processes` run.
+    pub running_processes: u32,
+    /// Whether its environment is up, so it can be restarted or stopped, and its
+    /// processes restarted, stopped or started one by one.
+    pub can_stop: bool,
+    /// Whether its environment is stopped, so it can be started.
+    pub can_start: bool,
+    /// The process the session URL routes to, when the environment has it.
+    pub routed_process: Option<String>,
+    /// `None` when the session's config gives it no database.
+    pub database: Option<DatabaseView>,
+    /// The env values Dailies wrote; `None` when it wrote none, or for sessions made before
+    /// that was recorded.
+    pub env: Option<EnvValuesView>,
+    /// Empty for sessions made before setup steps were recorded.
+    pub setup_steps: Vec<SetupStepView>,
+}
+
+impl std::fmt::Debug for EnvironmentView {
+    /// Leaves out the env values and setup details, which can hold credentials.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EnvironmentView")
+            .field("session", &self.session)
+            .field("status", &self.status)
+            .field("processes", &self.processes.len())
+            .field("setup_steps", &self.setup_steps.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// A worktree session's database, as setup recorded it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseView {
+    /// `None` for sessions made before it was recorded.
+    pub engine: Option<DatabaseEngine>,
+    /// The database's name, or the SQLite file's path. For a `shared` session, the main
+    /// checkout's. `None` when setup didn't get as far as the database.
+    pub name: Option<String>,
+    /// `host:port` of the MySQL server; the database file for SQLite.
+    pub server: Option<String>,
+    /// `None` for sessions made before it was recorded.
+    pub mode: Option<DatabaseModeView>,
+    /// The main checkout's database a `clone` copied.
+    pub source: Option<String>,
+    /// The `[database] after` command that ran, as the config writes it.
+    pub after: Option<String>,
+    /// Dailies created it, so cutting the session removes it.
+    pub is_owned: bool,
+    /// The session has a database of its own, so it has a connection URL to copy.
+    pub has_connection_url: bool,
+}
+
+/// How a worktree session got its database (EN-3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DatabaseModeView {
+    /// It uses the main checkout's database.
+    Shared,
+    /// Its session database started as a copy of the main checkout's.
+    Clone,
+    /// Its session database started empty.
+    Empty,
+}
+
+impl DatabaseModeView {
+    /// `shared`, `clone` or `empty`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Shared => "shared",
+            Self::Clone => "clone",
+            Self::Empty => "empty",
+        }
+    }
+}
+
+impl From<dailies_domain::database::DatabaseMode> for DatabaseModeView {
+    fn from(mode: dailies_domain::database::DatabaseMode) -> Self {
+        use dailies_domain::database::DatabaseMode;
+        match mode {
+            DatabaseMode::Shared => Self::Shared,
+            DatabaseMode::Clone => Self::Clone,
+            DatabaseMode::Empty => Self::Empty,
+        }
+    }
+}
+
+/// The env values Dailies wrote to a session's env file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnvValuesView {
+    /// The env file, as the config names it, such as `.env`.
+    pub file: String,
+    /// Each key Dailies wrote, in order.
+    pub values: Vec<EnvValueView>,
+}
+
+/// One env value Dailies wrote, next to the main checkout's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnvValueView {
+    pub key: String,
+    /// What the worktree's env file holds now; `None` once the key is gone from it.
+    pub session: Option<String>,
+    /// What the main checkout's env file holds; `None` when it has no such key or file.
+    pub main_checkout: Option<String>,
+}
+
+/// One step of a worktree session's setup.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupStepView {
+    /// From 0, in the order the steps ran.
+    pub position: u32,
+    pub label: String,
+    pub detail: String,
+    /// How long it took, once it ended.
+    pub duration_ms: Option<u64>,
+    pub outcome: SetupStepOutcome,
+}
+
+/// How a setup step ended, or that it is running.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum SetupStepOutcome {
+    Running,
+    Done,
+    Failed { error: String },
+}
+
+impl From<&StepRow> for SetupStepView {
+    fn from(step: &StepRow) -> Self {
+        Self {
+            position: step.position,
+            label: step.label.clone(),
+            detail: step.detail.clone(),
+            duration_ms: step.finished_at.map(|finished| {
+                millis(finished.duration_since(step.started_at).unwrap_or_default())
+            }),
+            outcome: match &step.outcome {
+                StepOutcome::Running => SetupStepOutcome::Running,
+                StepOutcome::Done => SetupStepOutcome::Done,
+                StepOutcome::Failed(error) => SetupStepOutcome::Failed {
+                    error: error.clone(),
+                },
+            },
+        }
+    }
+}
+
+/// How long the setup `steps` took: from the first one's start to the last one's end, once
+/// every one is done.
+pub(crate) fn ready_in(steps: &[StepRow]) -> Option<u64> {
+    let first = steps.first()?;
+    if steps.iter().any(|step| step.outcome != StepOutcome::Done) {
+        return None;
+    }
+    let finished = steps.iter().filter_map(|step| step.finished_at).max()?;
+    Some(millis(
+        finished
+            .duration_since(first.started_at)
+            .unwrap_or_default(),
+    ))
 }

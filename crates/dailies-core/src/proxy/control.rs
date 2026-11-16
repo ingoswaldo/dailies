@@ -85,7 +85,10 @@ pub(crate) const SINGLE_SESSIONS: &str = "/v1/single-sessions";
 /// `GET` shows one session; `GET …/cut` lists what cutting it loses and `POST …/cut` cuts
 /// it; `POST …/stop` stops it and `POST …/start`
 /// starts it again; `POST …/open` opens its URL in the browser; `POST …/restart` restarts
-/// its processes; `GET …/logs` reads their logs; `POST …/end` ends a single session.
+/// its processes; `POST …/environment/stop` and `…/environment/start` stop and start its
+/// environment or one process, leaving its agent alone; `GET …/logs` reads their logs;
+/// `GET …/environment` shows its environment and `GET …/database-url` its session
+/// database's connection URL; `POST …/end` ends a single session.
 pub(crate) fn session_path(project: &str, slug: &str) -> String {
     format!("{SESSIONS}/{project}/{slug}")
 }
@@ -154,10 +157,10 @@ pub(crate) struct Cut {
     pub(crate) before_delete: BeforeDelete,
 }
 
-/// The body of `POST …/restart`.
+/// The body of `POST …/restart`, `POST …/environment/stop` and `POST …/environment/start`.
 #[derive(Debug, Serialize, Deserialize)]
-pub(crate) struct Restart {
-    /// The process to restart; every process when `None`.
+pub(crate) struct ProcessChoice {
+    /// The process to act on; every process, or the whole environment, when `None`.
     pub(crate) process: Option<String>,
 }
 
@@ -305,6 +308,14 @@ async fn handle(request: Request<Incoming>, token: &Token, core: &Core) -> Respo
             StatusCode::OK,
             core.cut_losses(&format!("{project}/{slug}")).await,
         ),
+        (&Method::GET, ["v1", "sessions", project, slug, "environment"]) => reply(
+            StatusCode::OK,
+            core.environment(&format!("{project}/{slug}")).await,
+        ),
+        (&Method::GET, ["v1", "sessions", project, slug, "database-url"]) => reply(
+            StatusCode::OK,
+            core.database_url(&format!("{project}/{slug}")).await,
+        ),
         (&Method::POST, ["v1", "sessions", project, slug, "cut"]) => {
             match read_json::<Cut>(body).await {
                 Ok(cut) => reply(
@@ -315,18 +326,8 @@ async fn handle(request: Request<Incoming>, token: &Token, core: &Core) -> Respo
                 Err(failure) => error(&failure),
             }
         }
-        (&Method::POST, ["v1", "sessions", project, slug, "restart"]) => {
-            match read_json::<Restart>(body).await {
-                Ok(restart) => reply(
-                    StatusCode::OK,
-                    core.restart(&format!("{project}/{slug}"), restart.process.as_deref())
-                        .await,
-                ),
-                Err(failure) => error(&failure),
-            }
-        }
         (&Method::POST, ["v1", "sessions", project, slug, action @ ..]) => {
-            session_action(action, &format!("{project}/{slug}"), core).await
+            session_action(action, &format!("{project}/{slug}"), body, core).await
         }
         (&Method::GET, ["v1", "sessions", project, slug, "logs"]) => {
             match LogsQuery::parse(parts.uri.query()) {
@@ -383,9 +384,52 @@ async fn create_single_session(body: Incoming, core: &Core) -> Response<Full<Byt
     }
 }
 
-/// `POST /v1/sessions/<project>/<slug>/<action…>`, for the actions on a session that take
-/// no body.
-async fn session_action(action: &[&str], reference: &str, core: &Core) -> Response<Full<Bytes>> {
+/// `POST …/restart`, `POST …/environment/stop` and `POST …/environment/start`, which take
+/// the process to act on.
+async fn process_action(
+    action: ProcessAction,
+    reference: &str,
+    body: Incoming,
+    core: &Core,
+) -> Response<Full<Bytes>> {
+    let choice = match read_json::<ProcessChoice>(body).await {
+        Ok(choice) => choice,
+        Err(failure) => return error(&failure),
+    };
+    let process = choice.process.as_deref();
+    let result = match action {
+        ProcessAction::Restart => core.restart(reference, process).await,
+        ProcessAction::Stop => core.stop_environment(reference, process).await,
+        ProcessAction::Start => core.start_environment(reference, process).await,
+    };
+    reply(StatusCode::OK, result)
+}
+
+/// What [`process_action`] does.
+#[derive(Debug, Clone, Copy)]
+enum ProcessAction {
+    Restart,
+    Stop,
+    Start,
+}
+
+/// `POST /v1/sessions/<project>/<slug>/<action…>`: the actions on a session that take no
+/// body, and those that take the process to act on.
+async fn session_action(
+    action: &[&str],
+    reference: &str,
+    body: Incoming,
+    core: &Core,
+) -> Response<Full<Bytes>> {
+    let process_action_of = match action {
+        ["restart"] => Some(ProcessAction::Restart),
+        ["environment", "stop"] => Some(ProcessAction::Stop),
+        ["environment", "start"] => Some(ProcessAction::Start),
+        _ => None,
+    };
+    if let Some(process_action_of) = process_action_of {
+        return process_action(process_action_of, reference, body, core).await;
+    }
     let result = match action {
         ["stop"] => core.stop_session(reference).await,
         ["start"] => core.start_session(reference).await,

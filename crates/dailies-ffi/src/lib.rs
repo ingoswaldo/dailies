@@ -9,6 +9,7 @@
 //! awaits the result, so it doesn't matter which executor polls the export's future.
 
 mod listener;
+mod log_stream;
 mod records;
 mod terminal_stream;
 
@@ -24,13 +25,16 @@ use tokio::sync::RwLock;
 use tokio::task::AbortHandle;
 
 pub use listener::{EventListener, Subscription};
+pub use log_stream::{LogListener, LogStream};
 pub use records::{
     ActiveSingleView, AddedProjectView, AgentRunView, AgentStateView, AgentView, BaseBranchView,
-    BranchCheckView, BranchOutcome, ColourFamily, ConfigFileView, CoreError, DatabasePreviewView,
-    ErrorKind, EventView, FindingView, HostError, MainCheckoutView, NeedsInputView, OverviewView,
-    OwnedView, ProcessView, ProjectChoices, ProjectOverviewView, ProjectPreviewView, ProjectView,
-    QuitView, RowStateView, SessionAgentView, SessionChoices, SessionPreviewView, SessionRowView,
-    SessionStatus, SessionView, SourcedStateView, StateSourceView,
+    BranchCheckView, BranchOutcome, ColourFamily, ConfigFileView, CoreError, DatabaseEngine,
+    DatabaseMode, DatabasePreviewView, DatabaseView, EnvValueView, EnvValuesView, EnvironmentView,
+    ErrorKind, EventView, FindingView, HostError, LogLineView, LogSource, MainCheckoutView,
+    NeedsInputView, OverviewView, OwnedView, ProcessState, ProcessView, ProjectChoices,
+    ProjectOverviewView, ProjectPreviewView, ProjectView, QuitView, RowStateView, SessionAgentView,
+    SessionChoices, SessionPreviewView, SessionRowView, SessionStatus, SessionView,
+    SetupStepOutcome, SetupStepView, SourcedStateView, StateSourceView,
 };
 pub use terminal_stream::{TerminalListener, TerminalStream};
 
@@ -318,6 +322,78 @@ impl DailiesCore {
     /// Stops the agent of `session`, leaving its environment running.
     pub async fn stop_agent(&self, session: String) -> Result<SessionView, CoreError> {
         core_call!(self, |core| Ok(core.stop_agent(&session).await?.into()))
+    }
+
+    /// Everything the Environment tab shows of `session`. It can hold credentials: never
+    /// log it.
+    pub async fn environment(&self, session: String) -> Result<EnvironmentView, CoreError> {
+        core_call!(self, |core| Ok(core.environment(&session).await?.into()))
+    }
+
+    /// Stops `process` of `session`, which stays down until it is started, or the whole
+    /// environment when `process` is `None`. The agent keeps running.
+    pub async fn stop_environment(
+        &self,
+        session: String,
+        process: Option<String>,
+    ) -> Result<SessionView, CoreError> {
+        core_call!(self, |core| Ok(core
+            .stop_environment(&session, process.as_deref())
+            .await?
+            .into()))
+    }
+
+    /// Starts `process` of `session`, or the whole environment when `process` is `None`,
+    /// as starting the session does but never its agent.
+    pub async fn start_environment(
+        &self,
+        session: String,
+        process: Option<String>,
+    ) -> Result<SessionView, CoreError> {
+        core_call!(self, |core| Ok(core
+            .start_environment(&session, process.as_deref())
+            .await?
+            .into()))
+    }
+
+    /// Restarts `process` of `session`, or every process when `process` is `None`, even
+    /// one stopped by hand.
+    pub async fn restart(
+        &self,
+        session: String,
+        process: Option<String>,
+    ) -> Result<SessionView, CoreError> {
+        core_call!(self, |core| Ok(core
+            .restart(&session, process.as_deref())
+            .await?
+            .into()))
+    }
+
+    /// The connection URL of `session`'s session database. It holds a password: never log
+    /// it.
+    pub async fn database_url(&self, session: String) -> Result<String, CoreError> {
+        core_call!(self, |core| Ok(core.database_url(&session).await?))
+    }
+
+    /// Attaches `listener` to the logs of `process` of `session`, or of every process when
+    /// `process` is `None`: it gets the lines kept so far, then each line as it comes, in
+    /// batches, then the end once the environment stops.
+    pub async fn attach_logs(
+        &self,
+        session: String,
+        process: Option<String>,
+        listener: Arc<dyn LogListener>,
+    ) -> Result<Arc<LogStream>, CoreError> {
+        let shared = Arc::clone(&self.shared);
+        let stream = core_call!(self, |core| {
+            let stream = log_stream::forward(
+                core.attach_logs(&session, process.as_deref()).await?,
+                listener,
+            );
+            track(&shared, stream.task.clone());
+            Ok::<_, CoreError>(stream)
+        })?;
+        Ok(Arc::new(stream))
     }
 
     /// Attaches `listener` to the agent terminal of `session`: it gets the output kept so

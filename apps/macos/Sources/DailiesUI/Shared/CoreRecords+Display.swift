@@ -49,6 +49,30 @@ extension AgentRunView {
     }
 }
 
+extension ProcessState {
+    /// Whether the process runs.
+    var isRunning: Bool { self == .running }
+
+    /// The colour of the process's state dot.
+    var colour: ColourFamily {
+        switch self {
+        case .running: .green
+        case .crashed, .gaveUp: .red
+        case .stopped: .grey
+        }
+    }
+
+    /// `Running`, `Crashed`, `Gave up` or `Stopped`.
+    var label: String {
+        switch self {
+        case .running: "Running"
+        case .crashed: "Crashed"
+        case .gaveUp: "Gave up"
+        case .stopped: "Stopped"
+        }
+    }
+}
+
 /// A row state's colours: the core says which family a state belongs to, the palette what
 /// the family looks like (ADR-0011).
 extension ColourFamily {

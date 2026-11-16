@@ -48,6 +48,10 @@ enum Command {
     /// Manage agent definitions: how Dailies launches each coding agent.
     #[command(subcommand)]
     Agent(AgentCommand),
+    /// Inspect and control a worktree session's environment: its processes, database, env
+    /// values and setup. Stopping or starting it leaves the session's agent running.
+    #[command(subcommand)]
+    Env(EnvCommand),
     /// Print the output of a session's processes, each line after its process's name. Dailies
     /// keeps the last 2,000 lines of each process while its session runs; its own notes about
     /// a process (it crashed, started again or stopped) start with [dailies].
@@ -223,6 +227,42 @@ enum SessionCommand {
 }
 
 #[derive(Debug, Subcommand)]
+enum EnvCommand {
+    /// Show the environment: each process with its state, port and command, the session
+    /// database, the env values Dailies wrote next to the main checkout's, and the setup
+    /// steps with how long each took.
+    Show {
+        /// The session, as <project>/<slug>.
+        session: String,
+    },
+    /// Stop one process, which stays down until it is started; or, without a process, the
+    /// whole environment: its processes and session URL. The agent keeps running either
+    /// way, and a stopped environment stays stopped when the host starts again.
+    Stop {
+        /// The session, as <project>/<slug>.
+        session: String,
+        /// Only this process.
+        process: Option<String>,
+    },
+    /// Start one process that is down; or, without a process, the whole environment: its
+    /// `before_start` hooks, its processes on the same ports, and its session URL. Never
+    /// starts the agent.
+    Start {
+        /// The session, as <project>/<slug>.
+        session: String,
+        /// Only this process.
+        process: Option<String>,
+    },
+    /// Restart one process, or every process, on the same ports, even one stopped by hand.
+    Restart {
+        /// The session, as <project>/<slug>.
+        session: String,
+        /// Only this process.
+        process: Option<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 enum SessionAgentCommand {
     /// Start the session's agent with its agent definition as it is now, without the first
     /// prompt once it has launched before. A session whose setup failed starts it anyway.
@@ -350,6 +390,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Session(SessionCommand::Restart { session, process }) => {
             commands::session::restart(&session, process.as_deref())
         }
+        Command::Env(command) => env(command),
         Command::Agent(AgentCommand::List) => commands::agent::list(),
         Command::Agent(AgentCommand::Add {
             name,
@@ -385,6 +426,20 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
         }
         Command::Open { session } => commands::open::run(&session),
         Command::Trust { remove } => commands::trust::run(remove),
+    }
+}
+
+/// `dailies env …`.
+fn env(command: EnvCommand) -> anyhow::Result<()> {
+    match command {
+        EnvCommand::Show { session } => commands::env::show(&session),
+        EnvCommand::Stop { session, process } => commands::env::stop(&session, process.as_deref()),
+        EnvCommand::Start { session, process } => {
+            commands::env::start(&session, process.as_deref())
+        }
+        EnvCommand::Restart { session, process } => {
+            commands::env::restart(&session, process.as_deref())
+        }
     }
 }
 

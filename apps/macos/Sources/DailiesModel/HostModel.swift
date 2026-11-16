@@ -58,6 +58,8 @@ public struct NewSessionRequest: Identifiable, Sendable {
 /// The tabs of a session's screen.
 public enum SessionTab: Hashable, Sendable {
     case agent
+    /// A worktree session's environment; single sessions have none.
+    case environment
 }
 
 extension SessionView {
@@ -86,6 +88,10 @@ public final class HostModel {
     public var selection: Selection = .home
     /// The tab a session's screen shows.
     public var sessionTab: SessionTab = .agent
+    /// Counts, by `<project>/<slug>`, the events that changed a session's environment: its
+    /// processes, its status, its setup steps. The Environment tab reads the core again
+    /// when its session's count changes, so it updates from events only, never by polling.
+    public private(set) var environmentRevisions: [String: Int] = [:]
     /// The Add project dialog is open.
     public var isAddingProject = false
     /// The New session dialog, while it is open.
@@ -153,6 +159,9 @@ public final class HostModel {
     /// Reads the core again after any event, once a burst of them is over.
     func handle(_ event: EventView) {
         if case .agentStarted(let session, _) = event { onAgentStarted?(session) }
+        if let session = event.changedEnvironment {
+            environmentRevisions[session, default: 0] += 1
+        }
         scheduleRefresh()
     }
 
@@ -199,6 +208,54 @@ public final class HostModel {
         guard let core else { return }
         _ = try await core.stopAgent(session: session.reference)
         await refresh()
+    }
+
+    /// Everything the Environment tab shows of the session `reference` names. It can hold
+    /// credentials: never log it.
+    public func environment(of reference: String) async throws -> EnvironmentView {
+        try await runningCore().environment(session: reference)
+    }
+
+    /// Stops `process` of the session `reference` names, or its whole environment when
+    /// `process` is `nil`. Its agent keeps running.
+    public func stopEnvironment(of reference: String, process: String? = nil) async throws {
+        _ = try await runningCore().stopEnvironment(session: reference, process: process)
+        changedEnvironment(of: reference)
+    }
+
+    /// Starts `process` of the session `reference` names, or its whole environment when
+    /// `process` is `nil`, but never its agent.
+    public func startEnvironment(of reference: String, process: String? = nil) async throws {
+        _ = try await runningCore().startEnvironment(session: reference, process: process)
+        changedEnvironment(of: reference)
+    }
+
+    /// Restarts `process` of the session `reference` names, or every process when
+    /// `process` is `nil`, even one stopped by hand.
+    public func restart(_ reference: String, process: String? = nil) async throws {
+        _ = try await runningCore().restart(session: reference, process: process)
+        changedEnvironment(of: reference)
+    }
+
+    /// The connection URL of the session database of the session `reference` names. It
+    /// holds a password: never log it.
+    public func databaseURL(of reference: String) async throws -> String {
+        try await runningCore().databaseUrl(session: reference)
+    }
+
+    /// Attaches `listener` to the logs of `process` of the session `reference` names: it
+    /// gets the lines kept so far, then each line as it comes, until the environment stops.
+    public func attachLogs(of reference: String, process: String?, listener: LogListener) async throws
+        -> LogStream
+    {
+        try await runningCore().attachLogs(session: reference, process: process, listener: listener)
+    }
+
+    /// The core answered a call that changed the environment of `reference`: read it again
+    /// now, rather than wait for the events to say so.
+    private func changedEnvironment(of reference: String) {
+        environmentRevisions[reference, default: 0] += 1
+        scheduleRefresh()
     }
 
     /// The core, or why there is none to call.
@@ -320,6 +377,24 @@ public final class HostModel {
     }
 }
 
+extension EventView {
+    /// The session whose environment the event changed: one of its processes, its status
+    /// or one of its setup steps.
+    var changedEnvironment: String? {
+        switch self {
+        case .sessionCreated(let session), .sessionStatusChanged(let session, _),
+            .processStarted(let session, _, _), .processCrashed(let session, _, _, _, _),
+            .processGaveUp(let session, _, _), .processStopped(let session, _, _),
+            .setupStepStarted(let session, _, _, _), .setupStepFinished(let session, _, _, _, _),
+            .setupStepFailed(let session, _, _, _):
+            session
+        case .projectAdded, .mainCheckoutUrlChanged, .sessionCut, .sessionEnded, .agentStarted,
+            .agentExited, .agentStateChanged:
+            nil
+        }
+    }
+}
+
 /// Logs the host's events, and calls `handle` with each.
 final class EventForwarder: EventListener {
     private let handle: @Sendable (EventView) -> Void
@@ -329,6 +404,7 @@ final class EventForwarder: EventListener {
     }
 
     func onEvent(event: EventView) {
+        // A setup step's detail is safe to log, and the event says nothing more.
         NSLog("Dailies event: %@", String(describing: event))
         handle(event)
     }

@@ -205,7 +205,7 @@ async fn processes_run_in_the_worktree_with_their_ports_filled_in() {
         panic!("expected one process: {:?}", session.processes);
     };
     assert_eq!(worker.name, "worker");
-    assert!(worker.running);
+    assert!(worker.is_running());
     assert!((20_000..=29_999).contains(&worker.port), "{}", worker.port);
     assert_eq!(
         started.trim(),

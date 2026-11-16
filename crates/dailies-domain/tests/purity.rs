@@ -16,9 +16,14 @@ use syn::visit::{self, Visit};
 use syn::{ExprAsync, ExprAwait, ExprClosure, Ident, Signature, UseTree};
 
 /// The crates `dailies-domain` may use at run time, itself included. serde and toml (with
-/// the crates toml is built from) parse config text that the caller has already read.
+/// the crates toml is built from) parse config text that the caller has already read;
+/// indexmap (with hashbrown and equivalent, what it is built from) keeps `[env.set]` in the
+/// order the config writes it. None does I/O or needs a runtime.
 const ALLOWED_RUNTIME_CRATES: &[&str] = &[
     "dailies-domain",
+    "equivalent",
+    "hashbrown",
+    "indexmap",
     "serde",
     "serde_core",
     "serde_spanned",

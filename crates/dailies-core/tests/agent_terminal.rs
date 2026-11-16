@@ -342,7 +342,7 @@ async fn an_agent_that_exits_keeps_its_output_and_starts_again_without_the_first
     assert!(later.text().contains("[fix the cart]"), "{}", later.text());
     let session = host.core().session("shop/feat-x").await.unwrap();
     assert_eq!(session.status, Some(SessionStatus::Running));
-    assert!(session.processes[0].running);
+    assert!(session.processes[0].is_running());
     assert!(matches!(
         session.agent.unwrap().run,
         AgentRunView::Exited { code: Some(3), .. }
@@ -579,7 +579,7 @@ async fn stopping_the_agent_leaves_the_environment_running() {
     assert_gone(pid).await;
     let session = host.core().session("shop/feat-x").await.unwrap();
     assert_eq!(session.status, Some(SessionStatus::Running));
-    assert!(session.processes[0].running);
+    assert!(session.processes[0].is_running());
     assert!(matches!(
         session.agent.unwrap().run,
         AgentRunView::Exited { .. }
@@ -676,4 +676,36 @@ async fn typing_into_an_agent_that_exits_without_reading_its_input_fails_instead
         .await
         .expect("typing never failed after the agent exited")
         .unwrap();
+}
+
+#[tokio::test]
+async fn stopping_the_environment_leaves_the_agent_running_and_starting_it_starts_no_second_agent()
+{
+    let host = host_with_fake_agent().await;
+    let mut viewer = session_with_agent(&host).await;
+    let pid = agent_pid(&host).await;
+
+    let stopped = host
+        .core()
+        .stop_environment("shop/feat-x", None)
+        .await
+        .unwrap();
+
+    assert_eq!(stopped.status, Some(SessionStatus::Stopped));
+    assert!(!stopped.processes[0].is_running());
+    assert!(support::process_exists(pid), "the agent was stopped");
+    viewer.type_line("still here").await;
+    viewer.read_until("echo: still here").await;
+
+    let started = host
+        .core()
+        .start_environment("shop/feat-x", None)
+        .await
+        .unwrap();
+
+    assert_eq!(started.status, Some(SessionStatus::Running));
+    assert!(started.processes[0].is_running());
+    assert_eq!(agent_pid(&host).await, pid, "a second agent started");
+    viewer.type_line("again").await;
+    viewer.read_until("echo: again").await;
 }

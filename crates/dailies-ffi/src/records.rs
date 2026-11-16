@@ -300,7 +300,9 @@ impl From<view_models::SessionStatus> for SessionStatus {
 pub struct ProcessView {
     pub name: String,
     pub port: u16,
-    pub running: bool,
+    /// What it runs, with its placeholders filled in; `None` while its environment is down.
+    pub command: Option<String>,
+    pub state: ProcessState,
     pub pid: Option<u32>,
 }
 
@@ -309,8 +311,51 @@ impl From<view_models::ProcessView> for ProcessView {
         Self {
             name: view.name,
             port: view.port,
-            running: view.running,
+            command: view.command,
+            state: view.state.into(),
             pid: view.pid,
+        }
+    }
+}
+
+/// Where one process of an environment is.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum ProcessState {
+    Running,
+    /// It crashed, and starts again on its own in `restart_in_ms`.
+    Crashed {
+        status: String,
+        crashes: u32,
+        restart_in_ms: u64,
+        last_line: Option<String>,
+    },
+    /// Its command wasn't found, so it stays down until it is started.
+    GaveUp {
+        status: String,
+        last_line: Option<String>,
+    },
+    /// Stopped by the user, or because its environment is down.
+    Stopped,
+}
+
+impl From<view_models::ProcessStateView> for ProcessState {
+    fn from(state: view_models::ProcessStateView) -> Self {
+        use view_models::ProcessStateView as Core;
+        match state {
+            Core::Running => Self::Running,
+            Core::Crashed {
+                status,
+                crashes,
+                restart_in_ms,
+                last_line,
+            } => Self::Crashed {
+                status,
+                crashes,
+                restart_in_ms,
+                last_line,
+            },
+            Core::GaveUp { status, last_line } => Self::GaveUp { status, last_line },
+            Core::Stopped => Self::Stopped,
         }
     }
 }
@@ -678,9 +723,32 @@ pub enum EventView {
         session: String,
         state: Option<SourcedStateView>,
     },
+    SetupStepStarted {
+        session: String,
+        position: u32,
+        label: String,
+        detail: String,
+    },
+    SetupStepFinished {
+        session: String,
+        position: u32,
+        label: String,
+        detail: String,
+        took_ms: u64,
+    },
+    SetupStepFailed {
+        session: String,
+        position: u32,
+        label: String,
+        error: String,
+    },
 }
 
 impl From<view_models::EventView> for EventView {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per event, each a field-for-field copy"
+    )]
     fn from(event: view_models::EventView) -> Self {
         use view_models::EventView as Core;
         match event {
@@ -748,6 +816,41 @@ impl From<view_models::EventView> for EventView {
             Core::AgentStateChanged { session, state } => Self::AgentStateChanged {
                 session,
                 state: state.map(Into::into),
+            },
+            Core::SetupStepStarted {
+                session,
+                position,
+                label,
+                detail,
+            } => Self::SetupStepStarted {
+                session,
+                position,
+                label,
+                detail,
+            },
+            Core::SetupStepFinished {
+                session,
+                position,
+                label,
+                detail,
+                took_ms,
+            } => Self::SetupStepFinished {
+                session,
+                position,
+                label,
+                detail,
+                took_ms,
+            },
+            Core::SetupStepFailed {
+                session,
+                position,
+                label,
+                error,
+            } => Self::SetupStepFailed {
+                session,
+                position,
+                label,
+                error,
             },
         }
     }
@@ -946,4 +1049,213 @@ impl From<view_models::ActiveSingleView> for ActiveSingleView {
             is_agent_running: view.is_agent_running,
         }
     }
+}
+
+/// Everything the Environment tab shows of one worktree session. It can hold credentials:
+/// never log it.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EnvironmentView {
+    pub session: String,
+    pub status: SessionStatus,
+    pub problem: Option<String>,
+    pub preset: Option<String>,
+    pub config_files: Vec<String>,
+    pub process_source: Option<String>,
+    pub ready_in_ms: Option<u64>,
+    pub processes: Vec<ProcessView>,
+    pub running_processes: u32,
+    pub can_stop: bool,
+    pub can_start: bool,
+    pub routed_process: Option<String>,
+    pub database: Option<DatabaseView>,
+    pub env: Option<EnvValuesView>,
+    pub setup_steps: Vec<SetupStepView>,
+}
+
+impl std::fmt::Debug for EnvironmentView {
+    /// Leaves out the env values and setup details, which can hold credentials.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EnvironmentView")
+            .field("session", &self.session)
+            .field("status", &self.status)
+            .finish_non_exhaustive()
+    }
+}
+
+impl From<view_models::EnvironmentView> for EnvironmentView {
+    fn from(view: view_models::EnvironmentView) -> Self {
+        Self {
+            session: view.session,
+            status: view.status.into(),
+            problem: view.problem,
+            preset: view.preset,
+            config_files: view.config_files,
+            process_source: view.process_source,
+            ready_in_ms: view.ready_in_ms,
+            processes: view.processes.into_iter().map(Into::into).collect(),
+            running_processes: view.running_processes,
+            can_stop: view.can_stop,
+            can_start: view.can_start,
+            routed_process: view.routed_process,
+            database: view.database.map(Into::into),
+            env: view.env.map(Into::into),
+            setup_steps: view.setup_steps.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// The engine of a session database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DatabaseEngine {
+    Sqlite,
+    Mysql,
+}
+
+/// A worktree session's database, as setup recorded it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DatabaseView {
+    pub engine: Option<DatabaseEngine>,
+    pub name: Option<String>,
+    pub server: Option<String>,
+    pub mode: Option<DatabaseMode>,
+    pub source: Option<String>,
+    pub after: Option<String>,
+    pub is_owned: bool,
+    pub has_connection_url: bool,
+}
+
+impl From<view_models::DatabaseView> for DatabaseView {
+    fn from(view: view_models::DatabaseView) -> Self {
+        Self {
+            engine: view.engine.map(|engine| match engine {
+                view_models::DatabaseEngine::Sqlite => DatabaseEngine::Sqlite,
+                view_models::DatabaseEngine::Mysql => DatabaseEngine::Mysql,
+            }),
+            name: view.name,
+            server: view.server,
+            mode: view.mode.map(|mode| match mode {
+                view_models::DatabaseModeView::Shared => DatabaseMode::Shared,
+                view_models::DatabaseModeView::Clone => DatabaseMode::Clone,
+                view_models::DatabaseModeView::Empty => DatabaseMode::Empty,
+            }),
+            source: view.source,
+            after: view.after,
+            is_owned: view.is_owned,
+            has_connection_url: view.has_connection_url,
+        }
+    }
+}
+
+/// How a worktree session got its database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DatabaseMode {
+    /// It uses the main checkout's database.
+    Shared,
+    /// Its session database started as a copy of the main checkout's.
+    Clone,
+    /// Its session database started empty.
+    Empty,
+}
+
+/// The env values Dailies wrote to a session's env file.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EnvValuesView {
+    pub file: String,
+    pub values: Vec<EnvValueView>,
+}
+
+impl From<view_models::EnvValuesView> for EnvValuesView {
+    fn from(view: view_models::EnvValuesView) -> Self {
+        Self {
+            file: view.file,
+            values: view.values.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// One env value Dailies wrote, next to the main checkout's.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EnvValueView {
+    pub key: String,
+    pub session: Option<String>,
+    pub main_checkout: Option<String>,
+}
+
+impl From<view_models::EnvValueView> for EnvValueView {
+    fn from(view: view_models::EnvValueView) -> Self {
+        Self {
+            key: view.key,
+            session: view.session,
+            main_checkout: view.main_checkout,
+        }
+    }
+}
+
+/// One step of a worktree session's setup.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SetupStepView {
+    pub position: u32,
+    pub label: String,
+    pub detail: String,
+    pub duration_ms: Option<u64>,
+    pub outcome: SetupStepOutcome,
+}
+
+impl From<view_models::SetupStepView> for SetupStepView {
+    fn from(view: view_models::SetupStepView) -> Self {
+        Self {
+            position: view.position,
+            label: view.label,
+            detail: view.detail,
+            duration_ms: view.duration_ms,
+            outcome: match view.outcome {
+                view_models::SetupStepOutcome::Running => SetupStepOutcome::Running,
+                view_models::SetupStepOutcome::Done => SetupStepOutcome::Done,
+                view_models::SetupStepOutcome::Failed { error } => {
+                    SetupStepOutcome::Failed { error }
+                }
+            },
+        }
+    }
+}
+
+/// How a setup step ended, or that it is running.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum SetupStepOutcome {
+    Running,
+    Done,
+    Failed { error: String },
+}
+
+/// One line of a process's logs.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LogLineView {
+    /// Counts up across the session's processes, in the order lines came.
+    pub number: u64,
+    pub process: String,
+    pub source: LogSource,
+    pub text: String,
+}
+
+impl From<view_models::LogLineView> for LogLineView {
+    fn from(view: view_models::LogLineView) -> Self {
+        Self {
+            number: view.number,
+            process: view.process,
+            source: match view.source {
+                view_models::LogSource::Process => LogSource::Process,
+                view_models::LogSource::Dailies => LogSource::Dailies,
+            },
+            text: view.text,
+        }
+    }
+}
+
+/// Who wrote a log line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum LogSource {
+    /// The process, on its stdout or stderr.
+    Process,
+    /// Dailies, about the process: that it crashed, started again or stopped.
+    Dailies,
 }

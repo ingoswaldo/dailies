@@ -791,3 +791,110 @@ async fn cutting_never_drops_a_database_that_has_no_ownership_record() {
         ["notes"]
     );
 }
+
+#[tokio::test]
+async fn the_environment_view_shows_a_cloned_mysql_database_and_no_step_shows_its_password() {
+    let Some(server) = Server::from_env() else {
+        return;
+    };
+    let host = TestHost::start().await;
+    let shop = MysqlProject::new(&host, &server, "clone", KEEP_ENV, SHOP).await;
+    host.core()
+        .create_session(&shop.name, "feat-x", &SessionChoices::default())
+        .await
+        .unwrap();
+
+    let view = host
+        .core()
+        .environment(&format!("{}/feat-x", shop.name))
+        .await
+        .unwrap();
+
+    let database = view.database.unwrap();
+    assert_eq!(
+        database.engine,
+        Some(dailies_core::view_models::DatabaseEngine::Mysql)
+    );
+    assert_eq!(
+        database.name.as_deref(),
+        Some(shop.session_database("feat-x").as_str())
+    );
+    assert_eq!(
+        database.server,
+        Some(format!("{}:{}", server.host, server.port))
+    );
+    assert_eq!(
+        database.mode,
+        Some(dailies_core::view_models::DatabaseModeView::Clone)
+    );
+    assert_eq!(database.source.as_deref(), Some(shop.main.as_str()));
+    assert_eq!(database.after.as_deref(), Some("cp .env after.env"));
+    assert!(database.is_owned);
+    for step in &view.setup_steps {
+        assert!(!step.label.contains(&server.password), "{step:?}");
+        assert!(!step.detail.contains(&server.password), "{step:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_mysql_connection_url_reads_back_and_connects_as_the_app_user() {
+    let Some(server) = Server::from_env() else {
+        return;
+    };
+    let host = TestHost::start().await;
+    let shop = MysqlProject::new(&host, &server, "empty", "", SHOP).await;
+    host.core()
+        .create_session(&shop.name, "feat-x", &SessionChoices::default())
+        .await
+        .unwrap();
+
+    let text = host
+        .core()
+        .database_url(&format!("{}/feat-x", shop.name))
+        .await
+        .unwrap();
+
+    let url = url::Url::parse(&text).unwrap();
+    assert_eq!(url.scheme(), "mysql");
+    assert_eq!(url.username(), shop.app_user);
+    assert_eq!(url.host_str(), Some(server.host.as_str()));
+    assert_eq!(url.port(), Some(server.port));
+    assert_eq!(url.path(), format!("/{}", shop.session_database("feat-x")));
+    let options: MySqlConnectOptions = text.parse().unwrap();
+    let mut connection = MySqlConnection::connect_with(&options).await.unwrap();
+    assert_eq!(
+        column(&mut connection, "SELECT DATABASE()").await,
+        [shop.session_database("feat-x")]
+    );
+}
+
+#[tokio::test]
+async fn a_shared_mysql_session_names_the_main_database_and_has_no_connection_url() {
+    let Some(server) = Server::from_env() else {
+        return;
+    };
+    let host = TestHost::start().await;
+    let shop = MysqlProject::new(&host, &server, "shared", "", SHOP).await;
+    host.core()
+        .create_session(&shop.name, "feat-x", &SessionChoices::default())
+        .await
+        .unwrap();
+    let session = format!("{}/feat-x", shop.name);
+
+    let database = host
+        .core()
+        .environment(&session)
+        .await
+        .unwrap()
+        .database
+        .unwrap();
+    let refused = host.core().database_url(&session).await.unwrap_err();
+
+    assert_eq!(
+        database.mode,
+        Some(dailies_core::view_models::DatabaseModeView::Shared)
+    );
+    assert_eq!(database.name.as_deref(), Some(shop.main.as_str()));
+    assert!(!database.is_owned);
+    assert_eq!(refused.kind, ErrorKind::Invalid, "{refused:?}");
+}

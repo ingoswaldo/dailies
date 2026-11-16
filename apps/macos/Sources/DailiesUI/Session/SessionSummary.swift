@@ -73,7 +73,7 @@ private struct ProcessRow: View {
     let process: ProcessView
 
     var body: some View {
-        let family: ColourFamily = process.running ? .green : .grey
+        let family = process.state.colour
         GridRow {
             StateDot(colour: family)
             Text(process.name)
@@ -83,7 +83,7 @@ private struct ProcessRow: View {
                 .font(.system(size: 12, design: .monospaced))
                 .foregroundStyle(Color(.textMuted))
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Text(process.running ? "Running" : "Stopped")
+            Text(process.state.label)
                 .font(.system(size: 12))
                 .foregroundStyle(family.textColor)
         }

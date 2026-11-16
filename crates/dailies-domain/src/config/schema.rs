@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 
+use indexmap::IndexMap;
 use serde::Deserialize;
 use serde::de::{self, Deserializer, MapAccess, Visitor};
 
@@ -102,7 +103,7 @@ pub struct EnvTable {
     pub file: Option<CheckoutPath>,
     /// `[env.set]`: the values rewritten in the session's env file, by key.
     #[serde(default)]
-    pub set: BTreeMap<EnvKey, Template>,
+    pub set: IndexMap<EnvKey, Template>,
 }
 
 /// `[database]`: the session database (EN-3).

@@ -10,7 +10,7 @@ use dailies_domain::naming::SessionRef;
 use tokio::task::JoinSet;
 
 use super::logs::EnvironmentLogs;
-use super::process::{Crash, Owner, Process, Restarter};
+use super::process::{Control, Crash, Owner, Process};
 use crate::events::EventBus;
 use crate::host::env::HostEnv;
 
@@ -76,11 +76,6 @@ impl ProcessGroup {
             .find(|process| process.name().as_str() == name)
     }
 
-    /// Whether the process named `name` is running.
-    pub(crate) fn is_running(&self, name: &str) -> bool {
-        self.get(name).is_some_and(Process::is_running)
-    }
-
     /// Each process that hasn't got over its last crash, with that crash and the last line
     /// it wrote, in the order they started.
     pub(crate) fn crashes(&self) -> Vec<(&ProcessName, Crash, Option<String>)> {
@@ -94,20 +89,20 @@ impl ProcessGroup {
             .collect()
     }
 
-    /// The id of the process named `name` while it runs.
-    pub(crate) fn pid(&self, name: &str) -> Option<u32> {
-        self.get(name).and_then(Process::pid)
-    }
-
-    /// What restarts the process `process`, or every process when it is `None`. `None` when
-    /// the environment has no such process.
-    pub(crate) fn restarters(&self, process: Option<&ProcessName>) -> Option<Vec<Restarter>> {
+    /// What restarts, starts and stops the process `process`, or every process when it is
+    /// `None`. `None` when the environment has no such process.
+    pub(crate) fn controls(&self, process: Option<&ProcessName>) -> Option<Vec<Control>> {
         match process {
             Some(name) => self
                 .get(name.as_str())
-                .map(|process| vec![process.restarter()]),
-            None => Some(self.processes.iter().map(Process::restarter).collect()),
+                .map(|process| vec![process.control()]),
+            None => Some(self.processes.iter().map(Process::control).collect()),
         }
+    }
+
+    /// Each process in the order it started, which is the order they were listed in.
+    pub(crate) fn processes(&self) -> impl Iterator<Item = &Process> {
+        self.processes.iter()
     }
 
     /// The logs of every process of the environment, kept across their restarts.
@@ -115,12 +110,19 @@ impl ProcessGroup {
         &self.owner.logs
     }
 
-    /// Stops every process at once and waits until all have exited.
-    pub(crate) async fn stop(self) {
+    /// Stops every process at once and waits until all have exited. Followers of its logs
+    /// end once they have read them.
+    pub(crate) async fn stop(mut self) {
         let mut stopping = JoinSet::new();
-        for process in self.processes {
+        for process in std::mem::take(&mut self.processes) {
             stopping.spawn(process.stop());
         }
         stopping.join_all().await;
+    }
+}
+
+impl Drop for ProcessGroup {
+    fn drop(&mut self) {
+        self.owner.logs.close();
     }
 }
