@@ -3,6 +3,7 @@
 //! `$DAILIES_HOME/dailies.db`.
 
 mod agents;
+mod environments;
 mod migrations;
 mod ownership;
 mod ports;
@@ -14,6 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use rusqlite::Connection;
 
+pub(crate) use environments::{DatabaseDetails, EnvironmentRecord, StepOutcome, StepRow};
 pub(crate) use projects::ProjectRow;
 pub(crate) use sessions::{
     NewSession, NewSingleSession, SessionAgent, SessionEntry, SessionRecord, SessionRow, SingleRow,

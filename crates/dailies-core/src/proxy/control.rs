@@ -87,7 +87,8 @@ pub(crate) const SINGLE_SESSIONS: &str = "/v1/single-sessions";
 /// starts it again; `POST …/open` opens its URL in the browser; `POST …/restart` restarts
 /// its processes; `POST …/environment/stop` and `…/environment/start` stop and start its
 /// environment or one process, leaving its agent alone; `GET …/logs` reads their logs;
-/// `POST …/end` ends a single session.
+/// `GET …/environment` shows its environment and `GET …/database-url` its session
+/// database's connection URL; `POST …/end` ends a single session.
 pub(crate) fn session_path(project: &str, slug: &str) -> String {
     format!("{SESSIONS}/{project}/{slug}")
 }
@@ -306,6 +307,14 @@ async fn handle(request: Request<Incoming>, token: &Token, core: &Core) -> Respo
         (&Method::GET, ["v1", "sessions", project, slug, "cut"]) => reply(
             StatusCode::OK,
             core.cut_losses(&format!("{project}/{slug}")).await,
+        ),
+        (&Method::GET, ["v1", "sessions", project, slug, "environment"]) => reply(
+            StatusCode::OK,
+            core.environment(&format!("{project}/{slug}")).await,
+        ),
+        (&Method::GET, ["v1", "sessions", project, slug, "database-url"]) => reply(
+            StatusCode::OK,
+            core.database_url(&format!("{project}/{slug}")).await,
         ),
         (&Method::POST, ["v1", "sessions", project, slug, "cut"]) => {
             match read_json::<Cut>(body).await {

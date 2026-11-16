@@ -723,9 +723,32 @@ pub enum EventView {
         session: String,
         state: Option<SourcedStateView>,
     },
+    SetupStepStarted {
+        session: String,
+        position: u32,
+        label: String,
+        detail: String,
+    },
+    SetupStepFinished {
+        session: String,
+        position: u32,
+        label: String,
+        detail: String,
+        took_ms: u64,
+    },
+    SetupStepFailed {
+        session: String,
+        position: u32,
+        label: String,
+        error: String,
+    },
 }
 
 impl From<view_models::EventView> for EventView {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per event, each a field-for-field copy"
+    )]
     fn from(event: view_models::EventView) -> Self {
         use view_models::EventView as Core;
         match event {
@@ -793,6 +816,41 @@ impl From<view_models::EventView> for EventView {
             Core::AgentStateChanged { session, state } => Self::AgentStateChanged {
                 session,
                 state: state.map(Into::into),
+            },
+            Core::SetupStepStarted {
+                session,
+                position,
+                label,
+                detail,
+            } => Self::SetupStepStarted {
+                session,
+                position,
+                label,
+                detail,
+            },
+            Core::SetupStepFinished {
+                session,
+                position,
+                label,
+                detail,
+                took_ms,
+            } => Self::SetupStepFinished {
+                session,
+                position,
+                label,
+                detail,
+                took_ms,
+            },
+            Core::SetupStepFailed {
+                session,
+                position,
+                label,
+                error,
+            } => Self::SetupStepFailed {
+                session,
+                position,
+                label,
+                error,
             },
         }
     }

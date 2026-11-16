@@ -1,11 +1,14 @@
 //! Process output (EN-9): a ring buffer per process, the last lines it wrote with the oldest
 //! dropped first, and the lines of every process of an environment numbered in the order
-//! they arrived, so they can be shown together and followed.
+//! they arrived, so they can be shown together and followed. A [`Follower`] gets the lines
+//! kept so far, then each line as it comes, with no gap and no line twice; a follower that
+//! never reads holds up no process.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use dailies_domain::environment::ProcessName;
+use tokio::sync::watch;
 
 /// The last `capacity` items pushed into it.
 #[derive(Debug)]
@@ -72,7 +75,19 @@ pub(crate) struct Since {
 /// The logs of every process of one environment, which its processes write to as they run
 /// and keep across restarts.
 #[derive(Debug, Clone)]
-pub(crate) struct EnvironmentLogs(Arc<Mutex<Lines>>);
+pub(crate) struct EnvironmentLogs {
+    lines: Arc<Mutex<Lines>>,
+    /// The number of the last line written, and whether the environment has stopped, for
+    /// followers. Sending never waits for them.
+    feed: Arc<watch::Sender<Feed>>,
+}
+
+/// What followers watch.
+#[derive(Debug, Clone, Copy, Default)]
+struct Feed {
+    last: u64,
+    closed: bool,
+}
 
 #[derive(Debug)]
 struct Lines {
@@ -84,11 +99,14 @@ struct Lines {
 impl EnvironmentLogs {
     /// Keeps the last `capacity` lines of each process.
     pub(crate) fn new(capacity: usize) -> Self {
-        Self(Arc::new(Mutex::new(Lines {
-            last_number: 0,
-            capacity,
-            by_process: BTreeMap::new(),
-        })))
+        Self {
+            lines: Arc::new(Mutex::new(Lines {
+                last_number: 0,
+                capacity,
+                by_process: BTreeMap::new(),
+            })),
+            feed: Arc::new(watch::Sender::new(Feed::default())),
+        }
     }
 
     pub(crate) fn push(&self, process: &ProcessName, source: LineSource, text: String) {
@@ -106,6 +124,26 @@ impl EnvironmentLogs {
             .entry(process.clone())
             .or_insert_with(|| LogBuffer::new(capacity))
             .push(line);
+        let last = lines.last_number;
+        drop(lines);
+        self.feed
+            .send_modify(|feed| feed.last = feed.last.max(last));
+    }
+
+    /// Ends every follower once it has read what is kept: the environment stopped.
+    pub(crate) fn close(&self) {
+        self.feed.send_modify(|feed| feed.closed = true);
+    }
+
+    /// A follower of `process`'s lines, or of every process's when it is `None`: first the
+    /// lines kept so far, then each line as it comes.
+    pub(crate) fn follow(&self, process: Option<ProcessName>) -> Follower {
+        Follower {
+            logs: self.clone(),
+            process,
+            after: 0,
+            feed: self.feed.subscribe(),
+        }
     }
 
     /// The lines kept of `process`, or of every process when it is `None`, numbered after
@@ -145,13 +183,77 @@ impl EnvironmentLogs {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Lines> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.lines.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Follows an environment's logs from the lines kept when it was made.
+#[derive(Debug)]
+pub(crate) struct Follower {
+    logs: EnvironmentLogs,
+    process: Option<ProcessName>,
+    /// The number of the last line it has read past.
+    after: u64,
+    feed: watch::Receiver<Feed>,
+}
+
+impl Follower {
+    /// The lines written since the last call, as soon as there is at least one: the first
+    /// call gets the lines kept so far. Lines that fell out of the kept ones before it read
+    /// them are lost. `None` once the environment has stopped and every line is read.
+    pub(crate) async fn next(&mut self) -> Option<Vec<LogLine>> {
+        loop {
+            // Marked seen before reading, so a line written after the read wakes the wait.
+            let closed = self.feed.borrow_and_update().closed;
+            let since = self.logs.since(self.process.as_ref(), self.after);
+            self.after = since.last.max(self.after);
+            if !since.lines.is_empty() {
+                return Some(since.lines);
+            }
+            if closed || self.feed.changed().await.is_err() {
+                return None;
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn texts(lines: &[LogLine]) -> Vec<&str> {
+        lines.iter().map(|line| line.text.as_str()).collect()
+    }
+
+    #[tokio::test]
+    async fn a_follower_gets_the_kept_lines_then_each_new_one_once_until_closed() {
+        let logs = EnvironmentLogs::new(10);
+        let (web, queue) = (name("web"), name("queue"));
+        logs.push(&web, LineSource::Process, "w1".to_owned());
+        let mut follower = logs.follow(Some(web.clone()));
+
+        assert_eq!(texts(&follower.next().await.unwrap()), ["w1"]);
+        logs.push(&queue, LineSource::Process, "q1".to_owned());
+        logs.push(&web, LineSource::Dailies, "w2".to_owned());
+        assert_eq!(texts(&follower.next().await.unwrap()), ["w2"]);
+        logs.push(&web, LineSource::Process, "w3".to_owned());
+        logs.close();
+        assert_eq!(texts(&follower.next().await.unwrap()), ["w3"]);
+        assert!(follower.next().await.is_none());
+    }
+
+    #[test]
+    fn writing_never_waits_for_a_follower_that_does_not_read() {
+        let logs = EnvironmentLogs::new(3);
+        let web = name("web");
+        let _follower = logs.follow(None);
+
+        for number in 0..10_000 {
+            logs.push(&web, LineSource::Process, number.to_string());
+        }
+
+        assert_eq!(logs.since(None, 0).last, 10_000);
+    }
 
     fn name(text: &str) -> ProcessName {
         text.parse().unwrap()

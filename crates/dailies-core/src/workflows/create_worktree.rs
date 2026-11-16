@@ -15,12 +15,12 @@ use std::time::Duration;
 use dailies_domain::agent::AgentKey;
 use dailies_domain::checkout_path::CheckoutPath;
 use dailies_domain::config::merge::{
-    Config, DatabaseConfig, EnvConfig, Origin, ProcessesConfig, Sourced,
+    Config, DatabaseConfig, EnvConfig, HooksConfig, Origin, ProcessesConfig, Sourced,
 };
 use dailies_domain::config::placeholders::{MissingValue, Placeholder, Template};
 use dailies_domain::config::schema::DependencyPair;
 use dailies_domain::config::{FILE, LOCAL_FILE};
-use dailies_domain::database::{Connection, DatabaseMode, DbRef, Login, Mysql, Server};
+use dailies_domain::database::{Connection, DatabaseMode, DbRef, Engine, Login, Mysql, Server};
 use dailies_domain::env_file::EnvKey;
 use dailies_domain::environment::{
     LifecycleHook, PortVariableClash, ProcessName, ProcessSourceKind, ProcessSpec, merge_processes,
@@ -43,18 +43,19 @@ use crate::env::{
 use crate::git::{self, GitError};
 use crate::procs::{self, CommandError, Listed, Process, ProcessGroup, SourceError, allocate_port};
 use crate::proxy::ca::{CaError, TlsFiles};
-use crate::store::{NewSession, SessionRecord, SessionRow, StoreError};
+use crate::store::{DatabaseDetails, NewSession, SessionRecord, SessionRow, StoreError};
 use crate::workflows::OUTPUT_SHOWN;
 use crate::workflows::agent;
 use crate::workflows::database::{self, ReadConnectionError};
 use crate::workflows::hooks::{self, HookError};
 use crate::workflows::session_branch::{self, Checkout};
+use crate::workflows::setup_steps::SetupSteps;
 use crate::workflows::show_config::config_failed;
 use crate::workflows::values::{SessionValues, path_name};
 
 /// The process the session URL routes to when the config's `[proxy] process` names none
 /// (EN-5).
-pub(super) fn default_routed_process() -> ProcessName {
+pub(crate) fn default_routed_process() -> ProcessName {
     "web".parse().expect("`web` is a valid process name")
 }
 
@@ -217,7 +218,8 @@ async fn finish(core: &Core, recorded: Recorded) -> Result<SessionRecord, ApiErr
         checkout,
         database,
     } = recorded;
-    match set_up(core, &session, &reference, &checkout, database).await {
+    let mut steps = SetupSteps::new(session.id, reference.clone());
+    match set_up(core, &session, &reference, &checkout, database, &mut steps).await {
         Ok(processes) => {
             core.environments().insert(session.id, processes);
             set_setup(core, session.id, SetupState::Ready, None).await?;
@@ -227,6 +229,7 @@ async fn finish(core: &Core, recorded: Recorded) -> Result<SessionRecord, ApiErr
         Err(failure) => {
             let message = Chain(&failure).to_string();
             warn!(session = %reference, error = %message, "setting up a worktree session failed");
+            steps.fail(core, &message).await;
             set_setup(core, session.id, SetupState::Failed, Some(message.clone())).await?;
             core.refresh_status(&reference).await;
             return Err(ApiError::new(
@@ -253,36 +256,22 @@ async fn start_agent(core: &Core, reference: &SessionRef, record: &SessionRecord
     }
 }
 
-/// The steps after the session is in the store. Stops at the first failure, leaving what
-/// it created recorded as owned and no process running.
+/// The steps after the session is in the store, each recorded in `steps`. Stops at the
+/// first failure, leaving what it created recorded as owned and no process running.
 async fn set_up(
     core: &Core,
     session: &SessionRow,
     reference: &SessionRef,
     checkout: &Checkout,
     database_mode: Option<DatabaseMode>,
+    steps: &mut SetupSteps,
 ) -> Result<ProcessGroup, SetupError> {
-    let repo = &session.project.path;
-    make_branch(core, session, checkout).await?;
-
-    if let Some(parent) = session.worktree.parent() {
-        tokio::fs::create_dir_all(parent)
-            .await
-            .map_err(|source| SetupError::Folder {
-                path: parent.to_owned(),
-                source,
-            })?;
-    }
-    git::add_worktree(&core.host_env, repo, &session.worktree, &session.branch)
-        .await
-        .map_err(SetupError::Worktree)?;
-    record_owned(
+    let of = SetupOf {
         core,
-        session.id,
-        ResourceKind::Worktree,
-        path_name(&session.worktree),
-    )
-    .await?;
+        session,
+        reference,
+    };
+    make_worktree(&of, checkout, steps).await?;
 
     let committed_to = checkout.committed_to(&session.branch, &session.base_branch);
     let config = load_config_committed_to(session, committed_to).await?;
@@ -293,28 +282,23 @@ async fn set_up(
         (Some(chosen), Some(_)) => Some(chosen),
         (None, configured) => configured.as_ref().map(|configured| configured.value),
     };
-    let skipped = env::bring_in(repo, &session.worktree, CopyList::from(config.copy)).await?;
-    warn_skipped(reference, &skipped);
+    copy_files(&of, CopyList::from(config.copy), steps).await?;
     let pairs = config.install.map(|pairs| pairs.value).unwrap_or_default();
-    bring_in_dependencies(core, session, reference, &pairs).await?;
+    bring_in_pairs(&of, &pairs, steps).await?;
     let EnvConfig {
         file: env_file,
         set: env_values,
     } = config.env;
     let env_file = env_file.map_or_else(env::default_env_file, |file| file.value);
-    let database = set_up_database(
-        core,
-        session,
-        reference,
+    let database = make_database(
+        &of,
         database_mode,
         &config.database,
         &env_file,
         &env_values,
+        steps,
     )
     .await?;
-    if let Some(setup) = &database {
-        record_database(core, session.id, setup.database.value()).await?;
-    }
 
     let host = SessionHost::new(&session.project.name, &session.slug);
     let env = EnvFile {
@@ -322,12 +306,23 @@ async fn set_up(
         set: env_values,
         database: database.as_ref(),
     };
-    let specs = list_processes(core, session, reference, config.processes, &env, &host).await?;
+    let listing = list_processes(
+        core,
+        session,
+        reference,
+        config.processes,
+        &env,
+        &host,
+        steps,
+    )
+    .await?;
+    let specs = listing.specs;
     let routed = config
         .proxy
         .process
         .map_or_else(default_routed_process, |process| process.value);
     let ports = allocate_ports(core, session, &specs).await?;
+    record_listing(core, session.id, &listing.source, &specs).await?;
     let tls = if specs.iter().any(|spec| spec.name == routed) {
         Some(prepare_route(core, session.id, &host).await?)
     } else {
@@ -342,14 +337,376 @@ async fn set_up(
         tls: tls.as_ref(),
         database: database.as_ref().map(|setup| setup.database.value()),
     };
-    rewrite_env_file(reference, &env, &values, Pass::Full).await?;
+    fill_in_env_file(&of, &env, &values, steps).await?;
     if let Some(after) = &config.database.after {
-        run_after(core, reference, &after.value, database.as_ref(), &values).await?;
+        prepare_database(&of, &after.value, database.as_ref(), &values, steps).await?;
+    }
+    run_create_hooks(&of, &config.hooks, &values, steps).await?;
+    steps.start(core, "Starting the processes", "").await;
+    let processes = launch(core, reference, &specs, &routed, &values).await?;
+    let (label, detail) = describe_started(&specs, &routed, &host, core.proxy_port);
+    steps.done(core, &label, &detail).await;
+    Ok(processes)
+}
+
+/// The session a setup step works on.
+struct SetupOf<'a> {
+    core: &'a Core,
+    session: &'a SessionRow,
+    reference: &'a SessionRef,
+}
+
+/// Gives the session its branch, if it needs one, and its worktree.
+async fn make_worktree(
+    of: &SetupOf<'_>,
+    checkout: &Checkout,
+    steps: &mut SetupSteps,
+) -> Result<(), SetupError> {
+    let SetupOf { core, session, .. } = *of;
+    let worktree_shown = shown_path(&session.worktree);
+    let (running, done, place) = match checkout {
+        Checkout::New => (
+            "Creating the worktree and branch",
+            "Created worktree and branch",
+            format!("from {}", session.base_branch),
+        ),
+        Checkout::Remote(remote) => (
+            "Creating the worktree and branch",
+            "Created worktree and branch",
+            format!("tracking {remote}/{}", session.branch),
+        ),
+        Checkout::Local => (
+            "Creating the worktree",
+            "Created worktree",
+            format!("on its existing branch {}", session.branch),
+        ),
+    };
+    steps.start(core, running, &worktree_shown).await;
+    make_branch(core, session, checkout).await?;
+    if let Some(parent) = session.worktree.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|source| SetupError::Folder {
+                path: parent.to_owned(),
+                source,
+            })?;
+    }
+    git::add_worktree(
+        &core.host_env,
+        &session.project.path,
+        &session.worktree,
+        &session.branch,
+    )
+    .await
+    .map_err(SetupError::Worktree)?;
+    record_owned(
+        core,
+        session.id,
+        ResourceKind::Worktree,
+        path_name(&session.worktree),
+    )
+    .await?;
+    steps
+        .done(core, done, &format!("{worktree_shown} {place}"))
+        .await;
+    Ok(())
+}
+
+/// Brings `[copy]` into the worktree, when it lists anything.
+async fn copy_files(
+    of: &SetupOf<'_>,
+    copy: CopyList,
+    steps: &mut SetupSteps,
+) -> Result<(), SetupError> {
+    if copy.files.is_empty() && copy.link.is_empty() {
+        return Ok(());
+    }
+    let SetupOf {
+        core,
+        session,
+        reference,
+    } = *of;
+    steps.start(core, "Copying and linking files", "").await;
+    let (files, links) = (copy.files.clone(), copy.link.clone());
+    let skipped = env::bring_in(&session.project.path, &session.worktree, copy).await?;
+    warn_skipped(reference, &skipped);
+    steps
+        .done(
+            core,
+            "Copied and linked files",
+            &describe_copy(&files, &links, &skipped),
+        )
+        .await;
+    Ok(())
+}
+
+/// Brings in each dependency pair, when there are any.
+async fn bring_in_pairs(
+    of: &SetupOf<'_>,
+    pairs: &[DependencyPair],
+    steps: &mut SetupSteps,
+) -> Result<(), SetupError> {
+    if pairs.is_empty() {
+        return Ok(());
+    }
+    steps.start(of.core, "Bringing in dependencies", "").await;
+    let brought = bring_in_dependencies(of.core, of.session, of.reference, pairs).await?;
+    let (label, detail) = describe_dependencies(&brought);
+    steps.done(of.core, &label, &detail).await;
+    Ok(())
+}
+
+/// Gives the session its database in `mode`, when it has one, and records it.
+async fn make_database(
+    of: &SetupOf<'_>,
+    mode: Option<DatabaseMode>,
+    config: &DatabaseConfig,
+    env_file: &CheckoutPath,
+    env_values: &BTreeMap<EnvKey, Sourced<Template>>,
+    steps: &mut SetupSteps,
+) -> Result<Option<DatabaseSetup>, SetupError> {
+    let SetupOf {
+        core,
+        session,
+        reference,
+    } = *of;
+    if let Some(mode) = mode {
+        steps.start(core, starting_database(mode), "").await;
+    }
+    let database =
+        set_up_database(core, session, reference, mode, config, env_file, env_values).await?;
+    if let Some(setup) = &database {
+        record_database(core, session.id, setup.database.value(), &setup.details).await?;
+        steps.done(core, &setup.label, &setup.detail).await;
+    }
+    Ok(database)
+}
+
+/// Fills in the env file with every value, when setup has any to set, and records the keys
+/// it wrote.
+async fn fill_in_env_file(
+    of: &SetupOf<'_>,
+    env: &EnvFile<'_>,
+    values: &SessionValues<'_>,
+    steps: &mut SetupSteps,
+) -> Result<(), SetupError> {
+    let rewriting = env.has_values();
+    if rewriting {
+        steps
+            .start(of.core, &format!("Rewriting {}", env.file), "")
+            .await;
+    }
+    let written = rewrite_env_file(of.reference, env, values, Pass::Full).await?;
+    if rewriting {
+        record_env_written(of.core, of.session.id, &env.file, &written).await?;
+        steps
+            .done(
+                of.core,
+                &format!("Rewrote {}", env.file),
+                &format!("{} for this session", counted(written.len(), "key", "keys")),
+            )
+            .await;
+    }
+    Ok(())
+}
+
+/// Runs `[database] after`, as [`run_after`] says, as a step of its own when it runs.
+async fn prepare_database(
+    of: &SetupOf<'_>,
+    after: &Template,
+    database: Option<&DatabaseSetup>,
+    values: &SessionValues<'_>,
+    steps: &mut SetupSteps,
+) -> Result<(), SetupError> {
+    let runs = matches!(
+        database.map(|setup| &setup.database),
+        Some(Database::Session(_))
+    );
+    let shown = after.to_string();
+    if runs {
+        steps
+            .start(of.core, "Running [database] after", &shown)
+            .await;
+    }
+    run_after(of.core, of.reference, after, database, values).await?;
+    if runs {
+        steps.done(of.core, "Ran [database] after", &shown).await;
+    }
+    Ok(())
+}
+
+/// Runs the `after_create` and `before_start` hooks, as one step when there are any.
+async fn run_create_hooks(
+    of: &SetupOf<'_>,
+    config: &HooksConfig,
+    values: &SessionValues<'_>,
+    steps: &mut SetupSteps,
+) -> Result<(), SetupError> {
+    let ran: Vec<(LifecycleHook, &[Template])> =
+        [LifecycleHook::AfterCreate, LifecycleHook::BeforeStart]
+            .into_iter()
+            .map(|hook| (hook, config.commands(hook)))
+            .filter(|(_, commands)| !commands.is_empty())
+            .collect();
+    let commands = ran
+        .iter()
+        .flat_map(|(_, commands)| commands.iter().map(ToString::to_string))
+        .collect::<Vec<_>>()
+        .join(STEP_SEPARATOR);
+    if !ran.is_empty() {
+        steps
+            .start(of.core, "Running lifecycle hooks", &commands)
+            .await;
     }
     for hook in [LifecycleHook::AfterCreate, LifecycleHook::BeforeStart] {
-        hooks::run(core, reference, hook, &config.hooks, &values).await?;
+        hooks::run(of.core, of.reference, hook, config, values).await?;
     }
-    launch(core, reference, &specs, &routed, &values).await
+    if !ran.is_empty() {
+        let names: Vec<&str> = ran.iter().map(|(hook, _)| hook.as_str()).collect();
+        steps
+            .done(
+                of.core,
+                &format!("Ran {} hooks", names.join(" and ")),
+                &commands,
+            )
+            .await;
+    }
+    Ok(())
+}
+
+/// Between the parts of a setup step's detail.
+const STEP_SEPARATOR: &str = " · ";
+
+/// `1 key`, `5 keys`.
+fn counted(count: usize, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}
+
+/// `path`, with the user's home folder written `~`.
+fn shown_path(path: &std::path::Path) -> String {
+    if let Some(home) = std::env::home_dir()
+        && let Ok(inside) = path.strip_prefix(&home)
+    {
+        return format!("~/{}", inside.display());
+    }
+    path.display().to_string()
+}
+
+/// What the copy step did: what it copied, what it linked, and what it left out.
+fn describe_copy(files: &[CheckoutPath], links: &[CheckoutPath], skipped: &[Skipped]) -> String {
+    let left_out = |path: &CheckoutPath| skipped.iter().any(|skip| skip.path == *path);
+    let joined = |paths: &[CheckoutPath]| {
+        paths
+            .iter()
+            .filter(|path| !left_out(path))
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut parts = Vec::new();
+    let copied = joined(files);
+    if !copied.is_empty() {
+        parts.push(format!("{copied} copied"));
+    }
+    let linked = joined(links);
+    if !linked.is_empty() {
+        parts.push(format!("{linked} linked"));
+    }
+    for Skipped { path, reason } in skipped {
+        parts.push(match reason {
+            SkipReason::Missing => format!("{path} left out: the main checkout has none"),
+            SkipReason::Exists => format!("{path} kept as the branch has it"),
+        });
+    }
+    parts.join(STEP_SEPARATOR)
+}
+
+/// What became of one dependency pair.
+enum Brought {
+    /// Cloned from the main checkout, then `after_clone`, as written, when it has one.
+    Cloned {
+        dir: CheckoutPath,
+        after_clone: Option<String>,
+    },
+    /// Made by its install command, as written.
+    Installed { dir: CheckoutPath, command: String },
+    /// Neither, for this reason.
+    LeftOut { dir: CheckoutPath, reason: String },
+}
+
+/// The dependency step's label and detail.
+fn describe_dependencies(brought: &[Brought]) -> (String, String) {
+    let dirs = |pick: fn(&Brought) -> Option<&CheckoutPath>| {
+        brought
+            .iter()
+            .filter_map(pick)
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+    };
+    let cloned = dirs(|pair| match pair {
+        Brought::Cloned { dir, .. } => Some(dir),
+        _ => None,
+    });
+    let installed = dirs(|pair| match pair {
+        Brought::Installed { dir, .. } => Some(dir),
+        _ => None,
+    });
+    let label = if installed.is_empty() && !cloned.is_empty() {
+        format!("Reused {}", cloned.join(" and "))
+    } else if cloned.is_empty() && !installed.is_empty() {
+        format!("Installed {}", installed.join(" and "))
+    } else {
+        "Brought in dependencies".to_owned()
+    };
+    let detail = brought
+        .iter()
+        .map(|pair| match pair {
+            Brought::Cloned {
+                dir,
+                after_clone: Some(after_clone),
+            } => format!("{dir} copy-on-write clone, then {after_clone}"),
+            Brought::Cloned {
+                dir,
+                after_clone: None,
+            } => format!("{dir} copy-on-write clone"),
+            Brought::Installed { dir, command } => format!("{dir} installed with {command}"),
+            Brought::LeftOut { dir, reason } => format!("{dir} left out: {reason}"),
+        })
+        .collect::<Vec<_>>()
+        .join(STEP_SEPARATOR);
+    (label, detail)
+}
+
+/// The label of the database step while it runs.
+fn starting_database(mode: DatabaseMode) -> &'static str {
+    match mode {
+        DatabaseMode::Clone => "Cloning the database",
+        DatabaseMode::Empty => "Creating an empty database",
+        DatabaseMode::Shared => "Using the main checkout's database",
+    }
+}
+
+/// The process step's label and detail once `specs` started.
+fn describe_started(
+    specs: &[ProcessSpec],
+    routed: &ProcessName,
+    host: &SessionHost,
+    proxy_port: u16,
+) -> (String, String) {
+    let started = counted(specs.len(), "process", "processes");
+    if specs.is_empty() {
+        return (
+            "Started no processes".to_owned(),
+            "the config names none".to_owned(),
+        );
+    }
+    if specs.iter().any(|spec| spec.name == *routed) {
+        let url = host.url(proxy_port);
+        let shown = url.strip_prefix("https://").unwrap_or(&url).to_owned();
+        return (format!("Started {started} and the session URL"), shown);
+    }
+    let names: Vec<String> = specs.iter().map(|spec| spec.name.to_string()).collect();
+    (format!("Started {started}"), names.join(", "))
 }
 
 /// Gives the session its branch as `checkout` says: a new one from the base branch, or a
@@ -405,6 +762,16 @@ struct EnvFile<'a> {
     database: Option<&'a DatabaseSetup>,
 }
 
+impl EnvFile<'_> {
+    /// Whether setup has any value to set in the env file.
+    fn has_values(&self) -> bool {
+        !self.set.is_empty()
+            || self
+                .database
+                .is_some_and(|setup| !setup.env_values.is_empty())
+    }
+}
+
 /// Which of the env file's values a rewrite sets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pass {
@@ -427,10 +794,14 @@ async fn list_processes(
     config: ProcessesConfig,
     env: &EnvFile<'_>,
     host: &SessionHost,
-) -> Result<Vec<ProcessSpec>, SetupError> {
-    if config.from.is_none() {
+    steps: &mut SetupSteps,
+) -> Result<Listing, SetupError> {
+    let Some(from) = &config.from else {
         return list_specs(core, session, reference, config).await;
-    }
+    };
+    steps
+        .start(core, "Listing the processes", from.value.list_command())
+        .await;
     let values = SessionValues {
         home: &core.home,
         session,
@@ -441,7 +812,43 @@ async fn list_processes(
         database: env.database.map(|setup| setup.database.value()),
     };
     rewrite_env_file(reference, env, &values, Pass::BeforeProcesses).await?;
-    list_specs(core, session, reference, config).await
+    let listing = list_specs(core, session, reference, config).await?;
+    let names: Vec<String> = listing
+        .specs
+        .iter()
+        .map(|spec| spec.name.to_string())
+        .collect();
+    steps
+        .done(
+            core,
+            "Listed the processes",
+            &format!("{} from {}", names.join(", "), listing.source),
+        )
+        .await;
+    Ok(listing)
+}
+
+/// An environment's processes, and where the list came from.
+pub(super) struct Listing {
+    pub(super) specs: Vec<ProcessSpec>,
+    /// The process source as people read it: `php artisan dev`, `[processes]`, or the stack
+    /// preset's defaults when the checkout doesn't have the source.
+    pub(super) source: String,
+}
+
+/// Records where `specs` were listed from and their order, once each has a port.
+pub(super) async fn record_listing(
+    core: &Core,
+    session: SessionId,
+    source: &str,
+    specs: &[ProcessSpec],
+) -> Result<(), SetupError> {
+    let source = source.to_owned();
+    let order: Vec<ProcessName> = specs.iter().map(|spec| spec.name.clone()).collect();
+    core.store
+        .run(move |store| store.set_process_listing(session, &source, &order))
+        .await
+        .map_err(SetupError::Record)
 }
 
 /// The environment's processes as `config` and the worktree, as it is now, have them: those
@@ -452,7 +859,7 @@ pub(super) async fn list_specs(
     session: &SessionRow,
     reference: &SessionRef,
     config: ProcessesConfig,
-) -> Result<Vec<ProcessSpec>, SetupError> {
+) -> Result<Listing, SetupError> {
     let ProcessesConfig {
         from,
         entries,
@@ -463,7 +870,10 @@ pub(super) async fn list_specs(
         .map(|(name, command)| (name, command.value))
         .collect();
     let Some(source) = from else {
-        return Ok(merge_processes(Vec::new(), entries));
+        return Ok(Listing {
+            specs: merge_processes(Vec::new(), entries),
+            source: "[processes]".to_owned(),
+        });
     };
     let kind = source.value;
     let listed = tokio::select! {
@@ -472,10 +882,10 @@ pub(super) async fn list_specs(
         }
         () = core.stopped() => return Err(SetupError::HostStopping),
     };
-    let listed = match listed {
+    let (listed, shown) = match listed {
         Listed::Processes(listed) => {
             info!(session = %reference, source = kind.as_str(), count = listed.len(), "listed the processes");
-            listed
+            (listed, kind.runner().to_owned())
         }
         Listed::Missing if fallback.is_empty() => {
             return Err(SetupError::NoProcessSource {
@@ -490,10 +900,13 @@ pub(super) async fn list_specs(
                 "the checkout doesn't have the process source; running the stack preset's \
                  fallback processes"
             );
-            fallback
+            (fallback, "the stack preset's defaults".to_owned())
         }
     };
-    Ok(merge_processes(listed, entries))
+    Ok(Listing {
+        specs: merge_processes(listed, entries),
+        source: shown,
+    })
 }
 
 /// Logs each `[copy]` entry the copy step left out.
@@ -517,7 +930,7 @@ fn warn_skipped(reference: &SessionRef, skipped: &[Skipped]) {
 /// The effective config of the session's worktree. Refuses a worktree whose branch lacks
 /// the main checkout's `.dailies.toml`, rather than setting up with less than the main
 /// checkout's config shows, saying to commit it to the base branch.
-pub(super) async fn load_config(session: &SessionRow) -> Result<Config, SetupError> {
+pub(crate) async fn load_config(session: &SessionRow) -> Result<Config, SetupError> {
     load_config_committed_to(session, &session.base_branch).await
 }
 
@@ -543,7 +956,8 @@ async fn bring_in_dependencies(
     session: &SessionRow,
     reference: &SessionRef,
     pairs: &[DependencyPair],
-) -> Result<(), SetupError> {
+) -> Result<Vec<Brought>, SetupError> {
+    let mut brought = Vec::with_capacity(pairs.len());
     for pair in pairs {
         match env::reuse(&session.project.path, &session.worktree, pair).await? {
             Reuse::Cloned => {
@@ -562,6 +976,10 @@ async fn bring_in_dependencies(
                         "ran a cloned dependency folder's after_clone command"
                     );
                 }
+                brought.push(Brought::Cloned {
+                    dir: pair.dir.clone(),
+                    after_clone: pair.after_clone.as_ref().map(ToString::to_string),
+                });
             }
             Reuse::Install(reason) => {
                 info!(
@@ -573,17 +991,27 @@ async fn bring_in_dependencies(
                 let which = PairCommand::Install;
                 run_pair_command(core, session, reference, &pair.dir, which, &pair.command).await?;
                 info!(session = %reference, dir = %pair.dir, "installed a dependency folder");
+                brought.push(Brought::Installed {
+                    dir: pair.dir.clone(),
+                    command: pair.command.to_string(),
+                });
             }
-            Reuse::LeftOut(reason) => warn!(
-                session = %reference,
-                dir = %pair.dir,
-                lockfile = %pair.lockfile,
-                reason = %reason,
-                "left out a dependency pair"
-            ),
+            Reuse::LeftOut(reason) => {
+                warn!(
+                    session = %reference,
+                    dir = %pair.dir,
+                    lockfile = %pair.lockfile,
+                    reason = %reason,
+                    "left out a dependency pair"
+                );
+                brought.push(Brought::LeftOut {
+                    dir: pair.dir.clone(),
+                    reason: reason.to_string(),
+                });
+            }
         }
     }
-    Ok(())
+    Ok(brought)
 }
 
 /// One of a dependency pair's commands.
@@ -666,13 +1094,18 @@ impl Database {
     }
 }
 
-/// What the session's env file needs for its database.
+/// What the session's env file needs for its database, and what the Environment tab shows
+/// of it.
 struct DatabaseSetup {
     database: Database,
     /// Values set in the env file besides `[env.set]`'s, which can override them: the
     /// server's address, when the env file names a Sail container the host can't reach by
     /// name.
     env_values: BTreeMap<EnvKey, String>,
+    details: DatabaseDetails,
+    /// The database step's label and detail.
+    label: String,
+    detail: String,
 }
 
 /// How a session database starts: a clone of the main checkout's, or empty.
@@ -705,6 +1138,7 @@ async fn set_up_database(
         DatabaseMode::Clone => Start::CloneOfMain,
         DatabaseMode::Empty => Start::Empty,
     };
+    let after = config.after.as_ref().map(|after| after.value.to_string());
     // Otherwise the env file keeps naming the main checkout's database, and `after` would
     // migrate it (NF-6).
     let named = env_values.values().any(|template| {
@@ -719,15 +1153,52 @@ async fn set_up_database(
         });
     }
     let setup = match connection {
-        Connection::Sqlite(file) => DatabaseSetup {
-            database: set_up_sqlite(core, session, reference, start, &file).await?,
-            env_values: BTreeMap::new(),
-        },
+        Connection::Sqlite(file) => {
+            let database = set_up_sqlite(core, session, reference, start, &file).await?;
+            let (label, detail) = match start {
+                Start::CloneOfMain => (
+                    "Cloned database",
+                    format!("{file} copied from the main checkout"),
+                ),
+                Start::Empty => ("Created empty database", format!("{file}, empty")),
+            };
+            DatabaseSetup {
+                details: DatabaseDetails {
+                    engine: Engine::Sqlite,
+                    server: database.value().to_owned(),
+                    mode,
+                    source: (start == Start::CloneOfMain)
+                        .then(|| path_name(&session.project.path.join(file.as_path()))),
+                    after,
+                },
+                database,
+                env_values: BTreeMap::new(),
+                label: label.to_owned(),
+                detail,
+            }
+        }
         Connection::Mysql(mysql) => {
             let admin = database::admin(&config.admin, &env, &mysql.app);
+            let database = set_up_mysql(core, session, reference, start, &mysql, &admin).await?;
+            let (label, detail) = match start {
+                Start::CloneOfMain => (
+                    "Cloned database",
+                    format!("{} → {}", mysql.database, database.value()),
+                ),
+                Start::Empty => ("Created empty database", database.value().to_owned()),
+            };
             DatabaseSetup {
-                database: set_up_mysql(core, session, reference, start, &mysql, &admin).await?,
+                details: DatabaseDetails {
+                    engine: Engine::Mysql,
+                    server: mysql.server.to_string(),
+                    mode,
+                    source: (start == Start::CloneOfMain).then(|| mysql.database.clone()),
+                    after,
+                },
+                database,
                 env_values: mysql.env_values,
+                label: label.to_owned(),
+                detail,
             }
         }
     };
@@ -741,12 +1212,17 @@ fn share_main(
     reference: &SessionRef,
     connection: Connection,
 ) -> DatabaseSetup {
-    let (main, env_values) = match connection {
-        Connection::Sqlite(file) => (
-            path_name(&session.project.path.join(file.as_path())),
-            BTreeMap::new(),
+    let (main, env_values, engine, server) = match connection {
+        Connection::Sqlite(file) => {
+            let main = path_name(&session.project.path.join(file.as_path()));
+            (main.clone(), BTreeMap::new(), Engine::Sqlite, main)
+        }
+        Connection::Mysql(mysql) => (
+            mysql.database,
+            mysql.env_values,
+            Engine::Mysql,
+            mysql.server.to_string(),
         ),
-        Connection::Mysql(mysql) => (mysql.database, mysql.env_values),
     };
     warn!(
         session = %reference,
@@ -755,6 +1231,15 @@ fn share_main(
          checkout's data; [database] after doesn't run"
     );
     DatabaseSetup {
+        details: DatabaseDetails {
+            engine,
+            server,
+            mode: DatabaseMode::Shared,
+            source: None,
+            after: None,
+        },
+        label: "Shared the main checkout's database".to_owned(),
+        detail: format!("{main}: migrations here change it"),
         database: Database::Shared(main),
         env_values,
     }
@@ -924,12 +1409,12 @@ async fn rewrite_env_file(
     env: &EnvFile<'_>,
     values: &SessionValues<'_>,
     pass: Pass,
-) -> Result<(), SetupError> {
+) -> Result<Vec<String>, SetupError> {
     let mut rendered = env
         .database
         .map_or_else(BTreeMap::new, |setup| setup.env_values.clone());
     if rendered.is_empty() && env.set.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     for (key, template) in &env.set {
         if pass == Pass::BeforeProcesses && needs_ports_or_tls(&template.value) {
@@ -946,6 +1431,7 @@ async fn rewrite_env_file(
         rendered.insert(key.clone(), value);
     }
     let shown = env.file.to_string();
+    let keys: Vec<String> = rendered.keys().map(ToString::to_string).collect();
     match env::rewrite(&values.session.worktree, env.file.clone(), rendered).await? {
         Replaced::Nothing | Replaced::File => match pass {
             Pass::BeforeProcesses => debug!(
@@ -964,7 +1450,7 @@ async fn rewrite_env_file(
              led to stays as it was"
         ),
     }
-    Ok(())
+    Ok(keys)
 }
 
 /// Whether `template` names a process's port or the session's certificate, which only
@@ -1148,11 +1634,34 @@ async fn record_owned(
         .map_err(SetupError::Record)
 }
 
-/// Records what `{{database}}` stands for, for the commands that run after setup.
-async fn record_database(core: &Core, session: SessionId, value: &str) -> Result<(), SetupError> {
-    let value = value.to_owned();
+/// Records what `{{database}}` stands for, for the commands that run after setup, and the
+/// database's details, for the Environment tab.
+async fn record_database(
+    core: &Core,
+    session: SessionId,
+    value: &str,
+    details: &DatabaseDetails,
+) -> Result<(), SetupError> {
+    let (value, details) = (value.to_owned(), details.clone());
     core.store
-        .run(move |store| store.set_database(session, &value))
+        .run(move |store| {
+            store.set_database(session, &value)?;
+            store.set_database_details(session, &details)
+        })
+        .await
+        .map_err(SetupError::Record)
+}
+
+/// Records that the env file `file` was just rewritten with `keys`.
+async fn record_env_written(
+    core: &Core,
+    session: SessionId,
+    file: &CheckoutPath,
+    keys: &[String],
+) -> Result<(), SetupError> {
+    let (file, keys) = (file.to_string(), keys.to_vec());
+    core.store
+        .run(move |store| store.set_env_written(session, &file, &keys))
         .await
         .map_err(SetupError::Record)
 }
@@ -1170,7 +1679,7 @@ async fn set_setup(
 
 /// Why a setup step failed.
 #[derive(Debug, thiserror::Error)]
-pub(super) enum SetupError {
+pub(crate) enum SetupError {
     #[error(transparent)]
     Config(#[from] ConfigError),
     /// Setting up with an empty config would leave the session without its env file,

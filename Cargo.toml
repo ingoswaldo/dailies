@@ -64,6 +64,8 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 # The Swift bindings for the macOS app (dailies-ffi, architecture §4.11).
 uniffi = "0.32.2"
+# Tests only: reads back the session database's connection URL as a client would.
+url = "2.5.8"
 
 # Members opt in with `[lints] workspace = true`. Warnings fail CI (`-D warnings`).
 # crates/dailies-ffi copies this table (it relaxes unsafe_code), so change it there too.

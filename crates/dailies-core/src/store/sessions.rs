@@ -74,6 +74,8 @@ pub(crate) struct SessionRecord {
     pub(crate) row: SessionRow,
     pub(crate) owned: Vec<OwnedResource>,
     pub(crate) ports: BTreeMap<ProcessName, u16>,
+    /// Its processes in the order they were last listed in.
+    pub(crate) order: Vec<ProcessName>,
 }
 
 /// A single session as the store holds it (SE-1): its agent works in the project's main
@@ -288,6 +290,7 @@ impl Store {
             Parsed::Worktree(row) => SessionEntry::Worktree(SessionRecord {
                 owned: self.owned(row.id)?,
                 ports: self.ports(row.id)?,
+                order: self.process_order(row.id)?,
                 row,
             }),
             Parsed::Single(row) => SessionEntry::Single(row),
@@ -370,6 +373,13 @@ impl Store {
     /// Marks sessions whose setup never finished, because the host stopped during it, as
     /// failed. Returns how many there were.
     pub(crate) fn fail_unfinished_setups(&mut self, error: &str) -> Result<usize, StoreError> {
+        // Their running step is where they stopped.
+        self.connection.execute(
+            "UPDATE setup_steps SET outcome = 'failed', error = ?1,
+                 finished_at = CAST(unixepoch('subsec') * 1000 AS INTEGER)
+             WHERE outcome = 'running'",
+            [error],
+        )?;
         Ok(self.connection.execute(
             "UPDATE sessions SET setup = ?1, setup_error = ?2 WHERE setup = ?3",
             params![

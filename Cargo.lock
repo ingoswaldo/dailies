@@ -491,6 +491,7 @@ dependencies = [
  "tokio-rustls",
  "toml",
  "tracing",
+ "url",
 ]
 
 [[package]]
@@ -501,6 +502,7 @@ dependencies = [
  "serde",
  "syn 3.0.9",
  "toml",
+ "url",
 ]
 
 [[package]]

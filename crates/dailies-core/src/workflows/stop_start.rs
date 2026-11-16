@@ -15,7 +15,7 @@ use crate::procs::ProcessGroup;
 use crate::store::{SessionEntry, SessionRecord, SessionRow, StoreError};
 use crate::workflows::create_worktree::{
     SetupError, allocate_ports, default_routed_process, launch, list_specs, load_config,
-    prepare_route,
+    prepare_route, record_listing,
 };
 use crate::workflows::hooks;
 use crate::workflows::values::SessionValues;
@@ -97,12 +97,14 @@ async fn bring_up(
 ) -> Result<ProcessGroup, SetupError> {
     let session = &record.row;
     let config = load_config(session).await?;
-    let specs = list_specs(core, session, reference, config.processes).await?;
+    let listing = list_specs(core, session, reference, config.processes).await?;
+    let specs = listing.specs;
     let routed = config
         .proxy
         .process
         .map_or_else(default_routed_process, |process| process.value);
     let ports = allocate_ports(core, session, &specs).await?;
+    record_listing(core, session.id, &listing.source, &specs).await?;
     let host = session.host();
     let tls = if !specs.iter().any(|spec| spec.name == routed) {
         None

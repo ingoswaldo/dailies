@@ -890,3 +890,33 @@ async fn the_logs_of_a_process_the_session_does_not_have_are_refused() {
 
     assert_eq!(error.kind, ErrorKind::NotFound);
 }
+
+#[tokio::test]
+async fn the_environment_view_names_the_stack_preset_and_the_process_source() {
+    let host = TestHost::start().await;
+    laravel_project(&host, "shop", LARAVEL_13, "").await;
+    host.core()
+        .create_session("shop", "feat-x", &SessionChoices::default())
+        .await
+        .unwrap();
+
+    let view = host.core().environment("shop/feat-x").await.unwrap();
+
+    assert_eq!(view.preset.as_deref(), Some("laravel"));
+    assert_eq!(view.process_source.as_deref(), Some("php artisan dev"));
+    assert_eq!(view.routed_process.as_deref(), Some("server"));
+    let order: Vec<&str> = view
+        .processes
+        .iter()
+        .map(|process| process.name.as_str())
+        .collect();
+    assert_eq!(order, ["server", "queue", "queue-exports", "logs", "vite"]);
+    assert!(
+        view.setup_steps
+            .iter()
+            .any(|step| step.label == "Listed the processes"
+                && step.detail == "server, queue, queue-exports, logs, vite from php artisan dev"),
+        "{:?}",
+        view.setup_steps
+    );
+}

@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) use agents::all_agents;
 pub use agents::{AgentEdit, NewAgent};
-pub use environments::Events;
+pub use environments::{Events, LogStream};
 pub(crate) use environments::{no_process, not_running};
 pub use projects::ProjectChoices;
 pub(crate) use sessions::WorktreeCall;

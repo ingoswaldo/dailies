@@ -110,12 +110,19 @@ impl ProcessGroup {
         &self.owner.logs
     }
 
-    /// Stops every process at once and waits until all have exited.
-    pub(crate) async fn stop(self) {
+    /// Stops every process at once and waits until all have exited. Followers of its logs
+    /// end once they have read them.
+    pub(crate) async fn stop(mut self) {
         let mut stopping = JoinSet::new();
-        for process in self.processes {
+        for process in std::mem::take(&mut self.processes) {
             stopping.spawn(process.stop());
         }
         stopping.join_all().await;
+    }
+}
+
+impl Drop for ProcessGroup {
+    fn drop(&mut self) {
+        self.owner.logs.close();
     }
 }
