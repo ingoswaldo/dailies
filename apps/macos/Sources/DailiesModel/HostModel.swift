@@ -58,6 +58,8 @@ public struct NewSessionRequest: Identifiable, Sendable {
 /// The tabs of a session's screen.
 public enum SessionTab: Hashable, Sendable {
     case agent
+    /// The session's changes: every session has them.
+    case changes
     /// A worktree session's environment; single sessions have none.
     case environment
 }

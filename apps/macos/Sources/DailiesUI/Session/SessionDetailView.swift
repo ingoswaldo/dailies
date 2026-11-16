@@ -12,23 +12,27 @@ struct SessionDetailView: View {
     /// The project's main checkout URL, for a single session's header.
     let mainCheckoutURL: String?
 
-    /// The tabs that exist so far: Changes joins with #28. A single session has no
-    /// environment of its own, so no Environment tab.
+    /// The tabs that exist so far. A single session has no environment of its own, so no
+    /// Environment tab.
     private var tabs: [SessionTabBar.Item] {
-        var tabs: [SessionTabBar.Item] = [.init(tab: .agent, title: "Agent")]
+        var tabs: [SessionTabBar.Item] = [
+            .init(tab: .agent, title: "Agent"),
+            .init(tab: .changes, title: "Changes", count: model.changeCount(of: session)),
+        ]
         if session.mode == .worktree { tabs.append(.init(tab: .environment, title: "Environment")) }
         return tabs
     }
 
-    /// The tab shown: the Agent tab of a single session, whatever was selected before.
+    /// The tab shown: a single session's Agent tab when the Environment tab was selected.
     private var shownTab: SessionTab {
-        session.mode == .worktree ? model.sessionTab : .agent
+        session.mode == .single && model.sessionTab == .environment ? .agent : model.sessionTab
     }
 
     var body: some View {
         VStack(spacing: 0) {
             SessionHeader(session: session, rowState: rowState, mainCheckoutURL: mainCheckoutURL)
             SessionTabBar(selection: $model.sessionTab, tabs: tabs)
+                .task(id: session.reference) { await model.loadChangeCounts(of: session.reference) }
             if session.mode == .single, let mainCheckout = session.mainCheckout {
                 SingleSessionInfoBar(mainCheckout: mainCheckout)
             }
@@ -43,6 +47,11 @@ struct SessionDetailView: View {
                 }
                 .padding(EdgeInsets(top: 20, leading: 24, bottom: 24, trailing: 24))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            case .changes:
+                // Its own state per session, so switching sessions never shows a stale diff.
+                ChangesTab(model: model, session: session)
+                    .id(session.reference)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             case .environment:
                 EnvironmentTab(model: model, session: session.reference)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
