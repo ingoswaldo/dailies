@@ -1,9 +1,16 @@
 //! Setup steps (EN-9): each step of a worktree session's setup, recorded in the store as it
 //! starts and ends, so the steps survive a host restart, and published on the event bus, so
 //! the Environment tab fills in while the session is `creating`. No label or detail holds a
-//! credential: commands are shown as the config writes them, never filled in.
+//! credential: commands are shown as the config writes them, never filled in. What each
+//! step's label and detail say is worked out here too.
 
+use std::path::Path;
 use std::time::SystemTime;
+
+use dailies_domain::checkout_path::CheckoutPath;
+use dailies_domain::database::DatabaseMode;
+use dailies_domain::environment::{ProcessName, ProcessSpec};
+use dailies_domain::session_url::SessionHost;
 
 use dailies_domain::events::{SetupStepChange, SetupStepEvent};
 use dailies_domain::naming::SessionRef;
@@ -11,6 +18,7 @@ use dailies_domain::session::SessionId;
 use tracing::warn;
 
 use crate::app::Core;
+use crate::env::{SkipReason, Skipped};
 
 /// The steps of one session's setup, one running at a time.
 #[derive(Debug)]
@@ -136,4 +144,143 @@ impl SetupSteps {
             change,
         });
     }
+}
+
+/// Between the parts of a setup step's detail.
+pub(super) const STEP_SEPARATOR: &str = " · ";
+
+/// `1 key`, `5 keys`.
+pub(super) fn counted(count: usize, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}
+
+/// `path`, with the user's home folder written `~`.
+pub(super) fn shown_path(path: &Path) -> String {
+    if let Some(home) = std::env::home_dir()
+        && let Ok(inside) = path.strip_prefix(&home)
+    {
+        return format!("~/{}", inside.display());
+    }
+    path.display().to_string()
+}
+
+/// What the copy step did: what it copied, what it linked, and what it left out.
+pub(super) fn describe_copy(
+    files: &[CheckoutPath],
+    links: &[CheckoutPath],
+    skipped: &[Skipped],
+) -> String {
+    let left_out = |path: &CheckoutPath| skipped.iter().any(|skip| skip.path == *path);
+    let joined = |paths: &[CheckoutPath]| {
+        paths
+            .iter()
+            .filter(|path| !left_out(path))
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut parts = Vec::new();
+    let copied = joined(files);
+    if !copied.is_empty() {
+        parts.push(format!("{copied} copied"));
+    }
+    let linked = joined(links);
+    if !linked.is_empty() {
+        parts.push(format!("{linked} linked"));
+    }
+    for Skipped { path, reason } in skipped {
+        parts.push(match reason {
+            SkipReason::Missing => format!("{path} left out: the main checkout has none"),
+            SkipReason::Exists => format!("{path} kept as the branch has it"),
+        });
+    }
+    parts.join(STEP_SEPARATOR)
+}
+
+/// What became of one dependency pair.
+pub(super) enum Brought {
+    /// Cloned from the main checkout, then `after_clone`, as written, when it has one.
+    Cloned {
+        dir: CheckoutPath,
+        after_clone: Option<String>,
+    },
+    /// Made by its install command, as written.
+    Installed { dir: CheckoutPath, command: String },
+    /// Neither, for this reason.
+    LeftOut { dir: CheckoutPath, reason: String },
+}
+
+/// The dependency step's label and detail.
+pub(super) fn describe_dependencies(brought: &[Brought]) -> (String, String) {
+    let dirs = |pick: fn(&Brought) -> Option<&CheckoutPath>| {
+        brought
+            .iter()
+            .filter_map(pick)
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+    };
+    let cloned = dirs(|pair| match pair {
+        Brought::Cloned { dir, .. } => Some(dir),
+        _ => None,
+    });
+    let installed = dirs(|pair| match pair {
+        Brought::Installed { dir, .. } => Some(dir),
+        _ => None,
+    });
+    let label = if installed.is_empty() && !cloned.is_empty() {
+        format!("Reused {}", cloned.join(" and "))
+    } else if cloned.is_empty() && !installed.is_empty() {
+        format!("Installed {}", installed.join(" and "))
+    } else {
+        "Brought in dependencies".to_owned()
+    };
+    let detail = brought
+        .iter()
+        .map(|pair| match pair {
+            Brought::Cloned {
+                dir,
+                after_clone: Some(after_clone),
+            } => format!("{dir} copy-on-write clone, then {after_clone}"),
+            Brought::Cloned {
+                dir,
+                after_clone: None,
+            } => format!("{dir} copy-on-write clone"),
+            Brought::Installed { dir, command } => format!("{dir} installed with {command}"),
+            Brought::LeftOut { dir, reason } => format!("{dir} left out: {reason}"),
+        })
+        .collect::<Vec<_>>()
+        .join(STEP_SEPARATOR);
+    (label, detail)
+}
+
+/// The label of the database step while it runs.
+pub(super) fn starting_database(mode: DatabaseMode) -> &'static str {
+    match mode {
+        DatabaseMode::Clone => "Cloning the database",
+        DatabaseMode::Empty => "Creating an empty database",
+        DatabaseMode::Shared => "Using the main checkout's database",
+    }
+}
+
+/// The process step's label and detail once `specs` started.
+pub(super) fn describe_started(
+    specs: &[ProcessSpec],
+    routed: &ProcessName,
+    host: &SessionHost,
+    proxy_port: u16,
+) -> (String, String) {
+    let started = counted(specs.len(), "process", "processes");
+    if specs.is_empty() {
+        return (
+            "Started no processes".to_owned(),
+            "the config names none".to_owned(),
+        );
+    }
+    if specs.iter().any(|spec| spec.name == *routed) {
+        let url = host.url(proxy_port);
+        let shown = url.strip_prefix("https://").unwrap_or(&url).to_owned();
+        return (format!("Started {started} and the session URL"), shown);
+    }
+    let names: Vec<String> = specs.iter().map(|spec| spec.name.to_string()).collect();
+    (format!("Started {started}"), names.join(", "))
 }
