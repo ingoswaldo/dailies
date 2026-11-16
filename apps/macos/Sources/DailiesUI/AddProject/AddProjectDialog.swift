@@ -48,38 +48,25 @@ struct AddProjectDialog: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header
-            Divider()
+            DialogHeader("Add project", subtitle: subtitle) { dismiss() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     fields
                     panels
                 }
-                .padding(24)
+                .dialogBody()
             }
-            Divider()
             footer
         }
         .frame(minWidth: 880, idealWidth: 1000, minHeight: 560, idealHeight: 680)
-        .background(Color(.surfacePanel))
+        .dialogSheet()
         .task(id: inputs) { await refreshPreview() }
     }
 
-    private var header: some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Add project").font(.title.weight(.bold))
-                Text(
-                    "Point Dailies at a git repository. Pick a stack preset, and Dailies drafts a short .dailies.toml with only what differs."
-                )
-                .foregroundStyle(Color(.textMuted))
-            }
-            Spacer()
-            Button { dismiss() } label: { Image(systemName: "xmark") }
-                .buttonStyle(.close)
-                .accessibilityLabel("Close")
-        }
-        .padding(24)
+    private var subtitle: Text {
+        Text("Point Dailies at a git repository. Pick a stack preset, and Dailies drafts a short ")
+            + Text(".dailies.toml").font(.system(size: 13, design: .monospaced))
+            + Text(" with only what differs.")
     }
 
     private var fields: some View {
@@ -92,7 +79,9 @@ struct AddProjectDialog: View {
                             .font(.body.monospaced())
                             .onChange(of: path) { folderChanged() }
                         Button("Choose…", action: chooseFolder)
-                            .buttonStyle(.secondary)
+                            .buttonStyle(.secondary.height(42))
+                            // The prototype's Choose… sits on the icon-button fill.
+                            .background(Color(.surfacePanelAlt), in: RoundedRectangle(cornerRadius: 8))
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -103,28 +92,26 @@ struct AddProjectDialog: View {
                 }
                 .frame(width: 260)
             }
-            HStack(alignment: .top, spacing: 24) {
+            HStack(alignment: .top, spacing: 12) {
                 Field(label: "Stack preset", problem: nil) {
                     Picker("Stack preset", selection: stackBinding) {
                         Text("Laravel").tag(String?.some("laravel"))
                         Text("None").tag(String?.none)
                     }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .frame(width: 200)
+                    .fieldPicker()
                 }
+                .frame(maxWidth: .infinity)
                 .disabled(isExistingFile)
                 Field(label: "Default session mode", problem: nil) {
                     Picker("Default session mode", selection: $mode) {
                         Text("Worktree").tag("worktree")
                         Text("Single").tag("single")
                     }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .frame(width: 200)
+                    .fieldPicker()
                 }
+                .frame(maxWidth: .infinity)
                 .disabled(isExistingFile)
-                Field(label: "Main checkout URL (optional)", problem: nil) {
+                Field(label: "Main checkout URL", detail: "(optional)", problem: nil) {
                     TextField("https://shop.test", text: $url)
                         .textFieldStyle(.field)
                         .font(.body.monospaced())
@@ -132,11 +119,9 @@ struct AddProjectDialog: View {
                 .frame(maxWidth: .infinity)
             }
             if isExistingFile {
-                Text(
+                Hint(
                     "This repository has its own .dailies.toml, so its values apply; the preset and mode aren't used."
                 )
-                .font(.callout)
-                .foregroundStyle(Color(.textMuted))
             }
         }
     }
@@ -159,11 +144,12 @@ struct AddProjectDialog: View {
     }
 
     private var footer: some View {
-        HStack {
+        HStack(spacing: 10) {
             if let problem = addProblem ?? previewProblem {
-                Text(problem).foregroundStyle(Color(.signalDanger)).textSelection(.enabled).lineLimit(3)
+                Text(problem).font(.system(size: 12)).foregroundStyle(Color(.signalDanger))
+                    .textSelection(.enabled).lineLimit(3)
             }
-            Spacer()
+            Spacer(minLength: 0)
             Button("Cancel") { dismiss() }
                 .keyboardShortcut(.cancelAction)
                 .buttonStyle(.secondary)
@@ -174,7 +160,7 @@ struct AddProjectDialog: View {
                 .controlSize(.large)
                 .disabled(!canAdd)
         }
-        .padding(16)
+        .dialogFooter()
     }
 
     private var hasFolder: Bool { !path.isEmpty }

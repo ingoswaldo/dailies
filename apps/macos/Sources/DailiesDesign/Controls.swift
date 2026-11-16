@@ -254,12 +254,12 @@ extension View {
             .fieldBox()
     }
 
-    /// A multi-line `TextEditor` in the field look: 80pt tall at least, as the prototype's
-    /// `textarea.input`.
-    public func fieldEditor() -> some View {
+    /// A multi-line `TextEditor` in the field look, as the prototype's `textarea.input`:
+    /// 10pt above and below the text, `minHeight` tall at least (80pt unless set).
+    public func fieldEditor(minHeight: CGFloat = 80) -> some View {
         scrollContentBackground(.hidden)
             .padding(.vertical, 10)
-            .frame(minHeight: 80)
+            .frame(minHeight: minHeight)
             .modifier(FocusableField())
     }
 

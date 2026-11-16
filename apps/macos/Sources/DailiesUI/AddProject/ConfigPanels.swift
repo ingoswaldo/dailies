@@ -2,41 +2,67 @@ import DailiesBindings
 import DailiesDesign
 import SwiftUI
 
-/// A dark, monospaced panel with a title bar and a footer, as the prototype's terminals.
+/// A deep, monospaced panel with a head and a footer, as the prototype's `.term`: 12pt muted
+/// text in the head, `line.terminal` hairlines under the head and over the footer.
 private struct Panel<Accessory: View, Content: View>: View {
     let title: Text
+    /// Long lines scroll sideways rather than being cut.
+    var scrollsSideways = false
     @ViewBuilder let accessory: Accessory
     @ViewBuilder let content: Content
     let footer: Text
+    /// The scroll view's visible size.
+    @State private var viewport: CGSize = .zero
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                title.font(.callout.weight(.medium))
-                Spacer()
+            HStack(spacing: 8) {
+                title.lineLimit(1)
+                Spacer(minLength: 8)
                 accessory
             }
+            .font(.system(size: 12))
+            .foregroundStyle(Color(.textMuted))
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            Divider()
-            ScrollView([.vertical, .horizontal]) {
+            Hairline(.lineTerminal)
+            ScrollView(scrollsSideways ? [.vertical, .horizontal] : .vertical) {
                 content
                     .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(Color(.textSoft))
                     .textSelection(.enabled)
-                    .padding(14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 12)
+                    .padding(.horizontal, 14)
+                    // At least the visible size, so short text starts at the top left
+                    // rather than in the middle when it scrolls both ways.
+                    .frame(minWidth: viewport.width, minHeight: viewport.height, alignment: .topLeading)
+            }
+            // Measured behind the scroll view, so the panel still grows with its text.
+            .background {
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { viewport = proxy.size }
+                        .onChange(of: proxy.size) { _, size in viewport = size }
+                }
             }
             .frame(minHeight: 160, maxHeight: 420)
-            Divider()
+            Hairline(.lineTerminal)
             footer
-                .font(.caption)
+                .font(.system(size: 12))
                 .foregroundStyle(Color(.textMuted))
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
         }
-        .background(Color(.surfaceTerminal), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color(.lineDefault)))
+        .terminalCard()
     }
+}
+
+/// Whether a config line is a TOML section header, such as `[copy]` or `[[install]]`.
+private func isSectionHeader(_ line: some StringProtocol) -> Bool {
+    line.hasPrefix("[")
 }
 
 /// The repository's `.dailies.toml` as is, or the draft adding would write.
@@ -45,22 +71,35 @@ struct ConfigFilePanel: View {
     let stack: String?
 
     var body: some View {
-        Panel(title: title, accessory: { EmptyView() }, content: { content }, footer: footer)
+        Panel(title: title, scrollsSideways: true, accessory: { EmptyView() }, content: { content }, footer: footer)
     }
 
     private var title: Text {
         let kind = file?.isExisting == true ? "existing · read-only" : "draft"
-        return Text(".dailies.toml ").font(.callout.monospaced())
-            + Text("· \(kind)").foregroundStyle(Color(.textFaint))
+        return Text(".dailies.toml").font(.system(size: 12.5, design: .monospaced))
+            .foregroundStyle(Color(.textPrimary))
+            + Text(" · \(kind)").foregroundStyle(Color(.textFaint))
     }
 
     @ViewBuilder
     private var content: some View {
         if let file, !file.text.isEmpty {
-            Text(file.text)
+            Self.highlighted(file.text).lineSpacing(5)
         } else {
             Text("Nothing differs from the defaults, so no file will be written.")
                 .foregroundStyle(Color(.textMuted))
+        }
+    }
+
+    /// The file as one text, so it selects as one, with its section headers in
+    /// `text.highlight`.
+    static func highlighted(_ text: String) -> Text {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        return lines.enumerated().reduce(Text(verbatim: "")) { joined, numbered in
+            let (index, line) = numbered
+            let shown = Text(verbatim: String(line))
+                .foregroundStyle(Color(isSectionHeader(line) ? .textHighlight : .textSoft))
+            return index == 0 ? shown : joined + Text(verbatim: "\n") + shown
         }
     }
 
@@ -68,10 +107,15 @@ struct ConfigFilePanel: View {
         if file?.isExisting == true {
             return Text("Dailies never changes this file. Edit it in your editor.")
         }
-        let preset = stack.map { "The \($0) preset supplies the rest. " } ?? ""
-        return Text(
-            "\(preset)Commit it to share the setup; personal overrides go in .dailies.local.toml.")
+        let preset = stack.map { Text("The ") + mono($0) + Text(" preset supplies the rest. ") } ?? Text("")
+        return preset + Text("Commit it to share the setup; personal overrides go in ")
+            + mono(".dailies.local.toml") + Text(".")
     }
+}
+
+/// A file or command name in a panel's footer.
+private func mono(_ text: String) -> Text {
+    Text(verbatim: text).font(.system(size: 12, design: .monospaced))
 }
 
 /// The effective config as `dailies config show` prints it, each value's source as a chip.
@@ -81,7 +125,8 @@ struct EffectiveConfigPanel: View {
 
     var body: some View {
         Panel(
-            title: Text("Effective config ") + Text("· read-only").foregroundStyle(Color(.textFaint)),
+            title: Text("Effective config").fontWeight(.medium).foregroundStyle(Color(.textPrimary))
+                + Text(" · read-only").foregroundStyle(Color(.textFaint)),
             accessory: {
                 HStack(spacing: 6) {
                     OriginChip(origin: "preset")
@@ -90,8 +135,8 @@ struct EffectiveConfigPanel: View {
                 }
             },
             content: { content },
-            footer: Text(
-                "Same as dailies config show. To change a value, set it in .dailies.toml."))
+            footer: Text("Same as ") + mono("dailies config show") + Text(". To change a value, set it in ")
+                + mono(".dailies.toml") + Text("."))
     }
 
     @ViewBuilder
@@ -104,6 +149,7 @@ struct EffectiveConfigPanel: View {
                     ConfigLine(line: line.text)
                 }
             }
+            .font(.system(size: 11.5, design: .monospaced))
             // Lines are numbered within one text: new text gets new lines, so a number
             // never names another text's line.
             .id(text)
@@ -111,7 +157,8 @@ struct EffectiveConfigPanel: View {
     }
 }
 
-/// One line of the effective config, with its trailing `# <origin>` comment as a chip.
+/// One line of the effective config, with its trailing `# <origin>` comment as a chip in a
+/// right-aligned column. A long value is cut with an ellipsis, its whole line in the help.
 private struct ConfigLine: View {
     let line: String
 
@@ -130,16 +177,25 @@ private struct ConfigLine: View {
 
     var body: some View {
         let (text, origin) = Self.split(line)
-        HStack(spacing: 8) {
-            Text(text.isEmpty ? " " : text)
-                .foregroundStyle(Color(text.hasPrefix("[") || text.hasPrefix("#") ? .textMuted : .textSoft))
+        HStack(spacing: 10) {
+            Text(verbatim: text.isEmpty ? " " : text)
+                .foregroundStyle(Color(color(of: text, origin: origin)))
                 .lineLimit(1)
-                .fixedSize()
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help(text)
             if let origin {
-                Spacer(minLength: 8)
                 OriginChip(origin: origin)
             }
         }
+        .frame(minHeight: 20)
+    }
+
+    /// Section headers in `text.highlight`, as in the prototype; comments muted.
+    private func color(of text: String, origin: String?) -> ColorToken {
+        if origin == nil, isSectionHeader(text) { return .textHighlight }
+        if text.hasPrefix("#") { return .textMuted }
+        return .textSoft
     }
 
     /// `line` without its origin comment, and the origin, when it ends in one the config
@@ -156,19 +212,22 @@ private struct ConfigLine: View {
     }
 }
 
+/// Where a config value comes from, as the prototype's `.src` tag: 10.5pt text in a 4pt-corner
+/// outline, amber for the committed file, blue for the local one.
 private struct OriginChip: View {
     let origin: String
 
     var body: some View {
-        Text(origin)
-            .font(.caption2.monospaced())
+        Text(verbatim: origin)
+            .font(.system(size: 10.5))
+            .lineLimit(1)
             .padding(.horizontal, 6)
-            .padding(.vertical, 2)
+            .padding(.vertical, 1)
             .foregroundStyle(Color(tokens.text))
             .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color(tokens.border)))
+            .fixedSize()
     }
 
-    /// The prototype's `.src` tag: amber for the committed file, blue for the local one.
     private var tokens: (text: ColorToken, border: ColorToken) {
         switch origin {
         case ".dailies.toml": (.textHighlight, .boxWarningBorder)
@@ -181,9 +240,13 @@ private struct OriginChip: View {
 #Preview("Config panels") {
     HStack(alignment: .top, spacing: 16) {
         ConfigFilePanel(
-            file: ConfigFileView(text: "stack = \"laravel\"\n", isExisting: false, isWritten: true), stack: "laravel")
+            file: ConfigFileView(
+                text: "stack = \"laravel\"\n\n[copy]\nlink = [\"storage/app/public\"]\n", isExisting: false,
+                isWritten: true),
+            stack: "laravel")
         EffectiveConfigPanel(
-            text: "[app]\nurl = \"https://shop.test\"  # .dailies.toml\nport = 8000  # laravel preset\n",
+            text:
+                "[app]\nurl = \"https://shop.test\"  # .dailies.toml\nport = 8000  # laravel preset\n\n[env]\nset.SANCTUM_STATEFUL_DOMAINS = \"{{domain}}:{{proxy_port}},{{domain}}\"  # laravel preset\n",
             problem: nil)
     }
     .padding()
