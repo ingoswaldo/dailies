@@ -62,6 +62,27 @@ public enum SessionTab: Hashable, Sendable {
     case environment
 }
 
+/// How many files each view of a session's changes lists.
+public struct ChangeCounts: Equatable, Sendable {
+    public var uncommitted: UInt32
+    /// `nil` for a single session, or when its branch changes can't be read.
+    public var branch: UInt32?
+
+    public init(uncommitted: UInt32, branch: UInt32?) {
+        self.uncommitted = uncommitted
+        self.branch = branch
+    }
+}
+
+/// Which file the Changes tab shows once its files are read again.
+public enum ChangesSelection {
+    /// `selected` while `paths` still lists it, or else the first of `paths`.
+    public static func keeping(_ selected: String?, in paths: [String]) -> String? {
+        if let selected, paths.contains(selected) { return selected }
+        return paths.first
+    }
+}
+
 extension SessionView {
     /// `<project>/<slug>`: unique, where a slug is unique only within its project.
     public var reference: String { "\(project)/\(slug)" }
@@ -92,6 +113,15 @@ public final class HostModel {
     /// processes, its status, its setup steps. The Environment tab reads the core again
     /// when its session's count changes, so it updates from events only, never by polling.
     public private(set) var environmentRevisions: [String: Int] = [:]
+    /// Counts, by `<project>/<slug>`, the changes-updated events and the actions that
+    /// changed a session's changes. The Changes tab reads the core again when its session's
+    /// count changes, so it updates from events only, never by polling.
+    public private(set) var changesRevisions: [String: Int] = [:]
+    /// The latest file counts of each session's changes, by `<project>/<slug>`, for the
+    /// Changes tab's badge.
+    public private(set) var changeCounts: [String: ChangeCounts] = [:]
+    /// The view of its changes each session shows, while the app runs.
+    private var changesKinds: [String: ChangesKind] = [:]
     /// The Add project dialog is open.
     public var isAddingProject = false
     /// The New session dialog, while it is open.
@@ -156,8 +186,14 @@ public final class HostModel {
         state = .running(snapshot)
     }
 
-    /// Reads the core again after any event, once a burst of them is over.
+    /// Reads the core again after any event, once a burst of them is over. A changes event
+    /// only asks the session's Changes tab to read again: the overview doesn't change.
     func handle(_ event: EventView) {
+        if case .changesUpdated(let session, let uncommitted, let branch) = event {
+            changeCounts[session] = ChangeCounts(uncommitted: uncommitted, branch: branch)
+            changesRevisions[session, default: 0] += 1
+            return
+        }
         if case .agentStarted(let session, _) = event { onAgentStarted?(session) }
         if let session = event.changedEnvironment {
             environmentRevisions[session, default: 0] += 1
@@ -249,6 +285,84 @@ public final class HostModel {
         -> LogStream
     {
         try await runningCore().attachLogs(session: reference, process: process, listener: listener)
+    }
+
+    /// The view of its changes `session` shows: its branch changes for a worktree session,
+    /// until another is chosen; a single session has only its uncommitted changes.
+    public func changesKind(of session: SessionView) -> ChangesKind {
+        guard session.mode == .worktree else { return .uncommitted }
+        return changesKinds[session.reference] ?? .branch
+    }
+
+    /// Shows the `kind` view of the changes of `session` from now on, while the app runs.
+    public func setChangesKind(_ kind: ChangesKind, of session: SessionView) {
+        changesKinds[session.reference] = kind
+    }
+
+    /// How many files the view of its changes `session` shows lists, once known.
+    public func changeCount(of session: SessionView) -> Int? {
+        guard let counts = changeCounts[session.reference] else { return nil }
+        return switch changesKind(of: session) {
+        case .uncommitted: Int(counts.uncommitted)
+        case .branch: counts.branch.map(Int.init)
+        }
+    }
+
+    /// Reads the file counts of the changes of the session `reference` names, for the
+    /// Changes tab's badge, unless they are known. Its events keep them current after.
+    public func loadChangeCounts(of reference: String) async {
+        guard changeCounts[reference] == nil else { return }
+        _ = try? await changes(of: reference, view: .uncommitted)
+    }
+
+    /// The `view` of the changes of the session `reference` names, keeping its counts.
+    public func changes(of reference: String, view: ChangesKind) async throws -> ChangesView {
+        let changes = try await runningCore().changes(session: reference, view: view)
+        if changes.problem == nil || changes.view == .branch {
+            changeCounts[reference] = ChangeCounts(
+                uncommitted: changes.uncommittedCount, branch: changes.branchCount)
+        }
+        return changes
+    }
+
+    /// The diff of `path`, a file the `view` of the changes of the session `reference`
+    /// names lists.
+    public func fileDiff(of reference: String, view: ChangesKind, path: String) async throws -> DiffView {
+        try await runningCore().fileDiff(session: reference, view: view, path: path)
+    }
+
+    /// Stages `paths` of the uncommitted changes of the session `reference` names, or all
+    /// of them when `paths` is `nil`.
+    public func stage(in reference: String, paths: [String]?) async throws {
+        try await runningCore().stage(session: reference, paths: paths)
+        readChangesAgain(of: reference)
+    }
+
+    /// Takes `paths` of the uncommitted changes of the session `reference` names, or all of
+    /// them when `paths` is `nil`, out of the index.
+    public func unstage(in reference: String, paths: [String]?) async throws {
+        try await runningCore().unstage(session: reference, paths: paths)
+        readChangesAgain(of: reference)
+    }
+
+    /// Returns `paths` of the uncommitted changes of the session `reference` names to their
+    /// last commit, which can't be undone.
+    public func discard(in reference: String, paths: [String]) async throws {
+        try await runningCore().discard(session: reference, paths: paths)
+        readChangesAgain(of: reference)
+    }
+
+    /// Commits what is staged in the checkout of the session `reference` names.
+    public func commit(in reference: String, message: String) async throws -> CommittedView {
+        let committed = try await runningCore().commit(session: reference, message: message)
+        readChangesAgain(of: reference)
+        return committed
+    }
+
+    /// An action changed the changes of `reference`: read them again now, rather than wait
+    /// for the watcher's event.
+    private func readChangesAgain(of reference: String) {
+        changesRevisions[reference, default: 0] += 1
     }
 
     /// The core answered a call that changed the environment of `reference`: read it again
@@ -389,7 +503,7 @@ extension EventView {
             .setupStepFailed(let session, _, _, _):
             session
         case .projectAdded, .mainCheckoutUrlChanged, .sessionCut, .sessionEnded, .agentStarted,
-            .agentExited, .agentStateChanged:
+            .agentExited, .agentStateChanged, .changesUpdated:
             nil
         }
     }
