@@ -1,6 +1,7 @@
 //! The view models and errors the exports return, as `UniFFI` records, enums and errors.
 //! They mirror `dailies-core`'s field for field; paths cross as strings.
 
+mod keep;
 mod review;
 
 use std::fmt::Display;
@@ -8,6 +9,7 @@ use std::fmt::Display;
 use dailies_core::api::Chain;
 use dailies_core::{api, host, view_models};
 
+pub use keep::*;
 pub use review::*;
 
 /// Why the host couldn't start or shut down.
@@ -126,6 +128,8 @@ pub struct SessionView {
     pub processes: Vec<ProcessView>,
     pub owned: Vec<OwnedView>,
     pub agent: Option<SessionAgentView>,
+    /// Keep merged it, but couldn't remove all it chose to: keeping it again only cleans up.
+    pub is_merged: bool,
 }
 
 impl From<view_models::SessionView> for SessionView {
@@ -145,6 +149,7 @@ impl From<view_models::SessionView> for SessionView {
             processes: view.processes.into_iter().map(Into::into).collect(),
             owned: view.owned.into_iter().map(Into::into).collect(),
             agent: view.agent.map(Into::into),
+            is_merged: view.is_merged,
         }
     }
 }

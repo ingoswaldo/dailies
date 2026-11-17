@@ -19,8 +19,9 @@ use dailies_core::client::ControlClient;
 use dailies_core::view_models::PromptArgumentView;
 use dailies_ffi::{
     AgentStateView, BranchOutcome, ChangesKind, ColourFamily, DailiesHost, EventListener,
-    EventView, HostError, LogLineView, LogListener, LogSource, ProjectChoices, SessionChoices,
-    SessionStatus, SourcedStateView, StagingState, StateSourceView, TerminalListener,
+    EventView, HostError, KeepChoices, KeepOutcomeView, LogLineView, LogListener, LogSource,
+    MergePlace, ProjectChoices, SessionChoices, SessionStatus, SourcedStateView, StagingState,
+    StateSourceView, TerminalListener,
 };
 use tempfile::TempDir;
 
@@ -155,6 +156,62 @@ async fn the_core_reads_a_sessions_changes_and_a_listener_hears_when_they_change
         .await
         .unwrap();
     assert_eq!(diff.hunks[0].lines.len(), 2);
+    host.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_core_reads_a_keep_check_and_keeps_a_session() {
+    let dir = TempDir::new().unwrap();
+    let host = start(&dir.path().join("home")).await.unwrap();
+    let core = host.core();
+    let repo = repo(&dir.path().join("worker"));
+    git(&repo, &["config", "user.name", "Dailies Tests"]);
+    git(&repo, &["config", "user.email", "tests@dailies.invalid"]);
+    git(&repo, &["config", "commit.gpgsign", "false"]);
+    core.add_project(repo.display().to_string(), ProjectChoices::default())
+        .await
+        .unwrap();
+    let session = core
+        .create_session(
+            "worker".to_owned(),
+            "feat-x".to_owned(),
+            SessionChoices::default(),
+        )
+        .await
+        .unwrap();
+    let worktree = Path::new(session.worktree.as_deref().unwrap()).to_owned();
+    fs::write(worktree.join("notes.txt"), "a\n").unwrap();
+
+    let check = core.keep_check("worker/feat-x".to_owned()).await.unwrap();
+
+    assert_eq!(check.place, Some(MergePlace::MainCheckout));
+    assert_eq!(check.uncommitted, ["notes.txt"]);
+    assert!(check.can_keep);
+    let kinds: Vec<&str> = check
+        .cleanup
+        .iter()
+        .map(|item| item.kind.as_str())
+        .collect();
+    assert_eq!(kinds[0], "processes");
+
+    let outcome = core
+        .keep_session(
+            "worker/feat-x".to_owned(),
+            KeepChoices {
+                commit_message: Some("Add notes".to_owned()),
+                ..KeepChoices::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let KeepOutcomeView::Kept { kept } = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(kept.strategy, "squash");
+    assert!(kept.commit.is_some());
+    assert!(repo.join("notes.txt").exists());
+    assert_eq!(core.sessions().await.unwrap(), []);
     host.shutdown().await.unwrap();
 }
 
