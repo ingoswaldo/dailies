@@ -10,10 +10,13 @@ use serde::{Deserialize, Serialize};
 use super::{ApiError, Core, parse};
 use crate::store::{SessionEntry, SessionRecord};
 use crate::view_models::{
-    ActiveSingleView, CutView, EndedView, LeftView, LossView, LossesView, OwnedView,
-    SessionPreviewView, SessionStatus, SessionView, session_status,
+    ActiveSingleView, CutView, EndedView, KeepCheckView, KeepOutcomeView, LeftView, LossView,
+    LossesView, OwnedView, RebaseRequestView, SessionPreviewView, SessionStatus, SessionView,
+    session_status,
 };
-use crate::workflows::{create_single, create_worktree, cut, end, preview_session, stop_start};
+use crate::workflows::{
+    create_single, create_worktree, cut, end, keep, preview_session, stop_start,
+};
 
 impl Core {
     /// Creates a worktree session of `project` on `branch` (SE-2, SE-12): the branch, unless
@@ -184,6 +187,48 @@ impl Core {
         })
     }
 
+    /// The Keep check of the worktree session `reference` (`<project>/<slug>`) names
+    /// (RV-6), read without changing anything: its branch changes and uncommitted files,
+    /// where the merge runs and the main checkout's preconditions there, what blocks Keep,
+    /// the clean-up items and the default squash message. A single session is refused: it
+    /// ends instead.
+    pub async fn keep_check(&self, reference: &str) -> Result<KeepCheckView, ApiError> {
+        let reference: SessionRef = parse(reference)?;
+        keep::check(self, &reference).await
+    }
+
+    /// Keeps the worktree session `reference` (`<project>/<slug>`) names (RV-6): commits its
+    /// uncommitted files with `choices.commit_message`, merges its branch into its base
+    /// branch with `choices.strategy`, then removes every owned resource but the clean-up
+    /// items `choices.leave` names, which are left in place and no longer owned; the
+    /// session leaves Dailies. Every check of [`keep_check`](Self::keep_check) is made
+    /// again first: anything that fails refuses, with every reason, and changes nothing.
+    /// A merge conflict changes nothing either, and returns the conflicting files. A
+    /// failing `before_delete` hook stops the clean-up after the merge with
+    /// [`ErrorKind::HookFailed`](super::ErrorKind::HookFailed); the session stays, merged,
+    /// and keeping it again only cleans up.
+    pub async fn keep_session(
+        &self,
+        reference: &str,
+        choices: &KeepChoices,
+    ) -> Result<KeepOutcomeView, ApiError> {
+        let reference: SessionRef = parse(reference)?;
+        let request = choices.parse()?;
+        keep::run(self, &reference, request).await
+    }
+
+    /// Asks the agent of the worktree session `reference` (`<project>/<slug>`) names to
+    /// rebase its branch onto its base branch and resolve the conflicts merging it has,
+    /// through its agent terminal. Refused when it has no running agent, or merging it
+    /// doesn't conflict.
+    pub async fn ask_agent_to_rebase(
+        &self,
+        reference: &str,
+    ) -> Result<RebaseRequestView, ApiError> {
+        let reference: SessionRef = parse(reference)?;
+        keep::ask_agent_to_rebase(self, &reference).await
+    }
+
     /// Stops the session `reference` (`<project>/<slug>`) names (SE-8): stops its processes
     /// and takes its session URL out of the proxy, keeping everything else, its ports
     /// included. It stays stopped when the host starts again.
@@ -284,6 +329,7 @@ pub(crate) enum WorktreeCall {
     Restart,
     Logs,
     Cut,
+    Keep,
     Open,
     /// Any other, without a hint of its own.
     Any,
@@ -299,6 +345,10 @@ impl WorktreeCall {
             Self::Logs => "it has no processes, so no logs",
             Self::Cut => {
                 "there is nothing to cut: end it instead, which leaves the main checkout as it is"
+            }
+            Self::Keep => {
+                "there is nothing to merge: end it instead, which leaves the main checkout as \
+                 it is"
             }
             Self::Open => "it has no session URL",
             Self::Any => "only its agent starts and stops, and ending it finishes it",
@@ -354,10 +404,49 @@ impl SessionChoices {
     }
 }
 
-/// Whether a cut runs the session's `before_delete` hooks first (EN-8).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// What the user chose in the Keep dialog. With none, Keep squashes with the default
+/// squash message and removes everything Dailies created, after the `before_delete` hooks.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KeepChoices {
+    /// `squash`, `merge` or `rebase`; squash when `None`.
+    pub strategy: Option<String>,
+    /// The squash message; the default squash message when `None`.
+    pub message: Option<String>,
+    /// The message to commit the session's uncommitted files with; needed when it has some.
+    pub commit_message: Option<String>,
+    /// The clean-up items to leave: `database`, `worktree` or `branch`. Leaving one leaves
+    /// those that need it, such as the branch with the worktree.
+    pub leave: Vec<String>,
+    pub before_delete: BeforeDelete,
+}
+
+impl KeepChoices {
+    fn parse(&self) -> Result<keep::Request, ApiError> {
+        Ok(keep::Request {
+            strategy: self
+                .strategy
+                .as_deref()
+                .map(parse)
+                .transpose()?
+                .unwrap_or_default(),
+            message: self.message.clone(),
+            commit_message: self.commit_message.clone(),
+            leave: self
+                .leave
+                .iter()
+                .map(|kind| parse(kind))
+                .collect::<Result<_, _>>()?,
+            before_delete: self.before_delete,
+        })
+    }
+}
+
+/// Whether a cut or Keep runs the session's `before_delete` hooks first (EN-8).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BeforeDelete {
+    #[default]
     Run,
     /// Cut without them, as when they failed and the user chose to go on.
     Skip,

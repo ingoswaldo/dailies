@@ -1,7 +1,7 @@
 //! MySQL session databases on shared services (EN-3, ADR-0007, NF-6): a worktree session
 //! gets a clone of the main checkout's database or an empty one on the same server, made
-//! with an admin login and SQL alone; the app user gets access to it; and cutting drops
-//! only a database Dailies recorded as its own.
+//! with an admin login and SQL alone; the app user gets access to it; and cutting or
+//! keeping drops only a database Dailies recorded as its own, never the main checkout's.
 //!
 //! These tests need a MySQL server: set `DAILIES_TEST_MYSQL_URL` to an admin login on one,
 //! such as `mysql://root:password@127.0.0.1:3306` (CI runs a MySQL 8.4 container). Without
@@ -18,7 +18,8 @@ mod support;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use dailies_core::api::{BeforeDelete, ErrorKind, SessionChoices};
+use dailies_core::api::{BeforeDelete, ErrorKind, KeepChoices, SessionChoices};
+use dailies_core::view_models::KeepOutcomeView;
 use sqlx::mysql::{MySqlConnectOptions, MySqlConnection, MySqlRow};
 use sqlx::{AssertSqlSafe, Connection, Executor, Row};
 use support::{TestHost, project, write};
@@ -746,6 +747,61 @@ async fn cutting_drops_the_session_database_and_leaves_main() {
         cut.removed
     );
     assert!(!server.has_database(&shop.session_database("feat-x")).await);
+    assert_eq!(checksums(&shop, &shop.main).await, before);
+}
+
+#[tokio::test]
+async fn keeping_drops_the_session_database_and_never_the_main_checkouts() {
+    let Some(server) = Server::from_env() else {
+        return;
+    };
+    let host = TestHost::start().await;
+    let shop = MysqlProject::new(&host, &server, "clone", "", SHOP).await;
+    host.core()
+        .create_session(&shop.name, "feat-x", &SessionChoices::default())
+        .await
+        .unwrap();
+    let before = checksums(&shop, &shop.main).await;
+    // A record that names the main checkout's database, whatever wrote it.
+    let main_record = format!("mysql://{}:{}/{}", server.host, server.port, shop.main);
+    rusqlite::Connection::open(host.home().join("dailies.db"))
+        .unwrap()
+        .execute(
+            "INSERT INTO owned_resources (session_id, kind, name)
+                 SELECT id, 'database', ?1 FROM sessions WHERE slug = 'feat-x'",
+            [&main_record],
+        )
+        .unwrap();
+
+    let outcome = host
+        .core()
+        .keep_session(&format!("{}/feat-x", shop.name), &KeepChoices::default())
+        .await
+        .unwrap();
+
+    let KeepOutcomeView::Kept(kept) = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert!(
+        kept.removed
+            .iter()
+            .any(|owned| owned.kind == "database" && owned.name == shop.record("feat-x")),
+        "{:?}",
+        kept.removed
+    );
+    assert!(!server.has_database(&shop.session_database("feat-x")).await);
+    let failed: Vec<&str> = kept
+        .failed
+        .iter()
+        .map(|f| f.resource.name.as_str())
+        .collect();
+    assert_eq!(failed, [main_record.as_str()]);
+    assert!(
+        kept.failed[0].problem.contains("main checkout's"),
+        "{}",
+        kept.failed[0].problem
+    );
+    assert!(server.has_database(&shop.main).await);
     assert_eq!(checksums(&shop, &shop.main).await, before);
 }
 

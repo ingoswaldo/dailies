@@ -95,6 +95,9 @@ pub enum SessionChange {
     StatusChanged(SessionStatus),
     /// A worktree session was cut, and is gone.
     Cut,
+    /// A worktree session was kept: merged into its base branch and cleaned up, and is
+    /// gone.
+    Kept,
     /// A single session was ended, and is gone.
     Ended,
 }

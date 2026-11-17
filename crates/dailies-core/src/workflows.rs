@@ -12,6 +12,7 @@ pub(crate) mod end;
 pub(crate) mod environment;
 pub(crate) mod findings;
 mod hooks;
+pub(crate) mod keep;
 pub(crate) mod open_session;
 pub(crate) mod preview_project;
 pub(crate) mod preview_session;

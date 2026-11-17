@@ -1,6 +1,7 @@
 //! Git, by running the `git` binary with the host's variables (architecture §4.2).
 
 pub(crate) mod changes;
+pub(crate) mod merge;
 mod status;
 
 use std::ffi::OsStr;
@@ -322,6 +323,16 @@ async fn run<S: AsRef<OsStr>>(
     repo: &Path,
     args: &[S],
 ) -> Result<Output, GitError> {
+    run_with(host_env, repo, &[], args).await
+}
+
+/// Like [`run`], with `envs` set on top of the host's variables, such as a `GIT_INDEX_FILE`.
+async fn run_with<S: AsRef<OsStr>>(
+    host_env: &HostEnv,
+    repo: &Path,
+    envs: &[(&str, &OsStr)],
+    args: &[S],
+) -> Result<Output, GitError> {
     debug!(repo = %repo.display(), args = %shown(args), "running git");
     host_env
         .command("git")
@@ -334,6 +345,7 @@ async fn run<S: AsRef<OsStr>>(
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")
         .env("GIT_TERMINAL_PROMPT", "0")
+        .envs(envs.iter().copied())
         .stdin(Stdio::null())
         .kill_on_drop(true)
         .output()

@@ -174,6 +174,10 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE sessions ADD COLUMN process_source TEXT;
     ALTER TABLE port_allocations ADD COLUMN position INTEGER;
     ",
+    // 10: a worktree session that Keep merged (RV-6), by the base branch's commit after
+    // the merge, so keeping it again only retries its clean-up. Sessions made before, and
+    // single sessions, have none.
+    "ALTER TABLE sessions ADD COLUMN merged TEXT;",
 ];
 
 /// Runs the migrations `connection` hasn't run yet, all in one transaction. Foreign keys

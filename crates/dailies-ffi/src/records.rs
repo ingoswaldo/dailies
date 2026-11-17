@@ -689,6 +689,9 @@ pub enum EventView {
     SessionCut {
         session: String,
     },
+    SessionKept {
+        session: String,
+    },
     SessionEnded {
         session: String,
     },
@@ -773,6 +776,7 @@ impl From<view_models::EventView> for EventView {
                 status: status.into(),
             },
             Core::SessionCut { session } => Self::SessionCut { session },
+            Core::SessionKept { session } => Self::SessionKept { session },
             Core::SessionEnded { session } => Self::SessionEnded { session },
             Core::ProcessStarted {
                 session,
