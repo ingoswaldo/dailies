@@ -1,5 +1,5 @@
 //! The session events shells keep their lists current with (architecture §6): a session
-//! created, a worktree session changing status or cut, and a single session ended. Workflows publish them as they change a session; a
+//! created, a worktree session changing status, cut or kept, and a single session ended. Workflows publish them as they change a session; a
 //! session's status also changes as its processes crash and get over it, which
 //! [`watch`] follows from the process events.
 
@@ -116,6 +116,13 @@ impl Core {
     pub(crate) fn publish_cut(&self, id: SessionId, reference: &SessionRef) {
         self.statuses.removed(id, || {
             self.publish_session(reference.clone(), SessionChange::Cut);
+        });
+    }
+
+    /// Publishes that the session `id`, which `reference` named, was kept and is gone.
+    pub(crate) fn publish_kept(&self, id: SessionId, reference: &SessionRef) {
+        self.statuses.removed(id, || {
+            self.publish_session(reference.clone(), SessionChange::Kept);
         });
     }
 

@@ -128,8 +128,7 @@ struct DatabaseCard: View {
         Task {
             do {
                 let url = try await model.databaseURL(of: session)
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(url, forType: .string)
+                copyToClipboard(url)
                 failure = nil
                 copied = true
                 try? await Task.sleep(for: .seconds(2))

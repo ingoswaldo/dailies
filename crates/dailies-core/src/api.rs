@@ -26,7 +26,7 @@ pub use environments::{Events, LogStream};
 pub(crate) use environments::{no_process, not_running};
 pub use projects::ProjectChoices;
 pub(crate) use sessions::WorktreeCall;
-pub use sessions::{BeforeDelete, SessionChoices};
+pub use sessions::{BeforeDelete, KeepChoices, SessionChoices};
 pub use terminals::{Terminal, TerminalInput};
 
 pub use crate::app::Core;

@@ -29,14 +29,16 @@ pub use log_stream::{LogListener, LogStream};
 pub use records::{
     ActiveSingleView, AddedProjectView, AgentRunView, AgentStateView, AgentView, BaseBranchView,
     BranchCheckView, BranchCommitView, BranchOutcome, ChangedFileView, ChangesKind, ChangesView,
-    ColourFamily, CommittedView, ConfigFileView, CoreError, DatabaseEngine, DatabaseMode,
-    DatabasePreviewView, DatabaseView, DiffLineKind, DiffLineView, DiffView, EnvValueView,
-    EnvValuesView, EnvironmentView, ErrorKind, EventView, FileKind, FindingView, HostError,
-    HunkView, LogLineView, LogSource, MainCheckoutView, NeedsInputView, OverviewView, OwnedView,
-    ProcessState, ProcessView, ProjectChoices, ProjectOverviewView, ProjectPreviewView,
-    ProjectView, QuitView, RowStateView, SessionAgentView, SessionChoices, SessionPreviewView,
-    SessionRowView, SessionStatus, SessionView, SetupStepOutcome, SetupStepView, SourcedStateView,
-    SplitRowView, StagingState, StateSourceView,
+    CleanupItemView, ColourFamily, CommittedView, ConfigFileView, CoreError, DatabaseEngine,
+    DatabaseMode, DatabasePreviewView, DatabaseView, DiffLineKind, DiffLineView, DiffView,
+    EndedView, EnvValueView, EnvValuesView, EnvironmentView, ErrorKind, EventView, FileKind,
+    FindingView, HostError, HunkView, KeepCheckView, KeepChoices, KeepConflictView,
+    KeepOutcomeView, KeptView, LeftView, LogLineView, LogSource, MainCheckoutView, MergePlace,
+    NeedsInputView, OverviewView, OwnedView, PreconditionKind, PreconditionView, ProcessState,
+    ProcessView, ProjectChoices, ProjectOverviewView, ProjectPreviewView, ProjectView, QuitView,
+    RebaseRequestView, ReminderCommandView, ReminderView, RowStateView, SessionAgentView,
+    SessionChoices, SessionPreviewView, SessionRowView, SessionStatus, SessionView,
+    SetupStepOutcome, SetupStepView, SourcedStateView, SplitRowView, StagingState, StateSourceView,
 };
 pub use terminal_stream::{TerminalListener, TerminalStream};
 
@@ -441,6 +443,44 @@ impl DailiesCore {
     ) -> Result<CommittedView, CoreError> {
         core_call!(self, |core| Ok(core
             .commit(&session, &message)
+            .await?
+            .into()))
+    }
+
+    /// Ends the single session `session` (SE-8): its agent stops and the session leaves
+    /// Dailies; the main checkout stays as the agent left it.
+    pub async fn end_session(&self, session: String) -> Result<EndedView, CoreError> {
+        core_call!(self, |core| Ok(core.end_session(&session).await?.into()))
+    }
+
+    /// The Keep check of the worktree session `session` (RV-6), read without changing
+    /// anything.
+    pub async fn keep_check(&self, session: String) -> Result<KeepCheckView, CoreError> {
+        core_call!(self, |core| Ok(core.keep_check(&session).await?.into()))
+    }
+
+    /// Keeps the worktree session `session` with `choices` (RV-6): merged and cleaned up,
+    /// or a conflict that changed nothing. A refusal lists every reason; a failing
+    /// `before_delete` hook is `HookFailed`, after the merge.
+    pub async fn keep_session(
+        &self,
+        session: String,
+        choices: KeepChoices,
+    ) -> Result<KeepOutcomeView, CoreError> {
+        core_call!(self, |core| Ok(core
+            .keep_session(&session, &choices.into())
+            .await?
+            .into()))
+    }
+
+    /// Asks the running agent of `session` to rebase onto its base branch and resolve the
+    /// conflicts merging it has.
+    pub async fn ask_agent_to_rebase(
+        &self,
+        session: String,
+    ) -> Result<RebaseRequestView, CoreError> {
+        core_call!(self, |core| Ok(core
+            .ask_agent_to_rebase(&session)
             .await?
             .into()))
     }

@@ -174,6 +174,16 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE sessions ADD COLUMN process_source TEXT;
     ALTER TABLE port_allocations ADD COLUMN position INTEGER;
     ",
+    // 10: a worktree session that Keep merged (RV-6): the base branch's commit after the
+    // merge, the one before it and the strategy, so keeping it again only retries its
+    // clean-up and still says what the merge did. Sessions made before, and single
+    // sessions, have none.
+    "
+    ALTER TABLE sessions ADD COLUMN merged TEXT;
+    ALTER TABLE sessions ADD COLUMN merged_from TEXT;
+    ALTER TABLE sessions ADD COLUMN merged_strategy TEXT
+        CHECK (merged_strategy IN ('squash', 'merge', 'rebase'));
+    ",
 ];
 
 /// Runs the migrations `connection` hasn't run yet, all in one transaction. Foreign keys

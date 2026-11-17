@@ -128,6 +128,8 @@ public final class HostModel {
     public var isAddingProject = false
     /// The New session dialog, while it is open.
     public var newSession: NewSessionRequest?
+    /// The Keep dialog, while it is open.
+    public var keeping: KeepRequest?
     /// Shown once after adding a project whose `.dailies.toml` Dailies wrote: new worktree
     /// sessions won't read it until it is committed.
     public var addedNote: String?
@@ -218,6 +220,39 @@ public final class HostModel {
     public func moveSelection(by offset: Int) {
         guard case .running(let snapshot) = state else { return }
         selection = snapshot.selection(from: selection, by: offset)
+    }
+
+    /// Opens the Keep dialog for `session`. Only a worktree session is kept; a single
+    /// session ends instead.
+    public func openKeep(_ session: SessionView) {
+        guard session.mode == .worktree else { return }
+        keeping = KeepRequest(session: session.reference)
+    }
+
+    /// The Keep check of the session `reference` names, read without changing anything.
+    public func keepCheck(of reference: String) async throws -> KeepCheckView {
+        try await runningCore().keepCheck(session: reference)
+    }
+
+    /// Keeps the session `reference` names with `choices`, then reads the core again: a
+    /// kept session leaves the sidebar, and one whose clean-up couldn't finish shows broken.
+    public func keep(_ reference: String, choices: KeepChoices) async throws -> KeepOutcomeView {
+        let outcome = try await runningCore().keepSession(session: reference, choices: choices)
+        await refresh()
+        return outcome
+    }
+
+    /// Asks the agent of the session `reference` names to rebase and resolve the conflicts
+    /// merging it has.
+    public func askAgentToRebase(_ reference: String) async throws -> RebaseRequestView {
+        try await runningCore().askAgentToRebase(session: reference)
+    }
+
+    /// Ends the single session `reference` names; the main checkout stays as its agent left
+    /// it.
+    public func endSession(_ reference: String) async throws {
+        _ = try await runningCore().endSession(session: reference)
+        await refresh()
     }
 
     /// Shows the session `reference` names, with its Agent tab.
@@ -504,7 +539,7 @@ extension EventView {
             .setupStepStarted(let session, _, _, _), .setupStepFinished(let session, _, _, _, _),
             .setupStepFailed(let session, _, _, _):
             session
-        case .projectAdded, .mainCheckoutUrlChanged, .sessionCut, .sessionEnded, .agentStarted,
+        case .projectAdded, .mainCheckoutUrlChanged, .sessionCut, .sessionKept, .sessionEnded, .agentStarted,
             .agentExited, .agentStateChanged, .changesUpdated:
             nil
         }

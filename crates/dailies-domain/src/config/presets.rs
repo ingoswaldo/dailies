@@ -102,6 +102,27 @@ impl Stack {
     }
 }
 
+/// Where a stack keeps its database migrations, and the command that runs them: after Keep,
+/// the main checkout may need it for the migrations the merge added (RV-6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Migrations {
+    /// The folder, relative to the top of the checkout.
+    pub dir: &'static str,
+    pub command: &'static str,
+}
+
+impl Stack {
+    /// The stack's migrations, if it has them.
+    pub fn migrations(self) -> Option<Migrations> {
+        match self {
+            Self::Laravel => Some(Migrations {
+                dir: "database/migrations",
+                command: "php artisan migrate",
+            }),
+        }
+    }
+}
+
 impl Stack {
     /// The processes an environment runs when the preset's process source isn't there:
     /// for laravel, a Laravel without `artisan dev` (before 13), which gets a queue

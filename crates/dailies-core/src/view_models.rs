@@ -1,6 +1,7 @@
 //! What the API returns: plain data for shells and clients, never domain types
 //! (architecture §4.10).
 
+mod keep;
 mod overview;
 mod review;
 
@@ -26,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use crate::procs::{Crash, LineSource, LogLine, ProcessGroup, ProcessState};
 use crate::store::{ProjectRow, SessionAgent, SessionRecord, SingleRow, StepOutcome, StepRow};
 
+pub use keep::*;
 pub use overview::*;
 pub use review::*;
 
@@ -61,6 +63,10 @@ pub struct SessionView {
     /// The session's agent, if it has one; a single session always has one.
     #[serde(default)]
     pub agent: Option<SessionAgentView>,
+    /// Keep merged the worktree session's branch, but couldn't remove all it chose to:
+    /// keeping it again only retries the clean-up.
+    #[serde(default)]
+    pub is_merged: bool,
 }
 
 /// The two kinds of session (SE-3).
@@ -240,6 +246,7 @@ impl SessionView {
                 .agent
                 .as_ref()
                 .map(|session_agent| SessionAgentView::new(session_agent, agent, agent_state)),
+            is_merged: row.merged.is_some(),
         }
     }
 
@@ -265,6 +272,7 @@ impl SessionView {
             processes: Vec::new(),
             owned: Vec::new(),
             agent: Some(SessionAgentView::new(&row.agent, agent, agent_state)),
+            is_merged: false,
         }
     }
 
@@ -669,6 +677,8 @@ pub enum EventView {
     },
     /// The worktree session `session` was cut, and is gone.
     SessionCut { session: String },
+    /// The worktree session `session` was kept, and is gone.
+    SessionKept { session: String },
     /// The single session `session` was ended, and is gone.
     SessionEnded { session: String },
     /// A process of `session` (`<project>/<slug>`) started, or started again.
@@ -802,6 +812,7 @@ impl From<Event> for EventView {
                         status: status.into(),
                     },
                     SessionChange::Cut => Self::SessionCut { session },
+                    SessionChange::Kept => Self::SessionKept { session },
                     SessionChange::Ended => Self::SessionEnded { session },
                 }
             }

@@ -64,6 +64,9 @@ public struct MainView: View {
         .sheet(item: $model.newSession) { request in
             NewSessionDialog(model: model, project: request.project)
         }
+        .sheet(item: $model.keeping) { request in
+            KeepDialog(model: model, session: request.session)
+        }
         .alert(
             "Commit .dailies.toml to share it",
             isPresented: Binding(
