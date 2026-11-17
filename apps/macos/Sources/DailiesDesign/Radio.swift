@@ -41,7 +41,7 @@ public struct Radio: View {
 
     private var labelText: Text {
         guard let detail else { return Text(label) }
-        return Text(label) + Text(" · \(detail)").foregroundColor(Color(.textFaint))
+        return Text(label) + Text(" · \(detail)").foregroundStyle(Color(.textFaint))
     }
 }
 

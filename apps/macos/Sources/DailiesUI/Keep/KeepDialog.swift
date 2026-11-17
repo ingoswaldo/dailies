@@ -1,4 +1,3 @@
-import AppKit
 import DailiesBindings
 import DailiesDesign
 import DailiesModel
@@ -80,8 +79,8 @@ struct KeepDialog: View {
         return Text(
             "Merge into \(base), then clean up · \(counted(Int(check.commits), "commit")) · \(counted(Int(check.files), "file")) · "
         )
-            + Text("+\(check.added)").foregroundColor(Color(.signalSuccess))
-            + Text(" −\(check.removed)").foregroundColor(Color(.signalDanger))
+            + Text("+\(check.added)").foregroundStyle(Color(.signalSuccess))
+            + Text(" −\(check.removed)").foregroundStyle(Color(.signalDanger))
     }
 
     // MARK: Body
@@ -293,12 +292,6 @@ struct KeepDialog: View {
             problem = message(of: error)
         }
     }
-}
-
-/// Puts `text` on the clipboard.
-func copyToClipboard(_ text: String) {
-    NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString(text, forType: .string)
 }
 
 #Preview("Keep · ready") {

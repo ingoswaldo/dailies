@@ -44,7 +44,7 @@ struct KeptSummary: View {
     private var subtitle: Text {
         let base = Text(kept.baseBranch).monospaced()
         guard let commit = kept.commit else { return Text("Nothing to merge into \(base)") }
-        let hash = Text(commit).monospaced().foregroundColor(Color(.textHighlight))
+        let hash = Text(commit).monospaced().foregroundStyle(Color(.textHighlight))
         return switch kept.strategy {
         case "merge": Text("Merged into \(base) as \(hash)")
         case "rebase": Text("Rebased onto \(base) at \(hash)")
