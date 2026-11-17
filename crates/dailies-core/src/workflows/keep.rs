@@ -457,7 +457,7 @@ async fn merge_branch(
         )
     };
     let git_failed = |error: GitError| failed(&MergeError::Git(error));
-    merge::check_version(host_env, repo)
+    merge::check_version(host_env, repo, request.strategy)
         .await
         .map_err(|error| failed(&error))?;
     let names = (session.branch.as_str(), session.base_branch.as_str());
@@ -800,7 +800,7 @@ async fn conflicting_files(
             error,
         )
     };
-    merge::check_version(host_env, &session.project.path)
+    merge::check_version(host_env, &session.project.path, Strategy::Squash)
         .await
         .map_err(|error| failed(&error))?;
     let snapshot = if facts.uncommitted.is_empty() {

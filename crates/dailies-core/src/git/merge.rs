@@ -12,34 +12,49 @@ use tempfile::TempDir;
 use super::changes::ActionError;
 use super::{GitError, HostEnv, git, git_if, git_untrimmed, run, run_with};
 
-/// The oldest git Keep works with: `git merge-tree --write-tree` came in 2.38, and its
-/// `--merge-base`, which replays a rebase's commits one at a time, in 2.40.
-const MIN_GIT: (u32, u32) = (2, 40);
+/// The oldest git Keep merges with: `git merge-tree --write-tree` came in 2.38.
+const MIN_GIT: (u32, u32) = (2, 38);
+
+/// The oldest git Keep rebases with: `git merge-tree --merge-base`, which replays a
+/// rebase's commits one at a time, came in 2.40.
+const MIN_GIT_REBASE: (u32, u32) = (2, 40);
 
 /// Why Keep's git couldn't do what it needed.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum MergeError {
     #[error(
-        "Keep needs git {}.{} or later, for `git merge-tree`; this git is {found}",
-        MIN_GIT.0,
-        MIN_GIT.1
+        "Keep needs git {}.{} or later to {action}; this git is {found}",
+        needed.0,
+        needed.1
     )]
-    GitTooOld { found: String },
+    GitTooOld {
+        action: &'static str,
+        needed: (u32, u32),
+        found: String,
+    },
     #[error("could not make a temporary index file for git")]
     TempIndex(#[source] std::io::Error),
     #[error(transparent)]
     Git(#[from] GitError),
 }
 
-/// Refuses a git older than [`MIN_GIT`].
-pub(crate) async fn check_version(host_env: &HostEnv, repo: &Path) -> Result<(), MergeError> {
+/// Refuses a git too old for `strategy`: [`MIN_GIT`], or [`MIN_GIT_REBASE`] to rebase.
+pub(crate) async fn check_version(
+    host_env: &HostEnv,
+    repo: &Path,
+    strategy: Strategy,
+) -> Result<(), MergeError> {
     let said = git(host_env, repo, ["--version"]).await?;
-    is_new_enough(&said)
+    is_new_enough(&said, strategy)
 }
 
 /// Whether `said`, what `git --version` printed, such as `git version 2.39.3 (Apple
-/// Git-146)`, is [`MIN_GIT`] or later.
-fn is_new_enough(said: &str) -> Result<(), MergeError> {
+/// Git-146)`, is new enough for `strategy`.
+fn is_new_enough(said: &str, strategy: Strategy) -> Result<(), MergeError> {
+    let (needed, action) = match strategy {
+        Strategy::Rebase => (MIN_GIT_REBASE, "rebase"),
+        Strategy::Squash | Strategy::MergeCommit => (MIN_GIT, "merge"),
+    };
     let version = said
         .split_whitespace()
         .nth(2)
@@ -47,8 +62,12 @@ fn is_new_enough(said: &str) -> Result<(), MergeError> {
         .to_owned();
     let mut numbers = version.split('.').map(|part| part.parse::<u32>().ok());
     match (numbers.next().flatten(), numbers.next().flatten()) {
-        (Some(major), Some(minor)) if (major, minor) >= MIN_GIT => Ok(()),
-        _ => Err(MergeError::GitTooOld { found: version }),
+        (Some(major), Some(minor)) if (major, minor) >= needed => Ok(()),
+        _ => Err(MergeError::GitTooOld {
+            action,
+            needed,
+            found: version,
+        }),
     }
 }
 
@@ -501,24 +520,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn git_2_40_and_later_are_new_enough() {
+    fn git_2_38_merges_and_git_2_40_also_rebases() {
+        let apple = "git version 2.39.3 (Apple Git-146)";
+        for strategy in [Strategy::Squash, Strategy::MergeCommit] {
+            assert!(is_new_enough(apple, strategy).is_ok(), "{strategy}");
+            assert!(is_new_enough("git version 2.38.0", strategy).is_ok());
+        }
         for said in [
             "git version 2.40.0",
             "git version 2.56.1",
             "git version 3.0.0",
-            "git version 2.43.0 (Apple Git-146)",
         ] {
-            assert!(is_new_enough(said).is_ok(), "{said}");
+            assert!(is_new_enough(said, Strategy::Rebase).is_ok(), "{said}");
         }
     }
 
     #[test]
     fn an_older_git_is_refused_naming_the_version_needed() {
-        let error = is_new_enough("git version 2.39.3 (Apple Git-146)").unwrap_err();
+        let merging = is_new_enough("git version 2.37.1", Strategy::Squash).unwrap_err();
+        let rebasing =
+            is_new_enough("git version 2.39.3 (Apple Git-146)", Strategy::Rebase).unwrap_err();
 
         assert_eq!(
-            error.to_string(),
-            "Keep needs git 2.40 or later, for `git merge-tree`; this git is 2.39.3"
+            merging.to_string(),
+            "Keep needs git 2.38 or later to merge; this git is 2.37.1"
+        );
+        assert_eq!(
+            rebasing.to_string(),
+            "Keep needs git 2.40 or later to rebase; this git is 2.39.3"
         );
     }
 }
