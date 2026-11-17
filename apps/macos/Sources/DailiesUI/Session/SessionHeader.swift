@@ -7,14 +7,16 @@ import SwiftUI
 /// name with its mode, agent and row state, and its URL. One row while it fits, the URL under
 /// the title when it doesn't.
 ///
-/// The session's buttons go after the URL chip as their issues land: Open in browser and
-/// Open in editor (#67), Keep… (#29), Stop, Cut… and End (#30).
+/// A worktree session's buttons sit under its name: Keep… so far; Open in browser and Open
+/// in editor (#67), Stop, Cut… and End (#30) join them as their issues land.
 struct SessionHeader: View {
     let session: SessionView
     /// Its row state, as its sidebar row shows it; `nil` until the overview has the session.
     let rowState: RowStateView?
     /// The project's main checkout URL, which a single session shows instead of its own.
     let mainCheckoutURL: String?
+    /// Opens the Keep dialog; a worktree session only.
+    var keep: (() -> Void)?
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -54,6 +56,15 @@ struct SessionHeader: View {
                 if let rowState {
                     RowStateBadge(rowState: rowState)
                 }
+            }
+            if !isSingle, let keep {
+                HStack(spacing: 10) {
+                    Button("Keep…", action: keep)
+                        .buttonStyle(.secondary)
+                        .disabled(session.status == .creating)
+                        .help("Merge the branch into its base branch, then clean up")
+                }
+                .padding(.top, 8)
             }
         }
     }
@@ -123,7 +134,7 @@ private struct URLChip: View {
 }
 
 #Preview("Worktree session header") {
-    SessionHeader(session: PreviewData.session, rowState: PreviewData.running.state, mainCheckoutURL: nil)
+    SessionHeader(session: PreviewData.session, rowState: PreviewData.running.state, mainCheckoutURL: nil) {}
         .frame(width: 900)
         .background(Color(.surfaceApp))
 }
