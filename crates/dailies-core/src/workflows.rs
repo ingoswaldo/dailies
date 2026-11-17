@@ -16,6 +16,7 @@ pub(crate) mod open_session;
 pub(crate) mod preview_project;
 pub(crate) mod preview_session;
 pub(crate) mod process_control;
+mod removal;
 pub(crate) mod restore;
 pub(crate) mod session_branch;
 mod setup_steps;
