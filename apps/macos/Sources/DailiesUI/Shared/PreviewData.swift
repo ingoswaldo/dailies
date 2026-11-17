@@ -54,7 +54,8 @@ enum PreviewData {
         owned: [OwnedView(kind: "database", name: "/Users/me/.dailies/databases/shop/checkout-v2.sqlite")],
         agent: SessionAgentView(
             key: "claude", name: "Claude Code", run: .running(pid: 4242),
-            state: SourcedStateView(state: .working, source: .hooks)))
+            state: SourcedStateView(state: .working, source: .hooks)),
+        isMerged: false)
 
     static let server = ProcessView(
         name: "server", port: 41231, command: "php -S 127.0.0.1:41231 -t public vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php",
@@ -130,7 +131,8 @@ enum PreviewData {
         processes: [], owned: [],
         agent: SessionAgentView(
             key: "claude", name: "Claude Code", run: .running(pid: 4343),
-            state: SourcedStateView(state: .done, source: .hooks)))
+            state: SourcedStateView(state: .done, source: .hooks)),
+        isMerged: false)
 
     /// A changed file of `session`, as the Changes tab lists it.
     static func changed(
@@ -211,6 +213,85 @@ enum PreviewData {
                 ])
         ],
         binary: false, truncated: false)
+
+    static let keepCleanup = [
+        CleanupItemView(
+            kind: "processes", name: "checkout-v2.shop.localhost:7443", isTicked: true, isRequired: true,
+            requires: []),
+        CleanupItemView(kind: "database", name: "shop_checkout_v2", isTicked: true, isRequired: false, requires: []),
+        CleanupItemView(
+            kind: "worktree", name: "/Users/me/.dailies/worktrees/shop/checkout-v2", isTicked: true,
+            isRequired: false, requires: []),
+        CleanupItemView(kind: "branch", name: "checkout-v2", isTicked: true, isRequired: false, requires: ["worktree"]),
+    ]
+
+    /// The Keep check of `session` with a clean main checkout on `main`, as screen 09 shows it.
+    static let keepCheck = KeepCheckView(
+        session: "shop/checkout-v2", branch: "checkout-v2", baseBranch: "main", commits: 3, files: 12, added: 348,
+        removed: 91, uncommitted: ["app/Http/Controllers/CheckoutController.php", "routes/web.php", "a.txt", "b.txt"],
+        mainCheckout: "/Users/me/Code/shop", place: .mainCheckout,
+        preconditions: [
+            PreconditionView(
+                kind: .onBaseBranch, isPassed: true, instead: nil, isDetached: false, files: [], sessions: []),
+            PreconditionView(
+                kind: .noUncommittedChanges, isPassed: true, instead: nil, isDetached: false, files: [], sessions: []),
+            PreconditionView(
+                kind: .noActiveSingleSession, isPassed: true, instead: nil, isDetached: false, files: [],
+                sessions: []),
+        ],
+        blocked: nil, isNothingToMerge: false, isMerged: false, cleanup: keepCleanup,
+        squashMessage: "checkout-v2\n\n- Add the Payment Element\n- Wire it to checkout\n- Fix the total",
+        mainDatabase: "shop", canKeep: true)
+
+    /// The Keep check with the main checkout on another branch, dirty, and a single session
+    /// active, as screen 10 shows it.
+    static let refusedKeepCheck = KeepCheckView(
+        session: "shop/checkout-v2", branch: "checkout-v2", baseBranch: "main", commits: 3, files: 12, added: 348,
+        removed: 91, uncommitted: [], mainCheckout: "/Users/me/Code/shop", place: .mainCheckout,
+        preconditions: [
+            PreconditionView(
+                kind: .onBaseBranch, isPassed: false, instead: "fix-typo", isDetached: false, files: [],
+                sessions: []),
+            PreconditionView(
+                kind: .noUncommittedChanges, isPassed: false, instead: nil, isDetached: false,
+                files: ["routes/web.php", ".env.example"], sessions: []),
+            PreconditionView(
+                kind: .noActiveSingleSession, isPassed: false, instead: nil, isDetached: false, files: [],
+                sessions: [
+                    ActiveSingleView(
+                        session: "shop/claude-code-on-main", name: "Claude Code on main", agent: "Claude Code",
+                        isAgentRunning: true)
+                ]),
+        ],
+        blocked: nil, isNothingToMerge: false, isMerged: false, cleanup: keepCleanup, squashMessage: "checkout-v2",
+        mainDatabase: "shop", canKeep: false)
+
+    static let keepConflict = KeepConflictView(
+        session: "shop/checkout-v2", baseBranch: "main", files: ["app/Models/Order.php"],
+        rebaseRequest:
+            "Rebase this branch onto `main` and resolve the conflicts in `app/Models/Order.php`. Commit when done.",
+        canAskAgent: false)
+
+    /// What keeping `session` did, as screen 11 shows it.
+    static let kept = KeptView(
+        session: "shop/checkout-v2", branch: "checkout-v2", baseBranch: "main", strategy: "squash",
+        commit: "c3f81d2",
+        removed: [
+            OwnedView(kind: "route", name: "checkout-v2.shop.localhost"),
+            OwnedView(kind: "database", name: "mysql://127.0.0.1:3306/shop_checkout_v2"),
+            OwnedView(kind: "worktree", name: "/Users/me/.dailies/worktrees/shop/checkout-v2"),
+            OwnedView(kind: "branch", name: "checkout-v2"),
+        ],
+        leftBehind: [], failed: [],
+        reminder: ReminderView(
+            general:
+                "Your main checkout may need a migration or an install. Dailies doesn't run anything there; run these yourself where you run the app.",
+            commands: [
+                ReminderCommandView(
+                    command: "php artisan migrate", reason: "Adds 2026_11_02_140211_add_payment_intent_to_orders"),
+                ReminderCommandView(command: "composer install", reason: "composer.lock changed"),
+                ReminderCommandView(command: "npm ci", reason: "package-lock.json changed"),
+            ]))
 
     static let snapshot = Snapshot(overview: overview, sessions: [session, singleSession])
 

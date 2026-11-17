@@ -81,6 +81,46 @@ final class HostModelTests: XCTestCase {
         XCTAssertEqual(model.environmentRevisions, ["shop/checkout": 2, "shop/cart": 1])
     }
 
+    func testKeepOpensOnlyForAWorktreeSession() async throws {
+        let model = HostModel()
+        var single = session("shop", "on-main")
+        single.mode = .single
+
+        model.openKeep(single)
+        XCTAssertNil(model.keeping)
+        model.openKeep(session("shop", "checkout"))
+        XCTAssertEqual(model.keeping?.session, "shop/checkout")
+    }
+
+    func testKeepingCallsTheCoreAndTheKeptSessionLeavesTheModel() async throws {
+        let core = FakeCore(sessions: [session("shop", "checkout")])
+        let model = HostModel()
+        try await model.run(core)
+        model.selection = .session("shop/checkout")
+
+        let outcome = try await model.keep(
+            "shop/checkout",
+            choices: KeepChoices(
+                strategy: "merge", message: nil, commitMessage: nil, leave: ["database"], skipBeforeDelete: false))
+
+        guard case .kept(let kept) = outcome else { return XCTFail("not kept: \(outcome)") }
+        XCTAssertEqual(kept.commit, "c3f81d2")
+        XCTAssertEqual(core.calls, ["keep shop/checkout merge leave [\"database\"]"])
+        XCTAssertEqual(model.selection, .home)
+    }
+
+    func testEndingASingleSessionCallsTheCoreAndReadsItAgain() async throws {
+        let core = FakeCore(sessions: [session("shop", "on-main")])
+        let model = HostModel()
+        try await model.run(core)
+
+        try await model.endSession("shop/on-main")
+
+        XCTAssertEqual(core.calls, ["end shop/on-main"])
+        guard case .running(let snapshot) = model.state else { return XCTFail("not running") }
+        XCTAssertEqual(snapshot.sessions, [])
+    }
+
     func testOpenNewSessionWaitsForAProject() async throws {
         let model = HostModel()
         try await model.run(FakeCore(sessions: []))
@@ -95,7 +135,7 @@ private func session(_ project: String, _ slug: String) -> SessionView {
     SessionView(
         project: project, slug: slug, name: slug, mode: .worktree, branch: slug, baseBranch: "main",
         worktree: nil, mainCheckout: nil, status: .running, problem: nil, url: nil, processes: [],
-        owned: [], agent: nil)
+        owned: [], agent: nil, isMerged: false)
 }
 
 @MainActor
@@ -247,6 +287,22 @@ private final class FakeCore: DailiesCoreProtocol, @unchecked Sendable {
     func attachLogs(session: String, process: String?, listener: LogListener) async throws -> LogStream {
         unused()
     }
+    func endSession(session: String) async throws -> EndedView {
+        calls.append("end \(session)")
+        sessions.removeAll { $0.reference == session }
+        return EndedView(session: session, name: session)
+    }
+    func keepCheck(session: String) async throws -> KeepCheckView { unused() }
+    func keepSession(session: String, choices: KeepChoices) async throws -> KeepOutcomeView {
+        calls.append("keep \(session) \(choices.strategy ?? "squash") leave \(choices.leave)")
+        sessions.removeAll { $0.reference == session }
+        return .kept(
+            kept: KeptView(
+                session: session, branch: "checkout", baseBranch: "main", strategy: choices.strategy ?? "squash",
+                commit: "c3f81d2", removed: [], leftBehind: [], failed: [],
+                reminder: ReminderView(general: "", commands: [])))
+    }
+    func askAgentToRebase(session: String) async throws -> RebaseRequestView { unused() }
 
     private func unused(_ function: String = #function) -> Never {
         fatalError("FakeCore.\(function) isn't used by these tests")
