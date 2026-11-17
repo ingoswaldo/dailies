@@ -8,6 +8,7 @@ use dailies_domain::agent::AgentKey;
 use dailies_domain::environment::ProcessName;
 use dailies_domain::naming::{ProjectName, SessionRef, SessionSlug};
 use dailies_domain::policies::conflict::SessionPlace;
+use dailies_domain::policies::keep::Strategy;
 use dailies_domain::project::ProjectId;
 use dailies_domain::session::{OwnedResource, SessionId, SessionMode, SetupState};
 use dailies_domain::session_url::SessionHost;
@@ -38,9 +39,20 @@ pub(crate) struct SessionRow {
     pub(crate) broken: Option<String>,
     /// The session's agent, if it has one.
     pub(crate) agent: Option<SessionAgent>,
-    /// The full hash of the base branch's commit Keep merged the session into, once it has
-    /// (RV-6); a merged session that is still here has clean-up left to retry.
-    pub(crate) merged: Option<String>,
+    /// What Keep merged, once it has (RV-6); a merged session that is still here has
+    /// clean-up left to retry. Boxed, as most sessions have none.
+    pub(crate) merged: Option<Box<Merged>>,
+}
+
+/// A merge Keep made of a session's branch into its base branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Merged {
+    /// The full hash of the base branch's commit after the merge.
+    pub(crate) commit: String,
+    /// The full hash of the base branch's commit before it; `commit` when there was nothing
+    /// to merge.
+    pub(crate) from: String,
+    pub(crate) strategy: Strategy,
 }
 
 /// A session's agent, as the store holds it (SE-10).
@@ -180,7 +192,8 @@ pub(crate) struct NewSingleSession<'a> {
 const SELECT_SESSIONS: &str = "
     SELECT s.id, s.slug, s.branch, s.base_branch, s.worktree, s.setup, s.setup_error,
            s.database, s.stopped, s.broken, p.id, p.name, p.path, p.main_checkout_url,
-           s.agent, s.agent_prompt, s.agent_launched, a.name, s.mode, s.name, s.merged
+           s.agent, s.agent_prompt, s.agent_launched, a.name, s.mode, s.name, s.merged,
+           s.merged_from, s.merged_strategy
     FROM sessions s JOIN projects p ON p.id = s.project_id
     LEFT JOIN agents a ON a.key = s.agent";
 
@@ -351,15 +364,20 @@ impl Store {
         Ok(())
     }
 
-    /// Records that Keep merged `session` into its base branch, now at `commit`.
+    /// Records that Keep merged `session` as `merged` says.
     pub(crate) fn set_merged(
         &mut self,
         session: SessionId,
-        commit: &str,
+        merged: &Merged,
     ) -> Result<(), StoreError> {
         self.connection.execute(
-            "UPDATE sessions SET merged = ?2 WHERE id = ?1",
-            params![session.0, commit],
+            "UPDATE sessions SET merged = ?2, merged_from = ?3, merged_strategy = ?4 WHERE id = ?1",
+            params![
+                session.0,
+                merged.commit,
+                merged.from,
+                merged.strategy.as_str()
+            ],
         )?;
         Ok(())
     }
@@ -445,6 +463,8 @@ struct SessionColumns {
     agent_launched: bool,
     agent_name: Option<String>,
     merged: Option<String>,
+    merged_from: Option<String>,
+    merged_strategy: Option<String>,
 }
 
 /// A session's checked columns.
@@ -507,6 +527,21 @@ impl SessionColumns {
             "failed" => SetupState::Failed,
             other => return Err(corrupt(format!("unknown setup state `{other}`"))),
         };
+        let merged = match (self.merged, self.merged_from, self.merged_strategy) {
+            (Some(commit), Some(from), Some(strategy)) => Some(Box::new(Merged {
+                commit,
+                from,
+                strategy: strategy
+                    .parse()
+                    .map_err(|error| corrupt(format!("{error}")))?,
+            })),
+            (None, None, None) => None,
+            _ => {
+                return Err(corrupt(
+                    "a merge without its commits or strategy".to_owned(),
+                ));
+            }
+        };
         Ok(Parsed::Worktree(SessionRow {
             id: SessionId(id),
             project,
@@ -520,7 +555,7 @@ impl SessionColumns {
             stopped: self.stopped,
             broken: self.broken,
             agent,
-            merged: self.merged,
+            merged,
         }))
     }
 }
@@ -545,5 +580,7 @@ fn session_columns(row: &Row<'_>) -> rusqlite::Result<SessionColumns> {
         mode: row.get(14 + PROJECT_COLUMNS)?,
         name: row.get(15 + PROJECT_COLUMNS)?,
         merged: row.get(16 + PROJECT_COLUMNS)?,
+        merged_from: row.get(17 + PROJECT_COLUMNS)?,
+        merged_strategy: row.get(18 + PROJECT_COLUMNS)?,
     })
 }

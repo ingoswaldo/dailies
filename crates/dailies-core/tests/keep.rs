@@ -846,6 +846,78 @@ async fn the_reminder_lists_composer_install_and_migrate_with_the_added_migratio
 }
 
 #[tokio::test]
+async fn keeping_again_after_a_failing_hook_still_reports_the_merge_and_its_reminder() {
+    let host = TestHost::start().await;
+    let (_repo, worktree) = kept_project(&host, "shop").await;
+    write(
+        &worktree.join(".dailies.toml"),
+        "stack = \"laravel\"\n\n[hooks]\nbefore_delete = [\"exit 3\"]\n",
+    );
+    write(&worktree.join("composer.lock"), "{\"packages\": []}\n");
+    support::commit_all(&worktree, "Take payments");
+
+    let error = host
+        .core()
+        .keep_session("shop/feat-x", &with_strategy("merge"))
+        .await
+        .unwrap_err();
+    let kept = keep(
+        &host,
+        "shop/feat-x",
+        &KeepChoices {
+            before_delete: BeforeDelete::Skip,
+            ..KeepChoices::default()
+        },
+    )
+    .await;
+
+    assert_eq!(error.kind, ErrorKind::HookFailed, "{error}");
+    assert_eq!(kept.strategy, "merge");
+    assert!(kept.commit.is_some());
+    let commands: Vec<&str> = kept
+        .reminder
+        .commands
+        .iter()
+        .map(|command| command.command.as_str())
+        .collect();
+    assert_eq!(commands, ["composer install"]);
+}
+
+#[tokio::test]
+async fn keeping_a_running_session_stops_its_processes_and_removes_its_route() {
+    let host = TestHost::start().await;
+    let repo = host.repo("shop");
+    configure(&repo);
+    support::add_php_app(&repo, "");
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
+    let session = host
+        .core()
+        .create_session("shop", "feat-x", &SessionChoices::default())
+        .await
+        .unwrap();
+    let web_port = session.processes[0].port;
+    let worktree = session.worktree.unwrap();
+    commit_file(&worktree, "cart.txt", "a cart\n", "Add the cart");
+
+    let kept = keep(&host, "shop/feat-x", &KeepChoices::default()).await;
+
+    let removed: Vec<&str> = kept.removed.iter().map(|r| r.kind.as_str()).collect();
+    assert_eq!(removed, ["route", "worktree", "branch"]);
+    assert!(
+        host.try_get("feat-x.shop.localhost").await.is_err(),
+        "the session URL still answers"
+    );
+    assert!(
+        std::net::TcpStream::connect(("127.0.0.1", web_port)).is_err(),
+        "web still listens"
+    );
+    assert_eq!(host.core().sessions().await.unwrap(), []);
+}
+
+#[tokio::test]
 async fn a_branch_with_nothing_to_merge_is_only_cleaned_up() {
     let host = TestHost::start().await;
     let repo = host.repo("shop");

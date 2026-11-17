@@ -18,7 +18,8 @@ use rusqlite::Connection;
 pub(crate) use environments::{DatabaseDetails, EnvironmentRecord, StepOutcome, StepRow};
 pub(crate) use projects::ProjectRow;
 pub(crate) use sessions::{
-    NewSession, NewSingleSession, SessionAgent, SessionEntry, SessionRecord, SessionRow, SingleRow,
+    Merged, NewSession, NewSingleSession, SessionAgent, SessionEntry, SessionRecord, SessionRow,
+    SingleRow,
 };
 
 /// An open store. Calls are synchronous; async code goes through [`SharedStore`].

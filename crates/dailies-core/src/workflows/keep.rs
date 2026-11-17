@@ -23,7 +23,7 @@ use crate::app::Core;
 use crate::config;
 use crate::git::merge::{self, MergeError, Plan, Snapshot};
 use crate::git::{self, GitError};
-use crate::store::{DatabaseDetails, SessionRecord, SessionRow};
+use crate::store::{DatabaseDetails, Merged, SessionRecord, SessionRow};
 use crate::view_models::{
     ActiveSingleView, ChangesKindView, CleanupItemView, KeepCheckView, KeepConflictView,
     KeepOutcomeView, KeptView, LeftView, MergePlaceView, OwnedView, PreconditionView,
@@ -157,9 +157,7 @@ async fn gather(core: &Core, reference: &SessionRef) -> Result<Facts, ApiError> 
     facts.tip = merge::commit_of(host_env, repo, &branch_ref)
         .await
         .map_err(|error| failed(&error))?;
-    let has_worktree = tokio::fs::try_exists(session.worktree.join(".git"))
-        .await
-        .unwrap_or(false);
+    let has_worktree = has_worktree(session).await;
     let blocked = if facts.base.is_none() {
         Some(Blocked::BaseGone {
             base_branch: session.base_branch.clone(),
@@ -232,6 +230,13 @@ async fn merge_place(
         active_singles: &active_singles,
         base_checked_out_at: &base_checked_out_at,
     }))
+}
+
+/// Whether the session's worktree is there, with git's link to it.
+async fn has_worktree(session: &SessionRow) -> bool {
+    tokio::fs::try_exists(session.worktree.join(".git"))
+        .await
+        .unwrap_or(false)
 }
 
 /// `path` with its symlinks resolved, as git lists work trees; as it is when that fails.
@@ -326,19 +331,16 @@ pub(crate) async fn run(
     let facts = gather(core, reference).await?;
     let ticked = keep::ticked(&facts.items, &request.leave)
         .map_err(|error| ApiError::invalid(error.to_string()))?;
-    let host_env = &core.host_env;
     let session = &facts.record.row;
-    let repo = &session.project.path;
     if let Some(merged) = &session.merged {
-        let commit = merge::short(host_env, repo, merged).await.ok();
+        let summary = MergeSummary::of(core, &facts, merged).await;
         return clean_up(
             core,
             reference,
             &facts,
             &ticked,
-            &request,
-            commit,
-            Vec::new(),
+            request.before_delete,
+            summary,
         )
         .await;
     }
@@ -355,27 +357,62 @@ pub(crate) async fn run(
         unreachable!("a session that isn't blocked has a base branch");
     };
     let messages = Messages::of(&facts, &request)?;
-    let merged = merge_branch(core, reference, &facts, &request, &ticked, &messages).await?;
-    let (new_base, commit) = match merged {
+    let new_base = match merge_branch(core, reference, &facts, &request, &ticked, &messages).await?
+    {
         Merging::Conflict(conflict) => return Ok(KeepOutcomeView::Conflict(conflict)),
-        Merging::NothingToMerge => (base.clone(), None),
-        Merging::Merged(new_base) => {
-            let commit = merge::short(host_env, repo, &new_base).await.ok();
-            (new_base, commit)
-        }
+        Merging::NothingToMerge => base.clone(),
+        Merging::Merged(new_base) => new_base,
+    };
+    let merged = Merged {
+        commit: new_base,
+        from: base,
+        strategy: request.strategy,
     };
     let id = session.id;
-    let recorded = new_base.clone();
+    let recorded = merged.clone();
     core.store
         .run(move |store| store.set_merged(id, &recorded))
         .await?;
     info!(session = %reference, strategy = %request.strategy, "merged a worktree session");
-    let commands = if new_base == base {
-        Vec::new()
-    } else {
-        reminder(core, &facts, &base, &new_base).await
-    };
-    clean_up(core, reference, &facts, &ticked, &request, commit, commands).await
+    let summary = MergeSummary::of(core, &facts, &merged).await;
+    clean_up(
+        core,
+        reference,
+        &facts,
+        &ticked,
+        request.before_delete,
+        summary,
+    )
+    .await
+}
+
+/// What a merge did, as keeping a session reports it, the first time or when keeping it
+/// again only retries the clean-up.
+struct MergeSummary {
+    strategy: Strategy,
+    /// The base branch's new commit, abbreviated; `None` when there was nothing to merge.
+    commit: Option<String>,
+    commands: Vec<ReminderCommandView>,
+}
+
+impl MergeSummary {
+    async fn of(core: &Core, facts: &Facts, merged: &Merged) -> Self {
+        if merged.commit == merged.from {
+            return Self {
+                strategy: merged.strategy,
+                commit: None,
+                commands: Vec::new(),
+            };
+        }
+        let repo = &facts.record.row.project.path;
+        Self {
+            strategy: merged.strategy,
+            commit: merge::short(&core.host_env, repo, &merged.commit)
+                .await
+                .ok(),
+            commands: reminder(core, facts, &merged.from, &merged.commit).await,
+        }
+    }
 }
 
 /// The messages Keep commits with.
@@ -582,10 +619,7 @@ async fn apply(
 async fn replace_branch(core: &Core, facts: &Facts, old: &str, new: &str) {
     let host_env = &core.host_env;
     let session = &facts.record.row;
-    let replaced = if tokio::fs::try_exists(session.worktree.join(".git"))
-        .await
-        .unwrap_or(false)
-    {
+    let replaced = if has_worktree(session).await {
         merge::reset_keeping_changes(host_env, &session.worktree, new).await
     } else {
         merge::move_branch(host_env, &session.project.path, &session.branch, new, old)
@@ -649,13 +683,12 @@ async fn clean_up(
     reference: &SessionRef,
     facts: &Facts,
     ticked: &[CleanupKind],
-    request: &Request,
-    commit: Option<String>,
-    commands: Vec<ReminderCommandView>,
+    before_delete: BeforeDelete,
+    summary: MergeSummary,
 ) -> Result<KeepOutcomeView, ApiError> {
     let record = &facts.record;
     let session = &record.row;
-    if request.before_delete == BeforeDelete::Run && ticked.contains(&CleanupKind::Worktree) {
+    if before_delete == BeforeDelete::Run && ticked.contains(&CleanupKind::Worktree) {
         removal::before_delete(
             core,
             reference,
@@ -693,8 +726,8 @@ async fn clean_up(
         session: reference.to_string(),
         branch: session.branch.clone(),
         base_branch: session.base_branch.clone(),
-        strategy: request.strategy.as_str().to_owned(),
-        commit,
+        strategy: summary.strategy.as_str().to_owned(),
+        commit: summary.commit,
         removed: outcome.removed.iter().map(OwnedView::from).collect(),
         left_behind: leave.iter().rev().map(OwnedView::from).collect(),
         failed: outcome
@@ -707,7 +740,7 @@ async fn clean_up(
             .collect(),
         reminder: ReminderView {
             general: MAIN_CHECKOUT_REMINDER.to_owned(),
-            commands,
+            commands: summary.commands,
         },
     }))
 }
