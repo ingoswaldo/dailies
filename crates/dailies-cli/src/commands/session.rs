@@ -4,11 +4,12 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::bail;
-use dailies_core::api::{BeforeDelete, ErrorKind, SessionChoices};
+use dailies_core::api::{BeforeDelete, ErrorKind, KeepChoices, SessionChoices};
 use dailies_core::client::{ClientError, ControlClient};
 use dailies_core::view_models::{
-    ListingView, LossView, LossesView, OwnedView, SessionModeView, SessionStatus, SessionView,
-    SourcedStateView,
+    KeepCheckView, KeepConflictView, KeepOutcomeView, KeptView, ListingView, LossView, LossesView,
+    MergePlaceView, OwnedView, PreconditionKind, PreconditionView, SessionModeView, SessionStatus,
+    SessionView, SourcedStateView,
 };
 
 use crate::output;
@@ -107,6 +108,14 @@ pub(crate) fn start_agent(reference: &str) -> anyhow::Result<()> {
 pub(crate) fn stop_agent(reference: &str) -> anyhow::Result<()> {
     let session = super::client()?.stop_agent(reference)?;
     output::line(&format!("Stopped the agent of {}", session.reference()))?;
+    Ok(())
+}
+
+/// `dailies session agent rebase <project>/<slug>`.
+pub(crate) fn rebase_agent(reference: &str) -> anyhow::Result<()> {
+    let asked = super::client()?.ask_agent_to_rebase(reference)?;
+    output::line(&format!("Asked the agent of {} to rebase:", asked.session))?;
+    output::line(&format!("  {}", asked.request))?;
     Ok(())
 }
 
@@ -446,4 +455,225 @@ fn counted(count: usize, noun: &str) -> String {
 
 fn resource_line(resource: &OwnedView) -> String {
     format!("{:<9} {}", resource.kind, resource.name)
+}
+
+/// `dailies session keep <project>/<slug> --check`: the Keep check, changing nothing.
+pub(crate) fn keep_check(reference: &str) -> anyhow::Result<()> {
+    let check = super::client()?.keep_check(reference)?;
+    for line in check_lines(&check) {
+        output::line(&line)?;
+    }
+    Ok(())
+}
+
+/// `dailies session keep <project>/<slug> …`: prints what keeping merges and removes and
+/// asks first, unless `yes`. A refusal prints every reason; a conflict prints the files and
+/// how to ask the agent to rebase. When a `before_delete` hook fails after the merge, asks
+/// whether to clean up without the hooks; `yes` says yes to both.
+pub(crate) fn keep(reference: &str, choices: KeepChoices, yes: bool) -> anyhow::Result<()> {
+    let client = super::client()?;
+    let check = client.keep_check(reference)?;
+    let needs_message = !check.is_merged && !check.uncommitted.is_empty();
+    if needs_message && choices.commit_message.is_none() {
+        let mut message = vec![format!(
+            "{} has {} uncommitted, which Keep commits first; give --commit-message:",
+            check.session,
+            counted(check.uncommitted.len(), "session file")
+        )];
+        message.extend(check.uncommitted.iter().map(|file| format!("  {file}")));
+        bail!(message.join("\n"));
+    }
+    if !yes && check.can_keep {
+        output::note(&check_lines(&check).join("\n"))?;
+        if !output::confirm(&format!("Keep {}?", check.session))? {
+            bail!("did not keep {}; nothing changed", check.session);
+        }
+    }
+    let outcome = match client.keep_session(reference, &choices) {
+        Err(ClientError::Api(failure)) if failure.kind == ErrorKind::HookFailed => {
+            output::note(&failure.message)?;
+            if !yes && !output::confirm(&format!("Clean up {reference} without the hooks?"))? {
+                bail!(
+                    "{reference} is merged, but nothing was removed; `dailies session keep \
+                     {reference}` cleans it up"
+                );
+            }
+            let skip = KeepChoices {
+                before_delete: BeforeDelete::Skip,
+                ..choices
+            };
+            client.keep_session(reference, &skip)?
+        }
+        outcome => outcome?,
+    };
+    match outcome {
+        KeepOutcomeView::Conflict(conflict) => bail!(conflict_message(&conflict)),
+        KeepOutcomeView::Kept(kept) => kept_lines(&kept),
+    }
+}
+
+/// What keeping a session merges, where, and what it removes.
+fn check_lines(check: &KeepCheckView) -> Vec<String> {
+    let mut lines = vec![format!(
+        "Keep {} into {}: {}, {}, +{} -{}",
+        check.session,
+        check.base_branch,
+        counted(check.commits as usize, "commit"),
+        counted(check.files as usize, "file"),
+        check.added,
+        check.removed
+    )];
+    if check.is_merged {
+        lines.push(format!(
+            "Already merged into {}; keeping it again only cleans up.",
+            check.base_branch
+        ));
+    } else if let Some(blocked) = &check.blocked {
+        lines.push(format!("Dailies can't keep it: {blocked}"));
+    } else if check.is_nothing_to_merge {
+        lines.push("Its branch has nothing to merge; keeping it only cleans up.".to_owned());
+    }
+    match check.place {
+        Some(MergePlaceView::MainCheckout) => {
+            lines.push(format!(
+                "The merge runs in the main checkout {}:",
+                check.main_checkout.display()
+            ));
+            for precondition in &check.preconditions {
+                lines.extend(precondition_lines(precondition, &check.base_branch));
+            }
+        }
+        Some(MergePlaceView::WithoutCheckout) => lines.push(format!(
+            "{} isn't checked out anywhere, so Dailies merges without a checkout.",
+            check.base_branch
+        )),
+        None => {}
+    }
+    if !check.uncommitted.is_empty() && !check.is_merged {
+        lines.push(format!(
+            "{} uncommitted, committed first with --commit-message.",
+            counted(check.uncommitted.len(), "session file")
+        ));
+    }
+    lines.push("Then clean up:".to_owned());
+    for item in &check.cleanup {
+        let name = item.name.as_deref().unwrap_or("no session URL");
+        let note = if item.is_required {
+            "  (always: a kept session leaves Dailies)".to_owned()
+        } else if item.requires.is_empty() {
+            String::new()
+        } else {
+            format!("  (needs the {})", item.requires.join(" and the "))
+        };
+        lines.push(format!("  {:<9} {name}{note}", item.kind));
+    }
+    lines
+}
+
+/// One precondition with ✓ or ✗, and for a failed one what it found and the fix.
+fn precondition_lines(precondition: &PreconditionView, base: &str) -> Vec<String> {
+    let mark = if precondition.is_passed { "✓" } else { "✗" };
+    let mut lines = Vec::new();
+    match precondition.kind {
+        PreconditionKind::OnBaseBranch => match &precondition.instead {
+            None => lines.push(format!("  {mark} on {base}, the base branch")),
+            Some(instead) => {
+                let on = if precondition.is_detached {
+                    format!("detached at {instead}")
+                } else {
+                    format!("on {instead}")
+                };
+                lines.push(format!("  {mark} {on}, not the base branch {base}"));
+                lines.push(format!(
+                    "      switch it to {base} yourself; Dailies never changes the main \
+                     checkout's branch"
+                ));
+            }
+        },
+        PreconditionKind::NoUncommittedChanges if precondition.is_passed => {
+            lines.push(format!("  {mark} no uncommitted changes"));
+        }
+        PreconditionKind::NoUncommittedChanges => {
+            lines.push(format!(
+                "  {mark} {}: {}",
+                counted(precondition.files.len(), "uncommitted change"),
+                precondition.files.join(", ")
+            ));
+            lines.push("      commit or stash them first".to_owned());
+        }
+        PreconditionKind::NoActiveSingleSession if precondition.is_passed => {
+            lines.push(format!("  {mark} no active single session"));
+        }
+        PreconditionKind::NoActiveSingleSession => {
+            for single in &precondition.sessions {
+                lines.push(format!(
+                    "  {mark} a single session is active: {} ({})",
+                    single.name, single.session
+                ));
+                lines.push(format!(
+                    "      end it first: dailies session end {}",
+                    single.session
+                ));
+            }
+        }
+    }
+    lines
+}
+
+/// Why keeping conflicted, and what to do.
+fn conflict_message(conflict: &KeepConflictView) -> String {
+    let mut lines = vec![format!(
+        "nothing changed: merging {} into {} conflicts in:",
+        conflict.session, conflict.base_branch
+    )];
+    lines.extend(conflict.files.iter().map(|file| format!("  {file}")));
+    lines.push(format!(
+        "`dailies session agent rebase {}` asks its agent to rebase onto {} and resolve them",
+        conflict.session, conflict.base_branch
+    ));
+    lines.join("\n")
+}
+
+/// What keeping did: the merge, what it removed and left, and the reminder. Fails when it
+/// couldn't remove everything it was to.
+fn kept_lines(kept: &KeptView) -> anyhow::Result<()> {
+    let merged = match (&kept.commit, kept.strategy.as_str()) {
+        (None, _) => format!("nothing to merge into {}", kept.base_branch),
+        (Some(commit), "merge") => format!("merged into {} as {commit}", kept.base_branch),
+        (Some(commit), "rebase") => format!("rebased onto {} at {commit}", kept.base_branch),
+        (Some(commit), _) => format!("squashed into {} as {commit}", kept.base_branch),
+    };
+    let done = if kept.failed.is_empty() {
+        "Kept"
+    } else {
+        "Partly kept"
+    };
+    output::line(&format!("{done} {}: {merged}", kept.session))?;
+    for resource in &kept.removed {
+        output::line(&format!("  removed {}", resource_line(resource)))?;
+    }
+    for resource in &kept.left_behind {
+        output::line(&format!(
+            "  left    {}, no longer Dailies'",
+            resource_line(resource)
+        ))?;
+    }
+    output::line(&kept.reminder.general)?;
+    for command in &kept.reminder.commands {
+        output::line(&format!("  {}  ({})", command.command, command.reason))?;
+    }
+    if !kept.failed.is_empty() {
+        let mut message = vec![format!(
+            "could not remove all of {}; it stays, merged, and keeping it again retries what \
+             is left:",
+            kept.session
+        )];
+        message.extend(
+            kept.failed
+                .iter()
+                .map(|left| format!("  {}: {}", resource_line(&left.resource), left.problem)),
+        );
+        bail!(message.join("\n"));
+    }
+    Ok(())
 }

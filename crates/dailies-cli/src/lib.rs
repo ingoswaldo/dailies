@@ -9,7 +9,7 @@ mod output;
 use std::path::PathBuf;
 
 use clap::{Args, CommandFactory, Parser, Subcommand};
-use dailies_core::api::{ProjectChoices, SessionChoices};
+use dailies_core::api::{KeepChoices, ProjectChoices, SessionChoices};
 use dailies_core::host::{DEFAULT_HTTP_PORT, DEFAULT_PROXY_PORT};
 use dailies_core::view_models::PromptArgumentView;
 
@@ -137,6 +137,41 @@ enum ConfigCommand {
     },
 }
 
+// `dailies session keep`'s arguments; its help is the Keep variant's.
+#[derive(Debug, Args)]
+struct KeepSession {
+    /// The session, as <project>/<slug>.
+    session: String,
+    /// Only print the Keep check: where the merge runs, each precondition there, and the
+    /// clean-up items. Changes nothing.
+    #[arg(long, conflicts_with_all = ["strategy", "message", "commit_message", "leave", "yes"])]
+    check: bool,
+    /// How to merge: squash makes one commit, merge makes a merge commit that keeps the
+    /// branch's commits, rebase replays them on the base branch.
+    #[arg(long, value_name = "STRATEGY", value_parser = ["squash", "merge", "rebase"])]
+    strategy: Option<String>,
+    /// The squash commit's message. By default, a single commit's message, or the branch
+    /// name followed by each commit's subject.
+    #[arg(long, value_name = "TEXT")]
+    message: Option<String>,
+    /// The message to commit the session's uncommitted files with first. Needed when it
+    /// has some.
+    #[arg(long, value_name = "TEXT")]
+    commit_message: Option<String>,
+    /// Clean-up items to leave in place, no longer Dailies': database, worktree or branch.
+    /// Leaving the worktree leaves the branch too.
+    #[arg(
+        long,
+        value_name = "ITEM",
+        num_args = 1..,
+        value_parser = ["database", "worktree", "branch"]
+    )]
+    leave: Vec<String>,
+    /// Don't ask for confirmation, and clean up even when a `before_delete` hook fails.
+    #[arg(long)]
+    yes: bool,
+}
+
 // `dailies session create`'s arguments; its help is the Create variant's.
 #[derive(Debug, Args)]
 struct CreateSession {
@@ -220,6 +255,14 @@ enum SessionCommand {
         /// Only this process.
         process: Option<String>,
     },
+    /// Keep a worktree session: commit its uncommitted files, merge its branch into its
+    /// base branch, then stop its processes and remove what Dailies created for it, but
+    /// what --leave names; the session leaves Dailies. The merge runs in the main checkout
+    /// when that has the base branch checked out, is clean and has no active single
+    /// session, and without a checkout when nothing has the base branch checked out.
+    /// Dailies never switches, stashes or resets the main checkout. On a conflict nothing
+    /// changes.
+    Keep(KeepSession),
     /// Run a session's `before_delete` hooks, then stop its processes and remove its route,
     /// session database, worktree and branch, without merging. Only what Dailies created is
     /// removed.
@@ -349,6 +392,12 @@ enum SessionAgentCommand {
         /// The session, as <project>/<slug>.
         session: String,
     },
+    /// Ask the session's running agent to rebase its branch onto the base branch and
+    /// resolve the files merging it conflicts in, as Keep offers after a conflict.
+    Rebase {
+        /// The session, as <project>/<slug>.
+        session: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -457,6 +506,10 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Session(SessionCommand::Agent(SessionAgentCommand::Stop { session })) => {
             commands::session::stop_agent(&session)
         }
+        Command::Session(SessionCommand::Agent(SessionAgentCommand::Rebase { session })) => {
+            commands::session::rebase_agent(&session)
+        }
+        Command::Session(SessionCommand::Keep(keep)) => keep_session(keep),
         Command::Session(SessionCommand::List) => commands::session::list(),
         Command::Session(SessionCommand::Show { session }) => commands::session::show(&session),
         Command::Session(SessionCommand::Stop { session }) => commands::session::stop(&session),
@@ -502,6 +555,21 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Open { session } => commands::open::run(&session),
         Command::Trust { remove } => commands::trust::run(remove),
     }
+}
+
+/// `dailies session keep …`.
+fn keep_session(keep: KeepSession) -> anyhow::Result<()> {
+    if keep.check {
+        return commands::session::keep_check(&keep.session);
+    }
+    let choices = KeepChoices {
+        strategy: keep.strategy,
+        message: keep.message,
+        commit_message: keep.commit_message,
+        leave: keep.leave,
+        ..KeepChoices::default()
+    };
+    commands::session::keep(&keep.session, choices, keep.yes)
 }
 
 /// `dailies env …`.

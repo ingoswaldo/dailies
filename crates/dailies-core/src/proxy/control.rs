@@ -25,7 +25,8 @@ use tracing::{debug, warn};
 
 use super::auth::{self, Token};
 use crate::api::{
-    AgentEdit, ApiError, BeforeDelete, Core, ErrorKind, NewAgent, ProjectChoices, SessionChoices,
+    AgentEdit, ApiError, BeforeDelete, Core, ErrorKind, KeepChoices, NewAgent, ProjectChoices,
+    SessionChoices,
 };
 use crate::view_models::{ChangesKindView, UnknownChangesKind};
 
@@ -84,7 +85,8 @@ pub(crate) const SESSION_PREVIEW: &str = "/v1/sessions/preview";
 pub(crate) const SINGLE_SESSIONS: &str = "/v1/single-sessions";
 
 /// `GET` shows one session; `GET …/cut` lists what cutting it loses and `POST …/cut` cuts
-/// it; `POST …/stop` stops it and `POST …/start`
+/// it; `GET …/keep` reads its Keep check, `POST …/keep` keeps it and `POST …/agent/rebase`
+/// asks its agent to rebase; `POST …/stop` stops it and `POST …/start`
 /// starts it again; `POST …/open` opens its URL in the browser; `POST …/restart` restarts
 /// its processes; `POST …/environment/stop` and `…/environment/start` stop and start its
 /// environment or one process, leaving its agent alone; `GET …/logs` reads their logs;
@@ -359,9 +361,12 @@ async fn handle(request: Request<Incoming>, token: &Token, core: &Core) -> Respo
             StatusCode::OK,
             core.session(&format!("{project}/{slug}")).await,
         ),
-        (&Method::GET, ["v1", "sessions", project, slug, "cut"]) => reply(
+        (method, ["v1", "sessions", project, slug, outcome @ ("cut" | "keep")]) => {
+            session_outcome(method, outcome, &format!("{project}/{slug}"), body, core).await
+        }
+        (&Method::POST, ["v1", "sessions", project, slug, "agent", "rebase"]) => reply(
             StatusCode::OK,
-            core.cut_losses(&format!("{project}/{slug}")).await,
+            core.ask_agent_to_rebase(&format!("{project}/{slug}")).await,
         ),
         (&Method::GET, ["v1", "sessions", project, slug, "environment"]) => reply(
             StatusCode::OK,
@@ -371,16 +376,6 @@ async fn handle(request: Request<Incoming>, token: &Token, core: &Core) -> Respo
             StatusCode::OK,
             core.database_url(&format!("{project}/{slug}")).await,
         ),
-        (&Method::POST, ["v1", "sessions", project, slug, "cut"]) => {
-            match read_json::<Cut>(body).await {
-                Ok(cut) => reply(
-                    StatusCode::OK,
-                    core.cut_session(&format!("{project}/{slug}"), cut.before_delete)
-                        .await,
-                ),
-                Err(failure) => error(&failure),
-            }
-        }
         (&Method::GET, ["v1", "sessions", project, slug, "changes"]) => {
             match parse_changes_query(parts.uri.query()) {
                 Ok(view) => reply(
@@ -413,6 +408,35 @@ async fn handle(request: Request<Incoming>, token: &Token, core: &Core) -> Respo
         _ => error(&ApiError::not_found(format!(
             "the control endpoint has no {} {path}",
             parts.method
+        ))),
+    }
+}
+
+/// `GET …/cut` and `…/keep` read what cutting or keeping the session `reference` does, and
+/// `POST` does it.
+async fn session_outcome(
+    method: &Method,
+    outcome: &str,
+    reference: &str,
+    body: Incoming,
+    core: &Core,
+) -> Response<Full<Bytes>> {
+    match (method, outcome) {
+        (&Method::GET, "cut") => reply(StatusCode::OK, core.cut_losses(reference).await),
+        (&Method::GET, "keep") => reply(StatusCode::OK, core.keep_check(reference).await),
+        (&Method::POST, "cut") => match read_json::<Cut>(body).await {
+            Ok(cut) => reply(
+                StatusCode::OK,
+                core.cut_session(reference, cut.before_delete).await,
+            ),
+            Err(failure) => error(&failure),
+        },
+        (&Method::POST, "keep") => match read_json::<KeepChoices>(body).await {
+            Ok(choices) => reply(StatusCode::OK, core.keep_session(reference, &choices).await),
+            Err(failure) => error(&failure),
+        },
+        _ => error(&ApiError::not_found(format!(
+            "the control endpoint has no {method} {outcome} for {reference}"
         ))),
     }
 }

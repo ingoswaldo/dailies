@@ -21,7 +21,9 @@ use tokio::runtime::Runtime;
 use tracing::debug;
 
 use crate::DailiesHome;
-use crate::api::{AgentEdit, ApiError, BeforeDelete, NewAgent, ProjectChoices, SessionChoices};
+use crate::api::{
+    AgentEdit, ApiError, BeforeDelete, KeepChoices, NewAgent, ProjectChoices, SessionChoices,
+};
 use crate::host::lock::HostInfo;
 use crate::proxy::auth::Token;
 use crate::proxy::control::{
@@ -30,8 +32,9 @@ use crate::proxy::control::{
 };
 use crate::view_models::{
     ActiveSingleView, AddedProjectView, AgentView, ChangesKindView, ChangesView, CommittedView,
-    ConfigView, CutView, DiffView, EndedView, EnvironmentView, LogsView, LossesView, OverviewView,
-    ProjectPreviewView, ProjectView, QuitView, SessionPreviewView, SessionView, TrustView,
+    ConfigView, CutView, DiffView, EndedView, EnvironmentView, KeepCheckView, KeepOutcomeView,
+    LogsView, LossesView, OverviewView, ProjectPreviewView, ProjectView, QuitView,
+    RebaseRequestView, SessionPreviewView, SessionView, TrustView,
 };
 
 /// `path` made absolute against this process's current directory, not the host's.
@@ -261,6 +264,30 @@ impl ControlClient {
     ) -> Result<CutView, ClientError> {
         let path = format!("{}/cut", session_path(reference)?);
         self.call(Method::POST, &path, Some(&Cut { before_delete }))
+    }
+
+    /// The Keep check of the worktree session `reference` (`<project>/<slug>`) names (RV-6).
+    pub fn keep_check(&self, reference: &str) -> Result<KeepCheckView, ClientError> {
+        let path = format!("{}/keep", session_path(reference)?);
+        self.call(Method::GET, &path, None::<&()>)
+    }
+
+    /// Keeps the worktree session `reference` (`<project>/<slug>`) names with `choices`
+    /// (RV-6): merged, or a conflict that changed nothing.
+    pub fn keep_session(
+        &self,
+        reference: &str,
+        choices: &KeepChoices,
+    ) -> Result<KeepOutcomeView, ClientError> {
+        let path = format!("{}/keep", session_path(reference)?);
+        self.call(Method::POST, &path, Some(choices))
+    }
+
+    /// Asks the agent of the session `reference` (`<project>/<slug>`) names to rebase onto
+    /// its base branch and resolve the conflicts merging it has.
+    pub fn ask_agent_to_rebase(&self, reference: &str) -> Result<RebaseRequestView, ClientError> {
+        let path = format!("{}/agent/rebase", session_path(reference)?);
+        self.call(Method::POST, &path, None::<&()>)
     }
 
     /// Stops the session `reference` (`<project>/<slug>`) names, keeping everything else
