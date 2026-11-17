@@ -117,7 +117,7 @@ Pause a session: stop its agent and processes, keeping its worktree, branch, ses
 _Avoid_: pause, suspend, end
 
 **Keep**:
-Merge a worktree session's branch into its base branch, then remove its owned resources.
+Merge a worktree session's branch into its base branch, then remove the owned resources the user picks. Its processes and session URL always go; an owned resource the user leaves stays where it is and is no longer owned. The session then leaves Dailies.
 _Avoid_: accept, approve, ship
 
 **Cut**:
