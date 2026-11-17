@@ -263,14 +263,15 @@ extension View {
             .modifier(FocusableField())
     }
 
-    /// The prototype's callout boxes, `.warn` and the error box: their text, fill and
-    /// border, with 10pt corners.
+    /// The prototype's callout boxes, `.warn`, the error box and the success box: their
+    /// text, fill and border, with 10pt corners.
     public func box(_ kind: BoxKind) -> some View {
         let shape = RoundedRectangle(cornerRadius: 10)
         let tokens: (text: ColorToken, fill: ColorToken, border: ColorToken) =
             switch kind {
             case .warning: (.boxWarningText, .boxWarningBackground, .boxWarningBorder)
             case .error: (.boxErrorText, .boxErrorBackground, .boxErrorBorder)
+            case .success: (.boxSuccessText, .boxSuccessBackground, .boxSuccessBorder)
             }
         return foregroundStyle(Color(tokens.text))
             .background(Color(tokens.fill), in: shape)
@@ -380,6 +381,7 @@ public struct LaterTag: View {
 public enum BoxKind: Sendable {
     case warning
     case error
+    case success
 }
 
 #Preview("Controls") {
@@ -412,6 +414,7 @@ public enum BoxKind: Sendable {
         .fieldPicker()
         Text("A warning box").padding(12).box(.warning)
         Text("An error box").padding(12).box(.error)
+        Text("A success box").padding(12).box(.success)
         Text("A card").padding(16).frame(maxWidth: .infinity, alignment: .leading).card()
         Text("A terminal card").padding(16).frame(maxWidth: .infinity, alignment: .leading).terminalCard()
         Text("An info bar").infoBar()
