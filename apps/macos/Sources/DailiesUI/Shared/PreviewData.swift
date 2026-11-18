@@ -55,7 +55,12 @@ enum PreviewData {
         agent: SessionAgentView(
             key: "claude", name: "Claude Code", run: .running(pid: 4242),
             state: SourcedStateView(state: .working, source: .hooks)),
-        isMerged: false)
+        isMerged: false, outcomes: offering(.keep, .stop, .cut))
+
+    /// Each of `outcomes`, enabled, as the core offers them.
+    static func offering(_ outcomes: SessionOutcome...) -> [OfferedOutcome] {
+        outcomes.map { OfferedOutcome(outcome: $0, disabled: nil) }
+    }
 
     static let server = ProcessView(
         name: "server", port: 41231, command: "php -S 127.0.0.1:41231 -t public vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php",
@@ -122,6 +127,7 @@ enum PreviewData {
         session.status = .failed
         session.problem = "composer install exited with code 1"
         session.agent?.run = .notStarted
+        session.outcomes = offering(.cut)
         return session
     }
 
@@ -132,7 +138,7 @@ enum PreviewData {
         agent: SessionAgentView(
             key: "claude", name: "Claude Code", run: .running(pid: 4343),
             state: SourcedStateView(state: .done, source: .hooks)),
-        isMerged: false)
+        isMerged: false, outcomes: offering(.end))
 
     /// A changed file of `session`, as the Changes tab lists it.
     static func changed(
@@ -292,6 +298,39 @@ enum PreviewData {
                 ReminderCommandView(command: "composer install", reason: "composer.lock changed"),
                 ReminderCommandView(command: "npm ci", reason: "package-lock.json changed"),
             ]))
+
+    /// What cutting `session` loses: its session URL, its MySQL database, its worktree with
+    /// an uncommitted file, and its branch with a commit `main` doesn't have.
+    static let cutLosses = LossesView(
+        session: "shop/checkout-v2",
+        losses: [
+            .sessionUrl(url: "https://checkout-v2.shop.localhost:7443"),
+            .database(engine: .mysql, name: "shop_checkout_v2", server: "127.0.0.1:3306"),
+            .worktree(
+                path: "/Users/me/.dailies/worktrees/shop/checkout-v2",
+                uncommitted: .listed(items: ["app/Http/Controllers/CheckoutController.php"])),
+            .branch(
+                name: "checkout-v2", baseBranch: "main",
+                unmerged: .listed(items: [CommitView(id: "a1b2c3d", subject: "Add the one-page checkout")])),
+        ],
+        keptBranch: nil)
+
+    /// A cut whose worktree folder couldn't be removed.
+    static let partlyCut = CutView(
+        session: "shop/checkout-v2",
+        removed: [
+            OwnedView(kind: "route", name: "checkout-v2.shop.localhost"),
+            OwnedView(kind: "database", name: "shop_checkout_v2"),
+        ],
+        left: [
+            LeftView(
+                resource: OwnedView(kind: "worktree", name: "/Users/me/.dailies/worktrees/shop/checkout-v2"),
+                problem: "could not remove the worktree: Permission denied (os error 13)"),
+            LeftView(
+                resource: OwnedView(kind: "branch", name: "checkout-v2"),
+                problem: "the worktree that has it checked out is still there"),
+        ],
+        keptBranch: nil)
 
     static let snapshot = Snapshot(overview: overview, sessions: [session, singleSession])
 

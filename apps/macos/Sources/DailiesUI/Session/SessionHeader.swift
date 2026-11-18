@@ -7,16 +7,16 @@ import SwiftUI
 /// name with its mode, agent and row state, and its URL. One row while it fits, the URL under
 /// the title when it doesn't.
 ///
-/// A worktree session's buttons sit under its name: Keep… so far; Open in browser and Open
-/// in editor (#67), Stop, Cut… and End (#30) join them as their issues land.
+/// The session outcomes the core offers sit under its name, as it lists them: a worktree
+/// session's Keep…, Stop… or Start, and Cut…; a single session's End…. Open in browser and
+/// Open in editor (#67) join them when their issue lands.
 struct SessionHeader: View {
+    let model: HostModel
     let session: SessionView
     /// Its row state, as its sidebar row shows it; `nil` until the overview has the session.
     let rowState: RowStateView?
     /// The project's main checkout URL, which a single session shows instead of its own.
     let mainCheckoutURL: String?
-    /// Opens the Keep dialog; a worktree session only.
-    var keep: (() -> Void)?
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -57,14 +57,26 @@ struct SessionHeader: View {
                     RowStateBadge(rowState: rowState)
                 }
             }
-            if !isSingle, let keep {
+            if !session.outcomes.isEmpty {
                 HStack(spacing: 10) {
-                    Button("Keep…", action: keep)
-                        .buttonStyle(.secondary)
-                        .disabled(session.status == .creating)
-                        .help("Merge the branch into its base branch, then clean up")
+                    ForEach(session.outcomes, id: \.outcome) { offered in
+                        OutcomeButton(
+                            offered: offered,
+                            isRunning: model.runningOutcome(of: session.reference) == offered.outcome,
+                            canChoose: model.canChoose(offered.outcome, for: session)
+                        ) {
+                            model.choose(offered.outcome, for: session)
+                        }
+                    }
                 }
                 .padding(.top, 8)
+            }
+            if let problem = model.startProblem(of: session.reference) {
+                Text(problem)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color(.signalDangerText))
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -86,6 +98,34 @@ struct SessionHeader: View {
         } else if !isSingle, let url = session.url {
             URLChip(icon: "lock", iconColor: .signalSuccess, text: withoutScheme(url), label: "Session URL")
         }
+    }
+}
+
+/// One session outcome the core offers: disabled with why while it can't be chosen, its
+/// symbol giving way to progress while it runs.
+private struct OutcomeButton: View {
+    let offered: OfferedOutcome
+    let isRunning: Bool
+    let canChoose: Bool
+    let choose: () -> Void
+
+    var body: some View {
+        let outcome = offered.outcome
+        Button(action: choose) {
+            HStack(spacing: 6) {
+                if isRunning {
+                    ProgressView().controlSize(.mini)
+                } else if let systemImage = outcome.systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 10))
+                        .accessibilityHidden(true)
+                }
+                Text(outcome.title)
+            }
+        }
+        .buttonStyle(outcome.isDestructive ? DailiesButtonStyle.danger : .secondary)
+        .disabled(!canChoose)
+        .help(offered.help)
     }
 }
 
@@ -134,21 +174,38 @@ private struct URLChip: View {
 }
 
 #Preview("Worktree session header") {
-    SessionHeader(session: PreviewData.session, rowState: PreviewData.running.state, mainCheckoutURL: nil) {}
+    SessionHeader(
+        model: PreviewData.model(), session: PreviewData.session, rowState: PreviewData.running.state,
+        mainCheckoutURL: nil)
+        .frame(width: 900)
+        .background(Color(.surfaceApp))
+}
+
+#Preview("Session being set up") {
+    var session = PreviewData.session
+    session.status = .creating
+    session.outcomes = [
+        OfferedOutcome(outcome: .keep, disabled: "still being set up"),
+        OfferedOutcome(outcome: .cut, disabled: "still being set up"),
+    ]
+    return SessionHeader(
+        model: PreviewData.model(), session: session, rowState: PreviewData.running.state, mainCheckoutURL: nil)
         .frame(width: 900)
         .background(Color(.surfaceApp))
 }
 
 #Preview("Single session header") {
     SessionHeader(
-        session: PreviewData.singleSession, rowState: PreviewData.single.state,
+        model: PreviewData.model(), session: PreviewData.singleSession, rowState: PreviewData.single.state,
         mainCheckoutURL: PreviewData.mainCheckout.url)
         .frame(width: 900)
         .background(Color(.surfaceApp))
 }
 
 #Preview("Narrow header") {
-    SessionHeader(session: PreviewData.session, rowState: PreviewData.running.state, mainCheckoutURL: nil)
+    SessionHeader(
+        model: PreviewData.model(), session: PreviewData.session, rowState: PreviewData.running.state,
+        mainCheckoutURL: nil)
         .frame(width: 520)
         .background(Color(.surfaceApp))
 }

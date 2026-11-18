@@ -18,8 +18,8 @@ use dailies_core::api::{
     BeforeDelete, ErrorKind, Events, NewAgent, ProjectChoices, SessionChoices, Terminal,
 };
 use dailies_core::view_models::{
-    AgentRunView, ColourFamily, EventView, PromptArgumentView, SessionModeView, SessionView,
-    TerminalOutputView,
+    AgentRunView, ColourFamily, EventView, OfferedOutcomeView, PromptArgumentView, SessionModeView,
+    SessionOutcomeView, SessionView, TerminalOutputView,
 };
 use support::{TestHost, git};
 
@@ -332,6 +332,21 @@ async fn worktree_sessions_are_never_active_single_sessions() {
         []
     );
     create(&host, None, false).await;
+    host.host.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_single_session_offers_only_end() {
+    let (host, _repo) = host_with_project().await;
+
+    let session = create(&host, None, false).await;
+
+    let expected = [OfferedOutcomeView {
+        outcome: SessionOutcomeView::End,
+        disabled: None,
+    }];
+    assert_eq!(session.outcomes, expected);
+    assert_eq!(host.core().sessions().await.unwrap()[0].outcomes, expected);
     host.host.shutdown().await;
 }
 

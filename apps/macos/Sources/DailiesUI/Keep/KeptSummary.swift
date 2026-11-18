@@ -16,7 +16,7 @@ struct KeptSummary: View {
             VStack(alignment: .leading, spacing: 16) {
                 removedBox
                 if !kept.leftBehind.isEmpty {
-                    Text("Left in place, and no longer Dailies': \(sentence(kept.leftBehind.map(described)))")
+                    Text("Left in place, and no longer Dailies': \(sentence(kept.leftBehind.map(\.described)))")
                         .font(.system(size: 13))
                         .foregroundStyle(Color(.textMuted))
                         .fixedSize(horizontal: false, vertical: true)
@@ -85,7 +85,7 @@ struct KeptSummary: View {
             Text("Dailies couldn't remove everything; keep the session again to retry:")
                 .fontWeight(.medium)
             ForEach(kept.failed, id: \.resource.name) { failed in
-                Text("\(described(failed.resource)): \(failed.problem)")
+                Text("\(failed.resource.described): \(failed.problem)")
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -109,17 +109,6 @@ struct KeptSummary: View {
         .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .box(.warning)
-    }
-
-    /// An owned resource as a sentence names it: "the worktree ~/.dailies/…".
-    private func described(_ resource: OwnedView) -> String {
-        switch resource.kind {
-        case "route": "the session URL \(resource.name)"
-        case "database": "the session database \(resource.name)"
-        case "worktree": "the worktree \(tilde(resource.name))"
-        case "branch": "the branch \(resource.name)"
-        default: "\(resource.kind) \(resource.name)"
-        }
     }
 }
 

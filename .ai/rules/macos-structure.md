@@ -12,7 +12,7 @@ apps/macos/
 │   ├── DailiesDesign/             # ColorToken, button/field/box/card styles
 │   ├── DailiesModel/              # HostModel and the app state it holds
 │   ├── DailiesUI/
-│   │   ├── Window/  MenuBar/  Sidebar/  Home/  Session/  Changes/  Environment/  NewSession/  AddProject/  Keep/  Terminal/
+│   │   ├── Window/  MenuBar/  Sidebar/  Home/  Session/  Changes/  Environment/  NewSession/  AddProject/  Keep/  Cut/  Terminal/
 │   │   └── Shared/                # views and helpers two or more features use, preview data
 │   └── Dailies/                   # DailiesApp, AppDelegate: scenes, commands, host start/stop
 ├── Support/                       # Info.plist, entitlements, clean-URL helper (from M1)

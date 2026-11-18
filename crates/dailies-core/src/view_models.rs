@@ -20,6 +20,7 @@ use dailies_domain::events::{
     ProjectEvent, SessionChange, SessionEvent, SetupStepChange, SetupStepEvent,
 };
 use dailies_domain::policies::destructive::{Commit, Listing, Loss};
+use dailies_domain::policies::outcomes::{self, OfferedOutcome, SessionOutcome};
 use dailies_domain::session::{self, OwnedResource, ResourceKind, SetupState};
 use dailies_domain::session_url::SessionHost;
 use serde::{Deserialize, Serialize};
@@ -67,6 +68,60 @@ pub struct SessionView {
     /// keeping it again only retries the clean-up.
     #[serde(default)]
     pub is_merged: bool,
+    /// The session outcomes it offers now (SE-8), in the order its screen shows them.
+    #[serde(default)]
+    pub outcomes: Vec<OfferedOutcomeView>,
+}
+
+/// A session outcome a session offers, and whether it can be chosen now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OfferedOutcomeView {
+    pub outcome: SessionOutcomeView,
+    /// Why it is offered but can't be chosen yet, such as `still being set up`; `None`
+    /// when it can.
+    #[serde(default)]
+    pub disabled: Option<String>,
+}
+
+impl From<OfferedOutcome> for OfferedOutcomeView {
+    fn from(offered: OfferedOutcome) -> Self {
+        Self {
+            outcome: offered.outcome.into(),
+            disabled: offered.disabled.map(str::to_owned),
+        }
+    }
+}
+
+/// What the user can choose for a session: a session outcome, or Start, which brings a
+/// stopped worktree session's environment back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionOutcomeView {
+    Keep,
+    Stop,
+    Start,
+    Cut,
+    End,
+}
+
+impl From<SessionOutcome> for SessionOutcomeView {
+    fn from(outcome: SessionOutcome) -> Self {
+        match outcome {
+            SessionOutcome::Keep => Self::Keep,
+            SessionOutcome::Stop => Self::Stop,
+            SessionOutcome::Start => Self::Start,
+            SessionOutcome::Cut => Self::Cut,
+            SessionOutcome::End => Self::End,
+        }
+    }
+}
+
+/// The views of the outcomes `session` offers now.
+fn offered_outcomes(session: outcomes::Session) -> Vec<OfferedOutcomeView> {
+    outcomes::offered(session)
+        .into_iter()
+        .map(OfferedOutcomeView::from)
+        .collect()
 }
 
 /// The two kinds of session (SE-3).
@@ -219,7 +274,8 @@ impl SessionView {
             order,
         } = record;
         let crashes = environment.map(ProcessGroup::crashes).unwrap_or_default();
-        let status = SessionStatus::from(session_status(record, environment));
+        let domain_status = session_status(record, environment);
+        let status = SessionStatus::from(domain_status);
         let url = owned
             .iter()
             .any(|resource| resource.kind == ResourceKind::Route)
@@ -247,6 +303,10 @@ impl SessionView {
                 .as_ref()
                 .map(|session_agent| SessionAgentView::new(session_agent, agent, agent_state)),
             is_merged: row.merged.is_some(),
+            outcomes: offered_outcomes(outcomes::Session::Worktree {
+                status: domain_status,
+                is_merged: row.merged.is_some(),
+            }),
         }
     }
 
@@ -273,6 +333,7 @@ impl SessionView {
             owned: Vec::new(),
             agent: Some(SessionAgentView::new(&row.agent, agent, agent_state)),
             is_merged: false,
+            outcomes: offered_outcomes(outcomes::Session::Single),
         }
     }
 

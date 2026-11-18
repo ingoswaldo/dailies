@@ -27,6 +27,9 @@ struct DailiesApp: App {
                 Button("New Session…") { delegate.model.openNewSession() }
                     .keyboardShortcut("n")
             }
+            CommandMenu("Session") {
+                SessionMenu(model: delegate.model)
+            }
         }
         MenuBarExtra("Dailies", systemImage: "square.stack.3d.up") {
             MenuBarMenu(model: delegate.model)

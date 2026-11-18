@@ -153,7 +153,7 @@ struct ChangesTab: View {
             }
         } catch {
             guard !Task.isCancelled else { return }
-            problem = DailiesUI.message(of: error)
+            problem = DailiesModel.message(of: error)
         }
     }
 
@@ -172,7 +172,7 @@ struct ChangesTab: View {
             diffProblem = nil
         } catch {
             guard !Task.isCancelled else { return }
-            diffProblem = DailiesUI.message(of: error)
+            diffProblem = DailiesModel.message(of: error)
         }
     }
 
@@ -186,7 +186,7 @@ struct ChangesTab: View {
             }
             actionFailure = nil
         } catch {
-            actionFailure = DailiesUI.message(of: error)
+            actionFailure = DailiesModel.message(of: error)
         }
     }
 
@@ -195,7 +195,7 @@ struct ChangesTab: View {
             try await model.discard(in: session.reference, paths: [file.path])
             actionFailure = nil
         } catch {
-            actionFailure = DailiesUI.message(of: error)
+            actionFailure = DailiesModel.message(of: error)
         }
     }
 }

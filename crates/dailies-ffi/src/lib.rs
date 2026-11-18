@@ -28,16 +28,17 @@ pub use listener::{EventListener, Subscription};
 pub use log_stream::{LogListener, LogStream};
 pub use records::{
     ActiveSingleView, AddedProjectView, AgentRunView, AgentStateView, AgentView, BaseBranchView,
-    BranchCheckView, BranchCommitView, BranchOutcome, ChangedFileView, ChangesKind, ChangesView,
-    CleanupItemView, ColourFamily, CommittedView, ConfigFileView, CoreError, DatabaseEngine,
-    DatabaseMode, DatabasePreviewView, DatabaseView, DiffLineKind, DiffLineView, DiffView,
-    EndedView, EnvValueView, EnvValuesView, EnvironmentView, ErrorKind, EventView, FileKind,
-    FindingView, HostError, HunkView, KeepCheckView, KeepChoices, KeepConflictView,
-    KeepOutcomeView, KeptView, LeftView, LogLineView, LogSource, MainCheckoutView, MergePlace,
-    NeedsInputView, OverviewView, OwnedView, PreconditionKind, PreconditionView, ProcessState,
+    BeforeDelete, BranchCheckView, BranchCommitView, BranchOutcome, ChangedFileView, ChangesKind,
+    ChangesView, CleanupItemView, ColourFamily, CommitListingView, CommitView, CommittedView,
+    ConfigFileView, CoreError, CutView, DatabaseEngine, DatabaseMode, DatabasePreviewView,
+    DatabaseView, DiffLineKind, DiffLineView, DiffView, EndedView, EnvValueView, EnvValuesView,
+    EnvironmentView, ErrorKind, EventView, FileKind, FileListingView, FindingView, HostError,
+    HunkView, KeepCheckView, KeepChoices, KeepConflictView, KeepOutcomeView, KeptView, LeftView,
+    LogLineView, LogSource, LossView, LossesView, MainCheckoutView, MergePlace, NeedsInputView,
+    OfferedOutcome, OverviewView, OwnedView, PreconditionKind, PreconditionView, ProcessState,
     ProcessView, ProjectChoices, ProjectOverviewView, ProjectPreviewView, ProjectView, QuitView,
     RebaseRequestView, ReminderCommandView, ReminderView, RowStateView, SessionAgentView,
-    SessionChoices, SessionPreviewView, SessionRowView, SessionStatus, SessionView,
+    SessionChoices, SessionOutcome, SessionPreviewView, SessionRowView, SessionStatus, SessionView,
     SetupStepOutcome, SetupStepView, SourcedStateView, SplitRowView, StagingState, StateSourceView,
 };
 pub use terminal_stream::{TerminalListener, TerminalStream};
@@ -443,6 +444,41 @@ impl DailiesCore {
     ) -> Result<CommittedView, CoreError> {
         core_call!(self, |core| Ok(core
             .commit(&session, &message)
+            .await?
+            .into()))
+    }
+
+    /// Stops the worktree session `session` (SE-8): its agent, its processes and its session
+    /// URL, keeping its worktree, branch and session database. It stays stopped when the
+    /// host starts again.
+    pub async fn stop_session(&self, session: String) -> Result<SessionView, CoreError> {
+        core_call!(self, |core| Ok(core.stop_session(&session).await?.into()))
+    }
+
+    /// Starts the stopped worktree session `session` again (SE-8): its `before_start` hooks,
+    /// its processes on the ports they had, and its session URL. Its agent stays stopped.
+    pub async fn start_session(&self, session: String) -> Result<SessionView, CoreError> {
+        core_call!(self, |core| Ok(core.start_session(&session).await?.into()))
+    }
+
+    /// The exact list of what cutting the worktree session `session` loses (NF-6), read
+    /// without changing anything, in the order the cut removes it.
+    pub async fn cut_losses(&self, session: String) -> Result<LossesView, CoreError> {
+        core_call!(self, |core| Ok(core.cut_losses(&session).await?.into()))
+    }
+
+    /// Cuts the worktree session `session` (SE-8): runs its `before_delete` hooks unless
+    /// `before_delete` skips them, stops its agent and processes, then removes everything
+    /// Dailies created for it, without merging. A failing hook is `HookFailed`, before
+    /// anything changes. What can't be removed is listed as left, and the session stays,
+    /// broken.
+    pub async fn cut_session(
+        &self,
+        session: String,
+        before_delete: BeforeDelete,
+    ) -> Result<CutView, CoreError> {
+        core_call!(self, |core| Ok(core
+            .cut_session(&session, before_delete.into())
             .await?
             .into()))
     }

@@ -67,6 +67,9 @@ public struct MainView: View {
         .sheet(item: $model.keeping) { request in
             KeepDialog(model: model, session: request.session)
         }
+        .sheet(item: $model.confirming) { request in
+            OutcomeConfirmation(model: model, request: request)
+        }
         .alert(
             "Commit .dailies.toml to share it",
             isPresented: Binding(

@@ -4,7 +4,7 @@
 mod support;
 
 use dailies_core::api::{BeforeDelete, ErrorKind, ProjectChoices, SessionChoices};
-use dailies_core::view_models::SessionStatus;
+use dailies_core::view_models::{SessionOutcomeView, SessionStatus};
 use support::{TestHost, branches, git, worktrees};
 
 #[tokio::test]
@@ -285,6 +285,16 @@ async fn a_web_process_that_exits_during_setup_fails_it_and_keeps_what_was_creat
         .map(|(kind, _)| kind)
         .collect();
     assert_eq!(kinds, ["branch", "worktree", "route"]);
+    let offered: Vec<_> = session
+        .outcomes
+        .iter()
+        .map(|offered| (offered.outcome, offered.disabled.as_deref()))
+        .collect();
+    assert_eq!(
+        offered,
+        [(SessionOutcomeView::Cut, None)],
+        "it has no environment to stop or start, nor anything to keep"
+    );
 }
 
 #[tokio::test]
