@@ -755,6 +755,19 @@ async fn a_resource_that_cannot_be_removed_leaves_the_session_merged_and_keeping
         session.status,
         Some(dailies_core::view_models::SessionStatus::Broken)
     );
+    let offered: Vec<_> = session
+        .outcomes
+        .iter()
+        .map(|offered| offered.outcome)
+        .collect();
+    assert_eq!(
+        offered,
+        [
+            dailies_core::view_models::SessionOutcomeView::Keep,
+            dailies_core::view_models::SessionOutcomeView::Cut
+        ],
+        "keeping it again finishes the clean-up"
+    );
     let merged = log(&repo, "%s", "main");
     assert_eq!(
         merged,

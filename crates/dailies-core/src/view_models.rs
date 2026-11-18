@@ -303,7 +303,10 @@ impl SessionView {
                 .as_ref()
                 .map(|session_agent| SessionAgentView::new(session_agent, agent, agent_state)),
             is_merged: row.merged.is_some(),
-            outcomes: offered_outcomes(outcomes::Session::Worktree(domain_status)),
+            outcomes: offered_outcomes(outcomes::Session::Worktree {
+                status: domain_status,
+                is_merged: row.merged.is_some(),
+            }),
         }
     }
 

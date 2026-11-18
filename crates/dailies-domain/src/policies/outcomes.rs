@@ -23,10 +23,14 @@ pub struct OfferedOutcome {
 }
 
 /// A session, as far as the outcomes it offers go: a worktree session in its session
-/// status, or a single session, which has none.
+/// status, and whether Keep merged it but couldn't finish its clean-up; or a single
+/// session, which has no session status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Session {
-    Worktree(SessionStatus),
+    Worktree {
+        status: SessionStatus,
+        is_merged: bool,
+    },
     Single,
 }
 
@@ -36,13 +40,13 @@ const STILL_SETTING_UP: &str = "still being set up";
 /// The outcomes `session` offers now, in the order its screen shows them: a worktree
 /// session's Keep, then Stop while its environment is up or Start while it is stopped, then
 /// Cut; a single session's End. A worktree session still being set up shows Keep and Cut,
-/// disabled until its setup ends. One that is broken or whose setup failed has no
-/// environment to stop or start, so cutting it, or keeping it, is what helps.
+/// disabled until its setup ends. One whose setup failed, or that is broken because its
+/// worktree is gone or a cut is half done, can only be cut; but one Keep merged and
+/// couldn't finish cleaning up can also be kept again, which only retries the clean-up.
 pub fn offered(session: Session) -> Vec<OfferedOutcome> {
     use SessionOutcome::{Cut, End, Keep, Start, Stop};
-    let status = match session {
-        Session::Single => return vec![enabled(End)],
-        Session::Worktree(status) => status,
+    let Session::Worktree { status, is_merged } = session else {
+        return vec![enabled(End)];
     };
     match status {
         SessionStatus::Creating => vec![
@@ -53,7 +57,8 @@ pub fn offered(session: Session) -> Vec<OfferedOutcome> {
             vec![enabled(Keep), enabled(Stop), enabled(Cut)]
         }
         SessionStatus::Stopped => vec![enabled(Keep), enabled(Start), enabled(Cut)],
-        SessionStatus::Failed | SessionStatus::Broken => vec![enabled(Keep), enabled(Cut)],
+        SessionStatus::Broken if is_merged => vec![enabled(Keep), enabled(Cut)],
+        SessionStatus::Failed | SessionStatus::Broken => vec![enabled(Cut)],
     }
 }
 
@@ -75,10 +80,18 @@ fn disabled(outcome: SessionOutcome, reason: &'static str) -> OfferedOutcome {
 mod tests {
     use super::*;
 
+    /// A worktree session in `status` that Keep hasn't merged.
+    fn worktree(status: SessionStatus) -> Session {
+        Session::Worktree {
+            status,
+            is_merged: false,
+        }
+    }
+
     #[test]
     fn a_running_worktree_session_can_be_kept_stopped_or_cut() {
         assert_eq!(
-            offered(Session::Worktree(SessionStatus::Running)),
+            offered(worktree(SessionStatus::Running)),
             [
                 enabled(SessionOutcome::Keep),
                 enabled(SessionOutcome::Stop),
@@ -90,7 +103,7 @@ mod tests {
     #[test]
     fn a_stopped_worktree_session_offers_start_where_a_running_one_offers_stop() {
         assert_eq!(
-            offered(Session::Worktree(SessionStatus::Stopped)),
+            offered(worktree(SessionStatus::Stopped)),
             [
                 enabled(SessionOutcome::Keep),
                 enabled(SessionOutcome::Start),
@@ -103,7 +116,7 @@ mod tests {
     fn a_crashing_worktree_session_or_one_without_processes_can_be_stopped_like_a_running_one() {
         for status in [SessionStatus::Crashing, SessionStatus::NoProcesses] {
             assert_eq!(
-                offered(Session::Worktree(status)),
+                offered(worktree(status)),
                 [
                     enabled(SessionOutcome::Keep),
                     enabled(SessionOutcome::Stop),
@@ -115,14 +128,27 @@ mod tests {
     }
 
     #[test]
-    fn a_worktree_session_whose_setup_failed_or_that_is_broken_can_only_be_kept_or_cut() {
+    fn a_worktree_session_whose_setup_failed_or_that_is_broken_can_only_be_cut() {
         for status in [SessionStatus::Failed, SessionStatus::Broken] {
             assert_eq!(
-                offered(Session::Worktree(status)),
-                [enabled(SessionOutcome::Keep), enabled(SessionOutcome::Cut)],
+                offered(worktree(status)),
+                [enabled(SessionOutcome::Cut)],
                 "{status:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_broken_worktree_session_keep_merged_can_be_kept_again_to_finish_its_clean_up() {
+        let merged = Session::Worktree {
+            status: SessionStatus::Broken,
+            is_merged: true,
+        };
+
+        assert_eq!(
+            offered(merged),
+            [enabled(SessionOutcome::Keep), enabled(SessionOutcome::Cut)]
+        );
     }
 
     #[test]
@@ -133,7 +159,7 @@ mod tests {
         };
 
         assert_eq!(
-            offered(Session::Worktree(SessionStatus::Creating)),
+            offered(worktree(SessionStatus::Creating)),
             [
                 disabled(SessionOutcome::Keep),
                 disabled(SessionOutcome::Cut)

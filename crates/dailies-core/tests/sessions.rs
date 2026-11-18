@@ -292,11 +292,8 @@ async fn a_web_process_that_exits_during_setup_fails_it_and_keeps_what_was_creat
         .collect();
     assert_eq!(
         offered,
-        [
-            (SessionOutcomeView::Keep, None),
-            (SessionOutcomeView::Cut, None)
-        ],
-        "it has no environment to stop or start"
+        [(SessionOutcomeView::Cut, None)],
+        "it has no environment to stop or start, nor anything to keep"
     );
 }
 
