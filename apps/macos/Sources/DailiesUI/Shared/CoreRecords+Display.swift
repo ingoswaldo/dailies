@@ -23,6 +23,54 @@ extension SessionView {
     }
 }
 
+extension SessionOutcome {
+    /// Every outcome, in the order a session's screen shows the ones it offers: the Session
+    /// menu's items.
+    static let all: [SessionOutcome] = [.keep, .stop, .start, .cut, .end]
+
+    /// Its button and menu item. The ellipsis says a dialog follows.
+    var title: String {
+        switch self {
+        case .keep: "Keep…"
+        case .stop: "Stop…"
+        case .start: "Start"
+        case .cut: "Cut…"
+        case .end: "End…"
+        }
+    }
+
+    /// What choosing it does, for its button's tooltip.
+    var help: String {
+        switch self {
+        case .keep: "Merge the branch into its base branch, then clean up"
+        case .stop: "Stop the agent and the environment, keeping the worktree, branch and session database"
+        case .start: "Start the environment again; the agent starts from its Agent tab"
+        case .cut: "Remove the session and everything Dailies created for it, without merging"
+        case .end: "Stop the agent and leave the main checkout exactly as it is"
+        }
+    }
+
+    /// The symbol before its title, if it has one.
+    var systemImage: String? {
+        switch self {
+        case .stop: "stop.fill"
+        case .start: "play.fill"
+        case .keep, .cut, .end: nil
+        }
+    }
+
+    /// It removes the session, so its button is styled as destructive.
+    var isDestructive: Bool { self == .cut || self == .end }
+}
+
+extension OfferedOutcome {
+    /// Its tooltip: why it can't be chosen yet, or else what it does.
+    var help: String {
+        guard let disabled else { return outcome.help }
+        return disabled.prefix(1).uppercased() + disabled.dropFirst()
+    }
+}
+
 extension OwnedView {
     /// As a sentence names it: "the worktree ~/.dailies/…".
     var described: String {

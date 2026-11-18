@@ -30,9 +30,7 @@ struct SessionDetailView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SessionHeader(session: session, rowState: rowState, mainCheckoutURL: mainCheckoutURL) {
-                model.choose(.keep, for: session)
-            }
+            SessionHeader(model: model, session: session, rowState: rowState, mainCheckoutURL: mainCheckoutURL)
             SessionTabBar(selection: $model.sessionTab, tabs: tabs)
                 .task(id: session.reference) { await model.loadChangeCounts(of: session.reference) }
             if session.mode == .single, let mainCheckout = session.mainCheckout {
