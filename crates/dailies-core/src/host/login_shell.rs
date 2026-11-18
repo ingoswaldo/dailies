@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
+use dailies_domain::shell::shell_program;
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
 use tokio::process::Command;
@@ -42,10 +43,7 @@ impl LoginShell {
 
     /// The user's shell: `$SHELL`, or `/bin/zsh`, macOS's default, when it isn't set.
     pub fn user() -> Self {
-        let program = std::env::var_os("SHELL")
-            .filter(|shell| !shell.is_empty())
-            .map_or_else(|| PathBuf::from("/bin/zsh"), PathBuf::from);
-        Self::new(program)
+        Self::new(shell_program(std::env::var_os("SHELL").as_deref()))
     }
 
     /// Gives the shell `timeout`, rather than five seconds, to print its variables.
