@@ -110,10 +110,14 @@ _Avoid_: branch diff, PR diff
 Two open sessions of the same project have changed the same file. A warning, not a git merge conflict.
 _Avoid_: conflict (reserved for git merge conflicts)
 
+**Session shell**:
+A shell Dailies opens in a session's checkout for you to run commands in. A worktree session's shell has the session's `DAILIES_*` variables.
+_Avoid_: terminal (on its own), console, extra terminal
+
 ### Session outcomes
 
 **Stop**:
-Pause a session: stop its agent and processes, keeping its worktree, branch, session database and session URL so it can start again. Stopping only the environment, from the Environment tab, leaves the agent running.
+Pause a session: stop its agent, its session shell and its processes, keeping its worktree, branch, session database and session URL so it can start again. Stopping only the environment, from the Environment tab, leaves the agent and the session shell running.
 _Avoid_: pause, suspend, end
 
 **Keep**:
@@ -125,7 +129,7 @@ Remove a worktree session and all its owned resources, including its branch, wit
 _Avoid_: delete, discard, end
 
 **End**:
-Close a single session: stop its agent and leave the main checkout exactly as it is. The session leaves Dailies, with its agent terminal's scrollback.
+Close a single session: stop its agent and its session shell, and leave the main checkout exactly as it is. The session leaves Dailies, with its agent terminal's and session shell's scrollback.
 _Avoid_: cut, stop, close
 
 ### Agents
