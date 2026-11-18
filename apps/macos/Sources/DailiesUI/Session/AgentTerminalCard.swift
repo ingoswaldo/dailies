@@ -13,7 +13,7 @@ struct AgentTerminalCard: View {
     @Environment(TerminalStore.self) private var terminals
     @State private var problem: String?
     /// The session's agent terminal, once the store has made it.
-    @State private var terminal: AgentTerminal?
+    @State private var terminal: SessionTerminal?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -41,7 +41,7 @@ struct AgentTerminalCard: View {
         }
         .terminalCard()
         // Out of `body`: making a terminal changes the store and attaches it.
-        .task(id: session.reference) { terminal = terminals.terminal(for: session.reference) }
+        .task(id: session.reference) { terminal = terminals.terminal(for: session.reference, kind: .agent) }
     }
 
     private var head: some View {
@@ -60,7 +60,7 @@ struct AgentTerminalCard: View {
                     Button("Stop agent") { act { try await model.stopAgent(session) } }
                         .buttonStyle(.danger)
                 } else {
-                    Text(agent.run.notice)
+                    Text(agent.run.notice(of: .agent))
                     Button("Start agent") { act { try await model.startAgent(session) } }
                         .buttonStyle(.primary)
                 }

@@ -55,7 +55,7 @@ enum PreviewData {
         agent: SessionAgentView(
             key: "claude", name: "Claude Code", run: .running(pid: 4242),
             state: SourcedStateView(state: .working, source: .hooks)),
-        isMerged: false, outcomes: offering(.keep, .stop, .cut))
+        shell: .running(pid: 4244), isMerged: false, outcomes: offering(.keep, .stop, .cut))
 
     /// Each of `outcomes`, enabled, as the core offers them.
     static func offering(_ outcomes: SessionOutcome...) -> [OfferedOutcome] {
@@ -138,7 +138,7 @@ enum PreviewData {
         agent: SessionAgentView(
             key: "claude", name: "Claude Code", run: .running(pid: 4343),
             state: SourcedStateView(state: .done, source: .hooks)),
-        isMerged: false, outcomes: offering(.end))
+        shell: .running(pid: 4344), isMerged: false, outcomes: offering(.end))
 
     /// A changed file of `session`, as the Changes tab lists it.
     static func changed(

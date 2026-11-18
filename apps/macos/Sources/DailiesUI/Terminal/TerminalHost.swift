@@ -1,9 +1,12 @@
 import AppKit
 import SwiftUI
 
-/// Shows an agent terminal's SwiftTerm view, which outlives this view.
+/// Shows a session terminal's SwiftTerm view, which outlives this view. With `takesFocus`,
+/// the terminal gets the keyboard once it is placed: the agent's does, so the shell's under
+/// it doesn't take the keyboard from it.
 struct TerminalHost: NSViewRepresentable {
-    let terminal: AgentTerminal
+    let terminal: SessionTerminal
+    var takesFocus = true
 
     func makeNSView(context: Context) -> NSView {
         let container = NSView()
@@ -26,11 +29,13 @@ struct TerminalHost: NSViewRepresentable {
             view.topAnchor.constraint(equalTo: container.topAnchor),
             view.bottomAnchor.constraint(equalTo: container.bottomAnchor),
         ])
-        DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
+        if takesFocus {
+            DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
+        }
     }
 }
 
 #Preview("Terminal") {
-    TerminalHost(terminal: TerminalStore(model: PreviewData.model()).terminal(for: "shop/checkout-v2"))
+    TerminalHost(terminal: TerminalStore(model: PreviewData.model()).terminal(for: "shop/checkout-v2", kind: .agent))
         .frame(width: 600, height: 300)
 }

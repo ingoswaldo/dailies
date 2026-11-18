@@ -3,11 +3,10 @@ import DailiesDesign
 import DailiesModel
 import SwiftUI
 
-/// The Agent tab (prototype screens 02 and 06): the agent's terminal card and, for a worktree
-/// session, its summary beside it, wrapping under it on a narrow window. The terminal fills
-/// the height left; when the columns need more, the tab scrolls.
-///
-/// The shell terminal under the agent's comes with #31.
+/// The Agent tab (prototype screens 02 and 06): the agent's terminal card over the session
+/// shell's and, for a worktree session, its summary beside them, wrapping under them on a
+/// narrow window. The agent's terminal fills the height left; when the columns need more,
+/// the tab scrolls.
 struct AgentTab: View {
     let model: HostModel
     let session: SessionView
@@ -15,16 +14,21 @@ struct AgentTab: View {
     var body: some View {
         GeometryReader { proxy in
             ScrollView(.vertical) {
-                SplitColumns(spacing: 20, mainMinWidth: 480, sideWidth: 280, sideMinWidth: 260, mainMinHeight: 240) {
-                    Group {
-                        if let agent = session.agent {
-                            AgentTerminalCard(model: model, session: session, agent: agent)
-                        } else {
-                            NoAgentCard()
+                SplitColumns(spacing: 20, mainMinWidth: 480, sideWidth: 280, sideMinWidth: 260, mainMinHeight: 480) {
+                    VStack(spacing: 20) {
+                        Group {
+                            if let agent = session.agent {
+                                AgentTerminalCard(model: model, session: session, agent: agent)
+                            } else {
+                                NoAgentCard()
+                            }
                         }
+                        .frame(minHeight: 240)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("Agent")
+                        ShellCard(model: model, session: session)
+                            .frame(height: 220)
                     }
-                    .accessibilityElement(children: .contain)
-                    .accessibilityLabel("Agent")
                     if session.mode == .worktree {
                         SessionSummary(session: session)
                     }

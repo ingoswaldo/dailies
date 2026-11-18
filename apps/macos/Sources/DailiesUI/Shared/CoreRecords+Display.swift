@@ -13,6 +13,9 @@ extension SessionView {
         if case .running = agent?.run { true } else { false }
     }
 
+    /// Whether its session shell runs.
+    public var hasShellRunning: Bool { shell.isRunning }
+
     /// What quitting stops of it, for the quit confirmation: `<project>/<slug>: <process>,
     /// <process>, agent <name>`, or that its setup stops.
     public var quitLine: String {
@@ -99,14 +102,23 @@ extension SourcedStateView {
 }
 
 extension TerminalRunView {
-    /// What the Agent tab says when the agent isn't running.
-    var notice: String {
-        switch self {
-        case .notStarted: "Agent not started"
-        case .running: "Agent running"
-        case .exited(let code?, _): "Agent exited (code \(code))"
-        case .exited(nil, let status): "Agent exited (\(status))"
+    /// What the Agent tab says of the program in the terminal `kind`: `Shell exited (code 0)`.
+    func notice(of kind: TerminalKind) -> String {
+        let program =
+            switch kind {
+            case .agent: "Agent"
+            case .shell: "Shell"
+            }
+        return switch self {
+        case .notStarted: "\(program) not started"
+        case .running: "\(program) running"
+        case .exited(let code?, _): "\(program) exited (code \(code))"
+        case .exited(nil, let status): "\(program) exited (\(status))"
         }
+    }
+
+    var isRunning: Bool {
+        if case .running = self { true } else { false }
     }
 }
 
