@@ -1,6 +1,6 @@
 //! Wiring (architecture §4.10): the [`Core`] the host builds at startup, holding the store,
-//! the proxy's routes and certificates, the running environments and the sessions' agents
-//! with their agent states.
+//! the proxy's routes and certificates, the running environments, the sessions' agents
+//! with their agent states, and their session shells.
 //! Its public methods live in `api/`; `workflows/` use its parts.
 
 use std::collections::HashMap;
@@ -22,6 +22,7 @@ use crate::proxy::ca::Certificates;
 use crate::session_events::PublishedStatuses;
 use crate::store::SharedStore;
 use crate::watch::Watches;
+use crate::workflows::shell::SessionShell;
 
 /// What shells and the CLI (through the control endpoint) call to act on projects and
 /// sessions. The host owns the only one.
@@ -50,6 +51,10 @@ pub struct Core {
     /// Each session's agent since it last started, running or exited, with its agent
     /// terminal's scrollback. Never held across an `.await`.
     agents: Mutex<HashMap<SessionId, TerminalRunner>>,
+    /// Each session's session shell since it last started in this host run, running or
+    /// exited, with its scrollback. Never held across an `.await`; taken after `agents`
+    /// when both are.
+    shells: Mutex<HashMap<SessionId, SessionShell>>,
     /// Each session's agent state and hook token, for its agent's last launch.
     pub(crate) agent_states: AgentStates,
     /// The status each session was last published in, so only changes are.
@@ -92,6 +97,7 @@ impl Core {
             workflows: tokio::sync::Mutex::new(()),
             environments: Mutex::new(HashMap::new()),
             agents: Mutex::new(HashMap::new()),
+            shells: Mutex::new(HashMap::new()),
             statuses: PublishedStatuses::default(),
             watches: Watches::default(),
             stopping: watch::Sender::new(false),
@@ -158,9 +164,32 @@ impl Core {
         }
     }
 
+    /// Each session's session shell, running or exited, by session.
+    pub(crate) fn shells(&self) -> std::sync::MutexGuard<'_, HashMap<SessionId, SessionShell>> {
+        self.shells.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Ends the session shell of `session`, if it runs. Its scrollback stays, with how it
+    /// exited.
+    pub(crate) async fn end_shell_of(&self, session: SessionId) {
+        let shell = self.shells().get(&session).cloned();
+        if let Some(shell) = shell {
+            shell.end().await;
+        }
+    }
+
+    /// Ends the session shell of `session`, if it runs, and forgets it with its
+    /// scrollback, as the session leaves Dailies.
+    pub(crate) async fn remove_shell_of(&self, session: SessionId) {
+        let shell = self.shells().remove(&session);
+        if let Some(shell) = shell {
+            shell.end().await;
+        }
+    }
+
     /// Stops the core for the host's shutdown: a setup in progress gives up and stops what
-    /// it started, no checkout is watched any more, then every session's agent stops, then
-    /// every session's processes, each all at once.
+    /// it started, no checkout is watched any more, then every session's agent and session
+    /// shell stop, then every session's processes, each all at once.
     pub(crate) async fn stop(&self) {
         self.stopping.send_replace(true);
         let _workflow = self.workflows.lock().await;
@@ -171,10 +200,16 @@ impl Core {
             .drain()
             .map(|(_, agent)| agent)
             .collect();
+        let shells: Vec<SessionShell> = self.shells().drain().map(|(_, shell)| shell).collect();
         let mut stopping = tokio::task::JoinSet::new();
         for agent in agents {
             stopping.spawn(async move {
                 agent.stop().await;
+            });
+        }
+        for shell in shells {
+            stopping.spawn(async move {
+                shell.end().await;
             });
         }
         stopping.join_all().await;

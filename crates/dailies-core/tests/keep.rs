@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use dailies_core::api::{
-    BeforeDelete, ErrorKind, KeepChoices, NewAgent, ProjectChoices, SessionChoices,
+    BeforeDelete, ErrorKind, KeepChoices, NewAgent, ProjectChoices, SessionChoices, TerminalKind,
 };
 use dailies_core::view_models::{
     EventView, KeepCheckView, KeepConflictView, KeepOutcomeView, KeptView, MergePlaceView,
@@ -997,7 +997,11 @@ async fn add_fake_agent(host: &TestHost) {
 
 /// Reads the agent terminal of `session` until its output contains `wanted`.
 async fn wait_for_output(host: &TestHost, session: &str, wanted: &str) -> String {
-    let mut terminal = host.core().attach_terminal(session).await.unwrap();
+    let mut terminal = host
+        .core()
+        .attach_terminal(session, TerminalKind::Agent)
+        .await
+        .unwrap();
     let mut output = Vec::new();
     let found = tokio::time::timeout(Duration::from_secs(10), async {
         while let Some(chunk) = terminal.next().await {

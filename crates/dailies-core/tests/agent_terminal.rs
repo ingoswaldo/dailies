@@ -15,6 +15,7 @@ use std::time::Duration;
 use dailies_core::DailiesHome;
 use dailies_core::api::{
     BeforeDelete, ErrorKind, Events, NewAgent, ProjectChoices, SessionChoices, Terminal,
+    TerminalKind,
 };
 use dailies_core::client::ControlClient;
 use dailies_core::view_models::{
@@ -99,7 +100,11 @@ struct Exit {
 impl Viewer {
     async fn attach(host: &TestHost, session: &str) -> Self {
         Self {
-            terminal: host.core().attach_terminal(session).await.unwrap(),
+            terminal: host
+                .core()
+                .attach_terminal(session, TerminalKind::Agent)
+                .await
+                .unwrap(),
             read: Vec::new(),
             exit: None,
         }

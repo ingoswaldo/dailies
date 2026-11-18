@@ -21,6 +21,7 @@ mod removal;
 pub(crate) mod restore;
 pub(crate) mod session_branch;
 mod setup_steps;
+pub(crate) mod shell;
 pub(crate) mod show_config;
 pub(crate) mod stop_start;
 mod values;

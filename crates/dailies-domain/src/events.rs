@@ -3,10 +3,11 @@
 //! created, a worktree session changing status or being cut and a single session being
 //! ended (SE-1, SE-2, SE-8), a worktree session's setup steps starting and finishing, an
 //! environment's processes starting, crashing and stopping (EN-9), and a session's agent
-//! starting and exiting (AG-2) and its agent state changing (AG-5), and a session's changes
-//! updating as files in its checkout change (RV-1). An agent terminal's output is never an
-//! event, nor are process log lines, nor are file contents or diffs, nor is the main
-//! checkout's branch, which changes outside Dailies.
+//! starting and exiting (AG-2) and its agent state changing (AG-5), a session's session
+//! shell starting and exiting (TN-1), and a session's changes updating as files in its
+//! checkout change (RV-1). A terminal's output is never an event, nor are process log
+//! lines, nor are file contents or diffs, nor is the main checkout's branch, which changes
+//! outside Dailies.
 
 use std::time::Duration;
 
@@ -24,6 +25,7 @@ pub enum Event {
     Session(SessionEvent),
     Process(ProcessEvent),
     Agent(AgentEvent),
+    Shell(ShellEvent),
     SetupStep(SetupStepEvent),
     Changes(ChangesEvent),
 }
@@ -120,6 +122,28 @@ pub enum AgentChange {
     /// Its agent state changed: to a new state, a new source, or none, once Dailies
     /// stopped it.
     StateChanged(Option<SourcedState>),
+}
+
+impl From<ShellEvent> for Event {
+    fn from(event: ShellEvent) -> Self {
+        Self::Shell(event)
+    }
+}
+
+/// Something that happened to a session's session shell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShellEvent {
+    pub session: SessionRef,
+    pub change: ShellChange,
+}
+
+/// What happened to the session shell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShellChange {
+    /// It started in its own terminal.
+    Started { pid: u32 },
+    /// It exited: on its own, or because Dailies ended it.
+    Exited(TerminalExit),
 }
 
 /// Something that happened to one of a session's processes.

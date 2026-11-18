@@ -1,10 +1,13 @@
 //! Sessions (SE-1, SE-2, SE-5, SE-8, SE-11): worktree sessions, and single sessions that
 //! work in the main checkout.
 
+use std::collections::HashMap;
+
+use dailies_agents::runner::TerminalRunner;
 use dailies_domain::agent::AgentKey;
 use dailies_domain::naming::{ProjectName, SessionRef};
 use dailies_domain::policies::conflict;
-use dailies_domain::session::SessionMode;
+use dailies_domain::session::{SessionId, SessionMode};
 use serde::{Deserialize, Serialize};
 
 use super::{ApiError, Core, parse};
@@ -12,8 +15,9 @@ use crate::store::{SessionEntry, SessionRecord};
 use crate::view_models::{
     ActiveSingleView, CutView, EndedView, KeepCheckView, KeepOutcomeView, LeftView, LossView,
     LossesView, OwnedView, RebaseRequestView, SessionPreviewView, SessionStatus, SessionView,
-    session_status,
+    Terminals, session_status,
 };
+use crate::workflows::shell::SessionShell;
 use crate::workflows::{
     create_single, create_worktree, cut, end, keep, preview_session, stop_start,
 };
@@ -294,21 +298,26 @@ impl Core {
     pub(crate) fn entry_view(&self, entry: &SessionEntry) -> SessionView {
         match entry {
             SessionEntry::Worktree(record) => self.view(record),
-            SessionEntry::Single(row) => SessionView::single(
-                row,
-                self.agent_runners().get(&row.id),
-                self.agent_states.state(row.id),
-            ),
+            SessionEntry::Single(row) => {
+                let agents = self.agent_runners();
+                let shells = self.shells();
+                SessionView::single(
+                    row,
+                    terminals(&agents, &shells, row.id),
+                    self.agent_states.state(row.id),
+                )
+            }
         }
     }
 
     pub(crate) fn view(&self, record: &SessionRecord) -> SessionView {
         let environments = self.environments();
         let agents = self.agent_runners();
+        let shells = self.shells();
         SessionView::new(
             record,
             environments.get(&record.row.id),
-            agents.get(&record.row.id),
+            terminals(&agents, &shells, record.row.id),
             self.agent_states.state(record.row.id),
             self.proxy_port,
         )
@@ -450,4 +459,16 @@ pub enum BeforeDelete {
     Run,
     /// Cut without them, as when they failed and the user chose to go on.
     Skip,
+}
+
+/// The programs that ran last in the terminals of `session`, from `agents` and `shells`.
+pub(crate) fn terminals<'a>(
+    agents: &'a HashMap<SessionId, TerminalRunner>,
+    shells: &'a HashMap<SessionId, SessionShell>,
+    session: SessionId,
+) -> Terminals<'a> {
+    Terminals {
+        agent: agents.get(&session),
+        shell: shells.get(&session).map(SessionShell::runner),
+    }
 }

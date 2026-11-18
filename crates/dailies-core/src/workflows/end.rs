@@ -1,6 +1,7 @@
-//! End a single session (SE-8): stop its agent, and the session leaves Dailies, as after
-//! Keep or Cut; there is no archive in v1. The main checkout is never touched: its files,
-//! branch, index, stash and uncommitted changes stay as the agent left them.
+//! End a single session (SE-8): stop its agent and its session shell, and the session leaves
+//! Dailies, as after Keep or Cut; there is no archive in v1. The main checkout is never
+//! touched: its files, branch, index, stash and uncommitted changes stay as the agent left
+//! them.
 
 use dailies_domain::naming::SessionRef;
 use tracing::info;
@@ -22,7 +23,7 @@ pub(crate) async fn run(core: &Core, reference: &SessionRef) -> Result<SingleRow
             )));
         }
     };
-    core.stop_agent_of(row.id).await;
+    tokio::join!(core.stop_agent_of(row.id), core.remove_shell_of(row.id));
     changes::stop_watching(core, row.id);
     let id = row.id;
     core.store

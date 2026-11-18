@@ -22,7 +22,7 @@ use dailies_ffi::{
     DailiesHost, EventListener, EventView, FileListingView, HostError, KeepChoices,
     KeepOutcomeView, LogLineView, LogListener, LogSource, LossView, MergePlace, OfferedOutcome,
     ProjectChoices, SessionChoices, SessionOutcome, SessionStatus, SourcedStateView, StagingState,
-    StateSourceView, TerminalListener,
+    StateSourceView, TerminalKind, TerminalListener,
 };
 use tempfile::TempDir;
 
@@ -506,6 +506,7 @@ async fn a_terminal_listener_receives_the_agents_output_and_its_exit_and_its_sta
     let terminal = core
         .attach_terminal(
             "worker/feat-x".to_owned(),
+            TerminalKind::Agent,
             Arc::new(ForwardTerminal(sender)),
         )
         .await

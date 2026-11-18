@@ -1,8 +1,9 @@
-//! Stop and start a worktree session (SE-8, EN-9). Stopping ends its agent and its
-//! processes and takes its route out of the proxy, keeping its worktree, branch, session
-//! database, ports and session URL. Starting runs its `before_start` hooks and its processes
+//! Stop and start a worktree session (SE-8, EN-9). Stopping ends its agent, its session
+//! shell and its processes and takes its route out of the proxy, keeping its worktree,
+//! branch, session database, ports and session URL. Starting runs its `before_start` hooks and its processes
 //! again with the config its worktree has now, each process on the port it had, but not its
-//! agent. Stopping only its environment, from the Environment tab, leaves its agent running.
+//! agent or its shell. Stopping only its environment, from the Environment tab, leaves its
+//! agent and its shell running.
 
 use dailies_domain::environment::LifecycleHook;
 use dailies_domain::naming::SessionRef;
@@ -174,7 +175,10 @@ pub(crate) async fn stop(
     let session = &record.row;
     refuse_unless_set_up(reference, session.setup)?;
     if what == Stopping::Session {
-        core.stop_agent_of(session.id).await;
+        tokio::join!(
+            core.stop_agent_of(session.id),
+            core.end_shell_of(session.id)
+        );
     }
     core.routes.remove(session.host().as_str());
     let processes = core.environments().remove(&session.id);

@@ -18,7 +18,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
 
-use dailies_core::api::{Events, NewAgent, ProjectChoices, SessionChoices, Terminal};
+use dailies_core::api::{Events, NewAgent, ProjectChoices, SessionChoices, Terminal, TerminalKind};
 use dailies_core::host::{Host, LoginShell};
 use dailies_core::view_models::{
     AgentStateView, EventView, PromptArgumentView, SessionView, SourcedStateView, StateSourceView,
@@ -189,7 +189,11 @@ struct Viewer {
 impl Viewer {
     async fn attach(host: &TestHost, session: &str) -> Self {
         Self {
-            terminal: host.core().attach_terminal(session).await.unwrap(),
+            terminal: host
+                .core()
+                .attach_terminal(session, TerminalKind::Agent)
+                .await
+                .unwrap(),
             read: String::new(),
         }
     }

@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use dailies_core::api::{
     BeforeDelete, ErrorKind, Events, NewAgent, ProjectChoices, SessionChoices, Terminal,
+    TerminalKind,
 };
 use dailies_core::view_models::{
     ColourFamily, EventView, OfferedOutcomeView, PromptArgumentView, SessionModeView,
@@ -130,7 +131,11 @@ fn work_in_progress(repo: &Path) {
 
 /// What the agent terminal of `session` shows once the agent printed `ready`.
 async fn agent_output(host: &TestHost, session: &str) -> String {
-    let mut terminal: Terminal = host.core().attach_terminal(session).await.unwrap();
+    let mut terminal: Terminal = host
+        .core()
+        .attach_terminal(session, TerminalKind::Agent)
+        .await
+        .unwrap();
     let mut read = Vec::new();
     tokio::time::timeout(Duration::from_secs(10), async {
         while !String::from_utf8_lossy(&read).contains("ready") {
