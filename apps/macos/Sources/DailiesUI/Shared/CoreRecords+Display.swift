@@ -23,6 +23,19 @@ extension SessionView {
     }
 }
 
+extension OwnedView {
+    /// As a sentence names it: "the worktree ~/.dailies/…".
+    var described: String {
+        switch kind {
+        case "route": "the session URL \(name)"
+        case "database": "the session database \(name)"
+        case "worktree": "the worktree \(tilde(name))"
+        case "branch": "the branch \(name)"
+        default: "\(kind) \(name)"
+        }
+    }
+}
+
 extension SourcedStateView {
     /// `Working`, or `Needs input (guess)` for a guessed state.
     var label: String {

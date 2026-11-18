@@ -299,6 +299,39 @@ enum PreviewData {
                 ReminderCommandView(command: "npm ci", reason: "package-lock.json changed"),
             ]))
 
+    /// What cutting `session` loses: its session URL, its MySQL database, its worktree with
+    /// an uncommitted file, and its branch with a commit `main` doesn't have.
+    static let cutLosses = LossesView(
+        session: "shop/checkout-v2",
+        losses: [
+            .sessionUrl(url: "https://checkout-v2.shop.localhost:7443"),
+            .database(engine: .mysql, name: "shop_checkout_v2", server: "127.0.0.1:3306"),
+            .worktree(
+                path: "/Users/me/.dailies/worktrees/shop/checkout-v2",
+                uncommitted: .listed(items: ["app/Http/Controllers/CheckoutController.php"])),
+            .branch(
+                name: "checkout-v2", baseBranch: "main",
+                unmerged: .listed(items: [CommitView(id: "a1b2c3d", subject: "Add the one-page checkout")])),
+        ],
+        keptBranch: nil)
+
+    /// A cut whose worktree folder couldn't be removed.
+    static let partlyCut = CutView(
+        session: "shop/checkout-v2",
+        removed: [
+            OwnedView(kind: "route", name: "checkout-v2.shop.localhost"),
+            OwnedView(kind: "database", name: "shop_checkout_v2"),
+        ],
+        left: [
+            LeftView(
+                resource: OwnedView(kind: "worktree", name: "/Users/me/.dailies/worktrees/shop/checkout-v2"),
+                problem: "could not remove the worktree: Permission denied (os error 13)"),
+            LeftView(
+                resource: OwnedView(kind: "branch", name: "checkout-v2"),
+                problem: "the worktree that has it checked out is still there"),
+        ],
+        keptBranch: nil)
+
     static let snapshot = Snapshot(overview: overview, sessions: [session, singleSession])
 
     @MainActor static func model() -> HostModel { HostModel(previewing: snapshot) }

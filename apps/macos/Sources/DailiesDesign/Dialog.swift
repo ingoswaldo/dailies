@@ -58,6 +58,19 @@ extension View {
             .padding(.bottom, 20)
     }
 
+    /// Runs `action` on Escape, while `isEnabled`, for a dialog whose Cancel is the default
+    /// button: a button has one keyboard shortcut, so Escape gets one of its own, unseen.
+    public func cancelsOnEscape(isEnabled: Bool = true, _ action: @escaping () -> Void) -> some View {
+        background {
+            Button("Cancel", action: action)
+                .keyboardShortcut(.cancelAction)
+                .disabled(!isEnabled)
+                .opacity(0)
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+        }
+    }
+
     /// A dialog's footer (the prototype's `.dfoot`): its buttons and anything before them,
     /// 16pt above and below and 24pt at the sides, under a `line.default` hairline.
     public func dialogFooter() -> some View {
