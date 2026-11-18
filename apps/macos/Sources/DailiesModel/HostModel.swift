@@ -130,6 +130,14 @@ public final class HostModel {
     public var newSession: NewSessionRequest?
     /// The Keep dialog, while it is open.
     public var keeping: KeepRequest?
+    /// The confirmation of Stop…, Cut… or End…, while it is open. It closes once its session
+    /// is gone or no longer offers its outcome.
+    public var confirming: OutcomeRequest?
+    /// The session outcome each session is running now, by `<project>/<slug>`: the session's
+    /// outcomes can't be chosen meanwhile.
+    private var runningOutcomes: [String: SessionOutcome] = [:]
+    /// Why starting each session last failed, by `<project>/<slug>`, as the core said.
+    private var outcomeProblems: [String: String] = [:]
     /// Shown once after adding a project whose `.dailies.toml` Dailies wrote: new worktree
     /// sessions won't read it until it is committed.
     public var addedNote: String?
@@ -222,11 +230,102 @@ public final class HostModel {
         selection = snapshot.selection(from: selection, by: offset)
     }
 
-    /// Opens the Keep dialog for `session`. Only a worktree session is kept; a single
-    /// session ends instead.
-    public func openKeep(_ session: SessionView) {
-        guard session.mode == .worktree else { return }
-        keeping = KeepRequest(session: session.reference)
+    /// The session `reference` (`<project>/<slug>`) names, as the core last said.
+    public func session(_ reference: String) -> SessionView? {
+        if case .running(let snapshot) = state { snapshot.session(reference) } else { nil }
+    }
+
+    /// The session the window shows, which the Session menu acts on; `nil` on Home.
+    public var selectedSession: SessionView? {
+        guard case .session(let reference) = selection else { return nil }
+        return session(reference)
+    }
+
+    /// Whether a dialog covers the window, so nothing else can be chosen until it closes.
+    public var isShowingDialog: Bool {
+        isAddingProject || newSession != nil || keeping != nil || confirming != nil
+    }
+
+    /// The session outcome the session `reference` names is running now, if any.
+    public func runningOutcome(of reference: String) -> SessionOutcome? {
+        runningOutcomes[reference]
+    }
+
+    /// Why starting the session `reference` names last failed, until an outcome is chosen
+    /// for it again.
+    public func outcomeProblem(of reference: String) -> String? {
+        outcomeProblems[reference]
+    }
+
+    /// Whether `outcome` can be chosen for `session` now: the core offers it enabled, none of
+    /// the session's outcomes is running, and no dialog is open. The header's buttons and
+    /// the Session menu's items follow it alike.
+    public func canChoose(_ outcome: SessionOutcome, for session: SessionView) -> Bool {
+        !isShowingDialog && runningOutcomes[session.reference] == nil
+            && session.outcomes.contains { $0.outcome == outcome && $0.disabled == nil }
+    }
+
+    /// Chooses `outcome` for `session`, as its header button and Session menu item do: Keep
+    /// opens the Keep dialog; Stop, Cut and End open their confirmation; Start starts the
+    /// session at once. Does nothing when it can't be chosen now.
+    public func choose(_ outcome: SessionOutcome, for session: SessionView) {
+        guard canChoose(outcome, for: session) else { return }
+        let reference = session.reference
+        outcomeProblems[reference] = nil
+        switch outcome {
+        case .keep: keeping = KeepRequest(session: reference)
+        case .start: Task { await startSession(reference) }
+        case .stop, .cut, .end: confirming = OutcomeRequest(session: reference, outcome: outcome)
+        }
+    }
+
+    /// Stops the session `reference` names: its agent, processes and session URL.
+    public func stopSession(_ reference: String) async throws {
+        _ = try await running(.stop, of: reference) { try await $0.stopSession(session: reference) }
+    }
+
+    /// Starts the stopped session `reference` names again, but not its agent. Why it failed
+    /// is kept as its outcome problem.
+    public func startSession(_ reference: String) async {
+        outcomeProblems[reference] = nil
+        do {
+            _ = try await running(.start, of: reference) { try await $0.startSession(session: reference) }
+        } catch {
+            outcomeProblems[reference] = message(of: error)
+        }
+    }
+
+    /// What cutting the session `reference` names loses, read without changing anything.
+    public func cutLosses(of reference: String) async throws -> LossesView {
+        try await runningCore().cutLosses(session: reference)
+    }
+
+    /// Cuts the session `reference` names, running its `before_delete` hooks or not as
+    /// `beforeDelete` says. A session cut entirely leaves the snapshot, and its confirmation
+    /// closes.
+    public func cutSession(_ reference: String, beforeDelete: BeforeDelete) async throws -> CutView {
+        try await running(.cut, of: reference) {
+            try await $0.cutSession(session: reference, beforeDelete: beforeDelete)
+        }
+    }
+
+    /// Runs `call` with the core as the session `reference` names' `outcome`, so its outcomes
+    /// can't be chosen meanwhile, then reads the core again, whether it failed or not.
+    private func running<Result: Sendable>(
+        _ outcome: SessionOutcome, of reference: String,
+        _ call: (any DailiesCoreProtocol) async throws -> Result
+    ) async throws -> Result {
+        let core = try runningCore()
+        runningOutcomes[reference] = outcome
+        defer { runningOutcomes[reference] = nil }
+        do {
+            let result = try await call(core)
+            await refresh()
+            return result
+        } catch {
+            await refresh()
+            throw error
+        }
     }
 
     /// The Keep check of the session `reference` names, read without changing anything.
@@ -251,8 +350,7 @@ public final class HostModel {
     /// Ends the single session `reference` names; the main checkout stays as its agent left
     /// it.
     public func endSession(_ reference: String) async throws {
-        _ = try await runningCore().endSession(session: reference)
-        await refresh()
+        _ = try await running(.end, of: reference) { try await $0.endSession(session: reference) }
     }
 
     /// Shows the session `reference` names, with its Agent tab.
@@ -498,6 +596,14 @@ public final class HostModel {
                     previous.session(reference) != nil
                 {
                     selection = .home
+                }
+                // Stopped from the CLI, or cut: there is nothing left to confirm. A session
+                // partly cut still offers Cut, so its result stays.
+                if let request = confirming,
+                    snapshot.session(request.session)?.outcomes.contains(where: { $0.outcome == request.outcome })
+                        != true
+                {
+                    confirming = nil
                 }
             } catch {
                 NSLog("Dailies: could not read the overview: %@", String(describing: error))

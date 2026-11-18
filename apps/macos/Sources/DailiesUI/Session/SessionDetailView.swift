@@ -31,7 +31,7 @@ struct SessionDetailView: View {
     var body: some View {
         VStack(spacing: 0) {
             SessionHeader(session: session, rowState: rowState, mainCheckoutURL: mainCheckoutURL) {
-                model.openKeep(session)
+                model.choose(.keep, for: session)
             }
             SessionTabBar(selection: $model.sessionTab, tabs: tabs)
                 .task(id: session.reference) { await model.loadChangeCounts(of: session.reference) }

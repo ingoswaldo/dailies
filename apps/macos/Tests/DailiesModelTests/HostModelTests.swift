@@ -81,15 +81,140 @@ final class HostModelTests: XCTestCase {
         XCTAssertEqual(model.environmentRevisions, ["shop/checkout": 2, "shop/cart": 1])
     }
 
-    func testKeepOpensOnlyForAWorktreeSession() async throws {
+    func testChoosingKeepOpensTheKeepDialogAndStopCutOrEndTheirConfirmation() async throws {
         let model = HostModel()
-        var single = session("shop", "on-main")
-        single.mode = .single
+        try await model.run(FakeCore(sessions: [session("shop", "checkout")]))
 
-        model.openKeep(single)
-        XCTAssertNil(model.keeping)
-        model.openKeep(session("shop", "checkout"))
+        model.choose(.keep, for: session("shop", "checkout"))
         XCTAssertEqual(model.keeping?.session, "shop/checkout")
+        model.keeping = nil
+        for outcome in [SessionOutcome.stop, .cut, .end] {
+            model.choose(outcome, for: session("shop", "checkout", offering: [outcome]))
+            XCTAssertEqual(model.confirming?.session, "shop/checkout")
+            XCTAssertEqual(model.confirming?.outcome, outcome)
+            model.confirming = nil
+        }
+    }
+
+    func testOnlyAnOutcomeTheCoreOffersEnabledCanBeChosen() async throws {
+        let model = HostModel()
+        try await model.run(FakeCore(sessions: []))
+        let creating = session(
+            "shop", "checkout",
+            outcomes: [
+                OfferedOutcome(outcome: .keep, disabled: "still being set up"),
+                OfferedOutcome(outcome: .cut, disabled: "still being set up"),
+            ])
+
+        model.choose(.cut, for: creating)
+        model.choose(.stop, for: creating)
+
+        XCTAssertFalse(model.canChoose(.cut, for: creating))
+        XCTAssertNil(model.confirming)
+        XCTAssertNil(model.keeping)
+    }
+
+    func testNoOutcomeCanBeChosenWhileADialogIsOpen() async throws {
+        let model = HostModel()
+        try await model.run(FakeCore(sessions: []))
+        model.confirming = OutcomeRequest(session: "shop/cart", outcome: .cut)
+
+        XCTAssertFalse(model.canChoose(.stop, for: session("shop", "checkout")))
+    }
+
+    func testStoppingCallsTheCoreDisablingTheSessionsOutcomesWhileItRuns() async throws {
+        let core = FakeCore(sessions: [session("shop", "checkout")])
+        let model = HostModel()
+        try await model.run(core)
+        let running = session("shop", "checkout")
+        core.whileCalled = { [weak model] in
+            await MainActor.run {
+                XCTAssertEqual(model?.runningOutcome(of: "shop/checkout"), .stop)
+                XCTAssertFalse(model?.canChoose(.cut, for: running) ?? true)
+            }
+        }
+
+        try await model.stopSession("shop/checkout")
+
+        XCTAssertEqual(core.calls, ["stop shop/checkout"])
+        XCTAssertNil(model.runningOutcome(of: "shop/checkout"))
+        XCTAssertEqual(model.session("shop/checkout")?.status, .stopped, "read again")
+    }
+
+    func testStartingCallsTheCoreAndKeepsWhyItFailed() async throws {
+        let core = FakeCore(sessions: [session("shop", "checkout", status: .stopped)])
+        let model = HostModel()
+        try await model.run(core)
+
+        await model.startSession("shop/checkout")
+        XCTAssertEqual(core.calls, ["start shop/checkout"])
+        XCTAssertNil(model.outcomeProblem(of: "shop/checkout"))
+
+        core.failure = CoreError.Api(kind: .invalid, message: "the worktree is gone")
+        await model.startSession("shop/checkout")
+        XCTAssertEqual(model.outcomeProblem(of: "shop/checkout"), "the worktree is gone")
+        XCTAssertNil(model.runningOutcome(of: "shop/checkout"))
+    }
+
+    func testCuttingRunsTheHooksOrSkipsThemAndClosesTheConfirmationOnceTheSessionIsGone() async throws {
+        let core = FakeCore(sessions: [session("shop", "checkout")])
+        let model = HostModel()
+        try await model.run(core)
+        model.selection = .session("shop/checkout")
+        model.choose(.cut, for: session("shop", "checkout"))
+        core.failure = CoreError.Api(kind: .hookFailed, message: "before_delete failed")
+
+        do {
+            _ = try await model.cutSession("shop/checkout", beforeDelete: .run)
+            XCTFail("the hook failure wasn't thrown")
+        } catch CoreError.Api(.hookFailed, _) {}
+        XCTAssertNotNil(model.confirming, "nothing was removed, so the dialog stays")
+        core.failure = nil
+        let cut = try await model.cutSession("shop/checkout", beforeDelete: .skip)
+
+        XCTAssertEqual(core.calls, ["cut shop/checkout run", "cut shop/checkout skip"])
+        XCTAssertEqual(cut.left, [])
+        XCTAssertNil(model.confirming)
+        XCTAssertEqual(model.selection, .home)
+    }
+
+    func testAConfirmationClosesOnceItsSessionIsGoneFromTheCore() async throws {
+        let core = FakeCore(sessions: [session("shop", "checkout")])
+        let model = HostModel()
+        try await model.run(core)
+        model.choose(.cut, for: session("shop", "checkout"))
+
+        core.sessions = []
+        await model.refresh()
+
+        XCTAssertNil(model.confirming)
+    }
+
+    func testAConfirmationClosesOnceItsSessionNoLongerOffersItsOutcome() async throws {
+        let core = FakeCore(sessions: [session("shop", "checkout")])
+        let model = HostModel()
+        try await model.run(core)
+        model.choose(.stop, for: session("shop", "checkout"))
+
+        // Stopped from the CLI: it offers Start now.
+        core.sessions = [session("shop", "checkout", status: .stopped, offering: [.keep, .start, .cut])]
+        await model.refresh()
+        XCTAssertNil(model.confirming)
+
+        model.choose(.cut, for: core.sessions[0])
+        // Partly cut: broken, it still offers Cut.
+        core.sessions = [session("shop", "checkout", status: .broken, offering: [.keep, .cut])]
+        await model.refresh()
+        XCTAssertEqual(model.confirming?.outcome, .cut)
+    }
+
+    func testTheSessionMenuActsOnTheSelectedSessionAndOnNoneAtHome() async throws {
+        let model = HostModel()
+        try await model.run(FakeCore(sessions: [session("shop", "checkout")]))
+
+        XCTAssertNil(model.selectedSession)
+        model.selection = .session("shop/checkout")
+        XCTAssertEqual(model.selectedSession?.reference, "shop/checkout")
     }
 
     func testKeepingCallsTheCoreAndTheKeptSessionLeavesTheModel() async throws {
@@ -131,11 +256,23 @@ final class HostModelTests: XCTestCase {
     }
 }
 
-private func session(_ project: String, _ slug: String) -> SessionView {
+/// A worktree session `status`, offering `outcomes`: by default what the core offers a
+/// running one, Keep, Stop and Cut.
+private func session(
+    _ project: String, _ slug: String, status: SessionStatus = .running,
+    outcomes: [OfferedOutcome] = [.keep, .stop, .cut].map { OfferedOutcome(outcome: $0, disabled: nil) }
+) -> SessionView {
     SessionView(
         project: project, slug: slug, name: slug, mode: .worktree, branch: slug, baseBranch: "main",
-        worktree: nil, mainCheckout: nil, status: .running, problem: nil, url: nil, processes: [],
-        owned: [], agent: nil, isMerged: false)
+        worktree: nil, mainCheckout: nil, status: status, problem: nil, url: nil, processes: [],
+        owned: [], agent: nil, isMerged: false, outcomes: outcomes)
+}
+
+/// A worktree session `status` offering only `outcomes`, each enabled.
+private func session(
+    _ project: String, _ slug: String, status: SessionStatus = .running, offering outcomes: [SessionOutcome]
+) -> SessionView {
+    session(project, slug, status: status, outcomes: outcomes.map { OfferedOutcome(outcome: $0, disabled: nil) })
 }
 
 @MainActor
@@ -235,8 +372,12 @@ private final class FakeCore: DailiesCoreProtocol, @unchecked Sendable {
     var sessions: [SessionView]
     var projects: [ProjectOverviewView]
     var changes: ChangesView?
-    /// The changes actions called, in order.
+    /// The changes actions and session outcomes called, in order.
     var calls: [String] = []
+    /// What the session outcome calls throw, while set.
+    var failure: Error?
+    /// Awaited inside each session outcome call, before it answers.
+    var whileCalled: (@Sendable () async -> Void)?
 
     init(sessions: [SessionView], projects: [ProjectOverviewView] = []) {
         self.sessions = sessions
@@ -303,6 +444,33 @@ private final class FakeCore: DailiesCoreProtocol, @unchecked Sendable {
                 reminder: ReminderView(general: "", commands: [])))
     }
     func askAgentToRebase(session: String) async throws -> RebaseRequestView { unused() }
+    func stopSession(session: String) async throws -> SessionView {
+        try await outcome("stop \(session)")
+        return setStatus(.stopped, of: session)
+    }
+    func startSession(session: String) async throws -> SessionView {
+        try await outcome("start \(session)")
+        return setStatus(.running, of: session)
+    }
+    func cutLosses(session: String) async throws -> LossesView { unused() }
+    func cutSession(session: String, beforeDelete: BeforeDelete) async throws -> CutView {
+        try await outcome("cut \(session) \(beforeDelete == .run ? "run" : "skip")")
+        sessions.removeAll { $0.reference == session }
+        return CutView(session: session, removed: [], left: [], keptBranch: nil)
+    }
+
+    /// Records the call `call`, waits for `whileCalled`, then throws `failure` if set.
+    private func outcome(_ call: String) async throws {
+        calls.append(call)
+        await whileCalled?()
+        if let failure { throw failure }
+    }
+
+    private func setStatus(_ status: SessionStatus, of reference: String) -> SessionView {
+        guard let index = sessions.firstIndex(where: { $0.reference == reference }) else { unused() }
+        sessions[index].status = status
+        return sessions[index]
+    }
 
     private func unused(_ function: String = #function) -> Never {
         fatalError("FakeCore.\(function) isn't used by these tests")

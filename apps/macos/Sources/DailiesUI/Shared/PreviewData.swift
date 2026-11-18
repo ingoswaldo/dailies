@@ -55,7 +55,12 @@ enum PreviewData {
         agent: SessionAgentView(
             key: "claude", name: "Claude Code", run: .running(pid: 4242),
             state: SourcedStateView(state: .working, source: .hooks)),
-        isMerged: false)
+        isMerged: false, outcomes: offering(.keep, .stop, .cut))
+
+    /// Each of `outcomes`, enabled, as the core offers them.
+    static func offering(_ outcomes: SessionOutcome...) -> [OfferedOutcome] {
+        outcomes.map { OfferedOutcome(outcome: $0, disabled: nil) }
+    }
 
     static let server = ProcessView(
         name: "server", port: 41231, command: "php -S 127.0.0.1:41231 -t public vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php",
@@ -122,6 +127,7 @@ enum PreviewData {
         session.status = .failed
         session.problem = "composer install exited with code 1"
         session.agent?.run = .notStarted
+        session.outcomes = offering(.keep, .cut)
         return session
     }
 
@@ -132,7 +138,7 @@ enum PreviewData {
         agent: SessionAgentView(
             key: "claude", name: "Claude Code", run: .running(pid: 4343),
             state: SourcedStateView(state: .done, source: .hooks)),
-        isMerged: false)
+        isMerged: false, outcomes: offering(.end))
 
     /// A changed file of `session`, as the Changes tab lists it.
     static func changed(
