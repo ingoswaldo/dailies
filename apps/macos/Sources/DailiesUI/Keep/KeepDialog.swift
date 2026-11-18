@@ -270,7 +270,7 @@ struct KeepDialog: View {
             hookFailure = message
             await readCheck()
         } catch {
-            problem = DailiesUI.message(of: error)
+            problem = DailiesModel.message(of: error)
             await readCheck()
         }
     }

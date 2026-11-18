@@ -1,4 +1,5 @@
 import DailiesDesign
+import DailiesModel
 import SwiftUI
 
 /// The commit box under the uncommitted changes (the prototype's commit form): a message
@@ -59,7 +60,7 @@ struct CommitBar: View {
                 message = ""
                 failure = nil
             } catch {
-                failure = DailiesUI.message(of: error)
+                failure = DailiesModel.message(of: error)
             }
         }
     }
