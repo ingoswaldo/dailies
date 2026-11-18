@@ -88,6 +88,11 @@ public enum ChangesSelection {
 extension SessionView {
     /// `<project>/<slug>`: unique, where a slug is unique only within its project.
     public var reference: String { "\(project)/\(slug)" }
+
+    /// `outcome` as the core offers it now, enabled or not; `nil` when it doesn't.
+    public func offered(_ outcome: SessionOutcome) -> OfferedOutcome? {
+        outcomes.first { $0.outcome == outcome }
+    }
 }
 
 /// The host this app runs, and the projects and sessions it reports. Views update only when
@@ -137,7 +142,7 @@ public final class HostModel {
     /// outcomes can't be chosen meanwhile.
     private var runningOutcomes: [String: SessionOutcome] = [:]
     /// Why starting each session last failed, by `<project>/<slug>`, as the core said.
-    private var outcomeProblems: [String: String] = [:]
+    private var startProblems: [String: String] = [:]
     /// Shown once after adding a project whose `.dailies.toml` Dailies wrote: new worktree
     /// sessions won't read it until it is committed.
     public var addedNote: String?
@@ -242,7 +247,7 @@ public final class HostModel {
     }
 
     /// Whether a dialog covers the window, so nothing else can be chosen until it closes.
-    public var isShowingDialog: Bool {
+    private var isShowingDialog: Bool {
         isAddingProject || newSession != nil || keeping != nil || confirming != nil
     }
 
@@ -253,8 +258,8 @@ public final class HostModel {
 
     /// Why starting the session `reference` names last failed, until an outcome is chosen
     /// for it again.
-    public func outcomeProblem(of reference: String) -> String? {
-        outcomeProblems[reference]
+    public func startProblem(of reference: String) -> String? {
+        startProblems[reference]
     }
 
     /// Whether `outcome` can be chosen for `session` now: the core offers it enabled, none of
@@ -262,7 +267,7 @@ public final class HostModel {
     /// the Session menu's items follow it alike.
     public func canChoose(_ outcome: SessionOutcome, for session: SessionView) -> Bool {
         !isShowingDialog && runningOutcomes[session.reference] == nil
-            && session.outcomes.contains { $0.outcome == outcome && $0.disabled == nil }
+            && session.offered(outcome).map { $0.disabled == nil } == true
     }
 
     /// Chooses `outcome` for `session`, as its header button and Session menu item do: Keep
@@ -271,7 +276,7 @@ public final class HostModel {
     public func choose(_ outcome: SessionOutcome, for session: SessionView) {
         guard canChoose(outcome, for: session) else { return }
         let reference = session.reference
-        outcomeProblems[reference] = nil
+        startProblems[reference] = nil
         switch outcome {
         case .keep: keeping = KeepRequest(session: reference)
         case .start: Task { await startSession(reference) }
@@ -285,13 +290,13 @@ public final class HostModel {
     }
 
     /// Starts the stopped session `reference` names again, but not its agent. Why it failed
-    /// is kept as its outcome problem.
-    public func startSession(_ reference: String) async {
-        outcomeProblems[reference] = nil
+    /// is kept as its start problem.
+    func startSession(_ reference: String) async {
+        startProblems[reference] = nil
         do {
             _ = try await running(.start, of: reference) { try await $0.startSession(session: reference) }
         } catch {
-            outcomeProblems[reference] = message(of: error)
+            startProblems[reference] = message(of: error)
         }
     }
 
@@ -599,10 +604,7 @@ public final class HostModel {
                 }
                 // Stopped from the CLI, or cut: there is nothing left to confirm. A session
                 // partly cut still offers Cut, so its result stays.
-                if let request = confirming,
-                    snapshot.session(request.session)?.outcomes.contains(where: { $0.outcome == request.outcome })
-                        != true
-                {
+                if let request = confirming, snapshot.session(request.session)?.offered(request.outcome) == nil {
                     confirming = nil
                 }
             } catch {

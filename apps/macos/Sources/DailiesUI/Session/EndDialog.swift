@@ -9,14 +9,12 @@ import SwiftUI
 struct EndDialog: View {
     let model: HostModel
     let session: SessionView
-    @Environment(\.dismiss) private var dismiss
-    @State private var isEnding = false
-    @State private var problem: String?
 
     var body: some View {
         ConfirmationSheet(
-            title: "End \(session.name)?", confirmTitle: "End", isDestructive: true, isRunning: isEnding,
-            problem: problem, confirm: end
+            title: "End \(session.name)?", confirmTitle: "End", isDestructive: true, confirm: {
+                try await model.endSession(session.reference)
+            }
         ) {
             VStack(alignment: .leading, spacing: 8) {
                 ConfirmationLine(
@@ -32,20 +30,6 @@ struct EndDialog: View {
                             "The main checkout \(Text(tilde(mainCheckout)).monospaced()) stays exactly as it is: its files, branch and uncommitted changes."
                         ))
                 }
-            }
-        }
-    }
-
-    private func end() {
-        isEnding = true
-        problem = nil
-        Task {
-            defer { isEnding = false }
-            do {
-                try await model.endSession(session.reference)
-                dismiss()
-            } catch {
-                problem = message(of: error)
             }
         }
     }

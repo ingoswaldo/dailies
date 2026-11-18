@@ -127,7 +127,7 @@ enum PreviewData {
         session.status = .failed
         session.problem = "composer install exited with code 1"
         session.agent?.run = .notStarted
-        session.outcomes = offering(.keep, .cut)
+        session.outcomes = offering(.cut)
         return session
     }
 

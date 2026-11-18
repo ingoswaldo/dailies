@@ -8,14 +8,12 @@ import SwiftUI
 struct StopDialog: View {
     let model: HostModel
     let session: SessionView
-    @Environment(\.dismiss) private var dismiss
-    @State private var isStopping = false
-    @State private var problem: String?
 
     var body: some View {
         ConfirmationSheet(
-            title: "Stop \(session.name)?", confirmTitle: "Stop", isDestructive: false, isRunning: isStopping,
-            problem: problem, confirm: stop
+            title: "Stop \(session.name)?", confirmTitle: "Stop", isDestructive: false, confirm: {
+                try await model.stopSession(session.reference)
+            }
         ) {
             Text("This stops:")
                 .foregroundStyle(Color(.textMuted))
@@ -45,20 +43,6 @@ struct StopDialog: View {
         let names = session.processes.map(\.name)
         guard !names.isEmpty else { return Text("Its processes") }
         return Text("Its processes: \(Text(names.joined(separator: ", ")).monospaced())")
-    }
-
-    private func stop() {
-        isStopping = true
-        problem = nil
-        Task {
-            defer { isStopping = false }
-            do {
-                try await model.stopSession(session.reference)
-                dismiss()
-            } catch {
-                problem = message(of: error)
-            }
-        }
     }
 }
 

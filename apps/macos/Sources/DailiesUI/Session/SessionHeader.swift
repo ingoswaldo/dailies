@@ -71,7 +71,7 @@ struct SessionHeader: View {
                 }
                 .padding(.top, 8)
             }
-            if let problem = model.outcomeProblem(of: session.reference) {
+            if let problem = model.startProblem(of: session.reference) {
                 Text(problem)
                     .font(.system(size: 12))
                     .foregroundStyle(Color(.signalDangerText))

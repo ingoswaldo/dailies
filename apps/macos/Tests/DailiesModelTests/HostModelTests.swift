@@ -148,11 +148,11 @@ final class HostModelTests: XCTestCase {
 
         await model.startSession("shop/checkout")
         XCTAssertEqual(core.calls, ["start shop/checkout"])
-        XCTAssertNil(model.outcomeProblem(of: "shop/checkout"))
+        XCTAssertNil(model.startProblem(of: "shop/checkout"))
 
         core.failure = CoreError.Api(kind: .invalid, message: "the worktree is gone")
         await model.startSession("shop/checkout")
-        XCTAssertEqual(model.outcomeProblem(of: "shop/checkout"), "the worktree is gone")
+        XCTAssertEqual(model.startProblem(of: "shop/checkout"), "the worktree is gone")
         XCTAssertNil(model.runningOutcome(of: "shop/checkout"))
     }
 
@@ -208,7 +208,7 @@ final class HostModelTests: XCTestCase {
         XCTAssertEqual(model.confirming?.outcome, .cut)
     }
 
-    func testTheSessionMenuActsOnTheSelectedSessionAndOnNoneAtHome() async throws {
+    func testTheSelectedSessionIsTheOneShownAndNoneAtHome() async throws {
         let model = HostModel()
         try await model.run(FakeCore(sessions: [session("shop", "checkout")]))
 
