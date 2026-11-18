@@ -18,9 +18,10 @@ use dailies_core::api::NewAgent;
 use dailies_core::client::ControlClient;
 use dailies_core::view_models::PromptArgumentView;
 use dailies_ffi::{
-    AgentStateView, BranchOutcome, ChangesKind, ColourFamily, DailiesHost, EventListener,
-    EventView, HostError, KeepChoices, KeepOutcomeView, LogLineView, LogListener, LogSource,
-    MergePlace, ProjectChoices, SessionChoices, SessionStatus, SourcedStateView, StagingState,
+    AgentStateView, BeforeDelete, BranchOutcome, ChangesKind, ColourFamily, CommitListingView,
+    DailiesHost, EventListener, EventView, FileListingView, HostError, KeepChoices,
+    KeepOutcomeView, LogLineView, LogListener, LogSource, LossView, MergePlace, OfferedOutcome,
+    ProjectChoices, SessionChoices, SessionOutcome, SessionStatus, SourcedStateView, StagingState,
     StateSourceView, TerminalListener,
 };
 use tempfile::TempDir;
@@ -211,6 +212,83 @@ async fn the_core_reads_a_keep_check_and_keeps_a_session() {
     assert_eq!(kept.strategy, "squash");
     assert!(kept.commit.is_some());
     assert!(repo.join("notes.txt").exists());
+    assert_eq!(core.sessions().await.unwrap(), []);
+    host.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_core_stops_starts_and_cuts_a_session_after_listing_what_the_cut_loses() {
+    let dir = TempDir::new().unwrap();
+    let host = start(&dir.path().join("home")).await.unwrap();
+    let core = host.core();
+    let repo = repo(&dir.path().join("worker"));
+    core.add_project(repo.display().to_string(), ProjectChoices::default())
+        .await
+        .unwrap();
+    let session = core
+        .create_session(
+            "worker".to_owned(),
+            "feat-x".to_owned(),
+            SessionChoices::default(),
+        )
+        .await
+        .unwrap();
+    let worktree = Path::new(session.worktree.as_deref().unwrap()).to_owned();
+    fs::write(worktree.join("notes.txt"), "a\n").unwrap();
+    let reference = "worker/feat-x".to_owned();
+
+    let stopped = core.stop_session(reference.clone()).await.unwrap();
+    let started = core.start_session(reference.clone()).await.unwrap();
+    let losses = core.cut_losses(reference.clone()).await.unwrap();
+    let cut = core
+        .cut_session(reference.clone(), BeforeDelete::Run)
+        .await
+        .unwrap();
+
+    let offers = |outcomes: &[OfferedOutcome]| -> Vec<SessionOutcome> {
+        outcomes.iter().map(|offered| offered.outcome).collect()
+    };
+    assert_eq!(stopped.status, Some(SessionStatus::Stopped));
+    assert_eq!(
+        offers(&stopped.outcomes),
+        [
+            SessionOutcome::Keep,
+            SessionOutcome::Start,
+            SessionOutcome::Cut
+        ]
+    );
+    assert_eq!(started.status, Some(SessionStatus::Running));
+    assert_eq!(
+        offers(&started.outcomes),
+        [
+            SessionOutcome::Keep,
+            SessionOutcome::Stop,
+            SessionOutcome::Cut
+        ]
+    );
+    assert_eq!(losses.session, reference);
+    // Its only process isn't served at a session URL, so it has no route to lose.
+    let [
+        LossView::Worktree {
+            path, uncommitted, ..
+        },
+        LossView::Branch { name, unmerged, .. },
+    ] = losses.losses.as_slice()
+    else {
+        panic!("{:?}", losses.losses);
+    };
+    assert_eq!(Path::new(path), worktree);
+    assert_eq!(
+        uncommitted,
+        &FileListingView::Listed {
+            items: vec!["notes.txt".to_owned()]
+        }
+    );
+    assert_eq!(name, "feat-x");
+    assert_eq!(unmerged, &CommitListingView::Listed { items: vec![] });
+    assert_eq!(cut.session, reference);
+    assert_eq!(cut.removed.len(), 2, "{:?}", cut.removed);
+    assert_eq!(cut.left, []);
     assert_eq!(core.sessions().await.unwrap(), []);
     host.shutdown().await.unwrap();
 }

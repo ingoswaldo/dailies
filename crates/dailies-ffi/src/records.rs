@@ -1,6 +1,7 @@
 //! The view models and errors the exports return, as `UniFFI` records, enums and errors.
 //! They mirror `dailies-core`'s field for field; paths cross as strings.
 
+mod cut;
 mod keep;
 mod review;
 
@@ -9,6 +10,7 @@ use std::fmt::Display;
 use dailies_core::api::Chain;
 use dailies_core::{api, host, view_models};
 
+pub use cut::*;
 pub use keep::*;
 pub use review::*;
 
@@ -130,6 +132,8 @@ pub struct SessionView {
     pub agent: Option<SessionAgentView>,
     /// Keep merged it, but couldn't remove all it chose to: keeping it again only cleans up.
     pub is_merged: bool,
+    /// The session outcomes it offers now, in the order its screen shows them.
+    pub outcomes: Vec<OfferedOutcome>,
 }
 
 impl From<view_models::SessionView> for SessionView {
@@ -150,6 +154,48 @@ impl From<view_models::SessionView> for SessionView {
             owned: view.owned.into_iter().map(Into::into).collect(),
             agent: view.agent.map(Into::into),
             is_merged: view.is_merged,
+            outcomes: view.outcomes.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// A session outcome a session offers, and whether it can be chosen now.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OfferedOutcome {
+    pub outcome: SessionOutcome,
+    /// Why it is offered but can't be chosen yet; `None` when it can.
+    pub disabled: Option<String>,
+}
+
+impl From<view_models::OfferedOutcomeView> for OfferedOutcome {
+    fn from(view: view_models::OfferedOutcomeView) -> Self {
+        Self {
+            outcome: view.outcome.into(),
+            disabled: view.disabled,
+        }
+    }
+}
+
+/// What the user can choose for a session: a session outcome, or Start, which brings a
+/// stopped worktree session's environment back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SessionOutcome {
+    Keep,
+    Stop,
+    Start,
+    Cut,
+    End,
+}
+
+impl From<view_models::SessionOutcomeView> for SessionOutcome {
+    fn from(view: view_models::SessionOutcomeView) -> Self {
+        use view_models::SessionOutcomeView as Core;
+        match view {
+            Core::Keep => Self::Keep,
+            Core::Stop => Self::Stop,
+            Core::Start => Self::Start,
+            Core::Cut => Self::Cut,
+            Core::End => Self::End,
         }
     }
 }
@@ -1140,6 +1186,15 @@ pub enum DatabaseEngine {
     Mysql,
 }
 
+impl From<view_models::DatabaseEngine> for DatabaseEngine {
+    fn from(engine: view_models::DatabaseEngine) -> Self {
+        match engine {
+            view_models::DatabaseEngine::Sqlite => Self::Sqlite,
+            view_models::DatabaseEngine::Mysql => Self::Mysql,
+        }
+    }
+}
+
 /// A worktree session's database, as setup recorded it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct DatabaseView {
@@ -1156,10 +1211,7 @@ pub struct DatabaseView {
 impl From<view_models::DatabaseView> for DatabaseView {
     fn from(view: view_models::DatabaseView) -> Self {
         Self {
-            engine: view.engine.map(|engine| match engine {
-                view_models::DatabaseEngine::Sqlite => DatabaseEngine::Sqlite,
-                view_models::DatabaseEngine::Mysql => DatabaseEngine::Mysql,
-            }),
+            engine: view.engine.map(Into::into),
             name: view.name,
             server: view.server,
             mode: view.mode.map(|mode| match mode {
