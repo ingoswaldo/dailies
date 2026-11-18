@@ -26,6 +26,7 @@ use tokio::sync::{broadcast, mpsc, watch};
 use tracing::{debug, info, warn};
 
 use crate::pty::{self, PtyCommand, PtyError, TerminalSize};
+use crate::session;
 
 /// How much of the program's output is kept: the oldest bytes go first.
 pub const SCROLLBACK_BYTES: usize = 4 * 1024 * 1024;
@@ -170,14 +171,22 @@ impl TerminalRunner {
             .map_err(|error| PtyError::Resize(error.into()))
     }
 
-    /// Stops the program and everything in its process group: SIGHUP, then SIGKILL once
-    /// [`STOP_GRACE`] has passed. Returns how it exited; a program that already exited is
-    /// left as it is.
+    /// Stops the program and everything it started that is still in its session, other
+    /// process groups and `nohup` jobs included: SIGHUP, then SIGKILL once [`STOP_GRACE`]
+    /// has passed or once the program exits, whichever comes first for each. Returns how
+    /// it exited, once nothing is left; a program that already exited is left as it is.
     pub async fn stop(&self) -> TerminalExit {
         if let Some(exit) = self.exit() {
             return exit;
         }
         signal_group(self.pid, Signal::SIGHUP);
+        let pid = self.pid;
+        // The rest of its session: a job in a group of its own doesn't get the group's.
+        if let Err(error) =
+            tokio::task::spawn_blocking(move || session::signal(pid, Signal::SIGHUP)).await
+        {
+            warn!(pid, %error, "could not signal a terminal's session");
+        }
         if let Ok(exit) = tokio::time::timeout(STOP_GRACE, self.exited()).await {
             return exit;
         }
@@ -361,8 +370,8 @@ fn write_input(mut writer: Box<dyn Write + Send>, mut requests: mpsc::Receiver<V
     }
 }
 
-/// Waits for the program to exit, kills what it left in its group, waits a little for the
-/// rest of its output, then records the exit after it.
+/// Waits for the program to exit, kills what it left in its group and its session, waits
+/// a little for the rest of its output, then records the exit after it.
 fn wait_for_exit(
     child: &mut (dyn Child + Send + Sync),
     pid: u32,
@@ -377,8 +386,10 @@ fn wait_for_exit(
             unknown_exit()
         }
     };
-    // The program is gone; anything it left in its group would otherwise run on unowned.
+    // The program is gone; anything it left in its group or its session, such as a `nohup`
+    // job, would otherwise run on unowned.
     signal_group(pid, Signal::SIGKILL);
+    session::kill_all(pid);
     if all_read.recv_timeout(OUTPUT_GRACE).is_err() {
         debug!(
             pid,

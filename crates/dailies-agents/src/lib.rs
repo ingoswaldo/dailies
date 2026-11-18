@@ -8,3 +8,4 @@ pub mod heuristics;
 pub mod hooks;
 pub mod pty;
 pub mod runner;
+mod session;

@@ -29,7 +29,9 @@ use support::{TestHost, commit_config, project, write};
 
 /// The fake shell: prints its arguments, its folder and its variables, then answers each
 /// line of input: `size` prints the terminal's size, `child` starts a `sleep` in the
-/// background and prints its id, `exit N` exits with code N, and anything else is echoed.
+/// background and prints its id, `job` starts one as a `nohup` job of an interactive shell
+/// would run, in a process group of its own and ignoring SIGHUP, `exit N` exits with code
+/// N, and anything else is echoed.
 const FAKE_SHELL: &str = r#"#!/bin/sh
 printf 'args:'
 for arg in "$@"; do printf ' [%s]' "$arg"; done
@@ -41,6 +43,7 @@ while IFS= read -r line; do
   case "$line" in
     size) printf 'size: %s\n' "$(stty size)" ;;
     child) sleep 60 & printf 'child: %s started\n' "$!" ;;
+    job) perl -e 'setpgrp(0, 0); $SIG{HUP} = "IGNORE"; print "job: $$ started\n"; sleep 60' & ;;
     exit\ *) exit "${line#exit }" ;;
     *) printf 'echo: %s\n' "$line" ;;
   esac
@@ -421,6 +424,26 @@ async fn new_shell_ends_the_running_one_while_starting_it_again_changes_nothing(
     let mut fresh = Viewer::attach(&host, "shop/feat-x").await;
     let text = fresh.read_until("ready").await;
     assert!(!text.contains("still here"), "{text}");
+}
+
+#[tokio::test]
+async fn new_shell_leaves_no_nohup_job_of_the_old_shell_running() {
+    let host = host_with_session().await;
+    let mut viewer = Viewer::open(&host, "shop/feat-x").await;
+    viewer.type_line("job").await;
+    let text = viewer.read_until(" started").await;
+    let job: i32 = text
+        .split("job: ")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(support::process_exists(job), "the job didn't start");
+
+    host.core().new_shell("shop/feat-x").await.unwrap();
+
+    assert_gone(job).await;
 }
 
 #[tokio::test]
