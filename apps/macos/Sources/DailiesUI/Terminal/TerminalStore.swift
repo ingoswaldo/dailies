@@ -11,6 +11,9 @@ public final class TerminalStore {
     @ObservationIgnored private var terminals: [Key: SessionTerminal] = [:]
     /// The sessions whose shell the app started in this host run, by `<project>/<slug>`.
     @ObservationIgnored private var startedShells: Set<String> = []
+    /// The terminal the Agent tab shows of each session, by `<project>/<slug>`: its agent's
+    /// until the user picks its shell.
+    private var shown: [String: TerminalKind] = [:]
 
     /// Attaches a session's terminal again whenever `model` says its agent or shell started.
     public init(model: HostModel) {
@@ -30,7 +33,7 @@ public final class TerminalStore {
         return terminal
     }
 
-    /// Starts the shell of the session `reference` names the first time its Agent tab is
+    /// Starts the shell of the session `reference` names the first time its Shell tab is
     /// shown in this host run; later calls do nothing, so a shell that exited stays exited
     /// until New shell. A start the core refused counts as not started, so the next call
     /// tries again. Throws the core's reason. Without a host, as in previews, it does
@@ -39,6 +42,16 @@ public final class TerminalStore {
         guard model.isHosting, !startedShells.contains(reference) else { return }
         try await model.startShell(of: reference)
         startedShells.insert(reference)
+    }
+
+    /// The terminal the Agent tab shows of the session `reference` names.
+    func shownTerminal(of reference: String) -> TerminalKind {
+        shown[reference] ?? .agent
+    }
+
+    /// Shows the terminal `kind` of the session `reference` names on its Agent tab.
+    func show(_ kind: TerminalKind, of reference: String) {
+        shown[reference] = kind
     }
 
     /// A terminal whose program started has a new terminal in the core: attach to it.

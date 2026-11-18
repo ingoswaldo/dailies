@@ -18,17 +18,21 @@ struct TerminalHost: NSViewRepresentable {
         if terminal.view.superview !== container { place(in: container) }
     }
 
+    /// Takes the size it is offered: the terminal's own size never feeds back into the
+    /// layout around it.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    /// Fills `container` by its autoresizing mask: its size comes from SwiftUI's layout
+    /// alone, never from constraints of its own.
     private func place(in container: NSView) {
         let view = terminal.view
         view.removeFromSuperview()
-        view.translatesAutoresizingMaskIntoConstraints = false
+        view.translatesAutoresizingMaskIntoConstraints = true
+        view.autoresizingMask = [.width, .height]
+        view.frame = container.bounds
         container.addSubview(view)
-        NSLayoutConstraint.activate([
-            view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            view.topAnchor.constraint(equalTo: container.topAnchor),
-            view.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-        ])
         if takesFocus {
             DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
         }

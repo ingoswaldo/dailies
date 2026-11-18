@@ -3,11 +3,11 @@ import DailiesDesign
 import DailiesModel
 import SwiftUI
 
-/// The session shell (TN-1) in a card under the agent's terminal (prototype screens 02 and
-/// 06): a Shell head with New shell, over the shell's terminal. The first time a session's
-/// Agent tab shows, its shell starts; once it exits, its output stays with how it exited,
-/// until New shell starts a fresh one. When the core refuses to start it, the card shows
-/// why instead of a terminal.
+/// The session shell (TN-1) in a card, on the Agent tab's Shell tab: a Shell head over the
+/// shell's terminal. The first time the card shows in a host run, its shell starts; once it
+/// exits, its output stays with how it exited, and New shell starts a fresh one. A running
+/// shell offers no New shell: it is the one to use. When the core refuses to start it, the
+/// card shows why instead of a terminal.
 struct ShellCard: View {
     let model: HostModel
     let session: SessionView
@@ -16,7 +16,6 @@ struct ShellCard: View {
     @State private var problem: String?
     /// The session's shell terminal, once the store has made it.
     @State private var terminal: SessionTerminal?
-    @State private var isConfirmingNewShell = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -44,14 +43,6 @@ struct ShellCard: View {
         // Again when the status changes, so a shell refused while the session was being set
         // up starts once it is set up.
         .task(id: StartKey(session: session.reference, status: session.status)) { await start() }
-        .sheet(isPresented: $isConfirmingNewShell) {
-            ConfirmationSheet(
-                title: "End the running shell and start a new one?", confirmTitle: "New shell",
-                isDestructive: true, confirm: { try await model.newShell(of: session.reference) }
-            ) {
-                ConfirmationLine(systemImage: "terminal", text: Text("Its output will be lost."))
-            }
-        }
     }
 
     private var head: some View {
@@ -62,9 +53,12 @@ struct ShellCard: View {
             if case .exited = session.shell {
                 Text(session.shell.notice(of: .shell)).lineLimit(1).layoutPriority(-1)
             }
-            Button("New shell", action: newShell)
-                .buttonStyle(.secondary)
-                .fixedSize()
+            // Only once the shell isn't running: a running shell is the one to use.
+            if !session.shell.isRunning {
+                Button("New shell", action: newShell)
+                    .buttonStyle(.secondary)
+                    .fixedSize()
+            }
         }
         .controlSize(.small)
         .font(.system(size: 12))
@@ -85,12 +79,7 @@ struct ShellCard: View {
         }
     }
 
-    /// Asks first while the shell runs, as its output would be lost.
     private func newShell() {
-        if session.shell.isRunning {
-            isConfirmingNewShell = true
-            return
-        }
         Task {
             do {
                 try await model.newShell(of: session.reference)
