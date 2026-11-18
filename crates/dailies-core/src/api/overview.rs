@@ -12,8 +12,8 @@ use crate::config;
 use crate::git::{self, GitError};
 use crate::store::{ProjectRow, SessionEntry};
 use crate::view_models::{
-    AgentRunView, AgentStateView, MainCheckoutView, NeedsInputView, OverviewView,
-    ProjectOverviewView, RowStateView, SessionRowView, SessionView, StateSourceView,
+    AgentStateView, MainCheckoutView, NeedsInputView, OverviewView, ProjectOverviewView,
+    RowStateView, SessionRowView, SessionView, StateSourceView, TerminalRunView,
 };
 use crate::workflows::findings;
 
@@ -156,7 +156,7 @@ fn session_row(view: &SessionView) -> SessionRowView {
         None => (
             format!("{agent_name} · {IN_MAIN_CHECKOUT}"),
             RowStateView::single(
-                agent.map_or(&AgentRunView::NotStarted, |agent| &agent.run),
+                agent.map_or(&TerminalRunView::NotStarted, |agent| &agent.run),
                 agent_state,
             ),
         ),

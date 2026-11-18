@@ -64,10 +64,10 @@ pub(crate) async fn before_delete(
         })
 }
 
-/// Stops the agent of the session `session` names and its processes, and stops watching its
-/// worktree.
+/// Stops the agent of the session `session` names, its session shell and its processes, and
+/// stops watching its worktree.
 pub(crate) async fn stop(core: &Core, session: SessionId) {
-    core.stop_agent_of(session).await;
+    tokio::join!(core.stop_agent_of(session), core.remove_shell_of(session));
     changes::stop_watching(core, session);
     let processes = core.environments().remove(&session);
     if let Some(processes) = processes {

@@ -149,6 +149,9 @@ public final class HostModel {
     /// Called with `<project>/<slug>` when that session's agent starts: it has a new
     /// terminal in the core, so a view showing the old one attaches again.
     @ObservationIgnored public var onAgentStarted: ((String) -> Void)?
+    /// Called with `<project>/<slug>` when that session's shell starts: it has a new
+    /// terminal in the core, so a view showing the old one attaches again.
+    @ObservationIgnored public var onShellStarted: ((String) -> Void)?
     @ObservationIgnored private var host: DailiesHost?
     @ObservationIgnored private var core: (any DailiesCoreProtocol)?
     @ObservationIgnored private var subscription: Subscription?
@@ -212,6 +215,7 @@ public final class HostModel {
             return
         }
         if case .agentStarted(let session, _) = event { onAgentStarted?(session) }
+        if case .shellStarted(let session, _) = event { onShellStarted?(session) }
         if let session = event.changedEnvironment {
             environmentRevisions[session, default: 0] += 1
         }
@@ -364,11 +368,27 @@ public final class HostModel {
         sessionTab = .agent
     }
 
-    /// Attaches `listener` to the agent terminal of the session `reference` names: it gets
-    /// what the core kept of the agent's output, then the live output.
-    public func attachTerminal(of reference: String, listener: TerminalListener) async throws -> TerminalStream {
+    /// Attaches `listener` to the terminal `kind` of the session `reference` names, its
+    /// agent's or its shell's: it gets what the core kept of its output, then the live output.
+    public func attachTerminal(
+        of reference: String, kind: TerminalKind, listener: TerminalListener
+    ) async throws -> TerminalStream {
         let core = try runningCore()
-        return try await core.attachTerminal(session: reference, listener: listener)
+        return try await core.attachTerminal(session: reference, kind: kind, listener: listener)
+    }
+
+    /// Starts the shell of the session `reference` names, unless it runs; its terminal
+    /// attaches again when the core says it started.
+    public func startShell(of reference: String) async throws {
+        _ = try await runningCore().startShell(session: reference)
+        await refresh()
+    }
+
+    /// Ends the running shell of the session `reference` names, if there is one, and starts
+    /// a fresh one.
+    public func newShell(of reference: String) async throws {
+        _ = try await runningCore().newShell(session: reference)
+        await refresh()
     }
 
     /// Starts the agent of `session`; its terminal attaches again when the core says it
@@ -648,7 +668,7 @@ extension EventView {
             .setupStepFailed(let session, _, _, _):
             session
         case .projectAdded, .mainCheckoutUrlChanged, .sessionCut, .sessionKept, .sessionEnded, .agentStarted,
-            .agentExited, .agentStateChanged, .changesUpdated:
+            .agentExited, .agentStateChanged, .shellStarted, .shellExited, .changesUpdated:
             nil
         }
     }

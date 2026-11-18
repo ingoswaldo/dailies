@@ -265,7 +265,7 @@ private func session(
     SessionView(
         project: project, slug: slug, name: slug, mode: .worktree, branch: slug, baseBranch: "main",
         worktree: nil, mainCheckout: nil, status: status, problem: nil, url: nil, processes: [],
-        owned: [], agent: nil, isMerged: false, outcomes: outcomes)
+        owned: [], agent: nil, shell: .notStarted, isMerged: false, outcomes: outcomes)
 }
 
 /// A worktree session `status` offering only `outcomes`, each enabled.
@@ -333,6 +333,32 @@ final class ChangesModelTests: XCTestCase {
         XCTAssertEqual(model.changesRevisions["shop/checkout"], 2)
     }
 
+    func testAShellStartedEventAsksTheShellToAttachAgain() async throws {
+        let model = HostModel()
+        try await model.run(FakeCore(sessions: [session("shop", "checkout")]))
+        var started: [String] = []
+        model.onShellStarted = { started.append($0) }
+
+        model.handle(.shellStarted(session: "shop/checkout", pid: 4242))
+        model.handle(.agentStarted(session: "shop/checkout", pid: 4343))
+
+        XCTAssertEqual(started, ["shop/checkout"])
+        XCTAssertNil(model.environmentRevisions["shop/checkout"])
+    }
+
+    func testStartingAndRenewingTheShellCallTheCoreAndReadItAgain() async throws {
+        let core = FakeCore(sessions: [session("shop", "checkout")])
+        let model = HostModel()
+        try await model.run(core)
+
+        try await model.startShell(of: "shop/checkout")
+        try await model.newShell(of: "shop/checkout")
+
+        XCTAssertEqual(core.calls, ["start shell shop/checkout", "new shell shop/checkout"])
+        guard case .running(let snapshot) = model.state else { return XCTFail("not running") }
+        XCTAssertEqual(snapshot.session("shop/checkout")?.shell, .running(pid: 4242))
+    }
+
     func testTheSelectedFileStaysWhileListedAndMovesToTheFirstOnceGone() {
         XCTAssertEqual(ChangesSelection.keeping("b.txt", in: ["a.txt", "b.txt"]), "b.txt")
         XCTAssertEqual(ChangesSelection.keeping("gone.txt", in: ["a.txt", "b.txt"]), "a.txt")
@@ -389,7 +415,12 @@ private final class FakeCore: DailiesCoreProtocol, @unchecked Sendable {
     func quitStops() async throws -> QuitView { QuitView(sessions: []) }
 
     func addProject(path: String, choices: ProjectChoices) async throws -> AddedProjectView { unused() }
-    func attachTerminal(session: String, listener: TerminalListener) async throws -> TerminalStream { unused() }
+    func attachTerminal(session: String, kind: TerminalKind, listener: TerminalListener) async throws
+        -> TerminalStream
+    { unused() }
+    func startShell(session: String) async throws -> SessionView { try shell("start shell \(session)", of: session) }
+    func newShell(session: String) async throws -> SessionView { try shell("new shell \(session)", of: session) }
+    func endShell(session: String) async throws -> SessionView { unused() }
     func createSession(project: String, branch: String, choices: SessionChoices) async throws -> SessionView {
         unused()
     }
@@ -457,6 +488,15 @@ private final class FakeCore: DailiesCoreProtocol, @unchecked Sendable {
         try await outcome("cut \(session) \(beforeDelete == .run ? "run" : "skip")")
         sessions.removeAll { $0.reference == session }
         return CutView(session: session, removed: [], left: [], keptBranch: nil)
+    }
+
+    /// Records the shell call `call`, then throws `failure` if set, or says the shell runs.
+    private func shell(_ call: String, of reference: String) throws -> SessionView {
+        calls.append(call)
+        if let failure { throw failure }
+        guard let index = sessions.firstIndex(where: { $0.reference == reference }) else { unused() }
+        sessions[index].shell = .running(pid: 4242)
+        return sessions[index]
     }
 
     /// Records the call `call`, waits for `whileCalled`, then throws `failure` if set.

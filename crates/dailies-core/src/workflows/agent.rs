@@ -14,14 +14,13 @@ use std::time::Instant;
 
 use dailies_agents::heuristics::{Heuristics, Thresholds};
 use dailies_agents::pty::PtyCommand;
-use dailies_agents::runner::{Activity, AgentRunner};
+use dailies_agents::runner::{Activity, TerminalRunner};
 use dailies_agents::{detect, hooks};
-use dailies_domain::agent::{
-    AgentDefinition, AgentExit, AgentKey, AgentState, SourcedState, StateSource,
-};
+use dailies_domain::agent::{AgentDefinition, AgentKey, AgentState, SourcedState, StateSource};
 use dailies_domain::events::{AgentChange, AgentEvent};
 use dailies_domain::naming::SessionRef;
 use dailies_domain::session::{SessionId, SetupState};
+use dailies_domain::terminal::{TERMINAL_VARIABLES, TerminalExit};
 use tracing::info;
 
 use crate::agent_states::{AgentStates, LaunchId};
@@ -32,10 +31,6 @@ use crate::proxy::auth::Token;
 use crate::proxy::control;
 use crate::store::{SessionAgent, SessionEntry, SessionRecord, SingleRow};
 use crate::view_models::SessionStatus;
-
-/// What an agent's terminal tells it about itself, on top of the host's variables.
-const TERMINAL_VARIABLES: [(&str, &str); 2] =
-    [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")];
 
 /// Starts the agent of the session `reference` names, and returns the session.
 pub(crate) async fn start(core: &Core, reference: &SessionRef) -> Result<SessionEntry, ApiError> {
@@ -153,7 +148,7 @@ async fn launch_in(
         dir: dir.to_owned(),
         env,
     };
-    let runner = AgentRunner::start(&command).map_err(|error| {
+    let runner = TerminalRunner::start(&command).map_err(|error| {
         ApiError::failed(format!("could not start the agent of {reference}"), &error)
     })?;
     if !agent.launched
@@ -187,7 +182,7 @@ fn follow_state(
     id: SessionId,
     launch_state: SourcedState,
     token: Option<Token>,
-    runner: AgentRunner,
+    runner: TerminalRunner,
 ) {
     let launch = core
         .agent_states
@@ -231,7 +226,7 @@ struct Following {
     reference: SessionRef,
     session: SessionId,
     launch: LaunchId,
-    runner: AgentRunner,
+    runner: TerminalRunner,
 }
 
 /// Follows a launch until its agent exits, guessing its state with `heuristics` when it has
@@ -253,7 +248,7 @@ async fn follow(following: Following, heuristics: Option<Heuristics>) {
 
 /// Feeds what the agent terminal sees to `heuristics`, and their guesses to the agent
 /// state, until the agent exits.
-async fn guess(following: &Following, mut heuristics: Heuristics) -> AgentExit {
+async fn guess(following: &Following, mut heuristics: Heuristics) -> TerminalExit {
     let Following {
         states,
         session,

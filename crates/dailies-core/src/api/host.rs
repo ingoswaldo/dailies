@@ -2,6 +2,7 @@
 
 use dailies_domain::session::SetupState;
 
+use super::sessions::terminals;
 use super::{ApiError, Core};
 use crate::store::SessionEntry;
 use crate::view_models::{QuitView, SessionView};
@@ -16,29 +17,32 @@ impl Core {
         let entries = self.store.run(|store| store.sessions()).await?;
         let environments = self.environments();
         let agents = self.agent_runners();
+        let shells = self.shells();
         let sessions = entries
             .iter()
             .filter_map(|entry| {
                 let record = match entry {
                     SessionEntry::Worktree(record) => record,
                     SessionEntry::Single(row) => {
-                        let agent = agents.get(&row.id);
-                        return agent.is_some_and(|agent| agent.exit().is_none()).then(|| {
-                            SessionView::single(row, agent, self.agent_states.state(row.id))
+                        let terminals = terminals(&agents, &shells, row.id);
+                        let is_agent_running =
+                            terminals.agent.is_some_and(|agent| agent.exit().is_none());
+                        return is_agent_running.then(|| {
+                            SessionView::single(row, terminals, self.agent_states.state(row.id))
                         });
                     }
                 };
                 let environment = environments
                     .get(&record.row.id)
                     .filter(|group| !group.is_empty());
-                let agent = agents.get(&record.row.id);
-                let is_agent_running = agent.is_some_and(|agent| agent.exit().is_none());
+                let terminals = terminals(&agents, &shells, record.row.id);
+                let is_agent_running = terminals.agent.is_some_and(|agent| agent.exit().is_none());
                 let is_creating = record.row.setup == SetupState::Creating;
                 (environment.is_some() || is_agent_running || is_creating).then(|| {
                     SessionView::new(
                         record,
                         environment,
-                        agent,
+                        terminals,
                         self.agent_states.state(record.row.id),
                         self.proxy_port,
                     )

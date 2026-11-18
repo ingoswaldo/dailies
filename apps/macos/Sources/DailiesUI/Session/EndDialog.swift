@@ -22,6 +22,10 @@ struct EndDialog: View {
                     text: Text(
                         session.hasAgentRunning
                             ? "Its agent stops and its terminal output is lost." : "Its agent isn't running."))
+                if session.hasShellRunning {
+                    ConfirmationLine(
+                        systemImage: "apple.terminal", text: Text("Its shell closes and its output is lost."))
+                }
                 ConfirmationLine(systemImage: "rectangle.portrait.and.arrow.right", text: Text("The session leaves Dailies."))
                 if let mainCheckout = session.mainCheckout {
                     ConfirmationLine(

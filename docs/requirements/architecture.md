@@ -450,7 +450,7 @@ Not needed for M0: `agents`, `herd`, `ffi`.
 | RV-5 | `git/github` |
 | RV-6 | `core/workflows/keep`, `git/merge`, `domain/policies/keep` |
 | RV-7 | `git/diff`, `core/workflows` (overlap check across sessions) |
-| TN-1 | `core/api/terminals` |
+| TN-1 | `core/api/terminals`, `core/workflows/shell`, `domain/shell`, `agents/runner` |
 | TN-2 | `core/events` → shell-native notifications |
 | NF-5 | `core/supervisor` (actor isolation) |
 | NF-6 | `domain/policies/destructive`, `store/ownership`, `git/status` |

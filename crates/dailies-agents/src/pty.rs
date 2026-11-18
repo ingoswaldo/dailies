@@ -1,5 +1,6 @@
-//! Starting an agent in a pseudo-terminal (AG-2), through `portable-pty`. The agent leads a
-//! session and a process group of its own, so stopping it also stops what it started.
+//! Starting a program in a pseudo-terminal, through `portable-pty`: a session's agent (AG-2)
+//! or its session shell (TN-1). The program leads a session and a process group of its own,
+//! so stopping it also stops what it started.
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -18,7 +19,7 @@ pub struct TerminalSize {
 }
 
 impl TerminalSize {
-    /// The size an agent terminal starts at, until a viewer resizes it.
+    /// The size a terminal starts at, until a viewer resizes it.
     pub const INITIAL: Self = Self {
         cols: 120,
         rows: 40,
@@ -68,20 +69,20 @@ pub(crate) struct Pty {
     pub(crate) pid: u32,
 }
 
-/// Why an agent terminal failed.
+/// Why a terminal failed.
 #[derive(Debug, thiserror::Error)]
 pub enum PtyError {
     #[error("could not open a pseudo-terminal")]
     Open(#[source] BoxError),
-    #[error("could not start the agent")]
+    #[error("could not start the program")]
     Spawn(#[source] BoxError),
-    #[error("the agent started without a process id")]
+    #[error("the program started without a process id")]
     NoPid,
     #[error("could not read the terminal")]
     Reader(#[source] BoxError),
     #[error("could not write to the terminal")]
     Writer(#[source] BoxError),
-    #[error("could not start a thread for the agent terminal")]
+    #[error("could not start a thread for the terminal")]
     Thread(#[source] io::Error),
     #[error("could not resize the terminal")]
     Resize(#[source] BoxError),
@@ -106,7 +107,7 @@ pub(crate) fn spawn(command: &PtyCommand, size: TerminalSize) -> Result<Pty, Pty
         .slave
         .spawn_command(builder)
         .map_err(|error| PtyError::Spawn(error.into()))?;
-    // Only the agent holds the terminal's other end now, so reading ends once it is gone.
+    // Only the program holds the terminal's other end now, so reading ends once it is gone.
     drop(pair.slave);
     let pid = child.process_id().ok_or(PtyError::NoPid)?;
     let reader = pair

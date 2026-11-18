@@ -130,6 +130,8 @@ pub struct SessionView {
     pub processes: Vec<ProcessView>,
     pub owned: Vec<OwnedView>,
     pub agent: Option<SessionAgentView>,
+    /// The session shell (TN-1): not started in this host run, running, or exited.
+    pub shell: TerminalRunView,
     /// Keep merged it, but couldn't remove all it chose to: keeping it again only cleans up.
     pub is_merged: bool,
     /// The session outcomes it offers now, in the order its screen shows them.
@@ -153,6 +155,7 @@ impl From<view_models::SessionView> for SessionView {
             processes: view.processes.into_iter().map(Into::into).collect(),
             owned: view.owned.into_iter().map(Into::into).collect(),
             agent: view.agent.map(Into::into),
+            shell: view.shell.into(),
             is_merged: view.is_merged,
             outcomes: view.outcomes.into_iter().map(Into::into).collect(),
         }
@@ -221,7 +224,7 @@ impl From<view_models::SessionModeView> for SessionMode {
 pub struct SessionAgentView {
     pub key: String,
     pub name: String,
-    pub run: AgentRunView,
+    pub run: TerminalRunView,
     pub state: Option<SourcedStateView>,
 }
 
@@ -290,17 +293,18 @@ impl From<view_models::StateSourceView> for StateSourceView {
     }
 }
 
-/// Whether a session's agent runs.
+/// Whether the program in one of a session's terminals runs: its agent, or its session
+/// shell.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
-pub enum AgentRunView {
+pub enum TerminalRunView {
     NotStarted,
     Running { pid: u32 },
     Exited { code: Option<i32>, status: String },
 }
 
-impl From<view_models::AgentRunView> for AgentRunView {
-    fn from(view: view_models::AgentRunView) -> Self {
-        use view_models::AgentRunView as Core;
+impl From<view_models::TerminalRunView> for TerminalRunView {
+    fn from(view: view_models::TerminalRunView) -> Self {
+        use view_models::TerminalRunView as Core;
         match view {
             Core::NotStarted => Self::NotStarted,
             Core::Running { pid } => Self::Running { pid },
@@ -781,6 +785,15 @@ pub enum EventView {
         session: String,
         state: Option<SourcedStateView>,
     },
+    ShellStarted {
+        session: String,
+        pid: u32,
+    },
+    ShellExited {
+        session: String,
+        code: Option<i32>,
+        status: String,
+    },
     SetupStepStarted {
         session: String,
         position: u32,
@@ -882,6 +895,16 @@ impl From<view_models::EventView> for EventView {
             Core::AgentStateChanged { session, state } => Self::AgentStateChanged {
                 session,
                 state: state.map(Into::into),
+            },
+            Core::ShellStarted { session, pid } => Self::ShellStarted { session, pid },
+            Core::ShellExited {
+                session,
+                code,
+                status,
+            } => Self::ShellExited {
+                session,
+                code,
+                status,
             },
             Core::SetupStepStarted {
                 session,

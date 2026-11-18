@@ -8,21 +8,22 @@ mod review;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use dailies_agents::runner::AgentRunner;
+use dailies_agents::runner::TerminalRunner;
 use dailies_domain::agent::{
-    AgentDefinition, AgentExit, AgentOrigin, AgentState, PromptArgument, SourcedState, StateSource,
-    built_ins,
+    AgentDefinition, AgentOrigin, AgentState, PromptArgument, SourcedState, StateSource, built_ins,
 };
 use dailies_domain::database::DbRef;
 use dailies_domain::environment::ProcessName;
 use dailies_domain::events::{
     AgentChange, AgentEvent, ChangesEvent, Event, ProcessChange, ProcessEvent, ProjectChange,
-    ProjectEvent, SessionChange, SessionEvent, SetupStepChange, SetupStepEvent,
+    ProjectEvent, SessionChange, SessionEvent, SetupStepChange, SetupStepEvent, ShellChange,
+    ShellEvent,
 };
 use dailies_domain::policies::destructive::{Commit, Listing, Loss};
 use dailies_domain::policies::outcomes::{self, OfferedOutcome, SessionOutcome};
 use dailies_domain::session::{self, OwnedResource, ResourceKind, SetupState};
 use dailies_domain::session_url::SessionHost;
+use dailies_domain::terminal::TerminalExit;
 use serde::{Deserialize, Serialize};
 
 use crate::procs::{Crash, LineSource, LogLine, ProcessGroup, ProcessState};
@@ -64,6 +65,9 @@ pub struct SessionView {
     /// The session's agent, if it has one; a single session always has one.
     #[serde(default)]
     pub agent: Option<SessionAgentView>,
+    /// The session shell (TN-1): not started in this host run, running, or exited.
+    #[serde(default)]
+    pub shell: TerminalRunView,
     /// Keep merged the worktree session's branch, but couldn't remove all it chose to:
     /// keeping it again only retries the clean-up.
     #[serde(default)]
@@ -122,6 +126,14 @@ fn offered_outcomes(session: outcomes::Session) -> Vec<OfferedOutcomeView> {
         .into_iter()
         .map(OfferedOutcomeView::from)
         .collect()
+}
+
+/// The programs that ran last in a session's terminals, for its view: its agent and its
+/// session shell, if they ran in this host run.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Terminals<'a> {
+    pub(crate) agent: Option<&'a TerminalRunner>,
+    pub(crate) shell: Option<&'a TerminalRunner>,
 }
 
 /// The two kinds of session (SE-3).
@@ -258,12 +270,12 @@ pub struct BaseBranchView {
 
 impl SessionView {
     /// The view of `record`, whose processes run in `environment` when its environment is
-    /// up and whose agent ran last in `agent`, in `agent_state`, served by a proxy on
-    /// `proxy_port`.
+    /// up, whose agent and session shell ran last in `terminals`, with the agent in
+    /// `agent_state`, served by a proxy on `proxy_port`.
     pub(crate) fn new(
         record: &SessionRecord,
         environment: Option<&ProcessGroup>,
-        agent: Option<&AgentRunner>,
+        terminals: Terminals<'_>,
         agent_state: Option<SourcedState>,
         proxy_port: u16,
     ) -> Self {
@@ -298,10 +310,10 @@ impl SessionView {
             url,
             processes: process_views(ports, order, environment),
             owned: owned.iter().map(OwnedView::from).collect(),
-            agent: row
-                .agent
-                .as_ref()
-                .map(|session_agent| SessionAgentView::new(session_agent, agent, agent_state)),
+            agent: row.agent.as_ref().map(|session_agent| {
+                SessionAgentView::new(session_agent, terminals.agent, agent_state)
+            }),
+            shell: TerminalRunView::of(terminals.shell),
             is_merged: row.merged.is_some(),
             outcomes: offered_outcomes(outcomes::Session::Worktree {
                 status: domain_status,
@@ -310,11 +322,11 @@ impl SessionView {
         }
     }
 
-    /// The view of the single session `row`, whose agent ran last in `agent`, in
-    /// `agent_state`.
+    /// The view of the single session `row`, whose agent and session shell ran last in
+    /// `terminals`, with the agent in `agent_state`.
     pub(crate) fn single(
         row: &SingleRow,
-        agent: Option<&AgentRunner>,
+        terminals: Terminals<'_>,
         agent_state: Option<SourcedState>,
     ) -> Self {
         Self {
@@ -331,7 +343,12 @@ impl SessionView {
             url: None,
             processes: Vec::new(),
             owned: Vec::new(),
-            agent: Some(SessionAgentView::new(&row.agent, agent, agent_state)),
+            agent: Some(SessionAgentView::new(
+                &row.agent,
+                terminals.agent,
+                agent_state,
+            )),
+            shell: TerminalRunView::of(terminals.shell),
             is_merged: false,
             outcomes: offered_outcomes(outcomes::Session::Single),
         }
@@ -425,7 +442,7 @@ pub struct SessionAgentView {
     pub key: String,
     /// The agent definition's name, or its key once the definition was removed.
     pub name: String,
-    pub run: AgentRunView,
+    pub run: TerminalRunView,
     /// What the agent is doing (AG-5): while it runs, and after it exited on its own.
     /// `None` when it never started, or Dailies stopped it.
     #[serde(default)]
@@ -435,7 +452,7 @@ pub struct SessionAgentView {
 impl SessionAgentView {
     fn new(
         agent: &SessionAgent,
-        runner: Option<&AgentRunner>,
+        runner: Option<&TerminalRunner>,
         state: Option<SourcedState>,
     ) -> Self {
         let name = agent.custom_name.clone().unwrap_or_else(|| {
@@ -444,13 +461,7 @@ impl SessionAgentView {
                 .find(|built_in| built_in.key == agent.key)
                 .map_or_else(|| agent.key.to_string(), |built_in| built_in.name)
         });
-        let run = match runner {
-            None => AgentRunView::NotStarted,
-            Some(runner) => match runner.exit() {
-                None => AgentRunView::Running { pid: runner.pid() },
-                Some(exit) => AgentRunView::exited(&exit),
-            },
-        };
+        let run = TerminalRunView::of(runner);
         Self {
             key: agent.key.to_string(),
             name,
@@ -526,11 +537,14 @@ pub enum StateSourceView {
     Guess,
 }
 
-/// Whether a session's agent runs.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Whether the program in one of a session's terminals runs: its agent, or its session
+/// shell.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
-pub enum AgentRunView {
-    /// It hasn't started since the session's environment last started, or the host did.
+pub enum TerminalRunView {
+    /// It hasn't started in this host run. An agent also counts as not started again once
+    /// its session's environment restarts.
+    #[default]
     NotStarted,
     Running {
         pid: u32,
@@ -543,8 +557,19 @@ pub enum AgentRunView {
     },
 }
 
-impl AgentRunView {
-    fn exited(exit: &AgentExit) -> Self {
+impl TerminalRunView {
+    /// The view of the program that ran last in `runner`, if one did.
+    fn of(runner: Option<&TerminalRunner>) -> Self {
+        match runner {
+            None => Self::NotStarted,
+            Some(runner) => match runner.exit() {
+                None => Self::Running { pid: runner.pid() },
+                Some(exit) => Self::exited(&exit),
+            },
+        }
+    }
+
+    fn exited(exit: &TerminalExit) -> Self {
         Self::Exited {
             code: exit.code,
             status: exit.to_string(),
@@ -785,6 +810,15 @@ pub enum EventView {
         session: String,
         state: Option<SourcedStateView>,
     },
+    /// The session shell of `session` started.
+    ShellStarted { session: String, pid: u32 },
+    /// The session shell of `session` exited, on its own or because Dailies ended it.
+    /// `code` is `None` when a signal killed it; `status` says how it ended.
+    ShellExited {
+        session: String,
+        code: Option<i32>,
+        status: String,
+    },
     /// A setup step of the worktree session `session` started, while it is `creating`.
     /// `position` counts the session's steps from 0.
     SetupStepStarted {
@@ -900,6 +934,17 @@ impl From<Event> for EventView {
                     AgentChange::StateChanged(state) => Self::AgentStateChanged {
                         session,
                         state: state.map(SourcedStateView::from),
+                    },
+                }
+            }
+            Event::Shell(ShellEvent { session, change }) => {
+                let session = session.to_string();
+                match change {
+                    ShellChange::Started { pid } => Self::ShellStarted { session, pid },
+                    ShellChange::Exited(exit) => Self::ShellExited {
+                        session,
+                        code: exit.code,
+                        status: exit.to_string(),
                     },
                 }
             }
@@ -1032,7 +1077,7 @@ pub struct ActiveSingleView {
 
 impl ActiveSingleView {
     /// The single session `row`, whose agent ran last in `agent`.
-    pub(crate) fn new(row: &SingleRow, agent: Option<&AgentRunner>) -> Self {
+    pub(crate) fn new(row: &SingleRow, agent: Option<&TerminalRunner>) -> Self {
         let agent = SessionAgentView::new(&row.agent, agent, None);
         Self {
             session: row.reference().to_string(),

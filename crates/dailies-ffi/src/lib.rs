@@ -27,21 +27,22 @@ use tokio::task::AbortHandle;
 pub use listener::{EventListener, Subscription};
 pub use log_stream::{LogListener, LogStream};
 pub use records::{
-    ActiveSingleView, AddedProjectView, AgentRunView, AgentStateView, AgentView, BaseBranchView,
-    BeforeDelete, BranchCheckView, BranchCommitView, BranchOutcome, ChangedFileView, ChangesKind,
-    ChangesView, CleanupItemView, ColourFamily, CommitListingView, CommitView, CommittedView,
-    ConfigFileView, CoreError, CutView, DatabaseEngine, DatabaseMode, DatabasePreviewView,
-    DatabaseView, DiffLineKind, DiffLineView, DiffView, EndedView, EnvValueView, EnvValuesView,
-    EnvironmentView, ErrorKind, EventView, FileKind, FileListingView, FindingView, HostError,
-    HunkView, KeepCheckView, KeepChoices, KeepConflictView, KeepOutcomeView, KeptView, LeftView,
-    LogLineView, LogSource, LossView, LossesView, MainCheckoutView, MergePlace, NeedsInputView,
-    OfferedOutcome, OverviewView, OwnedView, PreconditionKind, PreconditionView, ProcessState,
-    ProcessView, ProjectChoices, ProjectOverviewView, ProjectPreviewView, ProjectView, QuitView,
+    ActiveSingleView, AddedProjectView, AgentStateView, AgentView, BaseBranchView, BeforeDelete,
+    BranchCheckView, BranchCommitView, BranchOutcome, ChangedFileView, ChangesKind, ChangesView,
+    CleanupItemView, ColourFamily, CommitListingView, CommitView, CommittedView, ConfigFileView,
+    CoreError, CutView, DatabaseEngine, DatabaseMode, DatabasePreviewView, DatabaseView,
+    DiffLineKind, DiffLineView, DiffView, EndedView, EnvValueView, EnvValuesView, EnvironmentView,
+    ErrorKind, EventView, FileKind, FileListingView, FindingView, HostError, HunkView,
+    KeepCheckView, KeepChoices, KeepConflictView, KeepOutcomeView, KeptView, LeftView, LogLineView,
+    LogSource, LossView, LossesView, MainCheckoutView, MergePlace, NeedsInputView, OfferedOutcome,
+    OverviewView, OwnedView, PreconditionKind, PreconditionView, ProcessState, ProcessView,
+    ProjectChoices, ProjectOverviewView, ProjectPreviewView, ProjectView, QuitView,
     RebaseRequestView, ReminderCommandView, ReminderView, RowStateView, SessionAgentView,
     SessionChoices, SessionOutcome, SessionPreviewView, SessionRowView, SessionStatus, SessionView,
     SetupStepOutcome, SetupStepView, SourcedStateView, SplitRowView, StagingState, StateSourceView,
+    TerminalRunView,
 };
-pub use terminal_stream::{TerminalListener, TerminalStream};
+pub use terminal_stream::{TerminalKind, TerminalListener, TerminalStream};
 
 uniffi::setup_scaffolding!();
 
@@ -329,6 +330,21 @@ impl DailiesCore {
         core_call!(self, |core| Ok(core.stop_agent(&session).await?.into()))
     }
 
+    /// Starts the session shell of `session` in its checkout, unless it runs already.
+    pub async fn start_shell(&self, session: String) -> Result<SessionView, CoreError> {
+        core_call!(self, |core| Ok(core.start_shell(&session).await?.into()))
+    }
+
+    /// Ends the session shell of `session`, if it runs, and starts a fresh one.
+    pub async fn new_shell(&self, session: String) -> Result<SessionView, CoreError> {
+        core_call!(self, |core| Ok(core.new_shell(&session).await?.into()))
+    }
+
+    /// Ends the session shell of `session`, if it runs; its output stays.
+    pub async fn end_shell(&self, session: String) -> Result<SessionView, CoreError> {
+        core_call!(self, |core| Ok(core.end_shell(&session).await?.into()))
+    }
+
     /// Everything the Environment tab shows of `session`. It can hold credentials: never
     /// log it.
     pub async fn environment(&self, session: String) -> Result<EnvironmentView, CoreError> {
@@ -542,16 +558,21 @@ impl DailiesCore {
         Ok(Arc::new(stream))
     }
 
-    /// Attaches `listener` to the agent terminal of `session`: it gets the output kept so
-    /// far, then the live output, then the agent's exit.
+    /// Attaches `listener` to the terminal `kind` of `session`, its agent's or its session
+    /// shell's: it gets the output kept so far, then the live output, then its program's
+    /// exit.
     pub async fn attach_terminal(
         &self,
         session: String,
+        kind: TerminalKind,
         listener: Arc<dyn TerminalListener>,
     ) -> Result<Arc<TerminalStream>, CoreError> {
         let shared = Arc::clone(&self.shared);
         let stream = core_call!(self, |core| {
-            let stream = terminal_stream::forward(core.attach_terminal(&session).await?, listener);
+            let stream = terminal_stream::forward(
+                core.attach_terminal(&session, kind.into()).await?,
+                listener,
+            );
             track(&shared, stream.task.clone());
             Ok::<_, CoreError>(stream)
         })?;
@@ -588,7 +609,12 @@ fn track(shared: &Shared, task: AbortHandle) {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
     use std::os::unix::process::ExitStatusExt;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::sync::mpsc;
     use std::time::Duration;
 
     use nix::sys::signal::{Signal, kill};
@@ -719,5 +745,146 @@ mod tests {
         for subscription in subscriptions.iter().flatten() {
             assert!(ended(&subscription.task).await);
         }
+    }
+
+    /// Writes an executable script `name` holding `body` to `folder`, and returns its path.
+    fn script(folder: &Path, name: &str, body: &str) -> PathBuf {
+        let path = folder.join(name);
+        fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    /// Runs git in `repo` without the user's or system's config.
+    fn git(repo: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .current_dir(repo)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args(["-c", "user.name=Dailies Tests"])
+            .args(["-c", "user.email=tests@dailies.invalid"])
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?} failed");
+    }
+
+    /// Sends what a terminal listener receives down a channel: output, or `Err` with the
+    /// exit code.
+    struct ForwardTerminal(mpsc::Sender<Result<Vec<u8>, Option<i32>>>);
+
+    impl TerminalListener for ForwardTerminal {
+        fn on_output(&self, bytes: Vec<u8>) {
+            let _ = self.0.send(Ok(bytes));
+        }
+
+        fn on_exit(&self, code: Option<i32>) {
+            let _ = self.0.send(Err(code));
+        }
+    }
+
+    /// The output `received` holds once it has `wanted`, for up to ten seconds.
+    fn receive_until(
+        received: &mpsc::Receiver<Result<Vec<u8>, Option<i32>>>,
+        wanted: &str,
+    ) -> String {
+        let mut output = Vec::new();
+        while !String::from_utf8_lossy(&output).contains(wanted) {
+            match received.recv_timeout(Duration::from_secs(10)).unwrap() {
+                Ok(bytes) => output.extend(bytes),
+                Err(code) => panic!("exited ({code:?}) before {wanted:?}"),
+            }
+        }
+        String::from_utf8_lossy(&output).into_owned()
+    }
+
+    /// The exit code `received` gets, after any output, within ten seconds.
+    fn receive_exit(received: &mpsc::Receiver<Result<Vec<u8>, Option<i32>>>) -> Option<i32> {
+        loop {
+            if let Err(code) = received.recv_timeout(Duration::from_secs(10)).unwrap() {
+                return code;
+            }
+        }
+    }
+
+    /// The host is started here rather than through [`DailiesHost::start`], whose login
+    /// shell is the user's: this one's sets `$SHELL` to a fake shell.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_terminal_listener_receives_the_session_shells_output_and_its_exit() {
+        let dir = TempDir::new().unwrap();
+        let shell = script(
+            dir.path(),
+            "fake-shell",
+            "printf 'hello from %s\\n' \"$1\"\nread line\nexit 5\n",
+        );
+        let login = script(
+            dir.path(),
+            "login-shell",
+            &format!(
+                "export SHELL='{}'\nshift\nexec /bin/sh \"$@\"\n",
+                shell.display()
+            ),
+        );
+        let repo = dir.path().join("worker");
+        fs::create_dir_all(&repo).unwrap();
+        fs::write(
+            repo.join(".dailies.toml"),
+            "[processes]\nworker = \"exec sleep 60\"\n",
+        )
+        .unwrap();
+        git(&repo, &["init", "--quiet", "--initial-branch=main"]);
+        git(&repo, &["add", "--all"]);
+        git(&repo, &["commit", "--quiet", "--message", "initial commit"]);
+        let options = HostOptions {
+            home: Some(DailiesHome::new(dir.path().join("home"))),
+            proxy_port: 0,
+            http_port: 0,
+            login_shell: Some(LoginShell::new(login)),
+        };
+        let started = on_runtime(Host::start(options)).await.unwrap().unwrap();
+        let host = DailiesHost {
+            shared: Arc::new(Shared {
+                host: RwLock::new(Some(started)),
+                listeners: Mutex::default(),
+            }),
+        };
+        let core = host.core();
+        core.add_project(repo.display().to_string(), ProjectChoices::default())
+            .await
+            .unwrap();
+        core.create_session(
+            "worker".to_owned(),
+            "feat-x".to_owned(),
+            SessionChoices::default(),
+        )
+        .await
+        .unwrap();
+        core.start_shell("worker/feat-x".to_owned()).await.unwrap();
+        let (sender, received) = mpsc::channel();
+
+        let terminal = core
+            .attach_terminal(
+                "worker/feat-x".to_owned(),
+                TerminalKind::Shell,
+                Arc::new(ForwardTerminal(sender)),
+            )
+            .await
+            .unwrap();
+
+        let (received, output) = tokio::task::spawn_blocking(move || {
+            let output = receive_until(&received, "hello from -l");
+            (received, output)
+        })
+        .await
+        .unwrap();
+        assert!(output.contains("hello from -l"), "{output}");
+        terminal.resize(100, 30).unwrap();
+        terminal.write(b"bye\r".to_vec()).await.unwrap();
+        let exit = tokio::task::spawn_blocking(move || receive_exit(&received))
+            .await
+            .unwrap();
+        assert_eq!(exit, Some(5));
+        terminal.detach();
+        host.shutdown().await.unwrap();
     }
 }

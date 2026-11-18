@@ -1,17 +1,28 @@
-//! A session's agent and its agent terminal (SE-10, AG-2): starting and stopping the agent,
-//! viewers that read the terminal's output, type into it and resize it, and the hook events
-//! that report the agent's state (AG-5). Viewers are for shells in the host's process
-//! only; the control endpoint serves start and stop, and the agent's hooks.
+//! A session's terminals: its agent's agent terminal (SE-10, AG-2) and its session shell
+//! (TN-1). Starting and stopping the agent, opening and ending the shell, viewers that read
+//! a terminal's output, type into it and resize it, and the hook events that report the
+//! agent's state (AG-5). Viewers and the session shell are for shells in the host's
+//! process only; the control endpoint serves the agent's start and stop, and its hooks.
 
 use dailies_agents::hooks;
 use dailies_agents::pty::TerminalSize;
-use dailies_agents::runner::{AgentRunner, TerminalChunk, Viewer};
+use dailies_agents::runner::{TerminalChunk, TerminalRunner, Viewer};
 use dailies_domain::naming::SessionRef;
 
 use super::{ApiError, Core, ErrorKind, parse};
 use crate::agent_states::HookLaunch;
 use crate::view_models::{SessionView, TerminalOutputView};
 use crate::workflows::agent;
+use crate::workflows::shell::{self, Opening};
+
+/// One of a session's terminals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalKind {
+    /// The agent terminal, where its agent runs.
+    Agent,
+    /// The session shell.
+    Shell,
+}
 
 impl Core {
     /// Starts the agent of the session `reference` (`<project>/<slug>`) names, with its
@@ -51,18 +62,60 @@ impl Core {
         Ok(self.entry_view(&entry))
     }
 
-    /// A new viewer of the agent terminal of the session `reference` names: its output so
-    /// far, then its live output, then the agent's exit. Refused when its agent hasn't
-    /// started since the session's environment last started.
-    pub async fn attach_terminal(&self, reference: &str) -> Result<Terminal, ApiError> {
+    /// Starts the session shell of the session `reference` names, in its checkout, unless
+    /// it runs already, which changes nothing. A shell that exited is replaced by a fresh
+    /// one, with an empty scrollback. Refused while a worktree session is being set up,
+    /// when it is broken, and when its checkout folder is missing.
+    pub async fn start_shell(&self, reference: &str) -> Result<SessionView, ApiError> {
+        let reference: SessionRef = parse(reference)?;
+        let entry = shell::open(self, &reference, Opening::KeepRunning).await?;
+        Ok(self.entry_view(&entry))
+    }
+
+    /// Ends the session shell of the session `reference` names, if it runs, then starts a
+    /// fresh one with an empty scrollback. Refused as [`start_shell`](Self::start_shell)
+    /// is, and then the running shell is left as it is.
+    pub async fn new_shell(&self, reference: &str) -> Result<SessionView, ApiError> {
+        let reference: SessionRef = parse(reference)?;
+        let entry = shell::open(self, &reference, Opening::Fresh).await?;
+        Ok(self.entry_view(&entry))
+    }
+
+    /// Ends the session shell of the session `reference` names and everything it started:
+    /// SIGHUP, then SIGKILL after a grace period. Its output stays. Ending a shell that
+    /// isn't running changes nothing.
+    pub async fn end_shell(&self, reference: &str) -> Result<SessionView, ApiError> {
         let reference: SessionRef = parse(reference)?;
         let entry = self.entry(&reference).await?;
-        let runner = self.agent_runners().get(&entry.id()).cloned();
+        self.end_shell_of(entry.id()).await;
+        Ok(self.entry_view(&entry))
+    }
+
+    /// A new viewer of the terminal `kind` of the session `reference` names: its output so
+    /// far, then its live output, then its program's exit. Refused when its agent hasn't
+    /// started since the session's environment last started, or its shell since the host
+    /// did.
+    pub async fn attach_terminal(
+        &self,
+        reference: &str,
+        kind: TerminalKind,
+    ) -> Result<Terminal, ApiError> {
+        let reference: SessionRef = parse(reference)?;
+        let entry = self.entry(&reference).await?;
+        let runner = match kind {
+            TerminalKind::Agent => self.agent_runners().get(&entry.id()).cloned(),
+            TerminalKind::Shell => self
+                .shells()
+                .get(&entry.id())
+                .map(|shell| shell.runner().clone()),
+        };
         let Some(runner) = runner else {
-            return Err(ApiError::conflict(if entry.agent().is_none() {
-                format!("{reference} has no agent")
-            } else {
-                format!("the agent of {reference} hasn't started")
+            return Err(ApiError::conflict(match kind {
+                TerminalKind::Agent if entry.agent().is_none() => {
+                    format!("{reference} has no agent")
+                }
+                TerminalKind::Agent => format!("the agent of {reference} hasn't started"),
+                TerminalKind::Shell => format!("the shell of {reference} hasn't started"),
             }));
         };
         Ok(Terminal {
@@ -104,7 +157,7 @@ impl Core {
     }
 }
 
-/// One viewer of an agent terminal. Dropping it detaches.
+/// One viewer of a session's terminal. Dropping it detaches.
 #[derive(Debug)]
 pub struct Terminal {
     viewer: Viewer,
@@ -112,7 +165,7 @@ pub struct Terminal {
 }
 
 impl Terminal {
-    /// The next output, or the agent's exit. The first is the output kept so far, unless
+    /// The next output, or its program's exit. The first is the output kept so far, unless
     /// there is none. A viewer that fell far behind is sent a terminal reset and the kept
     /// output again. `None` after the exit.
     pub async fn next(&mut self) -> Option<TerminalOutputView> {
@@ -131,14 +184,14 @@ impl Terminal {
     }
 }
 
-/// Types into an agent terminal and resizes it.
+/// Types into a session's terminal and resizes it.
 #[derive(Debug, Clone)]
 pub struct TerminalInput {
-    runner: AgentRunner,
+    runner: TerminalRunner,
 }
 
 impl TerminalInput {
-    /// Sends `bytes` to the agent as typed input. Fails once the agent has exited.
+    /// Sends `bytes` to the terminal's program as typed input. Fails once it has exited.
     pub async fn write(&self, bytes: &[u8]) -> Result<(), ApiError> {
         self.runner
             .write(bytes.to_vec())
@@ -155,6 +208,6 @@ impl TerminalInput {
         }
         self.runner
             .resize(TerminalSize { cols, rows })
-            .map_err(|error| ApiError::failed("could not resize the agent terminal", &error))
+            .map_err(|error| ApiError::failed("could not resize the terminal", &error))
     }
 }

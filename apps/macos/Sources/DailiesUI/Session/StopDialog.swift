@@ -23,6 +23,9 @@ struct StopDialog: View {
                         systemImage: "terminal",
                         text: Text("Its agent, \(agent.name), and its terminal output is lost"))
                 }
+                if session.hasShellRunning {
+                    ConfirmationLine(systemImage: "apple.terminal", text: Text("Its shell, and anything running in it"))
+                }
                 ConfirmationLine(systemImage: "gearshape.2", text: processes)
                 if let url = session.url {
                     ConfirmationLine(

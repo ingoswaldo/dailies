@@ -4,12 +4,13 @@ import DailiesModel
 import Foundation
 import SwiftTerm
 
-/// One session's agent terminal in a SwiftTerm view, kept for as long as the app runs so
-/// switching sessions is instant. What it shows comes from the core, which keeps the
-/// agent's output: attaching sends what was kept, then the live output.
+/// One of a session's terminals, its agent's or its shell's, in a SwiftTerm view, kept for as
+/// long as the app runs so switching sessions is instant. What it shows comes from the core,
+/// which keeps the program's output: attaching sends what was kept, then the live output.
 @MainActor
-final class AgentTerminal {
+final class SessionTerminal {
     let session: String
+    let kind: TerminalKind
     let view: TerminalView
     private let model: HostModel
     private let delegate: TerminalDelegate
@@ -18,10 +19,11 @@ final class AgentTerminal {
     private var attaches = 0
     private let typed: AsyncStream<Data>.Continuation
 
-    init(session: String, model: HostModel) {
+    init(session: String, kind: TerminalKind, model: HostModel) {
         self.session = session
+        self.kind = kind
         self.model = model
-        view = AgentTerminalView()
+        view = SessionTerminalView()
         let (typed, continuation) = AsyncStream<Data>.makeStream()
         self.typed = continuation
         delegate = TerminalDelegate(typed: continuation)
@@ -29,22 +31,22 @@ final class AgentTerminal {
         delegate.resized = { [weak self] cols, rows in
             Task { @MainActor in self?.resize(cols: cols, rows: rows) }
         }
-        // One writer, so keystrokes reach the agent in the order they were typed.
+        // One writer, so keystrokes reach the program in the order they were typed.
         Task { @MainActor [weak self] in
             for await bytes in typed {
                 guard let stream = self?.stream else { continue }
                 do {
                     try await stream.write(bytes: bytes)
                 } catch {
-                    NSLog("Dailies: could not type into the agent terminal: %@", String(describing: error))
+                    NSLog("Dailies: could not type into a terminal: %@", String(describing: error))
                 }
             }
         }
     }
 
-    /// Attaches to the agent's terminal again, as when its agent (re)starts: the view is
-    /// reset, then shows what the core kept and what comes next. Fails quietly when the
-    /// agent hasn't started; the Agent tab says so.
+    /// Attaches to the terminal again, as when its program (re)starts: the view is reset,
+    /// then shows what the core kept and what comes next. Fails quietly when the program
+    /// hasn't started; the Agent tab says so.
     func attach() async {
         stream?.detach()
         stream = nil
@@ -57,7 +59,7 @@ final class AgentTerminal {
                 guard let self, self.attaches == attach else { return }
                 self.view.feed(byteArray: bytes[...])
             }
-            let attached = try await model.attachTerminal(of: session, listener: listener)
+            let attached = try await model.attachTerminal(of: session, kind: kind, listener: listener)
             guard attaches == attach else {
                 attached.detach()
                 return
@@ -66,7 +68,7 @@ final class AgentTerminal {
             let terminal = view.getTerminal()
             resize(cols: terminal.cols, rows: terminal.rows)
         } catch {
-            NSLog("Dailies: no agent terminal for %@: %@", session, String(describing: error))
+            NSLog("Dailies: no %@ terminal for %@: %@", kind.name, session, String(describing: error))
         }
     }
 
@@ -83,12 +85,12 @@ final class AgentTerminal {
         do {
             try stream.resize(cols: cols, rows: rows)
         } catch {
-            NSLog("Dailies: could not resize the agent terminal: %@", String(describing: error))
+            NSLog("Dailies: could not resize a terminal: %@", String(describing: error))
         }
     }
 }
 
-/// Hands the agent terminal's output to `show`, on the main thread in the order it came.
+/// Hands a terminal's output to `show`, on the main thread in the order it came.
 final class TerminalForwarder: TerminalListener {
     private let show: @MainActor @Sendable ([UInt8]) -> Void
 
@@ -107,7 +109,7 @@ final class TerminalForwarder: TerminalListener {
     func onExit(code: Int32?) {}
 }
 
-/// What the terminal view reports: typed input goes to the agent, a new size to the
+/// What the terminal view reports: typed input goes to the program, a new size to the
 /// terminal. Called on the main thread.
 final class TerminalDelegate: TerminalViewDelegate {
     private let typed: AsyncStream<Data>.Continuation
@@ -129,4 +131,14 @@ final class TerminalDelegate: TerminalViewDelegate {
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
     func scrolled(source: TerminalView, position: Double) {}
     func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
+}
+
+extension TerminalKind {
+    /// `agent` or `shell`, for the logs.
+    fileprivate var name: String {
+        switch self {
+        case .agent: "agent"
+        case .shell: "shell"
+        }
+    }
 }

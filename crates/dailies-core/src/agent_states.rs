@@ -10,10 +10,11 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use dailies_domain::agent::{AgentExit, AgentState, SourcedState};
+use dailies_domain::agent::{AgentState, SourcedState};
 use dailies_domain::events::{AgentChange, AgentEvent};
 use dailies_domain::naming::SessionRef;
 use dailies_domain::session::SessionId;
+use dailies_domain::terminal::TerminalExit;
 
 use crate::events::EventBus;
 use crate::proxy::auth::Token;
@@ -107,7 +108,7 @@ impl AgentStates {
     /// The agent of `launch` exited on its own: it is done or in error, and its hook token
     /// is refused from now on. Nothing changes when Dailies stopped it, or it launched
     /// again since.
-    pub(crate) fn exited(&self, id: SessionId, launch: LaunchId, exit: &AgentExit) {
+    pub(crate) fn exited(&self, id: SessionId, launch: LaunchId, exit: &TerminalExit) {
         if let Some(current) = self.lock().by_session.get_mut(&id)
             && current.id == launch
         {

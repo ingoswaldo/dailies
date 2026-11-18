@@ -19,3 +19,5 @@ pub mod policies;
 pub mod project;
 pub mod session;
 pub mod session_url;
+pub mod shell;
+pub mod terminal;
