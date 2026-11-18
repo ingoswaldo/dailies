@@ -12,7 +12,7 @@ use dailies_core::api::{ProjectChoices, SessionChoices};
 use std::time::Duration;
 
 use dailies_core::host::{Host, HostOptions};
-use dailies_core::view_models::{SessionStatus, SessionView};
+use dailies_core::view_models::{SessionOutcomeView, SessionStatus, SessionView};
 use support::{TestHost, commit_config, pid_of};
 
 /// How to run a host on `home` whose proxy port is `proxy_port`, so the session URLs of
@@ -131,6 +131,43 @@ async fn stopping_a_session_stops_its_processes_and_keeps_everything_else() {
         host.core().session("stop/feat-x").await.unwrap(),
         stopped,
         "the session is still there, stopped"
+    );
+}
+
+/// The outcomes `session` offers, each with whether it can be chosen now.
+fn outcomes(session: &SessionView) -> Vec<(SessionOutcomeView, bool)> {
+    session
+        .outcomes
+        .iter()
+        .map(|offered| (offered.outcome, offered.disabled.is_none()))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_running_session_offers_stop_and_a_stopped_one_start_besides_keep_and_cut() {
+    use SessionOutcomeView::{Cut, Keep, Start, Stop};
+    let host = TestHost::start().await;
+    worker_project(&host, "offers").await;
+    let created = host
+        .core()
+        .create_session("offers", "feat-x", &SessionChoices::default())
+        .await
+        .unwrap();
+
+    let stopped = host.core().stop_session("offers/feat-x").await.unwrap();
+
+    assert_eq!(
+        outcomes(&created),
+        [(Keep, true), (Stop, true), (Cut, true)]
+    );
+    assert_eq!(
+        outcomes(&stopped),
+        [(Keep, true), (Start, true), (Cut, true)]
+    );
+    assert_eq!(
+        host.core().sessions().await.unwrap()[0].outcomes,
+        stopped.outcomes,
+        "every session lists them"
     );
 }
 
