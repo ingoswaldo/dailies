@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::{AgentRunView, AgentStateView, SessionStatus, SourcedStateView, StateSourceView};
+use super::{AgentStateView, SessionStatus, SourcedStateView, StateSourceView, TerminalRunView};
 
 /// Every project with its main checkout and sessions, and the sessions whose agent needs
 /// input.
@@ -105,14 +105,14 @@ impl RowStateView {
 
     /// The row state of a single session, which has no session status, whose agent is in
     /// `run` and in `agent_state`: the agent state, then whether the agent runs.
-    pub fn single(run: &AgentRunView, agent_state: Option<&SourcedStateView>) -> Self {
+    pub fn single(run: &TerminalRunView, agent_state: Option<&SourcedStateView>) -> Self {
         if let Some(sourced) = agent_state {
             return Self::agent_state(sourced);
         }
         let (label, colour) = match run {
-            AgentRunView::Running { .. } => ("Running", ColourFamily::Green),
-            AgentRunView::Exited { .. } => ("Agent exited", ColourFamily::Grey),
-            AgentRunView::NotStarted => ("Agent not started", ColourFamily::Grey),
+            TerminalRunView::Running { .. } => ("Running", ColourFamily::Green),
+            TerminalRunView::Exited { .. } => ("Agent exited", ColourFamily::Grey),
+            TerminalRunView::NotStarted => ("Agent not started", ColourFamily::Grey),
         };
         Self {
             label: label.to_owned(),
@@ -173,7 +173,7 @@ pub struct NeedsInputView {
 mod tests {
     use super::*;
     use crate::view_models::{
-        AgentRunView, AgentStateView, SessionStatus, SourcedStateView, StateSourceView,
+        AgentStateView, SessionStatus, SourcedStateView, StateSourceView, TerminalRunView,
     };
 
     fn hooks(state: AgentStateView) -> SourcedStateView {
@@ -285,8 +285,8 @@ mod tests {
         );
     }
 
-    fn exited() -> AgentRunView {
-        AgentRunView::Exited {
+    fn exited() -> TerminalRunView {
+        TerminalRunView::Exited {
             code: Some(0),
             status: "exit code 0".to_owned(),
         }
@@ -296,12 +296,12 @@ mod tests {
     fn a_single_session_without_an_agent_state_shows_whether_its_agent_runs() {
         for (run, expected) in [
             (
-                AgentRunView::Running { pid: 42 },
+                TerminalRunView::Running { pid: 42 },
                 row("Running", ColourFamily::Green),
             ),
             (exited(), row("Agent exited", ColourFamily::Grey)),
             (
-                AgentRunView::NotStarted,
+                TerminalRunView::NotStarted,
                 row("Agent not started", ColourFamily::Grey),
             ),
         ] {
@@ -321,7 +321,7 @@ mod tests {
             (AgentStateView::Error, row("Agent error", ColourFamily::Red)),
         ] {
             assert_eq!(
-                RowStateView::single(&AgentRunView::Running { pid: 42 }, Some(&hooks(state))),
+                RowStateView::single(&TerminalRunView::Running { pid: 42 }, Some(&hooks(state))),
                 expected,
                 "{state:?}"
             );

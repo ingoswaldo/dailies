@@ -8,10 +8,9 @@ mod review;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use dailies_agents::runner::AgentRunner;
+use dailies_agents::runner::TerminalRunner;
 use dailies_domain::agent::{
-    AgentDefinition, AgentExit, AgentOrigin, AgentState, PromptArgument, SourcedState, StateSource,
-    built_ins,
+    AgentDefinition, AgentOrigin, AgentState, PromptArgument, SourcedState, StateSource, built_ins,
 };
 use dailies_domain::database::DbRef;
 use dailies_domain::environment::ProcessName;
@@ -23,6 +22,7 @@ use dailies_domain::policies::destructive::{Commit, Listing, Loss};
 use dailies_domain::policies::outcomes::{self, OfferedOutcome, SessionOutcome};
 use dailies_domain::session::{self, OwnedResource, ResourceKind, SetupState};
 use dailies_domain::session_url::SessionHost;
+use dailies_domain::terminal::TerminalExit;
 use serde::{Deserialize, Serialize};
 
 use crate::procs::{Crash, LineSource, LogLine, ProcessGroup, ProcessState};
@@ -263,7 +263,7 @@ impl SessionView {
     pub(crate) fn new(
         record: &SessionRecord,
         environment: Option<&ProcessGroup>,
-        agent: Option<&AgentRunner>,
+        agent: Option<&TerminalRunner>,
         agent_state: Option<SourcedState>,
         proxy_port: u16,
     ) -> Self {
@@ -314,7 +314,7 @@ impl SessionView {
     /// `agent_state`.
     pub(crate) fn single(
         row: &SingleRow,
-        agent: Option<&AgentRunner>,
+        agent: Option<&TerminalRunner>,
         agent_state: Option<SourcedState>,
     ) -> Self {
         Self {
@@ -425,7 +425,7 @@ pub struct SessionAgentView {
     pub key: String,
     /// The agent definition's name, or its key once the definition was removed.
     pub name: String,
-    pub run: AgentRunView,
+    pub run: TerminalRunView,
     /// What the agent is doing (AG-5): while it runs, and after it exited on its own.
     /// `None` when it never started, or Dailies stopped it.
     #[serde(default)]
@@ -435,7 +435,7 @@ pub struct SessionAgentView {
 impl SessionAgentView {
     fn new(
         agent: &SessionAgent,
-        runner: Option<&AgentRunner>,
+        runner: Option<&TerminalRunner>,
         state: Option<SourcedState>,
     ) -> Self {
         let name = agent.custom_name.clone().unwrap_or_else(|| {
@@ -445,10 +445,10 @@ impl SessionAgentView {
                 .map_or_else(|| agent.key.to_string(), |built_in| built_in.name)
         });
         let run = match runner {
-            None => AgentRunView::NotStarted,
+            None => TerminalRunView::NotStarted,
             Some(runner) => match runner.exit() {
-                None => AgentRunView::Running { pid: runner.pid() },
-                Some(exit) => AgentRunView::exited(&exit),
+                None => TerminalRunView::Running { pid: runner.pid() },
+                Some(exit) => TerminalRunView::exited(&exit),
             },
         };
         Self {
@@ -526,10 +526,10 @@ pub enum StateSourceView {
     Guess,
 }
 
-/// Whether a session's agent runs.
+/// Whether the program in one of a session's terminals runs; for now, its agent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
-pub enum AgentRunView {
+pub enum TerminalRunView {
     /// It hasn't started since the session's environment last started, or the host did.
     NotStarted,
     Running {
@@ -543,8 +543,8 @@ pub enum AgentRunView {
     },
 }
 
-impl AgentRunView {
-    fn exited(exit: &AgentExit) -> Self {
+impl TerminalRunView {
+    fn exited(exit: &TerminalExit) -> Self {
         Self::Exited {
             code: exit.code,
             status: exit.to_string(),
@@ -1032,7 +1032,7 @@ pub struct ActiveSingleView {
 
 impl ActiveSingleView {
     /// The single session `row`, whose agent ran last in `agent`.
-    pub(crate) fn new(row: &SingleRow, agent: Option<&AgentRunner>) -> Self {
+    pub(crate) fn new(row: &SingleRow, agent: Option<&TerminalRunner>) -> Self {
         let agent = SessionAgentView::new(&row.agent, agent, None);
         Self {
             session: row.reference().to_string(),

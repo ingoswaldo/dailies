@@ -98,7 +98,7 @@ extension SourcedStateView {
     }
 }
 
-extension AgentRunView {
+extension TerminalRunView {
     /// What the Agent tab says when the agent isn't running.
     var notice: String {
         switch self {

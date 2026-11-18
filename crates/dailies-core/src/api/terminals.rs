@@ -5,7 +5,7 @@
 
 use dailies_agents::hooks;
 use dailies_agents::pty::TerminalSize;
-use dailies_agents::runner::{AgentRunner, TerminalChunk, Viewer};
+use dailies_agents::runner::{TerminalChunk, TerminalRunner, Viewer};
 use dailies_domain::naming::SessionRef;
 
 use super::{ApiError, Core, ErrorKind, parse};
@@ -134,7 +134,7 @@ impl Terminal {
 /// Types into an agent terminal and resizes it.
 #[derive(Debug, Clone)]
 pub struct TerminalInput {
-    runner: AgentRunner,
+    runner: TerminalRunner,
 }
 
 impl TerminalInput {

@@ -7,6 +7,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use crate::naming::{NameError, check_slug, unique_slug};
+use crate::terminal::TerminalExit;
 
 /// An agent definition's key: how commands name it. A custom agent's is the slug of its
 /// name when it was added, made by the rules session slugs follow (SE-11), and never
@@ -82,7 +83,7 @@ pub enum AgentState {
 impl AgentState {
     /// The state of an agent that exited on its own: `done` with exit code 0, `error`
     /// otherwise.
-    pub fn after_exit(exit: &AgentExit) -> Self {
+    pub fn after_exit(exit: &TerminalExit) -> Self {
         match (exit.code, &exit.signal) {
             (Some(0), None) => Self::Done,
             _ => Self::Error,
@@ -255,25 +256,6 @@ impl AgentDefinition {
             AgentState::Working
         } else {
             AgentState::NeedsInput
-        }
-    }
-}
-
-/// How a session's agent ended.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct AgentExit {
-    /// Its exit code; `None` when a signal killed it.
-    pub code: Option<i32>,
-    /// The signal that killed it, by name.
-    pub signal: Option<String>,
-}
-
-impl fmt::Display for AgentExit {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match (&self.signal, self.code) {
-            (Some(signal), _) => write!(f, "killed by {signal}"),
-            (None, Some(code)) => write!(f, "exit code {code}"),
-            (None, None) => f.write_str("unknown exit"),
         }
     }
 }
@@ -534,7 +516,7 @@ mod tests {
 
     #[test]
     fn an_agent_that_exits_with_code_zero_is_done_and_any_other_exit_is_an_error() {
-        let exit = |code, signal: Option<&str>| AgentExit {
+        let exit = |code, signal: Option<&str>| TerminalExit {
             code,
             signal: signal.map(str::to_owned),
         };

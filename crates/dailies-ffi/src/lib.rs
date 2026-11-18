@@ -27,19 +27,20 @@ use tokio::task::AbortHandle;
 pub use listener::{EventListener, Subscription};
 pub use log_stream::{LogListener, LogStream};
 pub use records::{
-    ActiveSingleView, AddedProjectView, AgentRunView, AgentStateView, AgentView, BaseBranchView,
-    BeforeDelete, BranchCheckView, BranchCommitView, BranchOutcome, ChangedFileView, ChangesKind,
-    ChangesView, CleanupItemView, ColourFamily, CommitListingView, CommitView, CommittedView,
-    ConfigFileView, CoreError, CutView, DatabaseEngine, DatabaseMode, DatabasePreviewView,
-    DatabaseView, DiffLineKind, DiffLineView, DiffView, EndedView, EnvValueView, EnvValuesView,
-    EnvironmentView, ErrorKind, EventView, FileKind, FileListingView, FindingView, HostError,
-    HunkView, KeepCheckView, KeepChoices, KeepConflictView, KeepOutcomeView, KeptView, LeftView,
-    LogLineView, LogSource, LossView, LossesView, MainCheckoutView, MergePlace, NeedsInputView,
-    OfferedOutcome, OverviewView, OwnedView, PreconditionKind, PreconditionView, ProcessState,
-    ProcessView, ProjectChoices, ProjectOverviewView, ProjectPreviewView, ProjectView, QuitView,
+    ActiveSingleView, AddedProjectView, AgentStateView, AgentView, BaseBranchView, BeforeDelete,
+    BranchCheckView, BranchCommitView, BranchOutcome, ChangedFileView, ChangesKind, ChangesView,
+    CleanupItemView, ColourFamily, CommitListingView, CommitView, CommittedView, ConfigFileView,
+    CoreError, CutView, DatabaseEngine, DatabaseMode, DatabasePreviewView, DatabaseView,
+    DiffLineKind, DiffLineView, DiffView, EndedView, EnvValueView, EnvValuesView, EnvironmentView,
+    ErrorKind, EventView, FileKind, FileListingView, FindingView, HostError, HunkView,
+    KeepCheckView, KeepChoices, KeepConflictView, KeepOutcomeView, KeptView, LeftView, LogLineView,
+    LogSource, LossView, LossesView, MainCheckoutView, MergePlace, NeedsInputView, OfferedOutcome,
+    OverviewView, OwnedView, PreconditionKind, PreconditionView, ProcessState, ProcessView,
+    ProjectChoices, ProjectOverviewView, ProjectPreviewView, ProjectView, QuitView,
     RebaseRequestView, ReminderCommandView, ReminderView, RowStateView, SessionAgentView,
     SessionChoices, SessionOutcome, SessionPreviewView, SessionRowView, SessionStatus, SessionView,
     SetupStepOutcome, SetupStepView, SourcedStateView, SplitRowView, StagingState, StateSourceView,
+    TerminalRunView,
 };
 pub use terminal_stream::{TerminalListener, TerminalStream};
 

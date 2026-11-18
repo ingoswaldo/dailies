@@ -10,11 +10,12 @@
 
 use std::time::Duration;
 
-use crate::agent::{AgentExit, SourcedState};
+use crate::agent::SourcedState;
 use crate::environment::ProcessName;
 use crate::naming::{ProjectName, SessionRef};
 use crate::project::MainCheckoutUrl;
 use crate::session::SessionStatus;
+use crate::terminal::TerminalExit;
 
 /// Something that happened in the host.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,7 +116,7 @@ pub enum AgentChange {
     /// It started in its agent terminal.
     Started { pid: u32 },
     /// It exited: on its own, or because Dailies stopped it.
-    Exited(AgentExit),
+    Exited(TerminalExit),
     /// Its agent state changed: to a new state, a new source, or none, once Dailies
     /// stopped it.
     StateChanged(Option<SourcedState>),

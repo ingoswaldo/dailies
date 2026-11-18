@@ -18,8 +18,8 @@ use dailies_core::api::{
     BeforeDelete, ErrorKind, Events, NewAgent, ProjectChoices, SessionChoices, Terminal,
 };
 use dailies_core::view_models::{
-    AgentRunView, ColourFamily, EventView, OfferedOutcomeView, PromptArgumentView, SessionModeView,
-    SessionOutcomeView, SessionView, TerminalOutputView,
+    ColourFamily, EventView, OfferedOutcomeView, PromptArgumentView, SessionModeView,
+    SessionOutcomeView, SessionView, TerminalOutputView, TerminalRunView,
 };
 use support::{TestHost, git};
 
@@ -161,7 +161,7 @@ async fn next_event(events: &mut Events, matches: impl Fn(&EventView) -> bool) -
 
 fn pid(view: &SessionView) -> i32 {
     match view.agent.as_ref().map(|agent| &agent.run) {
-        Some(AgentRunView::Running { pid }) => i32::try_from(*pid).unwrap(),
+        Some(TerminalRunView::Running { pid }) => i32::try_from(*pid).unwrap(),
         other => panic!("the agent isn't running: {other:?}"),
     }
 }
@@ -460,7 +460,7 @@ async fn after_a_host_restart_a_single_session_waits_for_its_agent_to_be_started
 
     assert_eq!(
         restored.agent.as_ref().map(|agent| &agent.run),
-        Some(&AgentRunView::NotStarted)
+        Some(&TerminalRunView::NotStarted)
     );
     pid(&started);
     let output = agent_output(&host, "shop/fake-on-main").await;

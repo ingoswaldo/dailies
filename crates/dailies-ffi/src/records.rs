@@ -221,7 +221,7 @@ impl From<view_models::SessionModeView> for SessionMode {
 pub struct SessionAgentView {
     pub key: String,
     pub name: String,
-    pub run: AgentRunView,
+    pub run: TerminalRunView,
     pub state: Option<SourcedStateView>,
 }
 
@@ -292,15 +292,15 @@ impl From<view_models::StateSourceView> for StateSourceView {
 
 /// Whether a session's agent runs.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
-pub enum AgentRunView {
+pub enum TerminalRunView {
     NotStarted,
     Running { pid: u32 },
     Exited { code: Option<i32>, status: String },
 }
 
-impl From<view_models::AgentRunView> for AgentRunView {
-    fn from(view: view_models::AgentRunView) -> Self {
-        use view_models::AgentRunView as Core;
+impl From<view_models::TerminalRunView> for TerminalRunView {
+    fn from(view: view_models::TerminalRunView) -> Self {
+        use view_models::TerminalRunView as Core;
         match view {
             Core::NotStarted => Self::NotStarted,
             Core::Running { pid } => Self::Running { pid },

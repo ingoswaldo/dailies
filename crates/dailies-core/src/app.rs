@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use dailies_agents::runner::AgentRunner;
+use dailies_agents::runner::TerminalRunner;
 use dailies_domain::session::SessionId;
 use tokio::sync::{MutexGuard, watch};
 
@@ -49,7 +49,7 @@ pub struct Core {
     environments: Mutex<HashMap<SessionId, ProcessGroup>>,
     /// Each session's agent since it last started, running or exited, with its agent
     /// terminal's scrollback. Never held across an `.await`.
-    agents: Mutex<HashMap<SessionId, AgentRunner>>,
+    agents: Mutex<HashMap<SessionId, TerminalRunner>>,
     /// Each session's agent state and hook token, for its agent's last launch.
     pub(crate) agent_states: AgentStates,
     /// The status each session was last published in, so only changes are.
@@ -144,7 +144,7 @@ impl Core {
     /// Each session's agent, running or exited, by session.
     pub(crate) fn agent_runners(
         &self,
-    ) -> std::sync::MutexGuard<'_, HashMap<SessionId, AgentRunner>> {
+    ) -> std::sync::MutexGuard<'_, HashMap<SessionId, TerminalRunner>> {
         self.agents.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -166,7 +166,7 @@ impl Core {
         let _workflow = self.workflows.lock().await;
         self.watches.stop_all();
         self.agent_states.clear_all();
-        let agents: Vec<AgentRunner> = self
+        let agents: Vec<TerminalRunner> = self
             .agent_runners()
             .drain()
             .map(|(_, agent)| agent)

@@ -18,7 +18,7 @@ use dailies_core::api::{
 };
 use dailies_core::client::ControlClient;
 use dailies_core::view_models::{
-    AgentRunView, EventView, PromptArgumentView, SessionStatus, TerminalOutputView,
+    EventView, PromptArgumentView, SessionStatus, TerminalOutputView, TerminalRunView,
 };
 use support::{TestHost, commit_config};
 
@@ -202,7 +202,7 @@ async fn the_agent_starts_once_the_environment_is_ready_in_the_worktree_with_the
     let agent = session.agent.unwrap();
     assert_eq!((agent.key.as_str(), agent.name.as_str()), ("fake", "Fake"));
     assert!(
-        matches!(agent.run, AgentRunView::Running { .. }),
+        matches!(agent.run, TerminalRunView::Running { .. }),
         "{agent:?}"
     );
     let first = next_event(&mut events, |event| {
@@ -345,7 +345,7 @@ async fn an_agent_that_exits_keeps_its_output_and_starts_again_without_the_first
     assert!(session.processes[0].is_running());
     assert!(matches!(
         session.agent.unwrap().run,
-        AgentRunView::Exited { code: Some(3), .. }
+        TerminalRunView::Exited { code: Some(3), .. }
     ));
 
     host.core().start_agent("shop/feat-x").await.unwrap();
@@ -356,7 +356,7 @@ async fn an_agent_that_exits_keeps_its_output_and_starts_again_without_the_first
 }
 
 /// The session's view of its agent.
-async fn agent_run(host: &TestHost) -> AgentRunView {
+async fn agent_run(host: &TestHost) -> TerminalRunView {
     let session = host.core().session("shop/feat-x").await.unwrap();
     session.agent.unwrap().run
 }
@@ -364,7 +364,7 @@ async fn agent_run(host: &TestHost) -> AgentRunView {
 /// The id of the session's running agent.
 async fn agent_pid(host: &TestHost) -> i32 {
     match agent_run(host).await {
-        AgentRunView::Running { pid } => i32::try_from(pid).unwrap(),
+        TerminalRunView::Running { pid } => i32::try_from(pid).unwrap(),
         other => panic!("the agent isn't running: {other:?}"),
     }
 }
@@ -555,7 +555,7 @@ async fn the_agent_of_a_session_whose_setup_failed_starts_anyway_with_the_first_
         .unwrap_err();
     let failed = host.core().session("shop/feat-x").await.unwrap();
     assert_eq!(failed.status, Some(SessionStatus::Failed));
-    assert_eq!(failed.agent.unwrap().run, AgentRunView::NotStarted);
+    assert_eq!(failed.agent.unwrap().run, TerminalRunView::NotStarted);
 
     host.core().start_agent("shop/feat-x").await.unwrap();
 
@@ -582,7 +582,7 @@ async fn stopping_the_agent_leaves_the_environment_running() {
     assert!(session.processes[0].is_running());
     assert!(matches!(
         session.agent.unwrap().run,
-        AgentRunView::Exited { .. }
+        TerminalRunView::Exited { .. }
     ));
     let again = host.core().stop_agent("shop/feat-x").await.unwrap_err();
     assert_eq!(again.kind, ErrorKind::Conflict, "{again:?}");
@@ -599,7 +599,7 @@ async fn stopping_the_session_stops_its_agent_and_starting_it_does_not_start_the
     assert_gone(agent).await;
     assert_gone(child).await;
     host.core().start_session("shop/feat-x").await.unwrap();
-    assert_eq!(agent_run(&host).await, AgentRunView::NotStarted);
+    assert_eq!(agent_run(&host).await, TerminalRunView::NotStarted);
 }
 
 #[tokio::test]
@@ -641,7 +641,7 @@ async fn an_agent_that_ignores_sighup_is_killed_after_the_grace_period() {
 
     assert_eq!(viewer.read_until_exit().await, None);
     assert_gone(pid).await;
-    let AgentRunView::Exited { status, .. } = agent_run(&host).await else {
+    let TerminalRunView::Exited { status, .. } = agent_run(&host).await else {
         panic!("the agent didn't exit");
     };
     assert!(status.contains("Killed"), "{status}");

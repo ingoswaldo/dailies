@@ -9,7 +9,8 @@
 
 use std::time::{Duration, Instant};
 
-use dailies_domain::agent::{AgentExit, AgentState};
+use dailies_domain::agent::AgentState;
+use dailies_domain::terminal::TerminalExit;
 
 /// How long without output before a working agent is guessed to need input.
 pub const QUIET: Duration = Duration::from_secs(5);
@@ -97,7 +98,7 @@ impl Heuristics {
     }
 
     /// The agent exited on its own. Returns the new state, if it changed.
-    pub fn exit(&mut self, exit: &AgentExit) -> Option<AgentState> {
+    pub fn exit(&mut self, exit: &TerminalExit) -> Option<AgentState> {
         if self.exited {
             return None;
         }
@@ -150,8 +151,8 @@ mod tests {
         }
     }
 
-    fn exit(code: Option<i32>, signal: Option<&str>) -> AgentExit {
-        AgentExit {
+    fn exit(code: Option<i32>, signal: Option<&str>) -> TerminalExit {
+        TerminalExit {
             code,
             signal: signal.map(str::to_owned),
         }
