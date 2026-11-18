@@ -278,6 +278,14 @@ extension View {
             .overlay(shape.strokeBorder(Color(tokens.border)))
     }
 
+    /// The prototype's `.check`: a dialog's row on the window background with a
+    /// `line.strong` edge, or on `box.error.row` with a red edge once it failed.
+    public func checkRow(isFailed: Bool = false) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 10)
+        return background(Color(isFailed ? .boxErrorRow : .surfaceApp), in: shape)
+            .overlay(shape.strokeBorder(Color(isFailed ? .boxErrorBorder : .lineStrong)))
+    }
+
     /// A `line.default` hairline along the bottom edge: the prototype's headers, tab bars
     /// and info bars.
     public func bottomBorder() -> some View {

@@ -339,16 +339,6 @@ struct ConflictBox: View {
     }
 }
 
-extension View {
-    /// A row of the Keep dialog (the prototype's `.check`): on the window background with a
-    /// `line.strong` edge, or on `box.error.row` with a red edge once it failed.
-    fileprivate func checkRow(isFailed: Bool = false) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 10)
-        return background(Color(isFailed ? .boxErrorRow : .surfaceApp), in: shape)
-            .overlay(shape.strokeBorder(Color(isFailed ? .boxErrorBorder : .lineStrong)))
-    }
-}
-
 #Preview("Keep check sections") {
     ScrollView {
         VStack(alignment: .leading, spacing: 16) {
