@@ -139,12 +139,20 @@ A coding-agent command-line tool the user has installed and logged in to, such a
 _Avoid_: model, assistant, bot
 
 **Agent definition**:
-The data that tells Dailies how to launch an agent: name, command, arguments, and how to pass it a first prompt. Each is built in (Claude Code, Codex, Gemini CLI, OpenCode) or custom (added by the user).
+The data that tells Dailies how to launch an agent: name, command, arguments, how to pass it a first prompt, and how to resume its conversation. Each is built in (Claude Code, Codex, Gemini CLI, OpenCode) or custom (added by the user).
 _Avoid_: agent config, agent profile
 
 **Detected**:
 An agent whose command is found on the host's `PATH`; or a known browser or editor that macOS has an app installed for, by its bundle identifier.
 _Avoid_: installed, available
+
+**Conversation**:
+An agent's own record of one chat with it, kept by the agent in its own storage. A session's agent has at most one current conversation, the one Dailies resumes.
+_Avoid_: agent session, chat, thread, history
+
+**Resume**:
+Start a session's agent again in its current conversation, rather than in a new one.
+_Avoid_: continue, restart, reopen
 
 **Agent terminal**:
 The terminal a session's agent runs in, showing the agent's own interface.
