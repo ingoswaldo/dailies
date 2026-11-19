@@ -334,6 +334,30 @@ enum PreviewData {
 
     static let snapshot = Snapshot(overview: overview, sessions: [session, singleSession])
 
-    @MainActor static func model() -> HostModel { HostModel(previewing: snapshot) }
+    /// The built-in agents, two found on `PATH`, then a custom one.
+    static let agents = [
+        AgentView(
+            key: "claude-code", name: "Claude Code", command: "claude", arguments: [], prompt: .positional,
+            builtIn: true, found: "/Users/me/.local/bin/claude"),
+        AgentView(
+            key: "codex", name: "Codex", command: "codex", arguments: [], prompt: .positional, builtIn: true,
+            found: "/opt/homebrew/bin/codex"),
+        AgentView(
+            key: "gemini-cli", name: "Gemini CLI", command: "gemini", arguments: [], prompt: .flag(flag: "-i"),
+            builtIn: true, found: nil),
+        AgentView(
+            key: "opencode", name: "OpenCode", command: "opencode", arguments: [], prompt: .flag(flag: "--prompt"),
+            builtIn: true, found: nil),
+        aider,
+    ]
+
+    /// A custom agent with arguments and a flag prompt argument.
+    static let aider = AgentView(
+        key: "aider", name: "Aider", command: "aider", arguments: ["--model", "sonnet", "--no-auto-commits"],
+        prompt: .flag(flag: "--message"), builtIn: false, found: "/opt/homebrew/bin/aider")
+
+    @MainActor static func model(agents: AgentList = .loading) -> HostModel {
+        HostModel(previewing: snapshot, agents: agents)
+    }
 }
 #endif
