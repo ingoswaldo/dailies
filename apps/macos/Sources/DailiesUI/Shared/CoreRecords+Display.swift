@@ -109,11 +109,16 @@ extension TerminalRunView {
             case .agent: "Agent"
             case .shell: "Shell"
             }
-        return switch self {
-        case .notStarted: "\(program) not started"
-        case .running: "\(program) running"
-        case .exited(let code?, _): "\(program) exited (code \(code))"
-        case .exited(nil, let status): "\(program) exited (\(status))"
+        return "\(program) \(state)"
+    }
+
+    /// Where the program is: `running`, `not started`, `exited (code 0)`.
+    var state: String {
+        switch self {
+        case .notStarted: "not started"
+        case .running: "running"
+        case .exited(let code?, _): "exited (code \(code))"
+        case .exited(nil, let status): "exited (\(status))"
         }
     }
 
