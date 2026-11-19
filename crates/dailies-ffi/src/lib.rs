@@ -27,20 +27,20 @@ use tokio::task::AbortHandle;
 pub use listener::{EventListener, Subscription};
 pub use log_stream::{LogListener, LogStream};
 pub use records::{
-    ActiveSingleView, AddedProjectView, AgentStateView, AgentView, BaseBranchView, BeforeDelete,
-    BranchCheckView, BranchCommitView, BranchOutcome, ChangedFileView, ChangesKind, ChangesView,
-    CleanupItemView, ColourFamily, CommitListingView, CommitView, CommittedView, ConfigFileView,
-    CoreError, CutView, DatabaseEngine, DatabaseMode, DatabasePreviewView, DatabaseView,
-    DiffLineKind, DiffLineView, DiffView, EndedView, EnvValueView, EnvValuesView, EnvironmentView,
-    ErrorKind, EventView, FileKind, FileListingView, FindingView, HostError, HunkView,
-    KeepCheckView, KeepChoices, KeepConflictView, KeepOutcomeView, KeptView, LeftView, LogLineView,
-    LogSource, LossView, LossesView, MainCheckoutView, MergePlace, NeedsInputView, OfferedOutcome,
-    OverviewView, OwnedView, PreconditionKind, PreconditionView, ProcessState, ProcessView,
-    ProjectChoices, ProjectOverviewView, ProjectPreviewView, ProjectView, QuitView,
-    RebaseRequestView, ReminderCommandView, ReminderView, RowStateView, SessionAgentView,
-    SessionChoices, SessionOutcome, SessionPreviewView, SessionRowView, SessionStatus, SessionView,
-    SetupStepOutcome, SetupStepView, SourcedStateView, SplitRowView, StagingState, StateSourceView,
-    TerminalRunView,
+    ActiveSingleView, AddedProjectView, AgentEdit, AgentStateView, AgentView, BaseBranchView,
+    BeforeDelete, BranchCheckView, BranchCommitView, BranchOutcome, ChangedFileView, ChangesKind,
+    ChangesView, CleanupItemView, ColourFamily, CommitListingView, CommitView, CommittedView,
+    ConfigFileView, CoreError, CutView, DatabaseEngine, DatabaseMode, DatabasePreviewView,
+    DatabaseView, DiffLineKind, DiffLineView, DiffView, EndedView, EnvValueView, EnvValuesView,
+    EnvironmentView, ErrorKind, EventView, FileKind, FileListingView, FindingView, HostError,
+    HunkView, KeepCheckView, KeepChoices, KeepConflictView, KeepOutcomeView, KeptView, LeftView,
+    LogLineView, LogSource, LossView, LossesView, MainCheckoutView, MergePlace, NeedsInputView,
+    NewAgent, OfferedOutcome, OverviewView, OwnedView, PreconditionKind, PreconditionView,
+    ProcessState, ProcessView, ProjectChoices, ProjectOverviewView, ProjectPreviewView,
+    ProjectView, PromptArgumentView, QuitView, RebaseRequestView, ReminderCommandView,
+    ReminderView, RowStateView, SessionAgentView, SessionChoices, SessionOutcome,
+    SessionPreviewView, SessionRowView, SessionStatus, SessionView, SetupStepOutcome,
+    SetupStepView, SourcedStateView, SplitRowView, StagingState, StateSourceView, TerminalRunView,
 };
 pub use terminal_stream::{TerminalKind, TerminalListener, TerminalStream};
 
@@ -208,6 +208,40 @@ impl DailiesCore {
     /// running. Empty when nothing runs.
     pub async fn quit_stops(&self) -> Result<QuitView, CoreError> {
         core_call!(self, |core| Ok(core.quit_stops().await?.into()))
+    }
+
+    /// Every agent definition, built in first then custom in the order they were added,
+    /// each with where its command was found on the host's `PATH`. Detection runs on every
+    /// call, so listing again is a rescan.
+    pub async fn agents(&self) -> Result<Vec<AgentView>, CoreError> {
+        core_call!(self, |core| Ok(core
+            .agents()
+            .await?
+            .into_iter()
+            .map(AgentView::from)
+            .collect()))
+    }
+
+    /// Adds a custom agent. The core checks it: its name must not be empty or another
+    /// agent's, ignoring case, and the key it slugs to must be free. A command that isn't
+    /// found is saved all the same.
+    pub async fn add_agent(&self, agent: NewAgent) -> Result<AgentView, CoreError> {
+        core_call!(self, |core| Ok(core.add_agent(agent.into()).await?.into()))
+    }
+
+    /// Changes the custom agent `key` names; its key stays. Built-in agents can't be
+    /// edited.
+    pub async fn edit_agent(&self, key: String, edit: AgentEdit) -> Result<AgentView, CoreError> {
+        core_call!(self, |core| Ok(core
+            .edit_agent(&key, edit.into())
+            .await?
+            .into()))
+    }
+
+    /// Removes the custom agent `key` names, and returns it. Built-in agents can't be
+    /// removed.
+    pub async fn remove_agent(&self, key: String) -> Result<AgentView, CoreError> {
+        core_call!(self, |core| Ok(core.remove_agent(&key).await?.into()))
     }
 
     /// Everything the sidebar and Home show: every project with its main checkout and

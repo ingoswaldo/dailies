@@ -380,6 +380,91 @@ private func changesView(files: [String], uncommitted: UInt32, branch: UInt32?) 
         live: true, problem: nil)
 }
 
+@MainActor
+final class AgentSettingsTests: XCTestCase {
+    func testLoadingListsTheAgentsTheCoreHasInItsOrder() async throws {
+        let core = FakeCore(sessions: [])
+        core.agents = [agent("claude-code", builtIn: true), agent("aider")]
+        let model = HostModel()
+        try await model.run(core)
+
+        await model.loadAgents()
+
+        XCTAssertEqual(model.agents, .loaded([agent("claude-code", builtIn: true), agent("aider")]))
+    }
+
+    func testTheAgentsWaitForTheHostToStart() async {
+        let model = HostModel()
+
+        await model.loadAgents()
+
+        XCTAssertEqual(model.agents, .loading)
+    }
+
+    func testAListThatFailsShowsWhyInstead() async throws {
+        let core = FakeCore(sessions: [])
+        let model = HostModel()
+        try await model.run(core)
+        core.failure = CoreError.Api(kind: .failed, message: "could not look for the agents")
+
+        await model.loadAgents()
+
+        XCTAssertEqual(model.agents, .failed("could not look for the agents"))
+    }
+
+    func testAddingEditingAndRemovingCallTheCoreAndListTheAgentsAgain() async throws {
+        let core = FakeCore(sessions: [])
+        core.agents = [agent("claude-code", builtIn: true)]
+        let model = HostModel()
+        try await model.run(core)
+        await model.loadAgents()
+
+        try await model.addAgent(
+            NewAgent(name: "aider", command: "aider", arguments: ["--no-git"], prompt: .flag(flag: "--message")))
+        guard case .loaded(let added) = model.agents else { return XCTFail("not listed: \(model.agents)") }
+        XCTAssertEqual(added.map(\.key), ["claude-code", "aider"])
+        XCTAssertEqual(added.last?.arguments, ["--no-git"])
+        XCTAssertEqual(added.last?.prompt, .flag(flag: "--message"))
+
+        try await model.editAgent(
+            "aider", edit: AgentEdit(name: "Aider", command: "aider", arguments: [], prompt: PromptArgumentView.none))
+        guard case .loaded(let edited) = model.agents else { return XCTFail("not listed: \(model.agents)") }
+        XCTAssertEqual(edited.last?.name, "Aider")
+        XCTAssertEqual(edited.last?.arguments, [])
+        XCTAssertEqual(edited.last?.prompt, PromptArgumentView.none)
+
+        try await model.removeAgent("aider")
+        XCTAssertEqual(model.agents, .loaded([agent("claude-code", builtIn: true)]))
+        XCTAssertEqual(
+            core.calls,
+            ["add agent aider [\"--no-git\"]", "edit agent aider", "remove agent aider"])
+    }
+
+    func testARefusedAgentThrowsTheCoresErrorAndLeavesTheListAsItWas() async throws {
+        let core = FakeCore(sessions: [])
+        core.agents = [agent("claude-code", builtIn: true)]
+        let model = HostModel()
+        try await model.run(core)
+        await model.loadAgents()
+        core.agentFailure = CoreError.Api(kind: .conflict, message: "Claude Code has that name already")
+
+        do {
+            try await model.addAgent(NewAgent(name: "claude code", command: "claude", arguments: [], prompt: .positional))
+            XCTFail("the refusal wasn't thrown")
+        } catch {
+            XCTAssertEqual(message(of: error), "Claude Code has that name already")
+        }
+        XCTAssertEqual(model.agents, .loaded([agent("claude-code", builtIn: true)]))
+    }
+}
+
+/// An agent definition whose name is its key, found on `PATH` unless built in.
+private func agent(_ key: String, builtIn: Bool = false) -> AgentView {
+    AgentView(
+        key: key, name: key, command: key, arguments: [], prompt: .positional, builtIn: builtIn,
+        found: builtIn ? nil : "/usr/local/bin/\(key)")
+}
+
 /// A project of the overview with a row for each of `rows`.
 private func project(_ name: String, rows: [String]) -> ProjectOverviewView {
     ProjectOverviewView(
@@ -398,6 +483,10 @@ private final class FakeCore: DailiesCoreProtocol, @unchecked Sendable {
     var sessions: [SessionView]
     var projects: [ProjectOverviewView]
     var changes: ChangesView?
+    /// The agent definitions, in the order the core lists them.
+    var agents: [AgentView] = []
+    /// What adding, editing or removing an agent throws, while set.
+    var agentFailure: Error?
     /// The changes actions and session outcomes called, in order.
     var calls: [String] = []
     /// What the session outcome calls throw, while set.
@@ -413,6 +502,34 @@ private final class FakeCore: DailiesCoreProtocol, @unchecked Sendable {
     func overview() async throws -> OverviewView { OverviewView(projects: projects, needingInput: []) }
     func sessions() async throws -> [SessionView] { sessions }
     func quitStops() async throws -> QuitView { QuitView(sessions: []) }
+    func agents() async throws -> [AgentView] {
+        if let failure { throw failure }
+        return agents
+    }
+    func addAgent(agent: NewAgent) async throws -> AgentView {
+        calls.append("add agent \(agent.name) \(agent.arguments)")
+        if let agentFailure { throw agentFailure }
+        let added = AgentView(
+            key: agent.name, name: agent.name, command: agent.command, arguments: agent.arguments,
+            prompt: agent.prompt, builtIn: false, found: "/usr/local/bin/\(agent.command)")
+        agents.append(added)
+        return added
+    }
+    func editAgent(key: String, edit: AgentEdit) async throws -> AgentView {
+        calls.append("edit agent \(key)")
+        if let agentFailure { throw agentFailure }
+        guard let index = agents.firstIndex(where: { $0.key == key }) else { unused() }
+        if let name = edit.name { agents[index].name = name }
+        if let arguments = edit.arguments { agents[index].arguments = arguments }
+        if let prompt = edit.prompt { agents[index].prompt = prompt }
+        return agents[index]
+    }
+    func removeAgent(key: String) async throws -> AgentView {
+        calls.append("remove agent \(key)")
+        if let agentFailure { throw agentFailure }
+        guard let index = agents.firstIndex(where: { $0.key == key }) else { unused() }
+        return agents.remove(at: index)
+    }
 
     func addProject(path: String, choices: ProjectChoices) async throws -> AddedProjectView { unused() }
     func attachTerminal(session: String, kind: TerminalKind, listener: TerminalListener) async throws
