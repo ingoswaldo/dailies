@@ -7,7 +7,7 @@ Clean URLs (EN-6) need two things on macOS: a listener on `127.0.0.1:443`, and a
 
 So clean URLs are an app LaunchAgent, registered with `SMAppService.agent`, that holds `127.0.0.1:443` and `::1:443` and forwards to the proxy. On macOS 14 and 15 only, one admin prompt writes `/etc/resolver/localhost`, pointing at a small DNS server the host runs on a high loopback port (`proxy/resolver`, A `127.0.0.1` only). There is no privileged helper. Clean URLs stay one setting, and one domain rule still builds every URL. But resolution and the port succeed or fail separately: while another tool holds port 443, URLs keep `:7443` and resolution still works.
 
-Waiting for `privileged-checks.sh` (unverified): that macOS 15 honours `/etc/resolver/localhost`, and the client checks. Waiting for a signed build in #34 (unverified): registering through `SMAppService`, and resolution on macOS 26 by experiment.
+The privileged checks confirmed on macOS 15.8.3 that `/etc/resolver/localhost` works, and that Safari, Node, PHP and Python then reach the session URL through the agent. Still unverified: registering through `SMAppService` (a signed build, #34), and resolution on macOS 26 by experiment.
 
 ## Considered Options
 
@@ -29,4 +29,5 @@ Waiting for `privileged-checks.sh` (unverified): that macOS 15 honours `/etc/res
 - The agent's plist is static inside the signed bundle. So the agent either reads the proxy's port at run time, or receives connections in a way that needs no port.
 - An agent registered through `SMAppService` needs the app signed with its team ID, which ties testing to #35.
 - `dailies serve` without the app can't register the agent. Clean URLs are an app feature.
-- If the app is deleted with clean URLs on, `/etc/resolver/localhost` stays on macOS 14 and 15. Lookups then fail as they did before Dailies. The docs give the removal command.
+- On macOS 14 and 15, while the resolver file is installed and the host isn't running, a `*.localhost` lookup through the system takes 30 seconds to fail. Chrome and Firefox aren't affected. #34 tries `resolver(5)`'s `timeout` option.
+- If the app is deleted with clean URLs on, `/etc/resolver/localhost` stays on macOS 14 and 15, with those 30-second failures. The docs give the removal command.
