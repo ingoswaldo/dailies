@@ -72,6 +72,7 @@ fn options(home: Option<DailiesHome>, login_shell: Option<LoginShell>) -> HostOp
         clean_urls: dailies_core::clean_urls::CleanUrlsOptions {
             https_port: 0,
             resolver_port: Some(0),
+            home_pointer: std::env::temp_dir().join("dailies-test-clean-urls-home"),
             ..dailies_core::clean_urls::CleanUrlsOptions::system()
         },
     }

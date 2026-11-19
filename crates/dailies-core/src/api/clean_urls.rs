@@ -73,6 +73,15 @@ impl Core {
                 "macOS still doesn't resolve *.localhost names, so clean URLs stay off",
             ));
         }
+        clean_urls
+            .point_relay_at(self.home.root())
+            .await
+            .map_err(|error| {
+                ApiError::failed(
+                    "could not tell the clean URLs agent where Dailies is",
+                    &error,
+                )
+            })?;
         self.store.run(|store| store.set_clean_urls(true)).await?;
         clean_urls.set_on(true);
         clean_urls.probe(&self.certificates, true).await;
@@ -103,6 +112,9 @@ impl Core {
             )));
         }
         self.store.run(|store| store.set_clean_urls(false)).await?;
+        if let Err(error) = clean_urls.forget_relay_home().await {
+            tracing::warn!(%error, "could not remove the clean URLs agent's home pointer");
+        }
         clean_urls.set_on(false);
         clean_urls.stop_resolver();
         Ok(self.clean_urls_view(None).await)
@@ -113,6 +125,9 @@ impl Core {
     pub(crate) async fn resume_clean_urls(&self) {
         let clean_urls = &self.clean_urls;
         clean_urls.set_on(true);
+        if let Err(error) = clean_urls.point_relay_at(self.home.root()).await {
+            tracing::warn!(%error, "could not tell the clean URLs agent where Dailies is");
+        }
         if let Err(error) = clean_urls.start_resolver().await {
             tracing::warn!(error = %resolver_failed(clean_urls, &error), "clean URLs don't resolve");
         }

@@ -1,0 +1,6 @@
+// launch(3), which Swift's Darwin module doesn't expose: the clean URLs agent checks its
+// sockets out of launchd with `launch_activate_socket`.
+module CLaunch [system] {
+    header "shim.h"
+    export *
+}

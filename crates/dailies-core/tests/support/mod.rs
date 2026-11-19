@@ -44,8 +44,9 @@ pub fn options(home: &Path) -> HostOptions {
 }
 
 /// Clean URLs kept away from the system: "port 443" is `https_port`, the resolver listens
-/// on a free port, the resolver file is next to `home`, every name resolves to 127.0.0.1 as
-/// macOS resolves `*.localhost` once the setup is done, and there is no Valet or Herd.
+/// on a free port, the resolver file and the relay's home pointer are next to `home`, every
+/// name resolves to 127.0.0.1 as macOS resolves `*.localhost` once the setup is done, and
+/// there is no Valet or Herd.
 pub fn clean_urls_options(home: &Path, https_port: u16) -> CleanUrlsOptions {
     let beside = home.parent().unwrap_or(home);
     CleanUrlsOptions {
@@ -54,6 +55,7 @@ pub fn clean_urls_options(home: &Path, https_port: u16) -> CleanUrlsOptions {
         resolver_file: beside.join("resolver/localhost"),
         lookup: resolves_to_loopback,
         web_server_configs: Vec::new(),
+        home_pointer: beside.join("clean-urls-home"),
     }
 }
 

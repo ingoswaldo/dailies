@@ -59,6 +59,17 @@ pub struct CleanUrlsOptions {
     /// The folders whose nginx config other tools serve port 443 from, by tool: Valet's and
     /// Herd's. A stopped nginx doesn't answer, so its config is read instead.
     pub web_server_configs: Vec<(String, PathBuf)>,
+    /// Where the host writes its Dailies home while clean URLs are on, for the relay, which
+    /// launchd starts without the user's `DAILIES_HOME`: [`default_home_pointer`].
+    pub home_pointer: PathBuf,
+}
+
+/// `~/Library/Application Support/Dailies/clean-urls-home`: a place the relay finds without
+/// knowing the Dailies home.
+pub fn default_home_pointer() -> PathBuf {
+    std::env::home_dir()
+        .unwrap_or_default()
+        .join("Library/Application Support/Dailies/clean-urls-home")
 }
 
 impl CleanUrlsOptions {
@@ -78,6 +89,7 @@ impl CleanUrlsOptions {
                     home.join("Library/Application Support/Herd/config/valet/Nginx"),
                 ),
             ],
+            home_pointer: default_home_pointer(),
         }
     }
 }
@@ -95,6 +107,7 @@ impl fmt::Debug for CleanUrlsOptions {
             .field("resolver_port", &self.resolver_port)
             .field("resolver_file", &self.resolver_file)
             .field("web_server_configs", &self.web_server_configs)
+            .field("home_pointer", &self.home_pointer)
             .finish_non_exhaustive()
     }
 }
@@ -326,6 +339,23 @@ impl CleanUrls {
         .await
         .ok()
         .flatten()
+    }
+
+    /// Writes `home` to the home pointer, so the relay serves this host.
+    pub(crate) async fn point_relay_at(&self, home: &Path) -> io::Result<()> {
+        let pointer = &self.options.home_pointer;
+        if let Some(folder) = pointer.parent() {
+            tokio::fs::create_dir_all(folder).await?;
+        }
+        tokio::fs::write(pointer, format!("{}\n", home.display())).await
+    }
+
+    /// Removes the home pointer, if it is there.
+    pub(crate) async fn forget_relay_home(&self) -> io::Result<()> {
+        match tokio::fs::remove_file(&self.options.home_pointer).await {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
     }
 
     /// Whether the resolver file is there.

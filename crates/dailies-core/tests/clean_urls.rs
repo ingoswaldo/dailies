@@ -681,6 +681,22 @@ async fn restarting_a_running_session_follows_clean_urls_in_its_env_file_and_var
     assert_eq!(last_dailies_url(&created, 3).await, with_port);
 }
 
+#[tokio::test]
+async fn while_clean_urls_are_on_the_relay_finds_the_hosts_home_however_it_was_set() {
+    let (host, options) = host_with_agent().await;
+    assert!(!options.home_pointer.exists());
+
+    turn_on(&host).await;
+
+    let home = dailies_core::relay::home(&options.home_pointer).unwrap();
+    assert_eq!(home.root(), host.home());
+    host.core().turn_off_clean_urls().await.unwrap();
+    assert!(
+        !options.home_pointer.exists(),
+        "the pointer goes with clean URLs"
+    );
+}
+
 /// A UDP port nothing listens on right now.
 fn free_udp_port() -> u16 {
     std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))

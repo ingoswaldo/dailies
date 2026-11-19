@@ -940,6 +940,7 @@ mod tests {
             clean_urls: CleanUrlsOptions {
                 https_port: 0,
                 resolver_port: Some(0),
+                home_pointer: std::env::temp_dir().join("dailies-test-clean-urls-home"),
                 ..CleanUrlsOptions::system()
             },
         };

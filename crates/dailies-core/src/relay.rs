@@ -6,16 +6,44 @@
 //! The agent's plist is static and signed, so it can't carry the proxy's port: the relay
 //! reads it, for each connection, from the host lock file in the Dailies home.
 
+use std::fs::File;
 use std::io;
 use std::net::SocketAddr;
+use std::os::fd::{OwnedFd, RawFd};
+use std::path::Path;
 
 use tokio::io::copy_bidirectional;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinSet;
 use tracing::{debug, warn};
 
-use crate::DailiesHome;
 use crate::host::lock::HostInfo;
+use crate::{DailiesHome, HomeError};
+
+/// The Dailies home the relay serves: the one the running host wrote to `pointer`
+/// ([`default_home_pointer`](crate::clean_urls::default_home_pointer)) while clean URLs are
+/// on, since launchd starts the agent without the user's `DAILIES_HOME`; otherwise
+/// `$DAILIES_HOME` or `~/.dailies`.
+pub fn home(pointer: &Path) -> Result<DailiesHome, HomeError> {
+    match std::fs::read_to_string(pointer) {
+        Ok(path) if !path.trim().is_empty() => Ok(DailiesHome::new(path.trim())),
+        _ => DailiesHome::from_env(),
+    }
+}
+
+/// The listening sockets whose descriptors are `fds`, as launchd hands them to the agent.
+/// Each is opened again through `/dev/fd`, which on macOS duplicates the descriptor
+/// (`fd(4)`), so no descriptor is taken over unchecked; the originals stay open.
+pub fn listeners_from_descriptors(
+    fds: impl IntoIterator<Item = RawFd>,
+) -> io::Result<Vec<std::net::TcpListener>> {
+    fds.into_iter()
+        .map(|fd| {
+            let file = File::open(format!("/dev/fd/{fd}"))?;
+            Ok(std::net::TcpListener::from(OwnedFd::from(file)))
+        })
+        .collect()
+}
 
 /// Relays every connection the `listeners` accept to the proxy of the host running on
 /// `home`, until the task running it is aborted. A connection while no host runs is closed.
@@ -68,4 +96,44 @@ async fn proxy_addr(home: &DailiesHome) -> io::Result<Option<SocketAddr>> {
         .await
         .map_err(io::Error::other)??;
     Ok(info.map(|info| info.proxy))
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use std::io::{Read, Write};
+    use std::net::{Ipv4Addr, TcpListener, TcpStream};
+    use std::os::fd::AsRawFd;
+
+    use super::*;
+
+    #[test]
+    fn a_listening_socket_is_taken_over_by_its_descriptor() {
+        let original = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let addr = original.local_addr().unwrap();
+
+        let taken = listeners_from_descriptors([original.as_raw_fd()]).unwrap();
+
+        let mut client = TcpStream::connect(addr).unwrap();
+        client.write_all(b"hi").unwrap();
+        let (mut accepted, _) = taken[0].accept().unwrap();
+        let mut received = [0_u8; 2];
+        accepted.read_exact(&mut received).unwrap();
+        assert_eq!(&received, b"hi");
+    }
+
+    #[test]
+    fn the_home_is_the_one_the_pointer_names_or_the_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let pointer = dir.path().join("clean-urls-home");
+        std::fs::write(&pointer, "/Users/me/elsewhere\n").unwrap();
+
+        assert_eq!(
+            home(&pointer).unwrap().root(),
+            Path::new("/Users/me/elsewhere")
+        );
+        assert_eq!(
+            home(&dir.path().join("missing")).unwrap(),
+            DailiesHome::from_env().unwrap()
+        );
+    }
 }
