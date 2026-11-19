@@ -57,7 +57,7 @@ dailies/
 ├── .github/workflows/                  # CI (M0) + releases (M1)
 │
 ├── apps/
-│   ├── macos/                          # SwiftUI + SwiftTerm → dailies-ffi; privileged helper for clean URLs  M1
+│   ├── macos/                          # SwiftUI + SwiftTerm → dailies-ffi; clean-URL LaunchAgent  M1
 │   ├── linux/                          # gtk-rs + VTE → dailies-core directly       M4
 │   └── windows/                        # WinUI 3 / C# → dailies-ffi                 M5
 │
@@ -188,14 +188,14 @@ dailies-proxy/src/
 ├── activity        ƒ       # last request time per route               EN-11
 ├── control         ⚙       # local control endpoint (CLI clients, agent hooks)  NF-7 NF-10
 ├── auth            ƒ       # loopback only + per-install token + per-session hook tokens  NF-7
-├── resolver        ⚙       # tiny DNS for *.localhost, used by the opt-in clean-URL setup  M1
+├── resolver        ⚙       # tiny DNS for *.localhost, for clean URLs on macOS 14–15 only  M1
 └── ca/
     ├── authority   ƒ       # local certificate authority (rcgen + rustls)  EN-6
     ├── leaf        ƒ       # per-host certificates, also written to disk for dev servers
     └── trust       ƒ       # one-time OS trust step                    Risks §13
 ```
 
-The privileged part of the clean-URL setup (binding port 443, installing the resolver file) lives in a signed helper inside `apps/macos`, not in the core.
+Clean URLs have no privileged helper ([ADR-0014](../adr/0014-clean-urls-from-a-launchd-socket-and-the-system-resolver.md)). Port 443 comes from a LaunchAgent inside `apps/macos`, registered with `SMAppService`, whose launchd socket on `127.0.0.1:443` and `::1:443` forwards to the proxy. macOS 26 resolves `*.localhost` itself. On macOS 14 and 15, one admin prompt writes `/etc/resolver/localhost`, which points at `resolver`. Both live in the app, not in the core.
 
 ### 4.8 `dailies-herd` — ƒ (P2)
 
@@ -397,7 +397,7 @@ Not needed for M0: `agents`, `herd`, `ffi`.
 
 | Milestone | Architecture work |
 |-----------|-------------------|
-| **M1 — macOS MVP** | Add `dailies-agents` (PTY, hooks, heuristics), `dailies-ffi`, `apps/macos` (the app becomes the host), the signed clean-URL helper and `proxy/resolver`. Promote stable modules to feature crates. |
+| **M1 — macOS MVP** | Add `dailies-agents` (PTY, hooks, heuristics), `dailies-ffi`, `apps/macos` (the app becomes the host), the clean-URL LaunchAgent and `proxy/resolver`. Promote stable modules to feature crates. |
 | **M2 — Any stack** | Rails / Node / Django presets, `env/stack_detect`, `procs/source/procfile`, Postgres + MariaDB + Redis in `dailies-db`, `idle_watcher`. |
 | **M3 — Agents & compare** | ACP in `dailies-agents`, `context_file`, `compare` workflow, side-by-side launch, overlap detection, review comments. |
 | **M4 — Linux** | `apps/linux` on `dailies-core` directly; CI releases. |
