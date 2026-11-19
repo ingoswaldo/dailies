@@ -195,7 +195,7 @@ dailies-proxy/src/
     └── trust       ƒ       # one-time OS trust step                    Risks §13
 ```
 
-Clean URLs have no privileged helper ([ADR-0014](../adr/0014-clean-urls-from-a-launchd-socket-and-the-system-resolver.md)). Port 443 comes from a LaunchAgent inside `apps/macos`, registered with `SMAppService`, whose launchd socket on `127.0.0.1:443` and `::1:443` forwards to the proxy. macOS 26 resolves `*.localhost` itself. On macOS 14 and 15, one admin prompt writes `/etc/resolver/localhost`, which points at `resolver`. Both live in the app, not in the core.
+Clean URLs have no privileged helper ([ADR-0014](../adr/0014-clean-urls-from-a-launchd-socket-and-the-system-resolver.md)). Port 443 comes from a LaunchAgent inside `apps/macos`, registered with `SMAppService`, whose launchd socket on `127.0.0.1:443` and `::1:443` forwards to the proxy. macOS 26 resolves `*.localhost` itself. On macOS 14 and 15, one admin prompt writes `/etc/resolver/localhost`, which points at `resolver`. The agent and the admin prompt live in `apps/macos`; `resolver` stays in the proxy, unprivileged.
 
 ### 4.8 `dailies-herd` — ƒ (P2)
 

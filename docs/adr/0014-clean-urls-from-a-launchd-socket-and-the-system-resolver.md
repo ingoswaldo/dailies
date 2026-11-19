@@ -5,7 +5,7 @@ Clean URLs (EN-6) need two things on macOS: a listener on `127.0.0.1:443`, and a
 - **Port 443**: an unprivileged `bind(127.0.0.1:443)` is still refused on macOS 15, as ADR-0003 says. But a user LaunchAgent whose `Sockets` key names that address gets the socket: launchd binds it, as root, and hands it over. So the port needs no admin rights, which undermines ADR-0003's premise for the port.
 - **Resolution**: macOS 26's mDNSResponder (2881 and later) answers every subdomain of `localhost` from `/etc/hosts`, following RFC 6761, and never asks a DNS server. On macOS 14 and 15 there is no such rule, so `*.localhost` goes to unicast DNS and fails.
 
-So clean URLs are an app LaunchAgent, registered with `SMAppService.agent`, that holds `127.0.0.1:443` and `::1:443` and forwards to the proxy. On macOS 14 and 15 only, one admin prompt writes `/etc/resolver/localhost`, pointing at a small DNS server the host runs on a high loopback port (`proxy/resolver`, A `127.0.0.1` only). There is no privileged helper. Resolution and the port are separate settings, and one domain rule still builds every URL.
+So clean URLs are an app LaunchAgent, registered with `SMAppService.agent`, that holds `127.0.0.1:443` and `::1:443` and forwards to the proxy. On macOS 14 and 15 only, one admin prompt writes `/etc/resolver/localhost`, pointing at a small DNS server the host runs on a high loopback port (`proxy/resolver`, A `127.0.0.1` only). There is no privileged helper. Clean URLs stay one setting, and one domain rule still builds every URL. But resolution and the port succeed or fail separately: while another tool holds port 443, URLs keep `:7443` and resolution still works.
 
 Waiting for `privileged-checks.sh` (unverified): that macOS 15 honours `/etc/resolver/localhost`, and the client checks. Waiting for a signed build in #34 (unverified): registering through `SMAppService`, and resolution on macOS 26 by experiment.
 
@@ -20,9 +20,12 @@ Waiting for `privileged-checks.sh` (unverified): that macOS 15 honours `/etc/res
 ## Consequences
 
 - On macOS 26 and later, clean URLs need no admin rights. The user sees only the "Background Items Added" notification. On 14 and 15 they also see one admin password prompt, and another to turn clean URLs off.
-- Port 443 is shared with tools like Valet and Herd, whose nginx listens on `127.0.0.1:443`. Whoever binds first wins, and launchd reports nothing when the agent loses. So Dailies probes the port before taking it, and again after registering and on each host start. When the port is held elsewhere, URLs keep `:7443`, and resolution still works.
+- Port 443 is shared with tools like Valet and Herd, whose nginx listens on `127.0.0.1:443`. Whoever binds first wins, and launchd reports nothing when the agent loses. The agent loads at every login, so it can also win over a Valet started later, which then fails to start. So Dailies:
+  - checks the port, and Valet's and Herd's config, before taking it;
+  - probes again after registering and on each host start;
+  - says in Settings that port 443 is its own while clean URLs are on.
 - Port 80 (the plain-HTTP redirect) would cost one more socket in the same agent, but Valet's nginx always holds `127.0.0.1:80`. Not decided here.
-- The proxy also listens on `::1`, since macOS 26 answers `*.localhost` with `::1` as well as `127.0.0.1`. That is still loopback only (NF-7).
+- The proxy also listens on `::1`, since macOS 26 answers `*.localhost` with `::1` as well as `127.0.0.1`. This changes today's IPv4-only bind of `127.0.0.1`, but NF-7 asks only for loopback, and `::1` is loopback.
 - The agent's plist is static inside the signed bundle. So the agent either reads the proxy's port at run time, or receives connections in a way that needs no port.
 - An agent registered through `SMAppService` needs the app signed with its team ID, which ties testing to #35.
 - `dailies serve` without the app can't register the agent. Clean URLs are an app feature.

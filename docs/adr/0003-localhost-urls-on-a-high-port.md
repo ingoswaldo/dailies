@@ -6,3 +6,7 @@ Session URLs are `https://<session>.<project>.localhost:<port>`, served by Daili
 
 - **`.test`** (Valet/Herd convention). Rejected: Valet and Herd already claim `.test` through `/etc/resolver/test` and their own web server on 443, so Dailies would collide with tools its users already run.
 - **Bind `0.0.0.0:443`**, which macOS allows without root. Rejected: it exposes the proxy to the local network, against NF-7.
+
+## Later changes
+
+- [ADR-0014](0014-clean-urls-from-a-launchd-socket-and-the-system-resolver.md) finds that clean URLs need no admin setup for port 443, which a LaunchAgent gets from launchd, and none on macOS 26 for `*.localhost`, which the system resolves itself. Only macOS 14 and 15 need one admin prompt, for `/etc/resolver/localhost`.

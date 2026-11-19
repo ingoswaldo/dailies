@@ -53,9 +53,38 @@ $ launchctl bootout gui/$(id -u)/dev.dailies.research.agent443; netstat … | gr
 443 free again
 ```
 
-The same works for `::1:443` (`tcp6 … ::1.443 … LISTEN`), and for one agent holding both `127.0.0.1:443` and `127.0.0.1:80`. Through it, curl, Python `urllib`, Node `fetch` and `http.get`, and PHP streams and curl all reached the backend at `http://127.0.0.1:443/` and `http://127.0.0.1/`.
+The same works for `::1` **[experiment]**:
 
-[puma-dev](https://github.com/puma/puma-dev/blob/master/dev/setup_darwin.go) installs the same kind of LaunchAgent, on `0.0.0.0`, without sudo. **[docs]**
+```console
+$ sed -e 's/127.0.0.1/::1/' -e 's/IPv4/IPv6/' … > v6.plist; launchctl bootstrap gui/$UID v6.plist; echo "v6 bootstrap $?"
+v6 bootstrap 0
+$ netstat -an -p tcp | grep LISTEN | grep '\.443 '
+tcp6       0      0  ::1.443                *.*                    LISTEN
+```
+
+It also works for one agent holding both ports, with `Listener` as an array of two socket dictionaries (443 and 80) **[experiment]**. Every client reaches the backend through it by address; by name, only the clients that resolve `*.localhost` themselves do:
+
+```console
+$ launchctl bootstrap gui/$UID agent.plist && echo bootstrapped
+bootstrapped
+$ netstat -an -p tcp | awk '$NF=="LISTEN"{print $4}' | grep -E '127\.0\.0\.1\.(80|443)$'
+127.0.0.1.443
+127.0.0.1.80
+$ for c in curl python node-fetch node-http php-stream php-curl; do …; done
+curl :443 -> dailies-backend | :80 -> dailies-backend | name -> dailies-backend
+python :443 -> dailies-backend | :80 -> dailies-backend | name -> ERR <urlopen error [Errno 8] nodename nor servname provided, or not known>
+node-fetch :443 -> dailies-backend | :80 -> dailies-backend | name -> ERR ENOTFOUND
+node-http :443 -> dailies-backend | :80 -> dailies-backend | name -> ERR ENOTFOUND
+php-stream :443 -> dailies-backend | :80 -> dailies-backend | name -> ERR file_get_contents(…): Failed to open stream: php_network_getaddresses: getaddrinfo for feature-x.shop.localhost failed: …
+php-curl :443 -> dailies-backend | :80 -> dailies-backend | name -> dailies-backend
+$ cat agent.log
+relay ('127.0.0.1', 80) -> 127.0.0.1:17080
+relay ('127.0.0.1', 443) -> 127.0.0.1:17080
+```
+
+(`:443` is `http://127.0.0.1:443/`, `:80` is `http://127.0.0.1/`, and `name` is `http://feature-x.shop.localhost:443/`.)
+
+[puma-dev](https://github.com/puma/puma-dev/blob/master/dev/setup_darwin.go) installs the same kind of LaunchAgent, with `Sockets` on `0.0.0.0`, and refuses to install it as root. **[docs]**
 
 - **Same-Mac connections**: work. Nothing is rewritten; the agent really listens on `127.0.0.1:443`.
 - **Reboot and macOS updates**: an agent registered with `SMAppService.agent(plistName:)` is loaded at every login, from the app bundle, so it doesn't depend on files macOS updates replace. **[docs]** ([SMAppService](https://developer.apple.com/documentation/servicemanagement/smappservice)) Not tested across a reboot: **[unverified]**.
@@ -73,9 +102,9 @@ rdr pass on lo0 inet proto tcp from any to 127.0.0.1 port 443 -> 127.0.0.1 port 
 ```
 
 - **Same-Mac connections**: a loopback packet passes `lo0` outbound, then inbound, and `rdr` acts on the inbound pass. **[unverified]**: the script checks it.
-- **Reboot**: the anchor and the enable reference are lost at every boot, so a root LaunchDaemon must load them again. That means an `SMAppService.daemon` (admin approval, signed helper) just for this. **[docs]**
-- **macOS updates**: nothing to rewrite if the rule lives in a `com.apple/` sub-anchor loaded at run time. Editing `/etc/pf.conf` would be undone by updates. **[docs]**
-- **Other `pf` users**: VPN clients and firewalls that run `pfctl -f` with their own main ruleset, or `pfctl -d`, can drop the anchor reference or disable pf under Dailies. Each tool behaves differently. **[unverified]**
+- **Reboot**: pf rules and enable references live in the kernel, and at boot `com.apple.pfctl` only reloads `/etc/pf.conf`, without enabling pf (see the plist above). So a runtime anchor and its reference are gone after every boot, and a root LaunchDaemon must load them again. That means an `SMAppService.daemon` (admin approval, signed helper) just for this. **[experiment]** for the plist; the loss at boot is **[unverified]**.
+- **macOS updates**: nothing to rewrite if the rule lives in a `com.apple/` sub-anchor loaded at run time. Editing `/etc/pf.conf` instead would risk being undone by an update. **[unverified]**
+- **Other `pf` users**: VPN clients and firewalls that run `pfctl -f` with their own main ruleset, or `pfctl -d`, could drop the anchor reference or disable pf under Dailies. Each tool behaves differently, and the script doesn't check any, since pf is rejected on the points below anyway. **[unverified]**
 - **A user-chosen proxy port**: reload the anchor with the new port (root again). The script checks it.
 - **It takes 443 from whoever is listening there.** `rdr` rewrites the destination before any socket sees the packet, so with Valet's nginx on `127.0.0.1:443`, `*.test` HTTPS silently starts hitting Dailies, with no bind error anywhere. **[unverified]**: the script checks it.
 - It doesn't cover `::1` unless an `inet6` rule is added too.
@@ -197,7 +226,7 @@ The script checks curl, Python `urllib`, Node `fetch`, `http.get` and `dns.looku
 
 ### Caches
 
-- **mDNSResponder** caches answers, including negative ones. A `*.localhost` lookup that failed before setup (answered NXDOMAIN by the network's DNS server) may stay cached after the file is installed. The script checks a lookup right after installing the file, before flushing. Flush: `sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder` (root). **[docs]** The install step should flush in the same privileged command. Dailies' server answers with TTL 0, so its own answers aren't cached.
+- **mDNSResponder** caches answers, including negative ones. A `*.localhost` lookup that failed before setup (answered NXDOMAIN by the network's DNS server) may stay cached after the file is installed. The script checks a lookup right after installing the file, before flushing. It then flushes with `sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder`, the usual command for this (`dscacheutil(1)` documents `-flushcache`), and checks again. **[unverified]** The install step should flush in the same privileged command. Dailies' server answers with TTL 0, so its own answers aren't cached.
 - **Chrome and Firefox** never ask the system for `*.localhost`, so their DNS caches don't matter here.
 - **Safari** may keep a failed lookup in its own process for a short time; reloading after the flush is enough in practice. **[unverified]**
 - **Node and PHP** don't cache lookups across processes.
@@ -221,12 +250,14 @@ On the maintainer's Mac **[experiment]**: Valet is installed (`~/.config/valet/c
   nobody listens on 443           # the second agent never takes over
   ```
 
-  A plain process can't take it either while launchd holds it: `bind 0.0.0.0:443 -> [Errno 48] Address already in use`. The script checks that a root bind of `127.0.0.1:443`, the way nginx starts, is refused too.
+  A plain process can't take it either while launchd holds it: `bind 0.0.0.0:443 -> [Errno 48] Address already in use`. The script checks that a root bind of `127.0.0.1:443` is refused too, plain, with `SO_REUSEADDR` (as nginx sets it), and with `SO_REUSEPORT`. **[unverified]**
 
-  So if Valet's nginx starts first (it is a LaunchDaemon, so it usually does), Dailies' agent gets a dead socket and no error. If Dailies' agent got there first, Valet's nginx would fail to start. Clean URLs must therefore:
+  So if Valet's nginx starts first (it is a LaunchDaemon, so it usually does), Dailies' agent gets a dead socket and no error. If Dailies' agent gets there first, Valet's nginx fails to start. That happens, for example, when Valet is stopped at login and started later, since `SMAppService` loads the agent at every login. Clean URLs must therefore:
   1. probe `127.0.0.1:443` before turning the port on, and not take it when something else answers there, saying which tool holds it;
-  2. probe it again after registering and on each host start, since a lost race is silent;
-  3. keep resolution and the port separate, so a Valet user still gets Safari, Node and PHP working on `:7443`.
+  2. also not take it when Valet's or Herd's config claims 443 while their nginx is stopped (for Valet: any `listen 127.0.0.1:443` under `~/.config/valet/Nginx/`). A probe can't see a server that isn't running;
+  3. probe it again after registering and on each host start, since a lost race is silent;
+  4. say plainly, in Settings, that the port is Dailies' while clean URLs are on, and that turning the port off frees it for the other tool;
+  5. keep the mode one setting, but let the port fail without resolution failing, so a Valet user still gets Safari, Node and PHP working on `:7443`.
 - **Port 80**: Valet's nginx holds `127.0.0.1:80` whenever it runs, with or without secured sites. Taking port 80 for the redirect would conflict with every running Valet. Its cost is otherwise nil (one more socket in the same agent).
 - **pf** would hijack the other tool's 443 instead of conflicting (see [Option B](#option-b-a-pf-rdr-rule)).
 
@@ -234,7 +265,9 @@ On the maintainer's Mac **[experiment]**: Valet is installed (`~/.config/valet/c
 
 With option A and the system resolver:
 
-- **macOS 26+: no admin approval.** Registering the agent with `SMAppService.agent(plistName:)` makes macOS show a "Background Items Added" notification. The agent is listed, on by default, under System Settings › General › Login Items & Extensions › Allow in the Background, where the user can turn it off. **[docs]** ([`SMAppService`](https://developer.apple.com/documentation/servicemanagement/smappservice), [`register()`](https://developer.apple.com/documentation/servicemanagement/smappservice/register())) Agents, unlike daemons, need no administrator to approve them ([Apple forums](https://developer.apple.com/forums/thread/761249), [DEV write-up](https://dev.to/brysontyrrell/macos-apps-with-embedded-daemons-333a)). **[unverified]** until a signed build registers one.
+- **macOS 26+: no admin approval.**
+  - `SMAppService.agent(plistName:)` and `register()` are documented to register a LaunchAgent from the app bundle, subject to user approval. **[docs]** ([`SMAppService`](https://developer.apple.com/documentation/servicemanagement/smappservice), [`register()`](https://developer.apple.com/documentation/servicemanagement/smappservice/register()))
+  - What the user then sees, and that agents (unlike daemons) need no administrator, comes only from developer reports ([Apple forums](https://developer.apple.com/forums/thread/761249), [DEV write-up](https://dev.to/brysontyrrell/macos-apps-with-embedded-daemons-333a)), not from Apple's documentation: a "Background Items Added" notification, and an entry, on by default, under System Settings › General › Login Items & Extensions › Allow in the Background, where the user can turn it off. **[unverified]** until a signed build registers one.
 - **macOS 14–15: one admin password prompt**, the standard macOS authentication dialog, to write `/etc/resolver/localhost` and flush the DNS cache. It needs no resident helper: the file is static and the DNS server runs unprivileged inside the host. The prompt can come from `do shell script "…" with administrator privileges` (`NSAppleScript`), or from Authorization Services. The same kind of prompt removes it. One approval covers resolution; the port needs none.
 - **The rejected alternative**, a root `SMAppService.daemon` doing both, needs the user to find and turn it on in Login Items with an admin password, and needs the app signed with a team ID. It gains nothing, because launchd already binds the port for an agent.
 
@@ -248,7 +281,13 @@ With option A and the system resolver:
 - **The resolver file** (14/15): one admin prompt for `rm /etc/resolver/localhost; dscacheutil -flushcache; killall -HUP mDNSResponder`. configd drops the resolver from `scutil --dns` when the file goes. **[unverified]**
 - **pf** (if it were used): `pfctl -a <anchor> -F all`, then `pfctl -X <token>`.
 
-The script snapshots `/etc/resolver`, pf (status, `com.apple` anchors, rules in its anchor, pfctl references) and launchd before and after, and reports any difference.
+The script snapshots these before and after, and reports any difference:
+- `/etc/resolver`;
+- the resolvers for `localhost` that `scutil --dns` lists;
+- pf: its status, the `com.apple` anchors, the rules in its own anchor, and pfctl's references;
+- launchd.
+
+It undoes on exit, on failure and on Ctrl-C, and again at the start of the next run.
 
 **If the user deletes the app without turning clean URLs off:**
 
@@ -269,7 +308,7 @@ Run it as yourself (it calls `sudo` for the root steps). It undoes any earlier r
 2. AAAA `::1` against an IPv4-only backend;
 3. a lookup with the DNS server stopped;
 4. the LaunchAgent on 443 and 80;
-5. a root bind against it;
+5. a root bind against it, plain and with `SO_REUSEADDR` or `SO_REUSEPORT`;
 6. every client through both (Q3, plus Safari with `--safari`);
 7. the pf `rdr` rule, port changes, and pf in front of a root server already on 443;
 8. finally, the undo and the before/after snapshot.
@@ -288,10 +327,11 @@ Its throwaway tools ([`dns_server.py`](clean-urls-on-macos/dns_server.py), [`soc
   - by passing the listening descriptors to the host (no extra hop, no port to read; needs the agent to stay running while the host holds them, over XPC or a Unix socket).
 
 **Probing port 443:**
-- Before turning the port on, connect to `127.0.0.1:443`. If anything answers, don't register; say what holds it (Valet and Herd are the likely ones).
+- Before turning the port on, connect to `127.0.0.1:443`. If anything answers, or Valet's or Herd's nginx config claims 443 while it is stopped, don't register; say what holds it.
 - After registering and on each host start, check that Dailies answers there, for example by a TLS handshake that presents Dailies' certificate. If not, fall back to `:7443` URLs and say why.
+- Settings says that port 443 is Dailies' while clean URLs are on, so a tool that starts later and fails can be traced to it.
 
-**The proxy** also listens on `::1` (loopback, NF-7), since macOS 26 answers `*.localhost` with `::1` too.
+**The proxy** also listens on `::1`, since macOS 26 answers `*.localhost` with `::1` too. This changes today's "IPv4 `127.0.0.1` only" bind, but stays within NF-7, which asks for loopback only.
 
 **Resolution:**
 - On macOS 26+, nothing; check with `getaddrinfo` once.
@@ -300,7 +340,7 @@ Its throwaway tools ([`dns_server.py`](clean-urls-on-macos/dns_server.py), [`soc
   - `proxy/resolver` answers A `127.0.0.1` with TTL 0 and NODATA for AAAA, and refuses other names;
   - it listens, unprivileged, on `127.0.0.1:<resolver port>` UDP (a fixed high port such as 7053, configurable like 7443).
 
-**Two independent settings:** resolution and port 443 each turn on and fail separately. One domain rule still builds every URL: with the port held, the URL drops `:7443`.
+**One setting, two parts:** clean URLs stay one setting, but resolution and port 443 succeed or fail separately. One domain rule still builds every URL: while Dailies holds the port, the URL drops `:7443`.
 
 **Undo:** unregister the agent; on 14–15, one admin prompt removes the file and flushes the cache.
 
