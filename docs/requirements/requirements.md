@@ -81,7 +81,7 @@ Dailies does not try to be the best agent orchestrator (Maestro and Orca are). I
 
 ## 7. Functional Requirements
 
-Priority: **P0** = MVP (M0–M1), **P1** = soon after MVP (M2–M3), **P2** = later. Milestones in §11.
+Priority: **P0** = MVP (M0–M1, and M1.1 for what the MVP turned out to need), **P1** = soon after MVP (M1.1–M3), **P2** = later. Milestones in §11.
 
 ### 7.1 Projects
 
@@ -160,10 +160,11 @@ Each worktree session gets an **environment**. The main checkout has none in Dai
 | RV-2 | Stage or discard per file; commit. A single session commits or discards on the current branch. | P0 |
 | RV-3 | Open a file or the worktree in the user's editor (VS Code, PhpStorm, Zed…). | P0 |
 | RV-4 | Comments on diff lines, sent back to the agent as a follow-up prompt. | P1 |
-| RV-5 | Create a GitHub PR from a session branch (via `gh` if installed). | P2 |
-| RV-6 | **Keep**: merge the session branch into its base branch, then remove the chosen owned resources (one checkbox each: processes and route, session database, worktree, branch). Strategy: **squash** by default, or merge commit, or rebase. Processes and the session URL always go, as a kept session leaves the app; a resource left unticked stays and is no longer owned. The merge runs inside the main checkout only if it is on the base branch, has no uncommitted changes, and has no active single session; otherwise Dailies refuses and says why. If the base branch isn't checked out anywhere, Dailies merges without a checkout, whatever branch the main checkout is on. If it is checked out in a worktree other than the main checkout, Dailies refuses and names that worktree. Uncommitted session files are committed first with a message the user writes. On a conflict, nothing changes, and Dailies offers to ask the agent to rebase onto the base branch. Afterwards, Dailies reminds the user that the main checkout may need migrations or an install. | P0 |
+| RV-5 | **Pull requests** (`pull-request` landing mode, §9). Through `gh` or `glab`, whichever is logged in to the host of the branch's remote (self-hosted included); without one, Dailies only pushes. **Create pull request** first looks up the session branch's pull request, as the agent may have opened one, and offers to create one only when there is none: it pushes if needed, then asks for a title (from the only commit, or the branch name), a body (from the commit list) and Draft; it targets the session's base branch, and refuses when the remote lacks it. The session stays open during review. The session header shows the pull request (`#123 · open`, draft, merged or closed) and opens it in the browser; the sidebar marks sessions whose pull request is merged. Its state is read when the session is opened, after Dailies' own push or create, and from a refresh button; Dailies never polls. A pull request closed without merging lets the user create another, or Cut. CLI: `dailies pr <session>` shows it, or creates it with `--title`, `--body`, `--draft`. | P1 |
+| RV-6 | **Keep** (`merge` landing mode): merge the session branch into its base branch, then remove the chosen owned resources (one checkbox each: processes and route, session database, worktree, branch). Strategy: **squash** by default, or merge commit, or rebase. Processes and the session URL always go, as a kept session leaves the app; a resource left unticked stays and is no longer owned. The merge runs inside the main checkout only if it is on the base branch, has no uncommitted changes, and has no active single session; otherwise Dailies refuses and says why. If the base branch isn't checked out anywhere, Dailies merges without a checkout, whatever branch the main checkout is on. If it is checked out in a worktree other than the main checkout, Dailies refuses and names that worktree. Uncommitted session files are committed first with a message the user writes. On a conflict, nothing changes, and Dailies offers to ask the agent to rebase onto the base branch. Afterwards, Dailies reminds the user that the main checkout may need migrations or an install. | P0 |
 | RV-7 | **Overlap** warning: show when two open sessions of a project changed the same file. | P1 |
 | RV-8 | **Push** the session's branch, from a worktree session, or the main checkout's current branch from a single session. A **Push** button shows whenever the branch has commits its upstream lacks or has no upstream, and the commit box offers **Commit & push**. Dailies pushes with `-u` to the branch's upstream remote, else the only remote, else `origin`, and refuses when there is no remote or several without an `origin`. It never force-pushes and never fetches; a rejected push shows git's output. The remote branch is never an owned resource. CLI: `dailies push <session>`. | P0 |
+| RV-9 | **Keep** (`pull-request` landing mode, [ADR-0013](../adr/0013-pull-request-projects-keep-without-merging.md)): never merges. Enabled once the code host reports the session's pull request merged (RV-5); it then removes the chosen owned resources as in RV-6. Refused while the session has uncommitted changes or unpushed commits. Without `gh` or `glab`, or when the code host can't be reached, Dailies asks the user to confirm the branch was merged. A pull request closed without merging keeps Keep disabled and says why. | P1 |
 
 ### 7.6 Terminals and Notifications
 
@@ -196,6 +197,7 @@ A typical Laravel project needs only this, because the `laravel` preset supplies
 ```toml
 stack = "laravel"                  # stack preset: laravel (P0) | rails | node | django (P1)
 default_mode = "worktree"          # worktree | single
+landing      = "merge"             # merge (Keep merges) | pull-request (Keep after the code host merged it)
 
 [copy]
 files = ["config/app.key"]         # copied into each worktree, besides the preset's .env
@@ -313,11 +315,12 @@ Shared Rust core with thin native UI shells. Details in [`architecture.md`](arch
 |-----------|-------|
 | **M0 — Core (CLI)** | Worktree sessions for Laravel projects from the CLI: `dailies serve` (host), `project add`, `session create / stop / start / cut`, `config show`, `trust`, `open`, `logs`. Copy and link files, reuse or install dependencies, SQLite and MySQL session databases on shared services, env rewrite, `artisan dev` processes, Vite and HTTPS working under `https://<slug>.<project>.localhost:7443` in Chrome. Store with owned resources from day one; sessions restored when the host restarts. Accepted on **vensure** (MySQL on Sail) and **techdepcrm** (SQLite). |
 | **M1 — macOS MVP** | SwiftUI app as the host: projects, single and worktree sessions, agent terminal with basic agent state, environment status and logs, changes with live diffs, staging and commit, Keep / Cut / Stop / End, session shell, open in browser and editor, opt-in clean URLs, signed and notarized releases. All P0. |
+| **M1.1 — Push, resume, pull requests** | Push and Commit & push (RV-8), resume the agent's conversation (AG-7, SE-7), the `pull-request` landing mode with pull requests through `gh` or `glab` and Keep after the merge (RV-5, RV-9). |
 | **M2 — Any stack** | Rails, Node and Django presets, stack detection, PostgreSQL and MariaDB, `Procfile.dev`, Redis isolation, idle auto-stop, session database re-clone and reset. |
 | **M3 — Agents & compare** | ACP structured view, agent environment context (AG-6), notifications, same prompt to many agents, side-by-side browser compare, overlap warning, review comments to the agent. |
 | **M4 — Linux** | GTK shell; GitHub Actions releases. |
 | **M5 — Windows** | WinUI shell; ConPTY and path handling verified. |
-| **Later (P2)** | Herd delegation, per-session Docker Compose, move a single session into a worktree, GitHub PRs. |
+| **Later (P2)** | Herd delegation, per-session Docker Compose, move a single session into a worktree. |
 
 ## 12. Acceptance Targets
 

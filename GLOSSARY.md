@@ -36,6 +36,18 @@ _Avoid_: infrastructure, backing services
 Dailies' built-in defaults for one kind of project (for example Laravel): which env values to rewrite, where the database connection comes from, how dependencies are installed, and the process source. A project's config names its preset and only states what differs.
 _Avoid_: template, starter, profile
 
+**Landing mode**:
+How a project's worktree sessions reach their base branch: **merge**, where Dailies merges the session branch on Keep, or **pull request**, where the session branch is merged on the code host and the session is kept afterwards. Merge unless the project's config says otherwise.
+_Avoid_: strategy (Keep's squash, merge commit or rebase), workflow, flow
+
+**Code host**:
+The service a project's remote lives on, GitHub or GitLab, on their own sites or self-hosted.
+_Avoid_: forge, remote (the git remote itself), provider
+
+**Pull request**:
+The code host's request to merge a session branch into its base branch, whoever opened it: Dailies, the agent or the user.
+_Avoid_: merge request (GitLab's name for it), PR (in the app's text)
+
 ### Sessions
 
 **Session**:
@@ -121,7 +133,7 @@ Pause a session: stop its agent, its session shell and its processes, keeping it
 _Avoid_: pause, suspend, end
 
 **Keep**:
-Merge a worktree session's branch into its base branch, then remove the owned resources the user picks. Its processes and session URL always go; an owned resource the user leaves stays where it is and is no longer owned. The session then leaves Dailies.
+Finish a worktree session whose work is in its base branch, then remove the owned resources the user picks. In a merge project Dailies merges the branch first; in a pull-request project its pull request has been merged on the code host, and Dailies merges nothing. Its processes and session URL always go; an owned resource the user leaves stays where it is and is no longer owned. The session then leaves Dailies.
 _Avoid_: accept, approve, ship
 
 **Cut**:
