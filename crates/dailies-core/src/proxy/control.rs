@@ -75,6 +75,28 @@ pub(crate) fn agent_path(key: &str) -> String {
     format!("{AGENTS}/{key}")
 }
 
+/// `GET /v1/settings` shows the settings; `GET …/browsers` and `…/editors` list the known
+/// browsers and editors; `PUT …/browser` and `…/editor` change one.
+pub(crate) const SETTINGS: &str = "/v1/settings";
+
+/// `POST /v1/editor` opens a checkout, or a path inside it, in the editor.
+pub(crate) const EDITOR: &str = "/v1/editor";
+
+/// The body of `PUT /v1/settings/browser` and `…/editor`: a known app's key, or `None` for
+/// the default.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct SetApp {
+    pub(crate) key: Option<String>,
+}
+
+/// The body of `POST /v1/editor`: `<project>` or `<project>/<slug>`, and a path inside its
+/// checkout.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct OpenInEditor {
+    pub(crate) target: String,
+    pub(crate) path: Option<String>,
+}
+
 /// `GET /v1/sessions` lists sessions; `POST` creates one.
 pub(crate) const SESSIONS: &str = "/v1/sessions";
 
@@ -342,6 +364,15 @@ async fn handle(request: Request<Incoming>, token: &Token, core: &Core) -> Respo
         (method, ["v1", "agents", key @ ..]) if key.len() <= 1 => {
             agents(method, key.first().copied(), body, core).await
         }
+        (method, ["v1", "settings", rest @ ..]) => settings(method, rest, body, core).await,
+        (&Method::POST, ["v1", "editor"]) => match read_json::<OpenInEditor>(body).await {
+            Ok(open) => reply(
+                StatusCode::OK,
+                core.open_in_editor(&open.target, open.path.as_deref())
+                    .await,
+            ),
+            Err(failure) => error(&failure),
+        },
         (&Method::GET, ["v1", "sessions"]) => reply(StatusCode::OK, core.sessions().await),
         (&Method::POST, ["v1", "sessions"]) => match read_json::<CreateSession>(body).await {
             Ok(create) => reply(
@@ -659,6 +690,32 @@ async fn projects(
         }
         _ => error(&ApiError::not_found(format!(
             "the control endpoint has no {method} {PROJECTS}/{}",
+            rest.join("/")
+        ))),
+    }
+}
+
+/// `/v1/settings` and what is under it.
+async fn settings(
+    method: &Method,
+    rest: &[&str],
+    body: Incoming,
+    core: &Core,
+) -> Response<Full<Bytes>> {
+    match (method, rest) {
+        (&Method::GET, []) => reply(StatusCode::OK, core.settings().await),
+        (&Method::GET, ["browsers"]) => reply(StatusCode::OK, core.browsers().await),
+        (&Method::GET, ["editors"]) => reply(StatusCode::OK, core.editors().await),
+        (&Method::PUT, ["browser"]) => match read_json::<SetApp>(body).await {
+            Ok(set) => reply(StatusCode::OK, core.set_browser(set.key.as_deref()).await),
+            Err(failure) => error(&failure),
+        },
+        (&Method::PUT, ["editor"]) => match read_json::<SetApp>(body).await {
+            Ok(set) => reply(StatusCode::OK, core.set_editor(set.key.as_deref()).await),
+            Err(failure) => error(&failure),
+        },
+        _ => error(&ApiError::not_found(format!(
+            "the control endpoint has no {method} {SETTINGS}/{}",
             rest.join("/")
         ))),
     }

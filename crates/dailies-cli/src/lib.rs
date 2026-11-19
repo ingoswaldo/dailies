@@ -70,11 +70,27 @@ enum Command {
         #[arg(long, short)]
         follow: bool,
     },
-    /// Open a session's URL in your default browser, or in `$BROWSER` when `dailies serve`
-    /// runs with it set.
+    /// Open a session's URL in the browser your settings choose (`dailies settings
+    /// browser`). With System default, that is `$BROWSER` when the Dailies host runs with it
+    /// set, otherwise your default browser.
     Open {
         /// The session, as <project>/<slug>.
         session: String,
+    },
+    /// Open a checkout in the editor your settings choose (`dailies settings editor`): a
+    /// session's checkout, whatever its status, or a project's main checkout, which the
+    /// editor only reads. With a path, open that file or folder inside it.
+    Edit {
+        /// The session, as <project>/<slug>, or the project, as <project>.
+        target: String,
+        /// A file or folder inside the checkout, relative to its top folder.
+        path: Option<String>,
+    },
+    /// Show or change your settings, which apply to every project: the browser sessions
+    /// open in and the editor checkouts open in.
+    Settings {
+        #[command(subcommand)]
+        setting: Option<SettingsCommand>,
     },
     /// Trust the local certificate authority, so browsers accept session URLs. On macOS it
     /// becomes a trusted root in your login keychain, which asks for your password; elsewhere
@@ -84,6 +100,28 @@ enum Command {
         #[arg(long)]
         remove: bool,
     },
+}
+
+#[derive(Debug, Subcommand)]
+enum SettingsCommand {
+    /// List the browsers Dailies knows, with whether each is installed, or choose the one
+    /// session URLs open in.
+    Browser(ChooseApp),
+    /// List the editors Dailies knows, with whether each is installed, or choose the one
+    /// checkouts open in.
+    Editor(ChooseApp),
+}
+
+// `dailies settings browser` and `… editor`; their help is the variants'.
+#[derive(Debug, Args)]
+struct ChooseApp {
+    /// The key to choose, as the list shows it.
+    #[arg(conflicts_with = "default")]
+    key: Option<String>,
+    /// Go back to the default: System default for the browser, First detected for the
+    /// editor.
+    #[arg(long)]
+    default: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -553,6 +591,16 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             commands::session::cut(&session, yes)
         }
         Command::Open { session } => commands::open::run(&session),
+        Command::Edit { target, path } => commands::edit::run(&target, path.as_deref()),
+        Command::Settings { setting } => match setting {
+            None => commands::settings::show(),
+            Some(SettingsCommand::Browser(choice)) => {
+                commands::settings::browser(choice.key.as_deref(), choice.default)
+            }
+            Some(SettingsCommand::Editor(choice)) => {
+                commands::settings::editor(choice.key.as_deref(), choice.default)
+            }
+        },
         Command::Trust { remove } => commands::trust::run(remove),
     }
 }

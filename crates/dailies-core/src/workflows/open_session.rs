@@ -1,13 +1,13 @@
-//! Open a session's URL in the user's browser (EN-7). Only a running session with a route
-//! has something serving its URL, so any other is refused.
+//! Open a session's URL in the user's browser (EN-7), as the browser setting says. Only a
+//! running session with a route has something serving its URL, so any other is refused.
 
 use dailies_domain::naming::SessionRef;
 use dailies_domain::session::{ResourceKind, SetupState};
 use dailies_domain::session_url::SessionHost;
 
-use crate::api::{ApiError, WorktreeCall};
+use crate::api::{ApiError, ErrorKind, WorktreeCall};
 use crate::app::Core;
-use crate::browser;
+use crate::browser::{self, BrowserError};
 use crate::store::SessionRecord;
 
 /// Opens the URL of the session `reference` names, and returns the session.
@@ -31,8 +31,18 @@ pub(crate) async fn run(core: &Core, reference: &SessionRef) -> Result<SessionRe
             "{reference} isn't running, so nothing serves {url}"
         )));
     }
-    browser::open(&core.host_env, &url)
+    let browser = core.stored_settings().await?.browser;
+    browser::open(&core.host_env, browser, &url)
         .await
-        .map_err(|error| ApiError::failed(format!("could not open {url}"), &error))?;
+        .map_err(|error| match error {
+            BrowserError::NotInstalled(browser) => ApiError::new(
+                ErrorKind::Failed,
+                format!(
+                    "{browser} isn't installed, so it can't open {url}: install it, or choose \
+                     another browser with `dailies settings browser`"
+                ),
+            ),
+            BrowserError::Launch(_) => ApiError::failed(format!("could not open {url}"), &error),
+        })?;
     Ok(record)
 }

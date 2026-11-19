@@ -51,3 +51,13 @@ pub(crate) fn table<const N: usize>(header: [&str; N], rows: &[[String; N]]) -> 
         })
         .collect()
 }
+
+/// `path`, with the user's home folder written `~`.
+pub(crate) fn shown_path(path: &std::path::Path) -> String {
+    if let Some(home) = std::env::home_dir()
+        && let Ok(inside) = path.strip_prefix(&home)
+    {
+        return format!("~/{}", inside.display());
+    }
+    path.display().to_string()
+}

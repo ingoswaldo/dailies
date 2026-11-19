@@ -2,7 +2,7 @@
 
 mod support;
 
-use support::{Sandbox, assert_success, recording_browser, stderr, stdout};
+use support::{FakeApps, Sandbox, assert_success, recording_browser, stderr, stdout};
 
 #[test]
 fn open_opens_the_session_url_in_the_browser() {
@@ -79,4 +79,57 @@ fn open_refuses_a_session_that_is_not_running() {
         stderr(&output)
     );
     assert!(!opened.exists(), "the browser was opened");
+}
+
+#[test]
+fn open_opens_a_chosen_browser_by_its_bundle_identifier_and_ignores_browser() {
+    let sandbox = Sandbox::new();
+    let repo = support::php_fixture(&sandbox);
+    let (browser, opened_by_browser) = recording_browser(&sandbox);
+    let apps = FakeApps::new(&sandbox, &["com.google.Chrome"]);
+    let _serve = apps.serve(&sandbox, |command| {
+        command.env("BROWSER", &browser);
+    });
+    assert_success(&sandbox.dailies(&["project", "add", repo.to_str().unwrap()]));
+    // A slug of its own: session ports come from the project and slug, and other tests'
+    // hosts run fixture/feat-x at the same time.
+    assert_success(&sandbox.dailies(&["session", "create", "fixture", "chrome-x"]));
+    assert_success(&sandbox.dailies(&["settings", "browser", "chrome"]));
+
+    let output = sandbox.dailies(&["open", "fixture/chrome-x"]);
+
+    assert_success(&output);
+    let opened = apps.opened().expect("open was never called");
+    assert_eq!(opened[..2], ["-b", "com.google.Chrome"], "{opened:?}");
+    assert!(
+        opened[2].starts_with("https://chrome-x.fixture.localhost:"),
+        "{opened:?}"
+    );
+    assert_eq!(opened.len(), 3, "{opened:?}");
+    assert!(!opened_by_browser.exists(), "$BROWSER was used");
+}
+
+#[test]
+fn open_with_a_chosen_browser_that_is_not_installed_fails_and_opens_nothing() {
+    let sandbox = Sandbox::new();
+    let repo = support::php_fixture(&sandbox);
+    let (browser, opened_by_browser) = recording_browser(&sandbox);
+    let apps = FakeApps::new(&sandbox, &["com.google.Chrome"]);
+    let _serve = apps.serve(&sandbox, |command| {
+        command.env("BROWSER", &browser);
+    });
+    assert_success(&sandbox.dailies(&["project", "add", repo.to_str().unwrap()]));
+    // A slug of its own: session ports come from the project and slug, and other tests'
+    // hosts run fixture/feat-x at the same time.
+    assert_success(&sandbox.dailies(&["session", "create", "fixture", "firefox-x"]));
+    assert_success(&sandbox.dailies(&["settings", "browser", "firefox"]));
+
+    let output = sandbox.dailies(&["open", "fixture/firefox-x"]);
+
+    assert!(!output.status.success());
+    let message = stderr(&output);
+    assert!(message.contains("Firefox isn't installed"), "{message}");
+    assert!(message.contains("`dailies settings browser`"), "{message}");
+    assert_eq!(apps.opened(), None, "an app was opened");
+    assert!(!opened_by_browser.exists(), "fell back to $BROWSER");
 }

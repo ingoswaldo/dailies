@@ -184,6 +184,17 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE sessions ADD COLUMN merged_strategy TEXT
         CHECK (merged_strategy IN ('squash', 'merge', 'rebase'));
     ",
+    // 11: the settings, choices that apply to all projects, in their one row: the key of
+    // the chosen browser (EN-7) and editor (RV-3). NULL is the default: System default and
+    // First detected.
+    "
+    CREATE TABLE settings (
+        id      INTEGER PRIMARY KEY CHECK (id = 1),
+        browser TEXT,
+        editor  TEXT
+    );
+    INSERT INTO settings (id) VALUES (1);
+    ",
 ];
 
 /// Runs the migrations `connection` hasn't run yet, all in one transaction. Foreign keys
@@ -446,6 +457,22 @@ mod tests {
             [],
         );
         assert!(failed_without_error.is_err());
+    }
+
+    #[test]
+    fn the_settings_migration_starts_with_system_default_and_first_detected() {
+        let mut connection = m0_store();
+        for migration in &MIGRATIONS[4..10] {
+            connection.execute_batch(migration).unwrap();
+        }
+        connection.pragma_update(None, "user_version", 10).unwrap();
+
+        migrate(&mut connection).unwrap();
+
+        let settings: Vec<String> = row_text(&connection, "SELECT browser, editor FROM settings");
+        assert_eq!(settings, ["Null|Null"]);
+        let second_row = connection.execute("INSERT INTO settings (id) VALUES (2)", []);
+        assert!(second_row.is_err(), "the settings got a second row");
     }
 
     #[test]

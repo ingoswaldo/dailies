@@ -8,6 +8,7 @@
 mod agent_states;
 pub mod api;
 mod app;
+mod apps;
 mod browser;
 pub mod client;
 mod config;

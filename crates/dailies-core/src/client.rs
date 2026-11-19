@@ -28,13 +28,15 @@ use crate::host::lock::HostInfo;
 use crate::proxy::auth::Token;
 use crate::proxy::control::{
     self, CommitRequest, CreateSession, CreateSingleSession, Cut, DiffRequest, DiscardRequest,
-    FilesChoice, LogsQuery, PreviewSession, ProcessChoice, ProjectRequest, SetMainCheckoutUrl,
+    FilesChoice, LogsQuery, OpenInEditor, PreviewSession, ProcessChoice, ProjectRequest, SetApp,
+    SetMainCheckoutUrl,
 };
 use crate::view_models::{
-    ActiveSingleView, AddedProjectView, AgentView, ChangesKindView, ChangesView, CommittedView,
-    ConfigView, CutView, DiffView, EndedView, EnvironmentView, KeepCheckView, KeepOutcomeView,
-    LogsView, LossesView, OverviewView, ProjectPreviewView, ProjectView, QuitView,
-    RebaseRequestView, SessionPreviewView, SessionView, TrustView,
+    ActiveSingleView, AddedProjectView, AgentView, BrowserView, ChangesKindView, ChangesView,
+    CommittedView, ConfigView, CutView, DiffView, EditorOpenedView, EditorView, EndedView,
+    EnvironmentView, KeepCheckView, KeepOutcomeView, LogsView, LossesView, OverviewView,
+    ProjectPreviewView, ProjectView, QuitView, RebaseRequestView, SessionPreviewView, SessionView,
+    SettingsView, TrustView,
 };
 
 /// `path` made absolute against this process's current directory, not the host's.
@@ -164,6 +166,55 @@ impl ControlClient {
     /// Removes the custom agent `key` names, and returns it.
     pub fn remove_agent(&self, key: &str) -> Result<AgentView, ClientError> {
         self.call(Method::DELETE, &agent_path(key)?, None::<&()>)
+    }
+
+    /// The browser and the editor in use, and the editor First detected opens in now.
+    pub fn settings(&self) -> Result<SettingsView, ClientError> {
+        self.call(Method::GET, control::SETTINGS, None::<&()>)
+    }
+
+    /// Every known browser, with whether it is detected and chosen.
+    pub fn browsers(&self) -> Result<Vec<BrowserView>, ClientError> {
+        let path = format!("{}/browsers", control::SETTINGS);
+        self.call(Method::GET, &path, None::<&()>)
+    }
+
+    /// Every known editor, with whether it is detected and chosen.
+    pub fn editors(&self) -> Result<Vec<EditorView>, ClientError> {
+        let path = format!("{}/editors", control::SETTINGS);
+        self.call(Method::GET, &path, None::<&()>)
+    }
+
+    /// Sets the browser to the known browser `key` names, or System default for `None`.
+    pub fn set_browser(&self, key: Option<&str>) -> Result<SettingsView, ClientError> {
+        let path = format!("{}/browser", control::SETTINGS);
+        let body = SetApp {
+            key: key.map(str::to_owned),
+        };
+        self.call(Method::PUT, &path, Some(&body))
+    }
+
+    /// Sets the editor to the known editor `key` names, or First detected for `None`.
+    pub fn set_editor(&self, key: Option<&str>) -> Result<SettingsView, ClientError> {
+        let path = format!("{}/editor", control::SETTINGS);
+        let body = SetApp {
+            key: key.map(str::to_owned),
+        };
+        self.call(Method::PUT, &path, Some(&body))
+    }
+
+    /// Opens the checkout `target` names in the editor (RV-3): a project's main checkout
+    /// (`<project>`) or a session's (`<project>/<slug>`), or `path` inside it.
+    pub fn open_in_editor(
+        &self,
+        target: &str,
+        path: Option<&str>,
+    ) -> Result<EditorOpenedView, ClientError> {
+        let body = OpenInEditor {
+            target: target.to_owned(),
+            path: path.map(str::to_owned),
+        };
+        self.call(Method::POST, control::EDITOR, Some(&body))
     }
 
     /// Creates a worktree session of `project` on `branch`, new or existing, with

@@ -1,5 +1,5 @@
-//! SQLite persistence for projects, sessions, owned resources, port allocations and custom
-//! agent definitions (architecture §4.9). The host opens the store at
+//! SQLite persistence for projects, sessions, owned resources, port allocations, custom
+//! agent definitions and the settings (architecture §4.9). The host opens the store at
 //! `$DAILIES_HOME/dailies.db`.
 
 mod agents;
@@ -9,6 +9,7 @@ mod ownership;
 mod ports;
 mod projects;
 mod sessions;
+mod settings;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -21,6 +22,7 @@ pub(crate) use sessions::{
     Merged, NewSession, NewSingleSession, SessionAgent, SessionEntry, SessionRecord, SessionRow,
     SingleRow,
 };
+pub(crate) use settings::Settings;
 
 /// An open store. Calls are synchronous; async code goes through [`SharedStore`].
 #[derive(Debug)]

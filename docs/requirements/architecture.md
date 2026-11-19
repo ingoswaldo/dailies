@@ -213,6 +213,7 @@ dailies-store/src/
 ├── projects                                                            PR-1 PR-4
 ├── sessions                # persisted for restart / restore           SE-7
 ├── agents                  # custom agent definitions                  AG-3
+├── settings                # the browser and the editor                EN-7 RV-3
 ├── ports                   # stable port allocations per session process  EN-5
 └── ownership               # every branch / worktree / database / route Dailies created  NF-6
 ```
@@ -245,7 +246,8 @@ dailies-core/src/
 │   ├── compare             # same prompt → many agents                  SE-6
 │   ├── move_to_worktree                                                 SE-9
 │   ├── review_comments     # diff comments → follow-up prompt           RV-4
-│   └── open_session        # a running session's URL in the browser     EN-7
+│   ├── open_session        # a running session's URL in the browser     EN-7
+│   └── open_in_editor      # a checkout, or a file in it, in the editor  RV-3
 ├── api/                    # public surface, one module per UI area
 │   ├── projects                                                         PR-*
 │   ├── agents                                                           AG-*
@@ -255,6 +257,7 @@ dailies-core/src/
 │   ├── terminals                                                        TN-1
 │   ├── trust               # trust the local certificate authority      EN-6
 │   ├── host                # what quitting the host stops               NF-10
+│   ├── settings            # the browser and the editor                 EN-7 RV-3
 │   └── launch              # open browser, side by side, open editor    EN-7 EN-14 RV-3
 └── view_models/            # ProjectView, SessionView, EnvironmentView, DiffView, LogLine…
 ```
@@ -434,7 +437,7 @@ Not needed for M0: `agents`, `herd`, `ffi`.
 | EN-4 | `env/dotenv`, `domain/env_file`, `domain/environment`, `domain/config/placeholders` |
 | EN-5 | `procs/source`, `procs/process`, `procs/ports`, `store/ports` |
 | EN-6 | `proxy/server`, `proxy/redirect`, `proxy/routes`, `proxy/ca`, `proxy/resolver`, `domain/session_url`, `core/api/trust` |
-| EN-7, EN-14 | `core/api/launch`, `core/workflows/open_session` |
+| EN-7, EN-14 | `core/api/launch`, `core/api/settings`, `core/workflows/open_session`, `core/apps`, `domain/settings`, `store/settings` |
 | EN-8 | `core/workflows/hooks` (M0; `env/hooks` once promoted) |
 | EN-9 | `procs/group`, `procs/logs`, `core/api/environments` |
 | EN-10 | `db/redis` |
@@ -445,7 +448,7 @@ Not needed for M0: `agents`, `herd`, `ffi`.
 | EN-16 | `db/service` |
 | RV-1 | `git/diff` |
 | RV-2 | `git/stage`, `git/commit` |
-| RV-3 | `core/api/launch` |
+| RV-3 | `core/api/launch`, `core/api/settings`, `core/workflows/open_in_editor`, `core/apps`, `domain/settings`, `store/settings` |
 | RV-4 | `core/workflows/review_comments` |
 | RV-5 | `git/github` |
 | RV-6 | `core/workflows/keep`, `git/merge`, `domain/policies/keep` |

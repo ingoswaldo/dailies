@@ -11,6 +11,7 @@ mod overview;
 mod projects;
 mod review;
 mod sessions;
+mod settings;
 mod terminals;
 mod trust;
 
