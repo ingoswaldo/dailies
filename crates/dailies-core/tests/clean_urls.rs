@@ -623,3 +623,29 @@ async fn the_proxy_also_serves_on_ipv6_loopback_which_macos_26_resolves_localhos
 
     assert!(response.contains("served from"), "{response}");
 }
+
+#[tokio::test]
+async fn restarting_a_running_session_follows_clean_urls_in_its_env_file_and_variables() {
+    let (host, _options) = host_with_agent().await;
+    shop(&host, "restart").await;
+    let created = create(&host, "restart").await;
+    let port = host.host.proxy_addr().port();
+    last_dailies_url(&created, 1).await;
+    turn_on(&host).await;
+
+    host.core().restart("restart/feat-x", None).await.unwrap();
+
+    let clean = "https://feat-x.restart.localhost";
+    assert_eq!(env_file(&created), shop_env("restart", clean, 443));
+    assert_eq!(last_dailies_url(&created, 2).await, clean);
+
+    host.core().turn_off_clean_urls().await.unwrap();
+    host.core()
+        .restart("restart/feat-x", Some("urls"))
+        .await
+        .unwrap();
+
+    let with_port = format!("https://feat-x.restart.localhost:{port}");
+    assert_eq!(env_file(&created), shop_env("restart", &with_port, port));
+    assert_eq!(last_dailies_url(&created, 3).await, with_port);
+}

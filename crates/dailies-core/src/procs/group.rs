@@ -100,6 +100,13 @@ impl ProcessGroup {
         }
     }
 
+    /// Sets `variables` for the next runs of every process, keeping the others each has.
+    pub(crate) fn set_variables(&self, variables: &BTreeMap<String, String>) {
+        for process in &self.processes {
+            process.set_variables(variables);
+        }
+    }
+
     /// Each process in the order it started, which is the order they were listed in.
     pub(crate) fn processes(&self) -> impl Iterator<Item = &Process> {
         self.processes.iter()

@@ -5,6 +5,8 @@
 //! agent or its shell. Stopping only its environment, from the Environment tab, leaves its
 //! agent and its shell running.
 
+use std::collections::BTreeMap;
+
 use dailies_domain::environment::LifecycleHook;
 use dailies_domain::naming::SessionRef;
 use dailies_domain::session::{ResourceKind, SessionId, SetupState};
@@ -161,6 +163,41 @@ async fn bring_up(
     )
     .await?;
     launch(core, reference, &specs, &routed, &values).await
+}
+
+/// Rewrites the env file's values built from the session URL or the proxy port, as a start
+/// does, for the running session `record` whose processes are about to start again, and
+/// returns the `DAILIES_*` variables they should start with now (EN-6).
+pub(crate) async fn refresh_url_values(
+    core: &Core,
+    reference: &SessionRef,
+    record: &SessionRecord,
+) -> Result<BTreeMap<String, String>, SetupError> {
+    let session = &record.row;
+    let config = load_config(session).await?;
+    let host = session.host();
+    let tls = record
+        .owned
+        .iter()
+        .any(|resource| resource.kind == ResourceKind::Route)
+        .then(|| core.certificates.files(host.as_str()));
+    let values = SessionValues {
+        home: &core.home,
+        session,
+        host: &host,
+        url_port: core.url_port(),
+        ports: &record.ports,
+        tls: tls.as_ref(),
+        database: session.database.as_deref(),
+    };
+    rewrite_env_file(
+        reference,
+        &EnvFile::of(config.env),
+        &values,
+        Pass::UrlValues,
+    )
+    .await?;
+    Ok(values.variables()?)
 }
 
 /// What a stop stops.
