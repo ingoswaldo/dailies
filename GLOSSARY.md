@@ -143,7 +143,7 @@ The data that tells Dailies how to launch an agent: name, command, arguments, an
 _Avoid_: agent config, agent profile
 
 **Detected**:
-An agent whose command is found on the host's `PATH`.
+An agent whose command is found on the host's `PATH`; or a known browser or editor that macOS has an app installed for, by its bundle identifier.
 _Avoid_: installed, available
 
 **Agent terminal**:
@@ -157,3 +157,17 @@ _Avoid_: agent status
 **Hook token**:
 The token Dailies gives one launch of a session's agent, so its hooks can report that session's agent state to the control endpoint and do nothing else.
 _Avoid_: session token, agent token
+
+### Settings
+
+**Settings**:
+Choices that apply to all of the user's projects, such as the browser and the editor, kept by Dailies on this Mac. Changed in the app's Settings window or with `dailies settings`.
+_Avoid_: preferences, global config (config is the per-repo `.dailies.toml`)
+
+**System default**:
+The browser setting's default: the command in `$BROWSER` when the host has one, otherwise the system's default browser.
+_Avoid_: default browser (the system's own)
+
+**First detected**:
+The editor setting's default: the first detected editor in the order Dailies lists them, chosen each time something opens.
+_Avoid_: auto, any editor
