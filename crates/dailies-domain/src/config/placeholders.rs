@@ -27,7 +27,8 @@ pub enum Placeholder {
     DatabaseUrl,
     /// `{{ports.<process>}}`: the port allocated to one of the environment's processes.
     Port(ProcessName),
-    /// `{{proxy_port}}`: the port the proxy serves session URLs on.
+    /// `{{proxy_port}}`: the port in session URLs: 443 while clean URLs are on and Dailies
+    /// holds that port, otherwise the port the proxy listens on.
     ProxyPort,
     /// `{{tls.cert}}`: the path of the session host's certificate.
     TlsCert,

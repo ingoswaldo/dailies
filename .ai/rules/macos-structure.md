@@ -15,7 +15,8 @@ apps/macos/
 │   │   ├── Window/  MenuBar/  Sidebar/  Home/  Session/  Changes/  Environment/  NewSession/  AddProject/  Keep/  Cut/  Terminal/  Settings/
 │   │   └── Shared/                # views and helpers two or more features use, preview data
 │   ├── Dailies/                   # DailiesApp, AppDelegate: scenes, commands, host start/stop, system integrations
-│   └── DailiesCleanURLs/          # the clean URLs LaunchAgent's program: hands launchd's sockets to the core
+│   ├── DailiesCleanURLs/          # the clean URLs LaunchAgent's program: hands launchd's sockets to the core
+│   └── CLaunch/                   # module map for launch(3), which Swift's Darwin module doesn't expose
 ├── Support/                       # Info.plist, entitlements, LaunchAgents/ (the clean URLs agent's plist)
 └── Tests/
     ├── DailiesDesignTests/
