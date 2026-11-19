@@ -121,7 +121,13 @@ A process that exits without Dailies asking it to starts again on its own port a
 curl --cacert ~/.dailies/ca/ca.crt --resolve feat-x.shop.localhost:7443:127.0.0.1 https://feat-x.shop.localhost:7443/
 ```
 
-The app sees `X-Forwarded-Proto: https` and the original `Host`, port included. Plain HTTP on port 7080 redirects to the session URL. A process that serves TLS itself can use the session host's certificate and key through `{{tls.cert}}` and `{{tls.key}}`. `dailies serve --proxy-port` and `--http-port` change the two ports.
+The app sees `X-Forwarded-Proto: https` and the original `Host`, port included. Plain HTTP on port 7080 redirects to the session URL. A process that serves TLS itself can use the session host's certificate and key through `{{tls.cert}}` and `{{tls.key}}`. `dailies settings port <port>` changes the session URL port from the next time the host starts; `dailies serve --proxy-port` overrides it for one run, and `--http-port` changes the redirect's port.
+
+Clean URLs drop the port (`https://feat-x.shop.localhost`) and make macOS itself resolve `*.localhost`, so Safari, Node and PHP reach session URLs too. They are set up in the app, in Settings › Domains & HTTPS: Dailies registers a background item that holds port 443 on loopback, and on macOS 14 and 15 asks once for an admin password to write `/etc/resolver/localhost`, which points `*.localhost` lookups at Dailies. Turning them off there undoes both. A session picks up the new URL in its env file the next time it starts. If you delete the app with clean URLs on, remove the resolver file by hand, or `*.localhost` lookups take 30 seconds to fail on macOS 14 and 15:
+
+```bash
+sudo rm /etc/resolver/localhost && sudo dscacheutil -flushcache && sudo killall -HUP mDNSResponder
+```
 
 `.dailies.local.toml`, next to `.dailies.toml` in the main checkout and gitignored, holds your personal overrides. With `stack = "laravel"`, the Laravel stack preset supplies the defaults listed in the [requirements](docs/requirements/requirements.md#9-per-repository-config-dailiestoml). `dailies config show shop` prints the effective config, with a comment after each value naming where it came from: the preset, `.dailies.toml` or `.dailies.local.toml`. A session reads `.dailies.toml` from its worktree, so the file must be committed to the base branch: setup fails when the main checkout has one the worktree doesn't, and `config show` notes a `.dailies.toml` that isn't committed. A single session works in the main checkout, so it reads the file either way.
 
