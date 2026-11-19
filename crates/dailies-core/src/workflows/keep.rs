@@ -126,7 +126,7 @@ fn refusal(precondition: &Precondition, base: &str) -> String {
 /// Reads what Keep needs to know about the session `reference` names.
 async fn gather(core: &Core, reference: &SessionRef) -> Result<Facts, ApiError> {
     let record = core.record_for(reference, WorktreeCall::Keep).await?;
-    let items = keep::cleanup_items(&record.owned, &record.row.worktree, core.proxy_port);
+    let items = keep::cleanup_items(&record.owned, &record.row.worktree, core.url_port());
     let mut facts = Facts {
         record,
         items,

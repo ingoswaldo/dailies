@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use clap::{Args, CommandFactory, Parser, Subcommand};
 use dailies_core::api::{KeepChoices, ProjectChoices, SessionChoices};
-use dailies_core::host::{DEFAULT_HTTP_PORT, DEFAULT_PROXY_PORT};
+use dailies_core::host::DEFAULT_HTTP_PORT;
 use dailies_core::view_models::PromptArgumentView;
 
 /// The parsed `dailies` command line.
@@ -28,10 +28,11 @@ enum Command {
     /// session's processes; the next `dailies serve` starts again the sessions that were
     /// running, on the same ports and URLs.
     Serve {
-        /// The port the session proxy serves HTTPS on, on 127.0.0.1: the port in every
-        /// session URL.
-        #[arg(long, default_value_t = DEFAULT_PROXY_PORT)]
-        proxy_port: u16,
+        /// The port the session proxy serves HTTPS on, on 127.0.0.1, for this run: the port
+        /// in every session URL while clean URLs are off. Without it, the session URL port
+        /// setting (`dailies settings port`), 7443 unless changed.
+        #[arg(long)]
+        proxy_port: Option<u16>,
         /// The port on 127.0.0.1 whose plain HTTP redirects to the session proxy.
         #[arg(long, default_value_t = DEFAULT_HTTP_PORT)]
         http_port: u16,

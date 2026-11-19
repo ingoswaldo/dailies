@@ -18,7 +18,8 @@ pub(super) struct SessionValues<'a> {
     pub(super) home: &'a DailiesHome,
     pub(super) session: &'a SessionRow,
     pub(super) host: &'a SessionHost,
-    pub(super) proxy_port: u16,
+    /// The port session URLs have now, which `{{url}}` and `{{proxy_port}}` stand for.
+    pub(super) url_port: u16,
     pub(super) ports: &'a BTreeMap<ProcessName, u16>,
     /// The session host's certificate, when the session has a route.
     pub(super) tls: Option<&'a TlsFiles>,
@@ -32,12 +33,12 @@ impl SessionValues<'_> {
     /// (EN-3).
     pub(super) fn env_value(&self, placeholder: &Placeholder) -> Option<String> {
         match placeholder {
-            Placeholder::Url => Some(self.host.url(self.proxy_port)),
+            Placeholder::Url => Some(self.host.url(self.url_port)),
             Placeholder::Domain => Some(self.host.to_string()),
             Placeholder::Session => Some(self.session.slug.to_string()),
             Placeholder::Branch => Some(self.session.branch.clone()),
             Placeholder::Port(name) => self.ports.get(name).map(u16::to_string),
-            Placeholder::ProxyPort => Some(self.proxy_port.to_string()),
+            Placeholder::ProxyPort => Some(self.url_port.to_string()),
             Placeholder::TlsCert => self.tls.map(|files| path_name(&files.certificate)),
             Placeholder::TlsKey => self.tls.map(|files| path_name(&files.key)),
             Placeholder::LaravelRouter => Some(path_name(&self.home.laravel_router())),
@@ -58,7 +59,7 @@ impl SessionValues<'_> {
     /// The `DAILIES_*` variables every process and hook of the session gets (ADR-0005).
     pub(super) fn variables(&self) -> Result<BTreeMap<String, String>, PortVariableClash> {
         dailies_variables(
-            &self.host.url(self.proxy_port),
+            &self.host.url(self.url_port),
             &self.session.slug,
             self.env_value(&Placeholder::Database).as_deref(),
             self.ports,

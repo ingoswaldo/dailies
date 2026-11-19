@@ -18,7 +18,8 @@ use std::io;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use dailies_core::DailiesHome;
-use dailies_core::host::{DEFAULT_HTTP_PORT, DEFAULT_PROXY_PORT, Host, HostOptions, LoginShell};
+use dailies_core::clean_urls::CleanUrlsOptions;
+use dailies_core::host::{DEFAULT_HTTP_PORT, Host, HostOptions, LoginShell};
 use nix::sys::signal::{SigSet, SigmaskHow, pthread_sigmask};
 use tokio::runtime::Runtime;
 use tokio::sync::RwLock;
@@ -108,8 +109,8 @@ pub struct DailiesHost {
 #[uniffi::export]
 impl DailiesHost {
     /// Becomes the host for `home` (`$DAILIES_HOME` or `~/.dailies` when `None`), with the
-    /// proxy on `proxy_port` and its HTTP redirect on `http_port` (the defaults when `None`,
-    /// a free port when 0). With `login_shell`, the host runs every program with the
+    /// proxy on `proxy_port` (the session URL port setting when `None`, a free port when 0)
+    /// and its HTTP redirect on `http_port` (the default when `None`, a free port when 0). With `login_shell`, the host runs every program with the
     /// variables the user's login shell sets, and reads `DAILIES_HOME` from them: an app
     /// opened from Finder inherits launchd's minimal `PATH`. Fails with
     /// [`HostError::AlreadyRunning`] while another host, such as `dailies serve`, is
@@ -123,9 +124,10 @@ impl DailiesHost {
     ) -> Result<Arc<Self>, HostError> {
         let options = HostOptions {
             home: home.map(DailiesHome::new),
-            proxy_port: proxy_port.unwrap_or(DEFAULT_PROXY_PORT),
+            proxy_port,
             http_port: http_port.unwrap_or(DEFAULT_HTTP_PORT),
             login_shell: login_shell.then(LoginShell::user),
+            clean_urls: CleanUrlsOptions::system(),
         };
         let host = on_runtime(Host::start(options))
             .await
@@ -871,9 +873,14 @@ mod tests {
         git(&repo, &["commit", "--quiet", "--message", "initial commit"]);
         let options = HostOptions {
             home: Some(DailiesHome::new(dir.path().join("home"))),
-            proxy_port: 0,
+            proxy_port: Some(0),
             http_port: 0,
             login_shell: Some(LoginShell::new(login)),
+            clean_urls: CleanUrlsOptions {
+                https_port: 0,
+                resolver_port: 0,
+                ..CleanUrlsOptions::system()
+            },
         };
         let started = on_runtime(Host::start(options)).await.unwrap().unwrap();
         let host = DailiesHost {

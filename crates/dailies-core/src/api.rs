@@ -4,6 +4,7 @@
 //! feature modules directly.
 
 mod agents;
+mod clean_urls;
 mod environments;
 mod host;
 mod launch;

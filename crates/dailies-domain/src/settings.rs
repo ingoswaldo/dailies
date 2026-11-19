@@ -1,6 +1,7 @@
-//! Settings: choices that apply to all of the user's projects, kept by Dailies on this Mac.
-//! There are two: the browser session URLs open in (EN-7), and the editor checkouts and
-//! files open in (RV-3). Each is one of the known apps below, or its default.
+//! Settings: choices that apply to all of the user's projects, kept by Dailies on this Mac:
+//! the browser session URLs open in (EN-7), the editor checkouts and files open in (RV-3),
+//! each one of the known apps below or its default, and the session URL port and clean URLs
+//! (EN-6).
 
 use std::error::Error;
 use std::fmt;
@@ -202,6 +203,43 @@ pub fn one_of(items: &[&str]) -> String {
     }
 }
 
+/// The session URL port when nothing else is chosen: the port the proxy serves session URLs
+/// on, and the port in every session URL while clean URLs are off (EN-6, ADR-0003).
+pub const DEFAULT_SESSION_URL_PORT: u16 = 7443;
+
+/// The port session URLs have while clean URLs are on: HTTPS's own, so no port is written.
+pub const CLEAN_URL_PORT: u16 = 443;
+
+/// `port` as the session URL port setting: one a program can listen on without admin rights,
+/// below which the proxy couldn't start.
+pub fn session_url_port(port: u16) -> Result<u16, PrivilegedPort> {
+    if port < FIRST_UNPRIVILEGED_PORT {
+        return Err(PrivilegedPort(port));
+    }
+    Ok(port)
+}
+
+/// Ports below this one need admin rights to listen on.
+const FIRST_UNPRIVILEGED_PORT: u16 = 1024;
+
+/// A session URL port only an admin can listen on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrivilegedPort(u16);
+
+impl fmt::Display for PrivilegedPort {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the session URL port can't be {}: choose one from {FIRST_UNPRIVILEGED_PORT} to \
+             65535, as only an admin can listen below {FIRST_UNPRIVILEGED_PORT}; clean URLs \
+             drop the port without admin rights",
+            self.0
+        )
+    }
+}
+
+impl Error for PrivilegedPort {}
+
 /// The browser setting: where session URLs open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BrowserSetting {
@@ -313,6 +351,20 @@ mod tests {
             Some(Editor::PhpStorm)
         );
         assert_eq!(Editor::first_detected(|_| false), None);
+    }
+
+    #[test]
+    fn a_session_url_port_must_be_one_a_program_can_listen_on_without_admin_rights() {
+        assert_eq!(session_url_port(7443), Ok(7443));
+        assert_eq!(session_url_port(1024), Ok(1024));
+        assert_eq!(session_url_port(65535), Ok(65535));
+        let refused = session_url_port(443).unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "the session URL port can't be 443: choose one from 1024 to 65535, as only an \
+             admin can listen below 1024; clean URLs drop the port without admin rights"
+        );
+        assert!(session_url_port(0).is_err());
     }
 
     #[test]

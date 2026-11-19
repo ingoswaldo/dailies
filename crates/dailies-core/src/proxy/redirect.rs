@@ -18,6 +18,7 @@ use tracing::{debug, warn};
 
 use super::routes::{Routes, host_of};
 use super::server::{ProxyBody, requested_authority, text};
+use crate::clean_urls::UrlPort;
 
 /// The HTTP listener, bound to its loopback port and ready to [`run`](Self::run).
 #[derive(Debug)]
@@ -25,13 +26,13 @@ pub(crate) struct Redirect {
     listener: TcpListener,
     addr: SocketAddr,
     routes: Routes,
-    /// Where the proxy serves HTTPS.
-    https_port: u16,
+    /// The port session URLs have now.
+    https_port: UrlPort,
 }
 
 impl Redirect {
     /// Binds `127.0.0.1:<port>`; port 0 picks a free one. Never another address (NF-7).
-    pub(crate) async fn bind(port: u16, routes: Routes, https_port: u16) -> io::Result<Self> {
+    pub(crate) async fn bind(port: u16, routes: Routes, https_port: UrlPort) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
         let addr = listener.local_addr()?;
         Ok(Self {
@@ -58,10 +59,10 @@ impl Redirect {
                 }
             };
             let routes = self.routes.clone();
-            let https_port = self.https_port;
+            let https_port = self.https_port.clone();
             tokio::spawn(async move {
                 let service = service_fn(move |request| {
-                    let response = redirect(&request, &routes, https_port);
+                    let response = redirect(&request, &routes, https_port.get());
                     async move { Ok::<_, Infallible>(response) }
                 });
                 let connection = hyper::server::conn::http1::Builder::new()

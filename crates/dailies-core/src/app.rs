@@ -14,6 +14,7 @@ use tokio::sync::{MutexGuard, watch};
 use crate::DailiesHome;
 use crate::agent_states::AgentStates;
 use crate::api::{ApiError, ErrorKind};
+use crate::clean_urls::CleanUrls;
 use crate::events::EventBus;
 use crate::host::env::HostEnv;
 use crate::procs::ProcessGroup;
@@ -33,8 +34,8 @@ pub struct Core {
     pub(crate) routes: Routes,
     /// The certificates the proxy serves, one per session host.
     pub(crate) certificates: Certificates,
-    /// The port the proxy listens on, for session URLs.
-    pub(crate) proxy_port: u16,
+    /// Clean URLs, and the port session URLs are built with.
+    pub(crate) clean_urls: CleanUrls,
     /// Where the control endpoint listens, for agent hooks.
     pub(crate) control_addr: SocketAddr,
     /// The variables every program the core starts runs with.
@@ -78,7 +79,7 @@ impl Core {
         store: SharedStore,
         routes: Routes,
         certificates: Certificates,
-        proxy_port: u16,
+        clean_urls: CleanUrls,
         control_addr: SocketAddr,
         host_env: HostEnv,
         this: Weak<Core>,
@@ -89,7 +90,7 @@ impl Core {
             store,
             routes,
             certificates,
-            proxy_port,
+            clean_urls,
             control_addr,
             host_env,
             agent_states: AgentStates::new(events.clone()),
@@ -124,6 +125,12 @@ impl Core {
             ));
         }
         Ok(workflow)
+    }
+
+    /// The port every session URL is built with now: 443 while clean URLs are on and
+    /// Dailies answers there, otherwise the proxy's (EN-6).
+    pub(crate) fn url_port(&self) -> u16 {
+        self.clean_urls.url_port()
     }
 
     /// Whether the host has started to stop.
@@ -193,6 +200,7 @@ impl Core {
     pub(crate) async fn stop(&self) {
         self.stopping.send_replace(true);
         let _workflow = self.workflows.lock().await;
+        self.clean_urls.stop_resolver();
         self.watches.stop_all();
         self.agent_states.clear_all();
         let agents: Vec<TerminalRunner> = self

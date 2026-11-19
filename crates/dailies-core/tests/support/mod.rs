@@ -16,7 +16,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use std::io;
+use std::net::{IpAddr, Ipv4Addr};
+
 use dailies_core::DailiesHome;
+use dailies_core::clean_urls::CleanUrlsOptions;
 use dailies_core::host::{Host, HostOptions};
 use tempfile::TempDir;
 
@@ -27,14 +31,64 @@ pub struct TestHost {
     pub dir: TempDir,
 }
 
-/// How to run a host on `home` with every port picked free, so tests can run side by side.
+/// How to run a host on `home` with every port picked free, so tests can run side by side,
+/// and clean URLs kept away from the system ([`clean_urls_options`]).
 pub fn options(home: &Path) -> HostOptions {
     HostOptions {
         home: Some(DailiesHome::new(home)),
-        proxy_port: 0,
+        proxy_port: Some(0),
         http_port: 0,
         login_shell: None,
+        clean_urls: clean_urls_options(home, free_port()),
     }
+}
+
+/// Clean URLs kept away from the system: "port 443" is `https_port`, the resolver listens
+/// on a free port, the resolver file is next to `home`, every name resolves to 127.0.0.1 as
+/// macOS resolves `*.localhost` once the setup is done, and there is no Valet or Herd.
+pub fn clean_urls_options(home: &Path, https_port: u16) -> CleanUrlsOptions {
+    let beside = home.parent().unwrap_or(home);
+    CleanUrlsOptions {
+        https_port,
+        resolver_port: 0,
+        resolver_file: beside.join("resolver/localhost"),
+        lookup: resolves_to_loopback,
+        web_server_configs: Vec::new(),
+    }
+}
+
+/// A lookup that answers every name with 127.0.0.1. A `Lookup` returns a `Result`.
+#[expect(clippy::unnecessary_wraps, reason = "it has a lookup's signature")]
+pub fn resolves_to_loopback(_: &str) -> io::Result<Vec<IpAddr>> {
+    Ok(vec![IpAddr::V4(Ipv4Addr::LOCALHOST)])
+}
+
+/// A lookup that finds no name.
+pub fn resolves_nothing(name: &str) -> io::Result<Vec<IpAddr>> {
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        format!("{name} doesn't resolve"),
+    ))
+}
+
+/// A port nothing listens on right now.
+pub fn free_port() -> u16 {
+    std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+/// The clean URLs relay on a free port, passing connections to the host running on `home`,
+/// as Dailies' `LaunchAgent` does from port 443. Returns its port; it stops with the test's
+/// runtime.
+pub fn start_relay(home: &Path) -> u16 {
+    let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let home = DailiesHome::new(home);
+    tokio::spawn(async move { dailies_core::relay::run(vec![listener], home).await });
+    port
 }
 
 impl TestHost {
@@ -83,11 +137,22 @@ impl TestHost {
     }
 
     /// [`get`](Self::get), but a failed connection or TLS handshake is returned.
-    pub async fn try_get(&self, host: &str) -> std::io::Result<String> {
+    pub async fn try_get(&self, host: &str) -> io::Result<String> {
         self.try_get_path(host, "/").await
     }
 
-    async fn try_get_path(&self, host: &str, path: &str) -> std::io::Result<String> {
+    async fn try_get_path(&self, host: &str, path: &str) -> io::Result<String> {
+        self.try_get_at(self.host.proxy_addr(), host, path).await
+    }
+
+    /// `GET <path>` as [`get_path`](Self::get_path) does, but connecting to `addr`, such as
+    /// a clean URLs relay, rather than to the proxy itself.
+    pub async fn try_get_at(
+        &self,
+        addr: std::net::SocketAddr,
+        host: &str,
+        path: &str,
+    ) -> io::Result<String> {
         use std::sync::Arc;
 
         use rustls::pki_types::pem::PemObject;
@@ -106,7 +171,7 @@ impl TestHost {
         .with_no_client_auth();
         // The name in the handshake has no port, as a browser sends it.
         let name = host.split(':').next().unwrap().to_owned();
-        let tcp = tokio::net::TcpStream::connect(self.host.proxy_addr()).await?;
+        let tcp = tokio::net::TcpStream::connect(addr).await?;
         let mut stream = tokio_rustls::TlsConnector::from(Arc::new(config))
             .connect(ServerName::try_from(name).unwrap(), tcp)
             .await?;
@@ -176,7 +241,7 @@ pub async fn send_raw(addr: std::net::SocketAddr, request: &str) -> String {
 /// This machine's address on its default route, if it has one that isn't loopback.
 /// Connecting a UDP socket sends nothing; it only picks the address a packet would leave
 /// from.
-pub fn non_loopback_address() -> Option<std::net::IpAddr> {
+pub fn non_loopback_address() -> Option<IpAddr> {
     use std::net::{Ipv4Addr, UdpSocket};
 
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
@@ -331,10 +396,7 @@ pub fn process_exists(pid: i32) -> bool {
 
 /// Creates `project/feat-x` with one `worker` process while something else listens on the
 /// worker's preferred port at `occupied`, and returns the port the worker got.
-pub async fn worker_port_while_listening_on(
-    project: &str,
-    occupied: std::net::IpAddr,
-) -> (u16, u16) {
+pub async fn worker_port_while_listening_on(project: &str, occupied: IpAddr) -> (u16, u16) {
     let host = TestHost::start().await;
     let repo = host.repo(project);
     commit_config(&repo, "[processes]\nworker = \"exec sleep 60\"\n");

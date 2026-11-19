@@ -319,7 +319,7 @@ impl Core {
             environments.get(&record.row.id),
             terminals(&agents, &shells, record.row.id),
             self.agent_states.state(record.row.id),
-            self.proxy_port,
+            self.url_port(),
         )
     }
 

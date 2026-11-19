@@ -20,18 +20,20 @@ use self::env::HostEnv;
 use self::lock::{HostInfo, HostLock, LockError};
 pub use self::login_shell::LoginShell;
 use crate::app::Core;
+use crate::clean_urls::{CleanUrls, CleanUrlsOptions};
 use crate::procs;
 use crate::proxy::auth::Token;
 use crate::proxy::ca::{Authority, Certificates};
 use crate::proxy::control::ControlServer;
 use crate::proxy::{Proxy, Redirect, Routes};
 use crate::session_events;
-use crate::store::{SharedStore, Store, StoreError};
+use crate::store::{Settings, SharedStore, Store, StoreError};
 use crate::workflows::{changes, restore};
 use crate::{DailiesHome, HomeError};
 
-/// The port the proxy serves session URLs on over HTTPS, unless told otherwise (EN-6).
-pub const DEFAULT_PROXY_PORT: u16 = 7443;
+/// The port the proxy serves session URLs on over HTTPS, unless the session URL port setting
+/// or `--proxy-port` says otherwise (EN-6).
+pub const DEFAULT_PROXY_PORT: u16 = dailies_domain::settings::DEFAULT_SESSION_URL_PORT;
 
 /// The port whose plain HTTP redirects to the proxy, unless told otherwise (EN-6).
 pub const DEFAULT_HTTP_PORT: u16 = 7080;
@@ -42,9 +44,9 @@ pub struct HostOptions {
     /// `None` for `$DAILIES_HOME` from the host's variables, or `~/.dailies` (see
     /// [`DailiesHome::from_env`]).
     pub home: Option<DailiesHome>,
-    /// The proxy's HTTPS port on 127.0.0.1, the port in every session URL; 0 picks a free
-    /// one.
-    pub proxy_port: u16,
+    /// The proxy's HTTPS port on 127.0.0.1, the port in every session URL while clean URLs
+    /// are off; 0 picks a free one. `None` for the session URL port setting.
+    pub proxy_port: Option<u16>,
     /// The port on 127.0.0.1 whose plain HTTP redirects to the proxy; 0 picks a free one.
     pub http_port: u16,
     /// The login shell whose variables the host starts every program with, read once as it
@@ -52,6 +54,8 @@ pub struct HostOptions {
     /// inherited, as `dailies serve` does. A shell that fails or doesn't answer in time
     /// leaves the inherited ones, with a warning.
     pub login_shell: Option<LoginShell>,
+    /// Where clean URLs meet the system: [`CleanUrlsOptions::system`] but in tests.
+    pub clean_urls: CleanUrlsOptions,
 }
 
 /// A running host.
@@ -77,6 +81,7 @@ impl Host {
             proxy_port,
             http_port,
             login_shell,
+            clean_urls,
         } = options;
         let host_env = match login_shell {
             Some(shell) => login_shell_env(&shell).await,
@@ -92,12 +97,17 @@ impl Host {
             token,
             store,
             authority,
+            settings,
         } = tokio::task::spawn_blocking(move || prepare(&home))
             .await
             .map_err(|error| HostError::Prepare(io::Error::other(error)))??;
 
         let routes = Routes::default();
         let certificates = Certificates::new(authority, home.certs_dir());
+        certificates
+            .serve_probe()
+            .map_err(|error| HostError::CertificateAuthority(Box::new(error)))?;
+        let proxy_port = proxy_port.unwrap_or(settings.session_url_port);
         let proxy = Proxy::bind(proxy_port, routes.clone(), &certificates)
             .await
             .map_err(|source| HostError::Bind {
@@ -106,7 +116,8 @@ impl Host {
                 source,
             })?;
         let proxy_addr = proxy.local_addr();
-        let redirect = Redirect::bind(http_port, routes.clone(), proxy_addr.port())
+        let clean_urls = CleanUrls::new(clean_urls, proxy_addr.port());
+        let redirect = Redirect::bind(http_port, routes.clone(), clean_urls.shared_url_port())
             .await
             .map_err(|source| HostError::Bind {
                 what: "HTTP redirect",
@@ -130,7 +141,7 @@ impl Host {
                 store,
                 routes,
                 certificates,
-                proxy_addr.port(),
+                clean_urls,
                 control_addr,
                 host_env,
                 this.clone(),
@@ -153,6 +164,10 @@ impl Host {
             tokio::spawn(async move { changes::watch_all(&watching).await }),
         ];
         info!(proxy = %proxy_addr, http = %http_addr, control = %control_addr, "the Dailies host is running");
+        if settings.clean_urls {
+            // Before the sessions are restored, so their URLs follow what is found.
+            core.resume_clean_urls().await;
+        }
         // In the background, so the host answers, and can stop, while sessions start.
         let restoring = Arc::clone(&core);
         let restore = tokio::spawn(async move { restore::run(&restoring).await });
@@ -270,6 +285,7 @@ struct Prepared {
     token: Token,
     store: Store,
     authority: Authority,
+    settings: Settings,
 }
 
 /// The blocking part of starting: creates `$DAILIES_HOME`, takes the lock, loads the
@@ -314,12 +330,14 @@ fn prepare(home: &DailiesHome) -> Result<Prepared, HostError> {
             "marked sessions whose setup was interrupted as failed"
         );
     }
+    let settings = store.settings()?;
     Ok(Prepared {
         home,
         lock,
         token,
         store,
         authority,
+        settings,
     })
 }
 

@@ -16,8 +16,8 @@ use crate::procs::ProcessGroup;
 use crate::store::{SessionEntry, SessionRecord, SessionRow, StoreError};
 use crate::workflows::changes;
 use crate::workflows::create_worktree::{
-    SetupError, allocate_ports, default_routed_process, launch, list_specs, load_config,
-    prepare_route, record_listing,
+    EnvFile, Pass, SetupError, allocate_ports, default_routed_process, launch, list_specs,
+    load_config, prepare_route, record_listing, rewrite_env_file,
 };
 use crate::workflows::hooks;
 use crate::workflows::values::SessionValues;
@@ -100,7 +100,9 @@ async fn start_now(
     Ok(record)
 }
 
-/// Runs the session's `before_start` hooks, then its processes, and routes its session URL.
+/// Rewrites the env file's values built from the session URL or the proxy port, since
+/// clean URLs or the session URL port may have changed since it last started (EN-6), then
+/// runs the session's `before_start` hooks, then its processes, and routes its session URL.
 async fn bring_up(
     core: &Core,
     reference: &SessionRef,
@@ -138,11 +140,18 @@ async fn bring_up(
         home: &core.home,
         session,
         host: &host,
-        proxy_port: core.proxy_port,
+        url_port: core.url_port(),
         ports: &ports,
         tls: tls.as_ref(),
         database: session.database.as_deref(),
     };
+    rewrite_env_file(
+        reference,
+        &EnvFile::of(config.env),
+        &values,
+        Pass::UrlValues,
+    )
+    .await?;
     hooks::run(
         core,
         reference,

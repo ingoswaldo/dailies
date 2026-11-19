@@ -23,7 +23,7 @@ pub(crate) async fn run(core: &Core, reference: &SessionRef) -> Result<SessionRe
             "{reference} has no session URL: none of its processes receives it"
         )));
     }
-    let url = SessionHost::new(&session.project.name, &session.slug).url(core.proxy_port);
+    let url = SessionHost::new(&session.project.name, &session.slug).url(core.url_port());
     let running =
         session.setup == SetupState::Ready && core.environments().contains_key(&session.id);
     if !running {

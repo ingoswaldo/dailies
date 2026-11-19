@@ -195,6 +195,14 @@ const MIGRATIONS: &[&str] = &[
     );
     INSERT INTO settings (id) VALUES (1);
     ",
+    // 12: the session URL port the proxy binds when the host starts (NULL: 7443), and
+    // whether clean URLs are on (EN-6, ADR-0014).
+    "
+    ALTER TABLE settings ADD COLUMN session_url_port INTEGER
+        CHECK (session_url_port BETWEEN 1 AND 65535);
+    ALTER TABLE settings ADD COLUMN clean_urls INTEGER NOT NULL DEFAULT 0
+        CHECK (clean_urls IN (0, 1));
+    ",
 ];
 
 /// Runs the migrations `connection` hasn't run yet, all in one transaction. Foreign keys
@@ -473,6 +481,31 @@ mod tests {
         assert_eq!(settings, ["Null|Null"]);
         let second_row = connection.execute("INSERT INTO settings (id) VALUES (2)", []);
         assert!(second_row.is_err(), "the settings got a second row");
+    }
+
+    #[test]
+    fn the_clean_urls_migration_keeps_the_settings_and_starts_with_the_defaults() {
+        let mut connection = m0_store();
+        for migration in &MIGRATIONS[4..11] {
+            connection.execute_batch(migration).unwrap();
+        }
+        connection.pragma_update(None, "user_version", 11).unwrap();
+        connection
+            .execute("UPDATE settings SET browser = 'firefox' WHERE id = 1", [])
+            .unwrap();
+
+        migrate(&mut connection).unwrap();
+
+        let settings: Vec<String> = row_text(
+            &connection,
+            "SELECT browser, session_url_port, clean_urls FROM settings",
+        );
+        assert_eq!(settings, ["Text(\"firefox\")|Null|Integer(0)"]);
+        let out_of_range = connection.execute(
+            "UPDATE settings SET session_url_port = 70000 WHERE id = 1",
+            [],
+        );
+        assert!(out_of_range.is_err(), "a port above 65535 was stored");
     }
 
     #[test]

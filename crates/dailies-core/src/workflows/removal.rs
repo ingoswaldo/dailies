@@ -160,7 +160,7 @@ async fn run_before_delete(
         home: &core.home,
         session,
         host: &host,
-        proxy_port: core.proxy_port,
+        url_port: core.url_port(),
         ports: &record.ports,
         tls: tls.as_ref(),
         database: session.database.as_deref(),

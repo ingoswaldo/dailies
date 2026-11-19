@@ -178,7 +178,7 @@ async fn check_branch(
         outcome,
         remote,
         message,
-        session_url: Some(SessionHost::new(&project.name, &slug).url(core.proxy_port)),
+        session_url: Some(SessionHost::new(&project.name, &slug).url(core.url_port())),
         is_slug_suffixed: slug != SessionSlug::for_branch(branch, |_| false),
     };
     Ok((view, Some((checkout, slug))))
