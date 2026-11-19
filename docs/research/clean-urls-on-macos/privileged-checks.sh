@@ -4,8 +4,11 @@
 #   docs/research/clean-urls-on-macos/privileged-checks.sh [--safari]
 #
 # Run it as yourself, not with sudo: it asks for your password once and uses sudo only for the
-# steps that need root. It sets up, checks, prints PASS/FAIL/INFO lines, and undoes everything,
-# including after a failed or interrupted run (the undo also runs first). It is safe to run twice.
+# steps that need root. It sets up, checks, prints PASS/FAIL/INFO lines, and undoes everything
+# when it exits, fails or is interrupted (Ctrl-C). The undo also runs first, for a run killed
+# harder than that, so it is safe to run twice. Logs stay in /tmp/dailies-research-33.
+# The undo's markers live there too: a reboot in the middle of a run can leave an empty
+# /etc/resolver that this run created (pf forgets its rules and references at boot anyway).
 # --safari pauses so you can open the test URLs in Safari and type what you saw.
 #
 # What it touches, and puts back:
@@ -24,11 +27,13 @@ DNS_PORT=15353
 BACKEND_PORT=17080
 BACKEND2_PORT=17081
 RESOLVER=/etc/resolver/localhost
-RESOLVER_CONTENT=$'nameserver 127.0.0.1\nport 15353'
+RESOLVER_CONTENT="nameserver 127.0.0.1
+port $DNS_PORT"
 ANCHOR=com.apple/dailies-research-33
 LABEL=dev.dailies.research.agent
 GUI="gui/$(id -u)"
 HOST=feature-x.shop.localhost
+CLIENTS=(curl python node-fetch node-http php-stream php-curl)
 SAFARI=0
 [ "${1:-}" = "--safari" ] && SAFARI=1
 
@@ -108,7 +113,8 @@ stop_bg() {
 
 start_dns() { stop_bg dns; start_bg dns "$PY" "$HERE/dns_server.py" --port "$DNS_PORT" "$@"; sleep 0.5; }
 
-dns_queries() { grep -c '^dns: [A-Z0-9]* ' "$STATE/dns.log" 2>/dev/null || echo 0; }
+# grep -c prints 0 and fails when nothing matches; a missing log prints nothing.
+dns_queries() { grep -c '^dns: [A-Z0-9]* ' "$STATE/dns.log" 2>/dev/null || true; }
 
 listening() { netstat -an -p tcp | awk '$NF == "LISTEN" {print $4}' | grep -E "^(127\.0\.0\.1|\*|::1)\.$1\$" | tr '\n' ' '; }
 
@@ -120,6 +126,7 @@ snapshot() {
   echo "pf rdr rules in the research anchor: $(sudo pfctl -a "$ANCHOR" -s nat 2>/dev/null | wc -l | tr -d ' ')"
   echo "pf references held by pfctl: $(sudo pfctl -s References 2>/dev/null | grep -c pfctl)"
   echo "launchd research jobs: $(launchctl list | grep -c dev.dailies.research)"
+  echo "scutil --dns resolvers for localhost: $(scutil --dns | grep -c 'domain   : localhost$')"
 }
 
 undo() {
@@ -149,6 +156,8 @@ echo other-tool-on-443 >"$STATE/www-root/index.html"
 section "Undo of any earlier run"
 undo
 info "done"
+trap undo EXIT
+trap 'exit 130' INT TERM
 
 section "Machine"
 info "macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion))"
@@ -191,6 +200,7 @@ else
   info "dns-sd -G v4v6: ${out:-no answer}"
   expect_lookup "a name outside localhost still resolves" apple.com '^[0-9a-f]'
   n="$(dns_queries)"
+  n="${n:-0}"
   if [ "$n" -gt 0 ]; then
     pass "the DNS server on 127.0.0.1:$DNS_PORT got $n queries"
   else
@@ -202,7 +212,7 @@ else
   start_dns --aaaa
   flush_dns
   info "with AAAA ::1: $HOST -> $(lookup "$HOST")"
-  for client in curl python node-fetch node-http php-stream php-curl; do
+  for client in "${CLIENTS[@]}"; do
     info "with AAAA ::1: $client -> $(fetch "$client" "http://$HOST:$BACKEND_PORT/")"
   done
   start_dns
@@ -242,16 +252,21 @@ expect_fetch curl "http://127.0.0.1:443/" dailies-backend
 expect_fetch curl "http://127.0.0.1:80/" dailies-backend
 
 section "Q4. A root server (like Valet's nginx) starting while the agent holds 127.0.0.1:443"
-out="$(sudo "$PY" -c 'import socket
+# nginx sets SO_REUSEADDR on its listening sockets, and SO_REUSEPORT only with `reuseport`.
+for opt in none SO_REUSEADDR SO_REUSEPORT; do
+  out="$(sudo "$PY" -c 'import socket, sys
 s = socket.socket()
+if sys.argv[1] != "none":
+    s.setsockopt(socket.SOL_SOCKET, getattr(socket, sys.argv[1]), 1)
 try:
-    s.bind(("127.0.0.1", 443)); print("bound")
+    s.bind(("127.0.0.1", 443)); s.listen(); print("bound")
 except OSError as e:
-    print("refused:", e)' 2>&1)"
-if [[ "$out" == refused* ]]; then pass "a root bind of 127.0.0.1:443 is $out"; else fail "a root bind of 127.0.0.1:443: $out"; fi
+    print("refused:", e)' "$opt" 2>&1)"
+  if [[ "$out" == refused* ]]; then pass "a root bind of 127.0.0.1:443 ($opt) is $out"; else fail "a root bind of 127.0.0.1:443 ($opt): $out"; fi
+done
 
 section "Q3. Clients with the resolver and the agent in place"
-for client in curl python node-fetch node-http php-stream php-curl; do
+for client in "${CLIENTS[@]}"; do
   expect_fetch "$client" "http://$HOST:443/" dailies-backend
   expect_fetch "$client" "http://$HOST/" dailies-backend
 done
@@ -269,6 +284,7 @@ if [ "$SAFARI" -eq 1 ]; then
   echo "  http://$HOST/        and        http://$HOST:443/"
   read -r -p "> " safari
   info "Safari: $safari"
+  sudo -v
 else
   info "Safari: not checked (run with --safari)"
 fi
@@ -290,9 +306,11 @@ rule "$BACKEND2_PORT" | sudo pfctl -a "$ANCHOR" -f - 2>/dev/null
 expect_fetch curl "http://127.0.0.1:443/" dailies-backend-2
 
 section "Q4. pf rdr in front of a root server already on 127.0.0.1:443"
+sudo -v
+# $! is sudo's pid; sudo relays the kill to the server it runs.
 sudo "$PY" -m http.server 443 --bind 127.0.0.1 -d "$STATE/www-root" >"$STATE/root.log" 2>&1 &
+echo $! >"$STATE/root.pid"
 sleep 1
-pgrep -f "http.server 443 --bind 127.0.0.1" | head -1 >"$STATE/root.pid"
 info "with the rule loaded, 127.0.0.1:443 answers: $(fetch curl http://127.0.0.1:443/)"
 sudo pfctl -a "$ANCHOR" -F all >/dev/null 2>&1
 info "with the rule flushed, 127.0.0.1:443 answers: $(fetch curl http://127.0.0.1:443/)"
@@ -301,6 +319,7 @@ rm -f "$STATE/root.pid"
 
 # ---------------------------------------------------------------------------------------------
 section "Q6. Undo"
+trap - EXIT
 undo
 AFTER="$(snapshot)"
 printf '%s\n' "$AFTER" | sed 's/^/INFO  after: /'

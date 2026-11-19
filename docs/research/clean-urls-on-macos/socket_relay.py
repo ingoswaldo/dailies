@@ -4,7 +4,7 @@
 Run by launchd from a plist whose `Sockets` key names a socket "Listener". launchd binds
 that socket (as root, even for a LaunchAgent) and hands it over through
 launch_activate_socket(3). The relay accepts on it and pipes each connection to
-127.0.0.1:<target port>, the way a helper would front Dailies' proxy on port 443.
+127.0.0.1:<target port>, the way Dailies' LaunchAgent would front its proxy on port 443.
 
     socket_relay.py <target-port>
 """
@@ -55,7 +55,7 @@ def main() -> None:
     listeners = launchd_sockets("Listener")
     for listener in listeners:
         print(f"relay {listener.getsockname()} -> 127.0.0.1:{target}", flush=True)
-    threads = [threading.Thread(target=serve, args=(l, target)) for l in listeners]
+    threads = [threading.Thread(target=serve, args=(listener, target)) for listener in listeners]
     for t in threads:
         t.start()
     for t in threads:
