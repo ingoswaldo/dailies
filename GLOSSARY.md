@@ -125,7 +125,7 @@ Merge a worktree session's branch into its base branch, then remove the owned re
 _Avoid_: accept, approve, ship
 
 **Cut**:
-Remove a worktree session and all its owned resources, including its branch, without merging.
+Remove a worktree session and all its owned resources, including its branch, without merging. What was pushed stays on the remote.
 _Avoid_: delete, discard, end
 
 **End**:
