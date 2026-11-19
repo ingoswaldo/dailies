@@ -71,7 +71,7 @@ fn options(home: Option<DailiesHome>, login_shell: Option<LoginShell>) -> HostOp
         login_shell,
         clean_urls: dailies_core::clean_urls::CleanUrlsOptions {
             https_port: 0,
-            resolver_port: 0,
+            resolver_port: Some(0),
             ..dailies_core::clean_urls::CleanUrlsOptions::system()
         },
     }

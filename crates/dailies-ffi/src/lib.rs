@@ -262,6 +262,11 @@ impl DailiesCore {
             .into()))
     }
 
+    /// Sets the port the clean URLs resolver answers on; refused while clean URLs are on.
+    pub async fn set_resolver_port(&self, port: u16) -> Result<SettingsView, CoreError> {
+        core_call!(self, |core| Ok(core.set_resolver_port(port).await?.into()))
+    }
+
     /// Clean URLs as the setting says and the system is now.
     pub async fn clean_urls(&self) -> Result<CleanUrlsView, CoreError> {
         core_call!(self, |core| Ok(core.clean_urls().await?.into()))
@@ -934,7 +939,7 @@ mod tests {
             login_shell: Some(LoginShell::new(login)),
             clean_urls: CleanUrlsOptions {
                 https_port: 0,
-                resolver_port: 0,
+                resolver_port: Some(0),
                 ..CleanUrlsOptions::system()
             },
         };

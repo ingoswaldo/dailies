@@ -51,6 +51,8 @@ pub struct SettingsView {
     pub proxy_port: u16,
     /// Clean URLs are set up and on.
     pub clean_urls: bool,
+    /// The UDP port on `127.0.0.1` the clean URLs resolver answers on.
+    pub resolver_port: u16,
 }
 
 /// Clean URLs (EN-6, ADR-0014), as the setting says and the system is.

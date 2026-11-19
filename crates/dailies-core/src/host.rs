@@ -116,7 +116,7 @@ impl Host {
                 source,
             })?;
         let proxy_addr = proxy.local_addr();
-        let clean_urls = CleanUrls::new(clean_urls, proxy_addr.port());
+        let clean_urls = CleanUrls::new(clean_urls, proxy_addr.port(), settings.resolver_port);
         let redirect = Redirect::bind(http_port, routes.clone(), clean_urls.shared_url_port())
             .await
             .map_err(|source| HostError::Bind {

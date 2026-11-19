@@ -23,7 +23,9 @@ struct DomainsSection: View {
                 ProblemBox(text: why)
             case .loaded(let domains):
                 SessionUrlsPart(model: model, settings: domains.settings, pattern: domains.cleanUrls.urlPattern)
-                CleanUrlsPart(model: model, cleanUrls: domains.cleanUrls, proxyPort: domains.settings.proxyPort)
+                CleanUrlsPart(
+                    model: model, cleanUrls: domains.cleanUrls, proxyPort: domains.settings.proxyPort,
+                    resolverPort: domains.settings.resolverPort)
                 CertificatePart(model: model, authority: domains.authority)
             }
             if let problem = model.domainsProblem {
@@ -38,13 +40,11 @@ struct DomainsSection: View {
     }
 }
 
-/// The session URL pattern as it is now, and the Port field, which saves on Return.
+/// The session URL pattern as it is now, and the Port field.
 private struct SessionUrlsPart: View {
     let model: HostModel
     let settings: DailiesBindings.SettingsView
     let pattern: String
-    @State private var port = ""
-    @State private var problem: String?
 
     var body: some View {
         HStack(alignment: .top, spacing: 24) {
@@ -58,17 +58,11 @@ private struct SessionUrlsPart: View {
                 Hint("Served on loopback with no admin rights. Chrome and Firefox open them with no setup.")
             }
             Spacer(minLength: 12)
-            Field(label: "Port", problem: problem) {
-                TextField("7443", text: $port)
-                    .textFieldStyle(.field)
-                    .font(.system(size: 13, design: .monospaced))
-                    .onSubmit(save)
-                    .disabled(model.isChangingDomains)
-                Hint(portHint)
-            }
+            PortField(
+                label: "Port", saved: settings.sessionUrlPort, hint: portHint,
+                isDisabled: model.isChangingDomains, save: model.setSessionUrlPort)
             .frame(width: 240)
         }
-        .task(id: settings.sessionUrlPort) { port = String(settings.sessionUrlPort) }
     }
 
     private var portHint: String {
@@ -78,16 +72,40 @@ private struct SessionUrlsPart: View {
             "Applies when Dailies next starts; port \(settings.proxyPort) until then."
         }
     }
+}
 
-    private func save() {
-        guard let value = UInt16(port.trimmingCharacters(in: .whitespaces)) else {
-            problem = "Enter a port from 1024 to 65535."
+/// A port setting's field, which saves on Return. The core decides which ports it accepts;
+/// what it refuses shows under the field.
+private struct PortField: View {
+    let label: String
+    let saved: UInt16
+    let hint: String
+    let isDisabled: Bool
+    let save: (UInt16) async throws -> Void
+    @State private var text = ""
+    @State private var problem: String?
+
+    var body: some View {
+        Field(label: label, problem: problem) {
+            TextField(String(saved), text: $text)
+                .textFieldStyle(.field)
+                .font(.system(size: 13, design: .monospaced))
+                .onSubmit(submit)
+                .disabled(isDisabled)
+            Hint(hint)
+        }
+        .task(id: saved) { text = String(saved) }
+    }
+
+    private func submit() {
+        guard let port = UInt16(text.trimmingCharacters(in: .whitespaces)) else {
+            problem = "Enter a port number."
             return
         }
-        guard value != settings.sessionUrlPort else { return }
+        guard port != saved else { return }
         Task {
             do {
-                try await model.setSessionUrlPort(value)
+                try await save(port)
                 problem = nil
             } catch {
                 problem = message(of: error)
@@ -102,6 +120,7 @@ private struct CleanUrlsPart: View {
     let model: HostModel
     let cleanUrls: CleanUrlsView
     let proxyPort: UInt16
+    let resolverPort: UInt16
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -119,6 +138,13 @@ private struct CleanUrlsPart: View {
                 Spacer(minLength: 12)
                 actions
             }
+            PortField(
+                label: "Resolver port", saved: resolverPort,
+                hint: cleanUrls.on
+                    ? "Changes while clean URLs are off: /etc/resolver/localhost names it."
+                    : "On macOS 14 and 15, *.localhost lookups go to Dailies on this UDP port.",
+                isDisabled: cleanUrls.on || model.isChangingDomains, save: model.setResolverPort)
+            .frame(width: 240)
             if let problem = cleanUrls.problem {
                 ProblemBox(text: problem)
             }
@@ -134,7 +160,8 @@ private struct CleanUrlsPart: View {
                 + "and work in Safari, Node and server-side calls too, e.g. \(cleanUrls.exampleUrl). "
                 + "Port 443 is Dailies' while clean URLs are on: turning them off frees it for Valet, "
                 + "Herd or another web server. Running sessions pick up the new URL when they next start; "
-                + "URLs with port \(proxyPort) keep working."
+                + "URLs with port \(proxyPort) keep working. While Dailies is quit, Safari, Node and PHP "
+                + "can take a moment to fail on *.localhost names."
         }
         return "A one-time admin setup: Dailies serves on port 443 and makes macOS resolve *.localhost, "
             + "so URLs drop the port and work in Safari, Node and server-side calls too, e.g. "

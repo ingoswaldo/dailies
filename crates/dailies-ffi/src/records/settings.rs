@@ -35,6 +35,8 @@ pub struct SettingsView {
     pub proxy_port: u16,
     /// Clean URLs are set up and on.
     pub clean_urls: bool,
+    /// The UDP port the clean URLs resolver answers on.
+    pub resolver_port: u16,
 }
 
 impl From<view_models::SettingsView> for SettingsView {
@@ -46,6 +48,7 @@ impl From<view_models::SettingsView> for SettingsView {
             session_url_port: view.session_url_port,
             proxy_port: view.proxy_port,
             clean_urls: view.clean_urls,
+            resolver_port: view.resolver_port,
         }
     }
 }

@@ -221,7 +221,8 @@ fn problem(
 /// Why the resolver couldn't start.
 fn resolver_failed(clean_urls: &CleanUrls, error: &std::io::Error) -> String {
     format!(
-        "the clean URLs resolver couldn't listen on 127.0.0.1:{} ({error})",
-        clean_urls.options().resolver_port
+        "the clean URLs resolver couldn't listen on 127.0.0.1:{} ({error}); choose another \
+         resolver port, while clean URLs are off",
+        clean_urls.resolver_port()
     )
 }

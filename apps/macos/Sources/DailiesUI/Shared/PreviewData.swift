@@ -366,7 +366,7 @@ enum PreviewData {
         Domains(
             settings: DailiesBindings.SettingsView(
                 browser: nil, editor: nil, firstDetectedEditor: nil, sessionUrlPort: 7443, proxyPort: 7443,
-                cleanUrls: cleanUrlsOn),
+                cleanUrls: cleanUrlsOn, resolverPort: 7053),
             cleanUrls: CleanUrlsView(
                 on: cleanUrlsOn, port443: cleanUrlsOn ? .nothing : .unchecked, takePort443: true,
                 resolves: cleanUrlsOn, resolverPort: cleanUrlsOn ? 7053 : nil, installCommand: nil,

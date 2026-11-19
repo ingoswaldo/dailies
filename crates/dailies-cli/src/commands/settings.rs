@@ -17,6 +17,18 @@ pub(crate) fn show() -> anyhow::Result<()> {
     output::line(&editor_line(&settings))?;
     output::line(&port_line(&settings))?;
     output::line(&clean_urls_line(&settings))?;
+    output::line(&resolver_port_line(&settings))?;
+    Ok(())
+}
+
+/// `dailies settings resolver-port [<port>]`: shows the resolver port, or changes it.
+pub(crate) fn resolver_port(port: Option<u16>) -> anyhow::Result<()> {
+    let client = super::client()?;
+    let settings = match port {
+        Some(port) => client.set_resolver_port(port)?,
+        None => client.settings()?,
+    };
+    output::line(&resolver_port_line(&settings))?;
     Ok(())
 }
 
@@ -144,6 +156,11 @@ fn port_line(settings: &SettingsView) -> String {
             settings.proxy_port
         )
     }
+}
+
+/// `Resolver port: 7053`.
+fn resolver_port_line(settings: &SettingsView) -> String {
+    format!("Resolver port: {}", settings.resolver_port)
 }
 
 /// `Clean URLs: On` or `Clean URLs: Off`.

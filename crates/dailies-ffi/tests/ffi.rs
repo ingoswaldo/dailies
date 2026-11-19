@@ -847,6 +847,7 @@ async fn the_session_url_port_and_clean_urls_read_and_change_through_the_exports
     let clean_urls = core.clean_urls().await.unwrap();
 
     assert_eq!(defaults.session_url_port, 7443);
+    assert_eq!(defaults.resolver_port, 7053);
     assert!(!defaults.clean_urls);
     assert_eq!(changed.session_url_port, port);
     assert_eq!(

@@ -69,6 +69,13 @@ extension HostModel {
         await loadDomains()
     }
 
+    /// Sets the port the clean URLs resolver answers on. The core refuses it while clean URLs
+    /// are on; what it refuses is thrown, with its message, and nothing changes.
+    public func setResolverPort(_ port: UInt16) async throws {
+        _ = try await runningCore().setResolverPort(port: port)
+        await loadDomains()
+    }
+
     /// Set up clean URLs…: the core checks port 443 and starts its resolver; the app
     /// registers its `LaunchAgent` unless another program has port 443 and, on macOS 14 and
     /// 15, runs the admin command the core gives; then the core checks that names resolve and

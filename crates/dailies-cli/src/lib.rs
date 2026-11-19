@@ -118,6 +118,14 @@ enum SettingsCommand {
         /// The new port, from 1024 to 65535.
         port: Option<u16>,
     },
+    /// Show or change the resolver port: the UDP port on 127.0.0.1 that answers macOS's
+    /// *.localhost lookups while clean URLs are on (macOS 14 and 15). 7053 unless changed;
+    /// it can change only while clean URLs are off.
+    #[command(name = "resolver-port")]
+    ResolverPort {
+        /// The new port, from 1024 to 65535.
+        port: Option<u16>,
+    },
     /// Clean URLs drop the port from session URLs. They are set up, and turned off, in the
     /// Dailies app: Settings › Domains & HTTPS.
     #[command(name = "clean-urls")]
@@ -607,19 +615,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
         }
         Command::Open { session } => commands::open::run(&session),
         Command::Edit { target, path } => commands::edit::run(&target, path.as_deref()),
-        Command::Settings { setting } => match setting {
-            None => commands::settings::show(),
-            Some(SettingsCommand::Browser(choice)) => {
-                commands::settings::browser(choice.key.as_deref(), choice.default)
-            }
-            Some(SettingsCommand::Editor(choice)) => {
-                commands::settings::editor(choice.key.as_deref(), choice.default)
-            }
-            Some(SettingsCommand::Port { port }) => commands::settings::port(port),
-            Some(SettingsCommand::CleanUrls { state }) => {
-                commands::settings::clean_urls(state.as_deref())
-            }
-        },
+        Command::Settings { setting } => settings(setting),
         Command::Trust { remove } => commands::trust::run(remove),
     }
 }
@@ -637,6 +633,24 @@ fn keep_session(keep: KeepSession) -> anyhow::Result<()> {
         ..KeepChoices::default()
     };
     commands::session::keep(&keep.session, choices, keep.yes)
+}
+
+/// `dailies settings …`.
+fn settings(setting: Option<SettingsCommand>) -> anyhow::Result<()> {
+    match setting {
+        None => commands::settings::show(),
+        Some(SettingsCommand::Browser(choice)) => {
+            commands::settings::browser(choice.key.as_deref(), choice.default)
+        }
+        Some(SettingsCommand::Editor(choice)) => {
+            commands::settings::editor(choice.key.as_deref(), choice.default)
+        }
+        Some(SettingsCommand::Port { port }) => commands::settings::port(port),
+        Some(SettingsCommand::ResolverPort { port }) => commands::settings::resolver_port(port),
+        Some(SettingsCommand::CleanUrls { state }) => {
+            commands::settings::clean_urls(state.as_deref())
+        }
+    }
 }
 
 /// `dailies env …`.

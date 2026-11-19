@@ -195,13 +195,16 @@ const MIGRATIONS: &[&str] = &[
     );
     INSERT INTO settings (id) VALUES (1);
     ",
-    // 12: the session URL port the proxy binds when the host starts (NULL: 7443), and
-    // whether clean URLs are on (EN-6, ADR-0014).
+    // 12: the session URL port the proxy binds when the host starts (NULL: 7443), whether
+    // clean URLs are on, and the port their resolver answers on (NULL: 7053) (EN-6,
+    // ADR-0014).
     "
     ALTER TABLE settings ADD COLUMN session_url_port INTEGER
         CHECK (session_url_port BETWEEN 1 AND 65535);
     ALTER TABLE settings ADD COLUMN clean_urls INTEGER NOT NULL DEFAULT 0
         CHECK (clean_urls IN (0, 1));
+    ALTER TABLE settings ADD COLUMN resolver_port INTEGER
+        CHECK (resolver_port BETWEEN 1 AND 65535);
     ",
 ];
 
@@ -498,9 +501,9 @@ mod tests {
 
         let settings: Vec<String> = row_text(
             &connection,
-            "SELECT browser, session_url_port, clean_urls FROM settings",
+            "SELECT browser, session_url_port, clean_urls, resolver_port FROM settings",
         );
-        assert_eq!(settings, ["Text(\"firefox\")|Null|Integer(0)"]);
+        assert_eq!(settings, ["Text(\"firefox\")|Null|Integer(0)|Null"]);
         let out_of_range = connection.execute(
             "UPDATE settings SET session_url_port = 70000 WHERE id = 1",
             [],

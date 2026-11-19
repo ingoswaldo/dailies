@@ -213,8 +213,21 @@ pub const CLEAN_URL_PORT: u16 = 443;
 /// `port` as the session URL port setting: one a program can listen on without admin rights,
 /// below which the proxy couldn't start.
 pub fn session_url_port(port: u16) -> Result<u16, PrivilegedPort> {
+    unprivileged(port, PortSetting::SessionUrl)
+}
+
+/// The resolver port when nothing else is chosen: the UDP port on `127.0.0.1` the clean URLs
+/// resolver answers on, which `/etc/resolver/localhost` names (ADR-0014).
+pub const DEFAULT_RESOLVER_PORT: u16 = 7053;
+
+/// `port` as the resolver port setting: one a program can listen on without admin rights.
+pub fn resolver_port(port: u16) -> Result<u16, PrivilegedPort> {
+    unprivileged(port, PortSetting::Resolver)
+}
+
+fn unprivileged(port: u16, setting: PortSetting) -> Result<u16, PrivilegedPort> {
     if port < FIRST_UNPRIVILEGED_PORT {
-        return Err(PrivilegedPort(port));
+        return Err(PrivilegedPort { port, setting });
     }
     Ok(port)
 }
@@ -222,18 +235,34 @@ pub fn session_url_port(port: u16) -> Result<u16, PrivilegedPort> {
 /// Ports below this one need admin rights to listen on.
 const FIRST_UNPRIVILEGED_PORT: u16 = 1024;
 
-/// A session URL port only an admin can listen on.
+/// A port setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PrivilegedPort(u16);
+enum PortSetting {
+    SessionUrl,
+    Resolver,
+}
+
+/// A port setting only an admin could listen on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrivilegedPort {
+    port: u16,
+    setting: PortSetting,
+}
 
 impl fmt::Display for PrivilegedPort {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (name, note) = match self.setting {
+            PortSetting::SessionUrl => (
+                "session URL port",
+                "; clean URLs drop the port without admin rights",
+            ),
+            PortSetting::Resolver => ("resolver port", ""),
+        };
         write!(
             f,
-            "the session URL port can't be {}: choose one from {FIRST_UNPRIVILEGED_PORT} to \
-             65535, as only an admin can listen below {FIRST_UNPRIVILEGED_PORT}; clean URLs \
-             drop the port without admin rights",
-            self.0
+            "the {name} can't be {}: choose one from {FIRST_UNPRIVILEGED_PORT} to 65535, as \
+             only an admin can listen below {FIRST_UNPRIVILEGED_PORT}{note}",
+            self.port
         )
     }
 }
@@ -365,6 +394,16 @@ mod tests {
              admin can listen below 1024; clean URLs drop the port without admin rights"
         );
         assert!(session_url_port(0).is_err());
+    }
+
+    #[test]
+    fn a_resolver_port_must_be_one_a_program_can_listen_on_without_admin_rights() {
+        assert_eq!(resolver_port(7053), Ok(7053));
+        assert_eq!(
+            resolver_port(53).unwrap_err().to_string(),
+            "the resolver port can't be 53: choose one from 1024 to 65535, as only an admin \
+             can listen below 1024"
+        );
     }
 
     #[test]

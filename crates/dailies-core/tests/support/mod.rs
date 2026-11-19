@@ -50,7 +50,7 @@ pub fn clean_urls_options(home: &Path, https_port: u16) -> CleanUrlsOptions {
     let beside = home.parent().unwrap_or(home);
     CleanUrlsOptions {
         https_port,
-        resolver_port: 0,
+        resolver_port: Some(0),
         resolver_file: beside.join("resolver/localhost"),
         lookup: resolves_to_loopback,
         web_server_configs: Vec::new(),

@@ -680,3 +680,65 @@ async fn restarting_a_running_session_follows_clean_urls_in_its_env_file_and_var
     assert_eq!(env_file(&created), shop_env("restart", &with_port, port));
     assert_eq!(last_dailies_url(&created, 3).await, with_port);
 }
+
+/// A UDP port nothing listens on right now.
+fn free_udp_port() -> u16 {
+    std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+#[tokio::test]
+async fn the_resolver_port_defaults_to_7053_and_changes_while_clean_urls_are_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let options = CleanUrlsOptions {
+        lookup: resolves_nothing,
+        ..clean_urls_options(&home, start_relay(&home))
+    };
+    let host = host_with(dir, options).await;
+    assert_eq!(host.core().settings().await.unwrap().resolver_port, 7053);
+    let port = free_udp_port();
+
+    let changed = host.core().set_resolver_port(port).await.unwrap();
+    let prepared = host.core().prepare_clean_urls().await.unwrap();
+
+    assert_eq!(changed.resolver_port, port);
+    assert_eq!(
+        prepared.resolver_port,
+        Some(port),
+        "the resolver answers there"
+    );
+    assert!(
+        prepared
+            .install_command
+            .unwrap()
+            .contains(&format!("port {port}")),
+        "the resolver file names it"
+    );
+    host.core().cancel_clean_urls().await.unwrap();
+    let privileged = host.core().set_resolver_port(53).await.unwrap_err();
+    assert_eq!(privileged.kind, ErrorKind::Invalid);
+}
+
+#[tokio::test]
+async fn the_resolver_port_cant_change_while_clean_urls_are_on() {
+    let (host, _options) = host_with_agent().await;
+    turn_on(&host).await;
+
+    let refused = host
+        .core()
+        .set_resolver_port(free_udp_port())
+        .await
+        .unwrap_err();
+
+    assert_eq!(refused.kind, ErrorKind::Conflict);
+    assert!(
+        refused.message.contains("turn clean URLs off"),
+        "{}",
+        refused.message
+    );
+    assert_eq!(host.core().settings().await.unwrap().resolver_port, 7053);
+}

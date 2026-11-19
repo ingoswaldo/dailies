@@ -29,10 +29,6 @@ use tracing::{debug, info, warn};
 use crate::proxy::ca::{Certificates, PROBE_HOST};
 use crate::proxy::resolver::Resolver;
 
-/// The resolver's UDP port on `127.0.0.1` unless told otherwise. Fixed, since
-/// `/etc/resolver/localhost` names it.
-pub const DEFAULT_RESOLVER_PORT: u16 = 7053;
-
 /// The file macOS 14 and 15 read to send `*.localhost` lookups to the resolver.
 pub const RESOLVER_FILE: &str = "/etc/resolver/localhost";
 
@@ -54,8 +50,9 @@ pub type Lookup = fn(&str) -> io::Result<Vec<IpAddr>>;
 pub struct CleanUrlsOptions {
     /// Where the `LaunchAgent`'s socket listens on `127.0.0.1`: 443.
     pub https_port: u16,
-    /// The resolver's UDP port on `127.0.0.1`; 0 picks a free one.
-    pub resolver_port: u16,
+    /// The resolver's UDP port on `127.0.0.1`, for this run; 0 picks a free one. `None` for
+    /// the resolver port setting.
+    pub resolver_port: Option<u16>,
     /// `/etc/resolver/localhost`.
     pub resolver_file: PathBuf,
     pub lookup: Lookup,
@@ -71,7 +68,7 @@ impl CleanUrlsOptions {
         let home = std::env::home_dir().unwrap_or_default();
         Self {
             https_port: CLEAN_URL_PORT,
-            resolver_port: DEFAULT_RESOLVER_PORT,
+            resolver_port: None,
             resolver_file: PathBuf::from(RESOLVER_FILE),
             lookup: system_lookup,
             web_server_configs: vec![
@@ -145,6 +142,8 @@ pub(crate) struct CleanUrls {
     options: CleanUrlsOptions,
     /// The port the proxy listens on: the URLs' port while clean URLs don't apply.
     proxy_port: u16,
+    /// The UDP port the resolver answers on, the next time it starts.
+    resolver_port: AtomicU16,
     url_port: UrlPort,
     state: Mutex<State>,
     resolver: Mutex<Option<Running>>,
@@ -164,9 +163,11 @@ struct Running {
 }
 
 impl CleanUrls {
-    /// Clean URLs off, with session URLs on `proxy_port`.
-    pub(crate) fn new(options: CleanUrlsOptions, proxy_port: u16) -> Self {
+    /// Clean URLs off, with session URLs on `proxy_port`, and the resolver to answer on the
+    /// port `options` gives, else on `resolver_port`, the setting, when it starts.
+    pub(crate) fn new(options: CleanUrlsOptions, proxy_port: u16, resolver_port: u16) -> Self {
         Self {
+            resolver_port: AtomicU16::new(options.resolver_port.unwrap_or(resolver_port)),
             options,
             proxy_port,
             url_port: UrlPort::new(proxy_port),
@@ -176,6 +177,16 @@ impl CleanUrls {
             }),
             resolver: Mutex::new(None),
         }
+    }
+
+    /// The UDP port the resolver answers on, or will when it next starts.
+    pub(crate) fn resolver_port(&self) -> u16 {
+        self.resolver_port.load(Ordering::Relaxed)
+    }
+
+    /// Changes the port the resolver answers on the next time it starts.
+    pub(crate) fn set_resolver_port(&self, port: u16) {
+        self.resolver_port.store(port, Ordering::Relaxed);
     }
 
     pub(crate) fn options(&self) -> &CleanUrlsOptions {
@@ -247,7 +258,7 @@ impl CleanUrls {
         if let Some(addr) = self.resolver_addr() {
             return Ok(addr);
         }
-        let resolver = Resolver::bind(self.options.resolver_port).await?;
+        let resolver = Resolver::bind(self.resolver_port()).await?;
         let addr = resolver.local_addr();
         let mut running = self.resolver.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(running) = running.as_ref() {
@@ -459,7 +470,7 @@ mod tests {
             resolver_file: PathBuf::from("/etc/resolver/localhost"),
             ..CleanUrlsOptions::system()
         };
-        let clean_urls = CleanUrls::new(options, 7443);
+        let clean_urls = CleanUrls::new(options, 7443, 7053);
 
         assert_eq!(
             clean_urls.install_command(7053),
@@ -475,7 +486,7 @@ mod tests {
 
     #[test]
     fn session_urls_drop_the_port_only_while_clean_urls_are_on_and_dailies_has_port_443() {
-        let clean_urls = CleanUrls::new(CleanUrlsOptions::system(), 7443);
+        let clean_urls = CleanUrls::new(CleanUrlsOptions::system(), 7443, 7053);
         assert_eq!(clean_urls.url_port(), 7443);
 
         clean_urls.set_on(true);

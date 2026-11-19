@@ -543,6 +543,23 @@ final class DomainsSettingsTests: XCTestCase {
         XCTAssertNil(model.domainsProblem)
     }
 
+    func testChangingTheResolverPortShowsInTheSettingsAndARefusalIsThrown() async throws {
+        let core = FakeCore(sessions: [])
+        let model = try await model(core, FakeCleanUrlsSystem())
+
+        try await model.setResolverPort(8053)
+        guard case .loaded(let domains) = model.domains else { return XCTFail("\(model.domains)") }
+        XCTAssertEqual(domains.settings.resolverPort, 8053)
+
+        core.cleanUrls.on = true
+        do {
+            try await model.setResolverPort(9053)
+            XCTFail("the resolver port changed while clean URLs are on")
+        } catch {
+            XCTAssertEqual(message(of: error), "turn clean URLs off first")
+        }
+    }
+
     func testWhereNamesResolveAlreadyNoAdminCommandRuns() async throws {
         let core = FakeCore(sessions: [])
         core.cleanUrls.resolves = true
@@ -728,7 +745,7 @@ private final class FakeCore: DailiesCoreProtocol, @unchecked Sendable {
     /// The settings Settings › Domains & HTTPS reads, and what it changes.
     var settings = SettingsView(
         browser: nil, editor: nil, firstDetectedEditor: nil, sessionUrlPort: 7443, proxyPort: 7443,
-        cleanUrls: false)
+        cleanUrls: false, resolverPort: 7053)
     var cleanUrls = CleanUrlsView(
         on: false, port443: .unchecked, takePort443: true, resolves: false, resolverPort: nil,
         installCommand: nil, removeCommand: nil, problem: nil,
@@ -741,6 +758,12 @@ private final class FakeCore: DailiesCoreProtocol, @unchecked Sendable {
         calls.append("set port \(port)")
         if port < 1024 { throw CoreError.Api(kind: .invalid, message: "the session URL port can't be \(port)") }
         settings.sessionUrlPort = port
+        return settings
+    }
+    func setResolverPort(port: UInt16) async throws -> SettingsView {
+        calls.append("set resolver port \(port)")
+        if cleanUrls.on { throw CoreError.Api(kind: .conflict, message: "turn clean URLs off first") }
+        settings.resolverPort = port
         return settings
     }
     func cleanUrls() async throws -> CleanUrlsView { cleanUrls }

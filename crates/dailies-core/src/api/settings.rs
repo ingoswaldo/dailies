@@ -5,7 +5,9 @@
 use std::collections::HashSet;
 use std::net::Ipv4Addr;
 
-use dailies_domain::settings::{Browser, BrowserSetting, Editor, EditorSetting, session_url_port};
+use dailies_domain::settings::{
+    Browser, BrowserSetting, Editor, EditorSetting, resolver_port, session_url_port,
+};
 
 use super::{ApiError, Core, parse};
 use crate::apps;
@@ -72,6 +74,29 @@ impl Core {
         Ok(self.settings_view(settings).await)
     }
 
+    /// Sets the resolver port, the UDP port on `127.0.0.1` the clean URLs resolver answers on
+    /// from the next time it starts. Refused for a port only an admin can listen on, and
+    /// while clean URLs are on, since `/etc/resolver/localhost` names the port.
+    pub async fn set_resolver_port(&self, port: u16) -> Result<SettingsView, ApiError> {
+        let port = resolver_port(port).map_err(|error| ApiError::invalid(error.to_string()))?;
+        if self.clean_urls.is_on() {
+            return Err(ApiError::conflict(
+                "the resolver port can't change while clean URLs are on, as \
+                 /etc/resolver/localhost names it; turn clean URLs off, change it, then set \
+                 them up again",
+            ));
+        }
+        let settings = self
+            .store
+            .run(move |store| {
+                store.set_resolver_port(port)?;
+                store.settings()
+            })
+            .await?;
+        self.clean_urls.set_resolver_port(port);
+        Ok(self.settings_view(settings).await)
+    }
+
     /// Every known browser in list order, with whether it is detected and chosen.
     pub async fn browsers(&self) -> Result<Vec<BrowserView>, ApiError> {
         let settings = self.stored_settings().await?;
@@ -126,6 +151,7 @@ impl Core {
             session_url_port: settings.session_url_port,
             proxy_port: self.clean_urls.proxy_port(),
             clean_urls: settings.clean_urls,
+            resolver_port: settings.resolver_port,
         }
     }
 }

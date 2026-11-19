@@ -41,7 +41,7 @@ fn settings_shows_the_defaults_and_the_editor_first_detected_opens_in() {
         lines[2].starts_with("Session URL port: 7443 (from the next start; the proxy listens on "),
         "{text}"
     );
-    assert_eq!(lines[3..], ["Clean URLs: Off"]);
+    assert_eq!(lines[3..], ["Clean URLs: Off", "Resolver port: 7053"]);
 }
 
 #[test]
@@ -66,6 +66,24 @@ fn settings_port_changes_the_session_url_port_from_the_next_start() {
     assert_success(&shown);
     assert_eq!(stdout(&shown), stdout(&changed));
     serve.stop();
+}
+
+#[test]
+fn settings_resolver_port_changes_the_port_the_clean_urls_resolver_answers_on() {
+    let sandbox = Sandbox::new();
+    let _serve = sandbox.serve();
+    let port = std::net::UdpSocket::bind(("127.0.0.1", 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+
+    let changed = sandbox.dailies(&["settings", "resolver-port", &port.to_string()]);
+    let shown = sandbox.dailies(&["settings", "resolver-port"]);
+
+    assert_success(&changed);
+    assert_eq!(stdout(&changed), format!("Resolver port: {port}\n"));
+    assert_eq!(stdout(&shown), stdout(&changed));
 }
 
 #[test]
