@@ -52,7 +52,7 @@ file = ".env"                      # the env file Dailies rewrites
 APP_URL                  = "{{url}}"
 DB_DATABASE              = "{{database}}"
 SESSION_DOMAIN           = "{{domain}}"
-SANCTUM_STATEFUL_DOMAINS = "{{domain}}:{{proxy_port}}"
+SANCTUM_STATEFUL_DOMAINS = "{{domain}},{{domain}}:{{proxy_port}}"
 SERVER_PORT              = "{{ports.server}}"
 
 [database.connection]              # where the connection is read from

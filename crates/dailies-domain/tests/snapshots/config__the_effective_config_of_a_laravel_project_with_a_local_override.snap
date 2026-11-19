@@ -17,11 +17,11 @@ link = ["storage/app/public"]  # .dailies.toml
 file = ".env"  # laravel preset
 
 [env.set]
-APP_URL = "{{url}}"                                     # laravel preset
-DB_DATABASE = "{{database}}"                            # laravel preset
-SESSION_DOMAIN = "{{domain}}"                           # laravel preset
-SANCTUM_STATEFUL_DOMAINS = "{{domain}}:{{proxy_port}}"  # laravel preset
-SERVER_PORT = "{{ports.server}}"                        # laravel preset
+APP_URL = "{{url}}"                                                # laravel preset
+DB_DATABASE = "{{database}}"                                       # laravel preset
+SESSION_DOMAIN = "{{domain}}"                                      # laravel preset
+SANCTUM_STATEFUL_DOMAINS = "{{domain}},{{domain}}:{{proxy_port}}"  # laravel preset
+SERVER_PORT = "{{ports.server}}"                                   # laravel preset
 
 [database]
 mode = "empty"                         # .dailies.local.toml
