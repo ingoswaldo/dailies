@@ -582,7 +582,7 @@ final class DomainsSettingsTests: XCTestCase {
 
         XCTAssertEqual(system.calls, ["register", "admin: write the resolver file", "unregister"])
         XCTAssertEqual(core.calls, ["prepare", "cancel"])
-        XCTAssertNil(model.domainsProblem)
+        XCTAssertEqual(model.domainsProblem, "The admin password prompt was cancelled, so nothing changed.")
         XCTAssertFalse(core.settings.cleanUrls)
     }
 
@@ -648,6 +648,9 @@ final class DomainsSettingsTests: XCTestCase {
         XCTAssertEqual(system.calls, ["admin: remove the resolver file"])
         XCTAssertEqual(core.calls, [])
         XCTAssertTrue(core.cleanUrls.on)
+        XCTAssertEqual(
+            model.domainsProblem,
+            "The admin password prompt was cancelled, so clean URLs stay on: /etc/resolver/localhost is still there.")
     }
 
     func testWithoutTheAppsSystemCleanUrlsCantBeSetUp() async throws {

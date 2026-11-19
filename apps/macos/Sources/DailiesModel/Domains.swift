@@ -82,7 +82,7 @@ extension HostModel {
     /// turns clean URLs on. When a step fails or the prompt is cancelled, what was done is
     /// undone, the setting stays as it was, and `domainsProblem` says why.
     public func setUpCleanUrls() async {
-        await changeDomains { core in
+        await changeDomains(cancelled: Self.setupCancelled) { core in
             let system = try self.requireCleanUrlsSystem()
             let wasOn = try await core.cleanUrls().on
             let prepared = try await core.prepareCleanUrls()
@@ -113,7 +113,7 @@ extension HostModel {
     /// it is there, then the `LaunchAgent` goes, then the core turns clean URLs off. When the
     /// prompt is cancelled or a step fails, clean URLs stay on and `domainsProblem` says why.
     public func turnOffCleanUrls() async {
-        await changeDomains { core in
+        await changeDomains(cancelled: Self.turnOffCancelled) { core in
             let system = try self.requireCleanUrlsSystem()
             if let command = try await core.cleanUrls().removeCommand {
                 try await system.runAsAdmin(command, why: Self.removeWhy)
@@ -131,16 +131,19 @@ extension HostModel {
         }
     }
 
-    /// Runs `change` with the core, one change at a time, then reads the section again. A
-    /// cancelled prompt changes nothing and says nothing; any other failure is kept in
-    /// `domainsProblem`.
-    private func changeDomains(_ change: (any DailiesCoreProtocol) async throws -> Void) async {
+    /// Runs `change` with the core, one change at a time, then reads the section again. Why
+    /// it failed is kept in `domainsProblem`: `cancelled` when the user cancelled the admin
+    /// password prompt, otherwise what the core or the system said.
+    private func changeDomains(
+        cancelled: String = "", _ change: (any DailiesCoreProtocol) async throws -> Void
+    ) async {
         guard !isChangingDomains else { return }
         isChangingDomains = true
         domainsProblem = nil
         do {
             try await change(try runningCore())
         } catch is CleanUrlsCancelled {
+            domainsProblem = cancelled
         } catch {
             domainsProblem = message(of: error)
         }
@@ -155,6 +158,9 @@ extension HostModel {
         return cleanUrlsSystem
     }
 
+    static let setupCancelled = "The admin password prompt was cancelled, so nothing changed."
+    static let turnOffCancelled =
+        "The admin password prompt was cancelled, so clean URLs stay on: /etc/resolver/localhost is still there."
     static let installWhy = "Dailies wants to make macOS resolve *.localhost session URLs, by writing /etc/resolver/localhost."
     static let undoWhy = "Dailies wants to remove /etc/resolver/localhost, as setting up clean URLs failed."
     static let removeWhy = "Dailies wants to stop macOS sending *.localhost lookups to it, by removing /etc/resolver/localhost."
