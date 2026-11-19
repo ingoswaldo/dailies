@@ -530,6 +530,19 @@ final class DomainsSettingsTests: XCTestCase {
         XCTAssertTrue(domains.cleanUrls.on)
     }
 
+    func testWhileAnotherProgramHasPort443TheAgentIsntRegisteredButNamesStillResolve() async throws {
+        let core = FakeCore(sessions: [])
+        core.cleanUrls.takePort443 = false
+        let system = FakeCleanUrlsSystem()
+        let model = try await model(core, system)
+
+        await model.setUpCleanUrls()
+
+        XCTAssertEqual(system.calls, ["admin: write the resolver file"])
+        XCTAssertEqual(core.calls, ["prepare", "finish"])
+        XCTAssertNil(model.domainsProblem)
+    }
+
     func testWhereNamesResolveAlreadyNoAdminCommandRuns() async throws {
         let core = FakeCore(sessions: [])
         core.cleanUrls.resolves = true
@@ -717,7 +730,7 @@ private final class FakeCore: DailiesCoreProtocol, @unchecked Sendable {
         browser: nil, editor: nil, firstDetectedEditor: nil, sessionUrlPort: 7443, proxyPort: 7443,
         cleanUrls: false)
     var cleanUrls = CleanUrlsView(
-        on: false, port443: .unchecked, resolves: false, resolverPort: nil, resolverFileInstalled: false,
+        on: false, port443: .unchecked, takePort443: true, resolves: false, resolverPort: nil,
         installCommand: nil, removeCommand: nil, problem: nil,
         urlPattern: "https://<session>.<project>.localhost:7443", exampleUrl: "https://feature-x.shop.localhost")
     /// What each clean URLs call, by name, throws, while set.

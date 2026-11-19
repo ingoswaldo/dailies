@@ -368,8 +368,8 @@ enum PreviewData {
                 browser: nil, editor: nil, firstDetectedEditor: nil, sessionUrlPort: 7443, proxyPort: 7443,
                 cleanUrls: cleanUrlsOn),
             cleanUrls: CleanUrlsView(
-                on: cleanUrlsOn, port443: cleanUrlsOn ? .nothing : .unchecked, resolves: cleanUrlsOn,
-                resolverPort: cleanUrlsOn ? 7053 : nil, resolverFileInstalled: cleanUrlsOn, installCommand: nil,
+                on: cleanUrlsOn, port443: cleanUrlsOn ? .nothing : .unchecked, takePort443: true,
+                resolves: cleanUrlsOn, resolverPort: cleanUrlsOn ? 7053 : nil, installCommand: nil,
                 removeCommand: nil,
                 problem: cleanUrlsOn
                     ? "Nothing answers on port 443, so session URLs keep port 7443: Dailies' background item "

@@ -11,6 +11,8 @@
 //! [`turn_off_clean_urls`](Core::turn_off_clean_urls). The setting changes only in `finish`
 //! and `turn_off`, once the system is as they need.
 
+use std::path::PathBuf;
+
 use dailies_domain::session_url::https_url;
 use dailies_domain::settings::CLEAN_URL_PORT;
 
@@ -38,36 +40,14 @@ impl Core {
         Ok(self.clean_urls_view(resolver_error).await)
     }
 
-    /// The first part of turning clean URLs on: refuses while another program holds port
-    /// 443, or Valet's or Herd's config claims it, then starts the resolver. The setting
-    /// stays as it is.
+    /// The first part of turning clean URLs on: probes port 443 and starts the resolver.
+    /// The view's `take_port_443` says whether the app should register its `LaunchAgent`:
+    /// not while another program answers on port 443, or Valet's or Herd's config claims it.
+    /// Resolution is set up either way, so names resolve while URLs keep the proxy's port
+    /// (ADR-0014). The setting stays as it is.
     pub async fn prepare_clean_urls(&self) -> Result<CleanUrlsView, ApiError> {
         let clean_urls = &self.clean_urls;
-        let port = clean_urls.options().https_port;
-        match clean_urls.probe(&self.certificates, false).await {
-            Port443::Other => {
-                let tool = clean_urls
-                    .claimed_443()
-                    .await
-                    .map(|(tool, _)| format!(", probably {tool}'s nginx"))
-                    .unwrap_or_default();
-                return Err(ApiError::conflict(format!(
-                    "another program answers on 127.0.0.1:{port}{tool}, so Dailies can't take \
-                     the port for clean URLs; quit it, then set up clean URLs again"
-                )));
-            }
-            Port443::Nothing | Port443::Unchecked => {
-                if let Some((tool, file)) = clean_urls.claimed_443().await {
-                    return Err(ApiError::conflict(format!(
-                        "{tool}'s nginx serves port {port} when it runs ({}), so clean URLs \
-                         would keep it from starting; set up clean URLs once {tool} no longer \
-                         uses port {port}",
-                        file.display()
-                    )));
-                }
-            }
-            Port443::Dailies => {}
-        }
+        clean_urls.probe(&self.certificates, false).await;
         clean_urls
             .start_resolver()
             .await
@@ -153,8 +133,22 @@ impl Core {
         let resolves = clean_urls.resolves().await;
         let resolver_port = clean_urls.resolver_addr().map(|addr| addr.port());
         let resolver_file_installed = clean_urls.resolver_file_installed().await;
+        let claimed = clean_urls.claimed_443().await;
+        let take_port_443 = match port_443 {
+            Port443::Dailies => true,
+            Port443::Other => false,
+            Port443::Nothing | Port443::Unchecked => claimed.is_none(),
+        };
         let problem = on
-            .then(|| problem(clean_urls, port_443, resolves, resolver_error))
+            .then(|| {
+                problem(
+                    clean_urls,
+                    port_443,
+                    claimed.as_ref(),
+                    resolves,
+                    resolver_error,
+                )
+            })
             .flatten();
         CleanUrlsView {
             on,
@@ -164,9 +158,9 @@ impl Core {
                 Port443::Nothing => Port443View::Nothing,
                 Port443::Other => Port443View::Other,
             },
+            take_port_443,
             resolves,
             resolver_port,
-            resolver_file_installed,
             install_command: resolver_port
                 .filter(|_| !resolves)
                 .map(|port| clean_urls.install_command(port)),
@@ -182,6 +176,7 @@ impl Core {
 fn problem(
     clean_urls: &CleanUrls,
     port_443: Port443,
+    claimed: Option<&(String, PathBuf)>,
     resolves: bool,
     resolver_error: Option<String>,
 ) -> Option<String> {
@@ -198,17 +193,28 @@ fn problem(
         ));
     }
     let port = clean_urls.proxy_port();
-    match port_443 {
-        Port443::Dailies | Port443::Unchecked => None,
-        Port443::Nothing => Some(format!(
+    match (port_443, claimed) {
+        (Port443::Dailies | Port443::Unchecked, _) => None,
+        (Port443::Nothing, None) => Some(format!(
             "Nothing answers on port 443, so session URLs keep port {port}: Dailies' background \
              item is off in System Settings › General › Login Items & Extensions. Set up clean \
              URLs again, or turn them off."
         )),
-        Port443::Other => Some(format!(
-            "Another program answers on port 443, so session URLs keep port {port}. Quit it, then \
-             set up clean URLs again, or turn them off."
+        (Port443::Nothing, Some((tool, file))) => Some(format!(
+            "{tool}'s nginx serves port 443 when it runs ({}), so Dailies leaves the port to it \
+             and session URLs keep port {port}; Safari, Node and PHP still resolve them. Once \
+             {tool} no longer uses port 443, set up clean URLs again.",
+            file.display()
         )),
+        (Port443::Other, claimed) => {
+            let tool = claimed
+                .map(|(tool, _)| format!(", probably {tool}'s nginx"))
+                .unwrap_or_default();
+            Some(format!(
+                "Another program answers on port 443{tool}, so session URLs keep port {port}; \
+                 Safari, Node and PHP still resolve them. Quit it, then set up clean URLs again."
+            ))
+        }
     }
 }
 

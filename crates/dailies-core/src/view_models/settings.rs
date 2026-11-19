@@ -60,17 +60,18 @@ pub struct CleanUrlsView {
     pub on: bool,
     /// What answers on port 443, which session URLs leave out only while it is Dailies.
     pub port_443: Port443View,
+    /// Dailies may take port 443: it holds it already, or nothing answers there and neither
+    /// Valet's nor Herd's config claims it. The app registers its `LaunchAgent` only then.
+    pub take_port_443: bool,
     /// macOS resolves names under `localhost` to loopback, so Safari, Node and PHP reach
     /// session URLs.
     pub resolves: bool,
     /// Dailies' resolver runs, on this UDP port of `127.0.0.1`.
     pub resolver_port: Option<u16>,
-    /// `/etc/resolver/localhost` is there.
-    pub resolver_file_installed: bool,
     /// The admin command that writes `/etc/resolver/localhost`, while the resolver runs and
     /// macOS doesn't resolve `*.localhost` names without it (macOS 14 and 15).
     pub install_command: Option<String>,
-    /// The admin command that removes `/etc/resolver/localhost`, while it is there.
+    /// The admin command that removes `/etc/resolver/localhost`: there while the file is.
     pub remove_command: Option<String>,
     /// While clean URLs are on: what isn't as they need, and what to do.
     pub problem: Option<String>,

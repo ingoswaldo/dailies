@@ -70,10 +70,10 @@ extension HostModel {
     }
 
     /// Set up clean URLs…: the core checks port 443 and starts its resolver; the app
-    /// registers its `LaunchAgent` and, on macOS 14 and 15, runs the admin command the core
-    /// gives; then the core checks that names resolve and turns clean URLs on. When a step
-    /// fails or the prompt is cancelled, what was done is undone, the setting stays as it was,
-    /// and `domainsProblem` says why.
+    /// registers its `LaunchAgent` unless another program has port 443 and, on macOS 14 and
+    /// 15, runs the admin command the core gives; then the core checks that names resolve and
+    /// turns clean URLs on. When a step fails or the prompt is cancelled, what was done is
+    /// undone, the setting stays as it was, and `domainsProblem` says why.
     public func setUpCleanUrls() async {
         await changeDomains { core in
             let system = try self.requireCleanUrlsSystem()
@@ -82,8 +82,10 @@ extension HostModel {
             var registered = false
             var installed = false
             do {
-                try await system.registerAgent()
-                registered = true
+                if prepared.takePort443 {
+                    try await system.registerAgent()
+                    registered = true
+                }
                 if let command = prepared.installCommand {
                     try await system.runAsAdmin(command, why: Self.installWhy)
                     installed = true

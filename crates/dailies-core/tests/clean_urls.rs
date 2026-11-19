@@ -438,7 +438,7 @@ async fn the_resolver_answers_names_under_localhost_on_loopback_and_nothing_else
 }
 
 #[tokio::test]
-async fn setup_is_refused_while_another_program_answers_on_port_443() {
+async fn while_another_program_answers_on_port_443_names_still_resolve_and_urls_keep_the_port() {
     let other = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .await
         .unwrap();
@@ -455,22 +455,32 @@ async fn setup_is_refused_while_another_program_answers_on_port_443() {
     let options = clean_urls_options(&dir.path().join("home"), https_port);
     let host = host_with(dir, options).await;
 
-    let refused = host.core().prepare_clean_urls().await.unwrap_err();
+    let prepared = host.core().prepare_clean_urls().await.unwrap();
+    let finished = host.core().finish_clean_urls().await.unwrap();
 
-    assert_eq!(refused.kind, ErrorKind::Conflict);
+    assert_eq!(prepared.port_443, Port443View::Other);
+    assert!(!prepared.take_port_443, "the app leaves port 443 alone");
     assert!(
-        refused.message.contains(&format!("127.0.0.1:{https_port}")),
-        "{}",
-        refused.message
+        prepared.resolver_port.is_some(),
+        "resolution is set up anyway"
     );
-    let view = host.core().clean_urls().await.unwrap();
-    assert!(!view.on);
-    assert_eq!(view.port_443, Port443View::Other);
-    assert_eq!(view.resolver_port, None);
+    assert!(finished.on);
+    assert!(finished.resolves);
+    let port = host.host.proxy_addr().port();
+    assert_eq!(
+        finished.url_pattern,
+        format!("https://<session>.<project>.localhost:{port}")
+    );
+    let problem = finished.problem.unwrap();
+    assert!(
+        problem.starts_with("Another program answers on port 443"),
+        "{problem}"
+    );
+    assert!(problem.contains(&port.to_string()), "{problem}");
 }
 
 #[tokio::test]
-async fn setup_is_refused_while_valets_config_claims_port_443_though_it_is_stopped() {
+async fn while_valets_config_claims_port_443_dailies_leaves_it_and_names_still_resolve() {
     let dir = tempfile::tempdir().unwrap();
     let valet = dir.path().join("valet/Nginx");
     write(
@@ -483,22 +493,44 @@ async fn setup_is_refused_while_valets_config_claims_port_443_though_it_is_stopp
     };
     let host = host_with(dir, options).await;
 
-    let refused = host.core().prepare_clean_urls().await.unwrap_err();
+    let prepared = host.core().prepare_clean_urls().await.unwrap();
+    let finished = host.core().finish_clean_urls().await.unwrap();
 
-    assert_eq!(refused.kind, ErrorKind::Conflict);
+    assert_eq!(prepared.port_443, Port443View::Nothing);
     assert!(
-        refused.message.starts_with("Valet's nginx"),
-        "{}",
-        refused.message
+        !prepared.take_port_443,
+        "Valet's stopped nginx keeps port 443"
+    );
+    assert!(finished.on);
+    let problem = finished.problem.unwrap();
+    assert!(
+        problem.starts_with("Valet's nginx serves port 443"),
+        "{problem}"
     );
     assert!(
-        refused
-            .message
-            .contains(&valet.join("shop.test").display().to_string()),
-        "{}",
-        refused.message
+        problem.contains(&valet.join("shop.test").display().to_string()),
+        "{problem}"
     );
-    assert!(!host.core().settings().await.unwrap().clean_urls);
+}
+
+#[tokio::test]
+async fn where_nothing_holds_port_443_dailies_may_take_it() {
+    let (host, _options) = host_with_agent().await;
+
+    let prepared = host.core().prepare_clean_urls().await.unwrap();
+
+    assert_eq!(
+        prepared.port_443,
+        Port443View::Dailies,
+        "the relay answers already"
+    );
+    assert!(prepared.take_port_443);
+    let dir = tempfile::tempdir().unwrap();
+    let options = clean_urls_options(&dir.path().join("home"), free_port());
+    let free = host_with(dir, options).await;
+    let prepared = free.core().prepare_clean_urls().await.unwrap();
+    assert_eq!(prepared.port_443, Port443View::Nothing);
+    assert!(prepared.take_port_443);
 }
 
 #[tokio::test]
@@ -560,7 +592,6 @@ async fn turning_off_is_refused_while_the_resolver_file_is_still_there() {
     turn_on(&host).await;
     write(&options.resolver_file, "nameserver 127.0.0.1\nport 7053\n");
     let view = host.core().clean_urls().await.unwrap();
-    assert!(view.resolver_file_installed);
     let remove = view.remove_command.unwrap();
     assert!(
         remove.starts_with(&format!("rm -f '{}'", options.resolver_file.display())),

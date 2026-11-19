@@ -55,11 +55,12 @@ impl From<view_models::SettingsView> for SettingsView {
 pub struct CleanUrlsView {
     pub on: bool,
     pub port_443: Port443View,
+    /// Dailies may take port 443, so the app registers its `LaunchAgent`.
+    pub take_port_443: bool,
     /// macOS resolves names under `localhost` to loopback.
     pub resolves: bool,
     /// Dailies' resolver runs, on this UDP port of `127.0.0.1`.
     pub resolver_port: Option<u16>,
-    pub resolver_file_installed: bool,
     /// The admin command that writes `/etc/resolver/localhost`, when one is needed.
     pub install_command: Option<String>,
     /// The admin command that removes `/etc/resolver/localhost`, while it is there.
@@ -77,9 +78,9 @@ impl From<view_models::CleanUrlsView> for CleanUrlsView {
         Self {
             on: view.on,
             port_443: view.port_443.into(),
+            take_port_443: view.take_port_443,
             resolves: view.resolves,
             resolver_port: view.resolver_port,
-            resolver_file_installed: view.resolver_file_installed,
             install_command: view.install_command,
             remove_command: view.remove_command,
             problem: view.problem,
