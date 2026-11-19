@@ -319,6 +319,79 @@ pub fn recording_browser(sandbox: &Sandbox) -> (PathBuf, PathBuf) {
     (script, opened)
 }
 
+/// Stand-ins for macOS's `osascript` and `open`, put first on the host's `PATH` with
+/// [`FakeApps::serve`], so no test opens a real app or depends on which are installed, and
+/// tests run on Linux too. `osascript` reports as installed the bundle identifiers in a
+/// file the test writes; `open` records its arguments, one per line.
+pub struct FakeApps {
+    bin: PathBuf,
+    installed: PathBuf,
+    opened: PathBuf,
+}
+
+impl FakeApps {
+    /// Apps installed with `bundle_ids`.
+    pub fn new(sandbox: &Sandbox, bundle_ids: &[&str]) -> Self {
+        let dir = sandbox.path().join("fake-apps");
+        let bin = dir.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let fake = Self {
+            installed: dir.join("installed.txt"),
+            opened: dir.join("opened.txt"),
+            bin,
+        };
+        fake.install(bundle_ids);
+        // Called as `osascript -l JavaScript -e <script> <bundle id>…`.
+        let osascript = format!(
+            "#!/bin/sh\nshift 4\nfor id; do grep -qxF \"$id\" '{}' && echo \"$id\"; done\nexit 0\n",
+            fake.installed.display()
+        );
+        let open = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n",
+            fake.opened.display()
+        );
+        for (name, script) in [("osascript", osascript), ("open", open)] {
+            let path = fake.bin.join(name);
+            fs::write(&path, script).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        fake
+    }
+
+    /// From now on, exactly the apps with `bundle_ids` are installed.
+    pub fn install(&self, bundle_ids: &[&str]) {
+        let mut text = bundle_ids.join("\n");
+        text.push('\n');
+        fs::write(&self.installed, text).unwrap();
+    }
+
+    /// From now on, asking which apps are installed fails, as when `osascript` errors or
+    /// `LaunchServices` doesn't answer.
+    pub fn break_detection(&self) {
+        let path = self.bin.join("osascript");
+        fs::write(&path, "#!/bin/sh\necho 'execution error' >&2\nexit 1\n").unwrap();
+    }
+
+    /// `dailies serve` with these apps first on its `PATH`, and `configure` adding to it.
+    pub fn serve(&self, sandbox: &Sandbox, configure: impl FnOnce(&mut Command)) -> Serve {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let mut paths = vec![self.bin.clone()];
+        paths.extend(std::env::split_paths(&path));
+        let path = std::env::join_paths(paths).unwrap();
+        sandbox.serve_with(|command| {
+            command.env("PATH", path).env_remove("BROWSER");
+            configure(command);
+        })
+    }
+
+    /// The arguments `open` was last called with; `None` when it never was.
+    pub fn opened(&self) -> Option<Vec<String>> {
+        fs::read_to_string(&self.opened)
+            .ok()
+            .map(|text| text.lines().map(str::to_owned).collect())
+    }
+}
+
 /// Waits up to ten seconds for `path` to exist with some content, and returns it.
 pub fn wait_for_file(path: &Path) -> String {
     let deadline = Instant::now() + Duration::from_secs(10);

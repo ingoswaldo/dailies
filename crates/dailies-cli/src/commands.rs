@@ -3,12 +3,14 @@
 pub(crate) mod agent;
 pub(crate) mod changes;
 pub(crate) mod config;
+pub(crate) mod edit;
 pub(crate) mod env;
 pub(crate) mod logs;
 pub(crate) mod open;
 pub(crate) mod project;
 pub(crate) mod serve;
 pub(crate) mod session;
+pub(crate) mod settings;
 pub(crate) mod trust;
 
 use dailies_core::DailiesHome;
