@@ -31,6 +31,11 @@ struct DailiesApp: App {
                 SessionMenu(model: delegate.model)
             }
         }
+        // Settings… (⌘,) in the app menu: a window of its own, apart from the main one.
+        Settings {
+            SettingsView(model: delegate.model)
+                .tint(Color(.accentText))
+        }
         MenuBarExtra("Dailies", systemImage: "square.stack.3d.up") {
             MenuBarMenu(model: delegate.model)
         }

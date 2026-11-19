@@ -143,6 +143,8 @@ public final class HostModel {
     private var runningOutcomes: [String: SessionOutcome] = [:]
     /// Why starting each session last failed, by `<project>/<slug>`, as the core said.
     private var startProblems: [String: String] = [:]
+    /// The agent definitions Settings › Agents shows, as the core last listed them.
+    public internal(set) var agents = AgentList.loading
     /// Shown once after adding a project whose `.dailies.toml` Dailies wrote: new worktree
     /// sessions won't read it until it is committed.
     public var addedNote: String?
@@ -153,7 +155,7 @@ public final class HostModel {
     /// terminal in the core, so a view showing the old one attaches again.
     @ObservationIgnored public var onShellStarted: ((String) -> Void)?
     @ObservationIgnored private var host: DailiesHost?
-    @ObservationIgnored private var core: (any DailiesCoreProtocol)?
+    @ObservationIgnored private(set) var core: (any DailiesCoreProtocol)?
     @ObservationIgnored private var subscription: Subscription?
     @ObservationIgnored private var isRefreshing = false
     /// Asked to refresh while it was: read the core once more.
@@ -164,9 +166,10 @@ public final class HostModel {
     public init() {}
 
     #if DEBUG
-    /// A model already showing `snapshot`, with no host or core: for previews.
-    public init(previewing snapshot: Snapshot) {
+    /// A model already showing `snapshot` and `agents`, with no host or core: for previews.
+    public init(previewing snapshot: Snapshot, agents: AgentList = .loading) {
         state = .running(snapshot)
+        self.agents = agents
     }
     #endif
 
@@ -533,7 +536,7 @@ public final class HostModel {
     }
 
     /// The core, or why there is none to call.
-    private func runningCore() throws -> any DailiesCoreProtocol {
+    func runningCore() throws -> any DailiesCoreProtocol {
         guard let core else { throw CoreError.Api(kind: .failed, message: "the Dailies host isn't running") }
         return core
     }

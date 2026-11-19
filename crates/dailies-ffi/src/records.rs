@@ -1113,6 +1113,8 @@ pub struct AgentView {
     pub key: String,
     pub name: String,
     pub command: String,
+    pub arguments: Vec<String>,
+    pub prompt: PromptArgumentView,
     pub built_in: bool,
     pub found: Option<String>,
 }
@@ -1123,8 +1125,84 @@ impl From<view_models::AgentView> for AgentView {
             key: view.key,
             name: view.name,
             command: view.command,
+            arguments: view.arguments,
+            prompt: view.prompt.into(),
             built_in: view.built_in,
             found: view.found.map(|path| path.display().to_string()),
+        }
+    }
+}
+
+/// A new custom agent, as the user describes it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NewAgent {
+    pub name: String,
+    /// One program: a bare name looked up on `PATH`, or an absolute path.
+    pub command: String,
+    pub arguments: Vec<String>,
+    pub prompt: PromptArgumentView,
+}
+
+impl From<NewAgent> for api::NewAgent {
+    fn from(agent: NewAgent) -> Self {
+        Self {
+            name: agent.name,
+            command: agent.command,
+            arguments: agent.arguments,
+            prompt: agent.prompt.into(),
+        }
+    }
+}
+
+/// What an edit of a custom agent changes; a field left `None` stays as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct AgentEdit {
+    pub name: Option<String>,
+    pub command: Option<String>,
+    pub arguments: Option<Vec<String>>,
+    /// [`PromptArgumentView::None`] removes the prompt argument.
+    pub prompt: Option<PromptArgumentView>,
+}
+
+impl From<AgentEdit> for api::AgentEdit {
+    fn from(edit: AgentEdit) -> Self {
+        Self {
+            name: edit.name,
+            command: edit.command,
+            arguments: edit.arguments,
+            prompt: edit.prompt.map(Into::into),
+        }
+    }
+}
+
+/// How an agent takes its first prompt on the command line.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum PromptArgumentView {
+    /// It takes none: the agent starts without one.
+    None,
+    /// As its last argument.
+    Positional,
+    /// After `flag`.
+    Flag { flag: String },
+}
+
+impl From<view_models::PromptArgumentView> for PromptArgumentView {
+    fn from(view: view_models::PromptArgumentView) -> Self {
+        use view_models::PromptArgumentView as Core;
+        match view {
+            Core::None => Self::None,
+            Core::Positional => Self::Positional,
+            Core::Flag { flag } => Self::Flag { flag },
+        }
+    }
+}
+
+impl From<PromptArgumentView> for view_models::PromptArgumentView {
+    fn from(view: PromptArgumentView) -> Self {
+        match view {
+            PromptArgumentView::None => Self::None,
+            PromptArgumentView::Positional => Self::Positional,
+            PromptArgumentView::Flag { flag } => Self::Flag { flag },
         }
     }
 }

@@ -358,7 +358,9 @@ async fn the_overview_shows_a_session_a_listener_heard_created() {
     let dir = TempDir::new().unwrap();
     let host = start(&dir.path().join("home")).await.unwrap();
     let core = host.core();
-    let repo = repo(&dir.path().join("worker"));
+    // Still running when the overview is read: a worker that exits at once can read as
+    // crashing by then.
+    let repo = repo_with_worker(&dir.path().join("worker"), "sleep 30");
     core.add_project(
         repo.display().to_string(),
         ProjectChoices {
@@ -616,11 +618,17 @@ async fn a_log_listener_receives_a_batch_of_lines_and_an_event_listener_a_setup_
     host.shutdown().await.unwrap();
 }
 
+/// A git repository at `path` whose one process, `worker`, prints a line and exits.
 fn repo(path: &Path) -> std::path::PathBuf {
+    repo_with_worker(path, "echo hello")
+}
+
+/// A git repository at `path` whose one process, `worker`, runs `command`.
+fn repo_with_worker(path: &Path, command: &str) -> std::path::PathBuf {
     fs::create_dir_all(path).unwrap();
     fs::write(
         path.join(".dailies.toml"),
-        "[processes]\nworker = \"echo hello\"\n",
+        format!("[processes]\nworker = \"{command}\"\n"),
     )
     .unwrap();
     git(path, &["init", "--quiet", "--initial-branch=main"]);
@@ -714,5 +722,111 @@ async fn the_core_previews_a_session_and_creates_one_on_an_existing_branch() {
     assert!(preview.can_create);
     assert_eq!(created.branch, "teammate");
     assert_eq!(created.status, Some(SessionStatus::Creating));
+    host.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_core_lists_the_built_in_agents_with_where_each_command_was_found() {
+    let dir = TempDir::new().unwrap();
+    let host = start(&dir.path().join("home")).await.unwrap();
+
+    let agents = host.core().agents().await.unwrap();
+
+    let listed: Vec<_> = agents
+        .iter()
+        .map(|agent| (agent.key.as_str(), agent.name.as_str(), agent.built_in))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("claude-code", "Claude Code", true),
+            ("codex", "Codex", true),
+            ("gemini-cli", "Gemini CLI", true),
+            ("opencode", "OpenCode", true),
+        ]
+    );
+    assert_eq!(agents[2].command, "gemini");
+    assert_eq!(
+        agents[2].prompt,
+        dailies_ffi::PromptArgumentView::Flag {
+            flag: "-i".to_owned()
+        }
+    );
+    for agent in &agents {
+        if let Some(found) = &agent.found {
+            assert!(Path::new(found).ends_with(&agent.command), "{found}");
+        }
+    }
+    host.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_core_adds_edits_and_removes_a_custom_agent() {
+    use dailies_ffi::{AgentEdit, ErrorKind, NewAgent, PromptArgumentView};
+
+    let dir = TempDir::new().unwrap();
+    let host = start(&dir.path().join("home")).await.unwrap();
+    let core = host.core();
+    let command = dir.path().join("aider");
+    fs::write(&command, "#!/bin/sh\n").unwrap();
+    fs::set_permissions(&command, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let added = core
+        .add_agent(NewAgent {
+            name: "Aider".to_owned(),
+            command: command.display().to_string(),
+            arguments: vec!["--model".to_owned(), "sonnet".to_owned()],
+            prompt: PromptArgumentView::Flag {
+                flag: "--message".to_owned(),
+            },
+        })
+        .await
+        .unwrap();
+    assert_eq!(added.key, "aider");
+    assert!(!added.built_in);
+    assert_eq!(added.found, Some(command.display().to_string()));
+    let keys: Vec<_> = core
+        .agents()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|agent| agent.key)
+        .collect();
+    assert_eq!(keys.last().map(String::as_str), Some("aider"));
+
+    let edited = core
+        .edit_agent(
+            "aider".to_owned(),
+            AgentEdit {
+                name: Some("Aider Chat".to_owned()),
+                command: Some("/nowhere/aider".to_owned()),
+                arguments: Some(vec!["--no-git".to_owned()]),
+                prompt: Some(PromptArgumentView::None),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(edited.key, "aider");
+    assert_eq!(edited.name, "Aider Chat");
+    assert_eq!(edited.arguments, ["--no-git"]);
+    assert_eq!(edited.prompt, PromptArgumentView::None);
+    assert_eq!(edited.found, None);
+
+    let duplicate = core
+        .add_agent(NewAgent {
+            name: "claude code".to_owned(),
+            command: "claude".to_owned(),
+            arguments: Vec::new(),
+            prompt: PromptArgumentView::Positional,
+        })
+        .await;
+    assert!(
+        matches!(&duplicate, Err(dailies_ffi::CoreError::Api { kind: ErrorKind::Conflict, message }) if message.contains("Claude Code")),
+        "{duplicate:?}"
+    );
+
+    let removed = core.remove_agent("aider".to_owned()).await.unwrap();
+    assert_eq!(removed.name, "Aider Chat");
+    assert_eq!(core.agents().await.unwrap().len(), 4);
     host.shutdown().await.unwrap();
 }
