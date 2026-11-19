@@ -139,7 +139,10 @@ undo() {
     sudo rmdir /etc/resolver 2>/dev/null
     rm -f "$STATE/created-resolver-dir"
   fi
-  sudo pfctl -a "$ANCHOR" -F all >/dev/null 2>&1
+  # Flushing an anchor that doesn't exist creates it, empty, until the next boot.
+  if sudo pfctl -a com.apple -s Anchors 2>/dev/null | grep -q "^ *$ANCHOR\$"; then
+    sudo pfctl -a "$ANCHOR" -F all >/dev/null 2>&1
+  fi
   if [ -f "$STATE/pf-token" ]; then
     sudo pfctl -X "$(cat "$STATE/pf-token")" >/dev/null 2>&1
     rm -f "$STATE/pf-token"
@@ -182,7 +185,11 @@ if [ -e "$RESOLVER" ]; then
 else
   if [ ! -d /etc/resolver ]; then sudo mkdir /etc/resolver && touch "$STATE/created-resolver-dir"; fi
   printf '%s\n' "$RESOLVER_CONTENT" | sudo tee "$RESOLVER" >/dev/null
-  sleep 2
+  # configd picks the file up within a few seconds; 2 s was too short on macOS 15.8.3.
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    scutil --dns | grep -q 'domain   : localhost' && break
+    sleep 1
+  done
   if scutil --dns | grep -q 'domain   : localhost'; then
     pass "scutil --dns lists the localhost resolver:"
     scutil --dns | grep -B1 -A5 'domain   : localhost' | head -8 | sed 's/^/      /'
