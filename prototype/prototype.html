@@ -49,11 +49,10 @@ button,input,select,textarea{font:inherit;color:inherit}
 .btn.pri:hover{background:#FFB955;color:var(--amber-ink)}
 .btn.danger{border-color:#4A2A2C;color:#FF9A9A}
 .btn.sm{min-height:32px;padding:0 10px;font-size:12px;border-radius:6px}
-.ttabs{display:flex;gap:4px}
-.ttabs button{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:0 12px;border-radius:999px;border:0;background:transparent;color:var(--muted);font:inherit;font-size:12px;cursor:pointer}
-.ttabs button:hover{color:var(--text)}
-.ttabs button.on{background:var(--panel2);color:var(--text);font-weight:600}
-.ttabs .run{font-size:10.5px;font-weight:500;color:var(--green)}
+.shellbar{display:flex;align-items:center;gap:8px;width:100%;min-height:38px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--muted);font:inherit;font-size:12px;text-align:left;cursor:pointer}
+.shellbar:hover{color:var(--text);border-color:var(--line2)}
+.shellbar .run{color:var(--green)}
+.shellbar .key{margin-left:auto;color:var(--faint)}
 .btn.lg{min-height:44px;padding:0 18px;font-size:14px}
 .iconbtn{width:36px;height:36px;display:inline-flex;align-items:center;justify-content:center;border-radius:8px;border:1px solid var(--line2);background:var(--panel2);color:var(--soft);cursor:pointer;flex:none}
 
@@ -219,7 +218,7 @@ var PROJECTS = [
    checkout:{branch:'main',runner:'Puma-dev',url:'https://billing.test'},
    sessions:[{name:'Claude Code on main',kind:'single',st:'done',agent:'Claude Code',view:'single'}]}
 ];
-var state = {scope:'branch', layout:'unified', proc:'server', mode:'worktree', db:'clone', agents:{claude:true,codex:false,gemini:false,opencode:false,none:false}, settingsTab:'agents', term:'agent'};
+var state = {scope:'branch', layout:'unified', proc:'server', mode:'worktree', db:'clone', agents:{claude:true,codex:false,gemini:false,opencode:false,none:false}, settingsTab:'agents', shell:false};
 
 function dot(k){ var s=ST[k]; return '<span class="dot" role="img" aria-label="'+s.l+'" style="background:'+s.c+'"></span>'; }
 function sessionLine(p, s){
@@ -260,13 +259,12 @@ function agentTerm(o){
     '<div class="tui" role="log" aria-label="'+o.agent+' terminal" style="height:'+o.height+'px;overflow-y:auto">'+o.lines.join('')+
     '<div class="in">&gt; <span class="caret"></span></div><div class="faint" style="font-size:11.5px;padding:2px 2px 0">? for shortcuts</div></div></div>';
 }
-/* Agent | Shell: one terminal at a time takes the space; the shell starts the first time its tab is shown. */
-function termTabs(){
-  var b = function(id,label,extra){ var on=state.term===id; return '<button type="button" class="'+(on?'on':'')+'" aria-pressed="'+on+'" data-act="term:'+id+'">'+ICON.term+label+(extra||'')+'</button>'; };
-  return '<div class="ttabs" role="group" aria-label="Terminals">'+b('agent','Agent')+b('shell','Shell',' <span class="run">running</span>')+'</div>';
+/* The session shell, collapsed: one line under the agent's terminal, so it takes no room from the agent. Expanding it (or ⌃`) shows the shell, and the first time starts it. */
+function shellBar(){
+  return '<button type="button" class="shellbar" aria-expanded="false" data-act="shell:show"><span aria-hidden="true">›</span>'+ICON.term+'Shell <span aria-hidden="true">·</span> <span class="run">running</span><span class="key" aria-hidden="true">⌃` to show</span></button>';
 }
 function shellTerm(prompt, lines){
-  return '<div class="term"><div class="termhead"><span class="row" style="gap:8px">'+ICON.term+'Shell</span><span class="faint" style="font-size:12px">⌃` switches to the agent</span></div>'+
+  return '<div class="term"><div class="termhead"><span class="row" style="gap:8px">'+ICON.term+'Shell</span><button class="iconbtn" style="width:30px;height:30px" type="button" aria-label="Hide the shell" title="Hide the shell (⌃`)" data-act="shell:hide">⌄</button></div>'+
     '<div class="termbody" style="padding:12px 18px;line-height:1.7">'+lines.map(function(l){ return l[0]==='$' ? '<div><span class="add">'+prompt+'</span> $ '+esc(l.slice(2))+'</div>' : '<div class="muted">'+esc(l)+'</div>'; }).join('')+
     '<div><span class="add">'+prompt+'</span> $ <span class="caret"></span></div></div></div>';
 }
@@ -318,8 +316,8 @@ function vAgent(){
     ]});
   return shell('shop/feat-checkout-v2', sessionHeader('agent')+
   '<div style="flex:1;display:flex;flex-wrap:wrap;gap:20px;padding:20px 24px 24px;align-items:flex-start">'+
-  '<section aria-label="Agent" style="flex:999 1 480px;min-width:0;display:flex;flex-direction:column;gap:10px">'+termTabs()+
-    (state.term==='shell' ? shellTerm('feat-checkout-v2',['$ grep DB_DATABASE .env','DB_DATABASE=shop_feat_checkout_v2']) : term)+
+  '<section aria-label="Agent" style="flex:999 1 480px;min-width:0;display:flex;flex-direction:column;gap:12px">'+term+
+    (state.shell ? shellTerm('feat-checkout-v2',['$ grep DB_DATABASE .env','DB_DATABASE=shop_feat_checkout_v2']) : shellBar())+
   '</section>'+
   '<aside aria-label="Session summary" style="flex:1 1 280px;min-width:260px;display:flex;flex-direction:column;gap:14px">'+
     '<div class="card pad" style="display:flex;flex-direction:column;gap:12px"><div class="between"><h2 style="font-size:13px">Environment</h2><a href="#env" style="font-size:12px;text-decoration:none">Details</a></div>'+procs+
@@ -492,7 +490,7 @@ function vSingle(){
     '<div class="row" style="flex-wrap:wrap;gap:8px"><button class="btn" type="button">Open in editor</button><button class="btn danger" type="button">End</button></div></header>'+
     '<nav class="tabs" aria-label="Session views">'+t('single','Agent','',true)+t('changes','Changes',' <span class="count">3</span>')+'</nav>'+
     '<div class="infobar">'+ICON.shield+'<span style="flex:1 1 400px">No environment of its own: the agent works in <span class="mono">~/Code/billing</span>, which you run yourself. <strong style="color:var(--soft)">End</strong> stops the agent and leaves the main checkout exactly as it is.</span></div>'+
-    '<div style="flex:1;display:flex;flex-direction:column;gap:10px;padding:20px 24px 24px">'+termTabs()+(state.term==='shell' ? shellTerm('main',['$ git status --short',' M app/controllers/invoices_controller.rb',' M test/controllers/invoices_controller_test.rb']) : term)+'</div>');
+    '<div style="flex:1;display:flex;flex-direction:column;gap:12px;padding:20px 24px 24px">'+term+(state.shell ? shellTerm('main',['$ git status --short',' M app/controllers/invoices_controller.rb',' M test/controllers/invoices_controller_test.rb']) : shellBar())+'</div>');
 }
 
 /* ---------- 7 New session ---------- */
@@ -669,7 +667,7 @@ root.addEventListener('click', function(e){
   if (k==='scope') state.scope=val;
   else if (k==='layout') state.layout=val;
   else if (k==='proc') state.proc=val;
-  else if (k==='term') state.term=val;
+  else if (k==='shell') state.shell=(val==='show');
   else if (k==='db') state.db=val;
   else if (k==='mode'){
     state.mode=val;

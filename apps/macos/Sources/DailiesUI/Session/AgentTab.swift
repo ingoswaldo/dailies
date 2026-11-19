@@ -3,11 +3,12 @@ import DailiesDesign
 import DailiesModel
 import SwiftUI
 
-/// The Agent tab (prototype screens 02 and 06): an Agent | Shell strip over one terminal
-/// card, the agent's or the session shell's, which takes all the height left, and, for a
-/// worktree session, its summary beside it, wrapping under it on a narrow window. The
-/// shell stays out of the agent's way until it is picked, and starts the first time it is.
-/// When the columns need more height than the window has, the tab scrolls.
+/// The Agent tab (prototype screens 02 and 06): the agent's terminal card, which takes the
+/// height left, over the session shell, and, for a worktree session, its summary beside
+/// them, wrapping under them on a narrow window. The shell starts as a one-line bar, so it
+/// takes no room from the agent; expanding it (the bar, or ⌃`) shows its panel and, the
+/// first time, starts it. When the columns need more height than the window has, the tab
+/// scrolls.
 struct AgentTab: View {
     let model: HostModel
     let session: SessionView
@@ -16,22 +17,24 @@ struct AgentTab: View {
     var body: some View {
         GeometryReader { proxy in
             ScrollView(.vertical) {
-                SplitColumns(spacing: 20, mainMinWidth: 480, sideWidth: 280, sideMinWidth: 260, mainMinHeight: 280) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        TerminalTabs(session: session, shown: shown) { terminals.show($0, of: session.reference) }
+                SplitColumns(spacing: 20, mainMinWidth: 480, sideWidth: 280, sideMinWidth: 260, mainMinHeight: 300) {
+                    VStack(spacing: 12) {
                         Group {
-                            switch shown {
-                            case .agent:
-                                if let agent = session.agent {
-                                    AgentTerminalCard(model: model, session: session, agent: agent)
-                                } else {
-                                    NoAgentCard()
-                                }
-                            case .shell:
-                                ShellCard(model: model, session: session)
+                            if let agent = session.agent {
+                                AgentTerminalCard(model: model, session: session, agent: agent)
+                            } else {
+                                NoAgentCard()
                             }
                         }
                         .frame(minHeight: 240)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("Agent")
+                        if isShellExpanded {
+                            ShellCard(model: model, session: session) { setShellExpanded(false) }
+                                .frame(height: 220)
+                        } else {
+                            ShellBar(shell: session.shell) { setShellExpanded(true) }
+                        }
                     }
                     if session.mode == .worktree {
                         SessionSummary(session: session)
@@ -43,51 +46,44 @@ struct AgentTab: View {
         }
     }
 
-    private var shown: TerminalKind { terminals.shownTerminal(of: session.reference) }
+    private var isShellExpanded: Bool { terminals.isShellExpanded(of: session.reference) }
+
+    private func setShellExpanded(_ isExpanded: Bool) {
+        terminals.setShellExpanded(isExpanded, of: session.reference)
+    }
 }
 
-/// Agent | Shell: which of the session's terminals the tab shows. The Shell tab says when
-/// the shell runs, as it keeps running while the agent's shows. ⌃` switches between them.
-private struct TerminalTabs: View {
-    let session: SessionView
-    let shown: TerminalKind
-    let show: (TerminalKind) -> Void
+/// The session shell, collapsed: one line that says whether it runs, and expands it.
+private struct ShellBar: View {
+    let shell: TerminalRunView
+    let expand: () -> Void
 
     var body: some View {
-        HStack(spacing: 4) {
-            tab(.agent, "Agent", systemImage: "sparkles")
-            tab(.shell, "Shell", systemImage: "terminal", note: session.shell.isRunning ? "running" : nil)
-            Spacer()
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Terminals")
-    }
-
-    private func tab(
-        _ kind: TerminalKind, _ title: String, systemImage: String, note: String? = nil
-    ) -> some View {
-        let isShown = shown == kind
-        return Button { show(kind) } label: {
-            HStack(spacing: 6) {
-                Image(systemName: systemImage).accessibilityHidden(true)
-                Text(title)
-                if let note {
-                    Text(note)
-                        .font(.system(size: 10))
-                        .foregroundStyle(Color(.signalSuccess))
-                }
+        Button(action: expand) {
+            HStack(spacing: 8) {
+                Image(systemName: "chevron.right").accessibilityHidden(true)
+                Image(systemName: "terminal").accessibilityHidden(true)
+                Text("Shell")
+                Text("·").accessibilityHidden(true)
+                Text(shell.state)
+                    .foregroundStyle(Color(shell.isRunning ? .signalSuccess : .textMuted))
+                Spacer(minLength: 8)
+                Text("⌃`")
+                    .foregroundStyle(Color(.textFaint))
+                    .accessibilityHidden(true)
             }
-            .font(.system(size: 12, weight: isShown ? .semibold : .regular))
-            .foregroundStyle(Color(isShown ? .textPrimary : .textMuted))
-            .padding(.vertical, 6)
-            .padding(.horizontal, 12)
-            .background(isShown ? Color(.surfaceSelected) : .clear, in: Capsule())
-            .contentShape(Capsule())
+            .font(.system(size: 12))
+            .foregroundStyle(Color(.textMuted))
+            .padding(.vertical, 9)
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(isShown ? .isSelected : [])
-        // The tab not shown takes ⌃`, so it switches back and forth.
-        .keyboardShortcut(isShown ? nil : KeyboardShortcut("`", modifiers: .control))
+        .terminalCard()
+        .keyboardShortcut("`", modifiers: .control)
+        .help("Show the shell (⌃`)")
+        .accessibilityLabel("Show the shell")
     }
 }
 
@@ -126,10 +122,10 @@ private struct NoAgentCard: View {
         .background(Color(.surfaceApp))
 }
 
-#Preview("Shell shown") {
+#Preview("Shell expanded") {
     let model = PreviewData.model()
     let terminals = TerminalStore(model: model)
-    terminals.show(.shell, of: PreviewData.session.reference)
+    terminals.setShellExpanded(true, of: PreviewData.session.reference)
     return AgentTab(model: model, session: PreviewData.session)
         .environment(terminals)
         .padding(EdgeInsets(top: 20, leading: 24, bottom: 24, trailing: 24))

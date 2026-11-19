@@ -3,14 +3,17 @@ import DailiesDesign
 import DailiesModel
 import SwiftUI
 
-/// The session shell (TN-1) in a card, on the Agent tab's Shell tab: a Shell head over the
-/// shell's terminal. The first time the card shows in a host run, its shell starts; once it
-/// exits, its output stays with how it exited, and New shell starts a fresh one. A running
-/// shell offers no New shell: it is the one to use. When the core refuses to start it, the
-/// card shows why instead of a terminal.
+/// The session shell (TN-1) in a card under the agent's terminal, once its panel is
+/// expanded: a Shell head with a button that collapses it, over the shell's terminal. The
+/// first time the card shows in a host run, its shell starts; once it exits, its output
+/// stays with how it exited, and New shell starts a fresh one. A running shell offers no
+/// New shell: it is the one to use. When the core refuses to start it, the card shows why
+/// instead of a terminal.
 struct ShellCard: View {
     let model: HostModel
     let session: SessionView
+    /// Collapses the panel; the shell keeps running.
+    let collapse: () -> Void
     @Environment(TerminalStore.self) private var terminals
     /// Why the core refused to start the shell, or New shell failed.
     @State private var problem: String?
@@ -59,6 +62,11 @@ struct ShellCard: View {
                     .buttonStyle(.secondary)
                     .fixedSize()
             }
+            Button(action: collapse) { Image(systemName: "chevron.down") }
+                .buttonStyle(.icon)
+                .keyboardShortcut("`", modifiers: .control)
+                .help("Hide the shell (⌃`)")
+                .accessibilityLabel("Hide the shell")
         }
         .controlSize(.small)
         .font(.system(size: 12))
@@ -99,7 +107,7 @@ struct ShellCard: View {
 
 #Preview("Shell") {
     let model = PreviewData.model()
-    ShellCard(model: model, session: PreviewData.session)
+    ShellCard(model: model, session: PreviewData.session, collapse: {})
         .environment(TerminalStore(model: model))
         .padding(24)
         .frame(width: 800, height: 260)
@@ -110,7 +118,7 @@ struct ShellCard: View {
     let model = PreviewData.model()
     var session = PreviewData.session
     session.shell = .exited(code: 0, status: "exit code 0")
-    return ShellCard(model: model, session: session)
+    return ShellCard(model: model, session: session, collapse: {})
         .environment(TerminalStore(model: model))
         .padding(24)
         .frame(width: 800, height: 260)
