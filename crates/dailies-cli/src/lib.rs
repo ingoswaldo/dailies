@@ -88,7 +88,8 @@ enum Command {
         path: Option<String>,
     },
     /// Show or change your settings, which apply to every project: the browser sessions
-    /// open in and the editor checkouts open in.
+    /// open in, the editor checkouts open in, and the session URL port. Clean URLs are shown
+    /// here but set up in the Dailies app.
     Settings {
         #[command(subcommand)]
         setting: Option<SettingsCommand>,
@@ -111,6 +112,19 @@ enum SettingsCommand {
     /// List the editors Dailies knows, with whether each is installed, or choose the one
     /// checkouts open in.
     Editor(ChooseApp),
+    /// Show or change the session URL port: the port the proxy serves session URLs on, on
+    /// 127.0.0.1, from the next time the Dailies host starts. 7443 unless changed.
+    Port {
+        /// The new port, from 1024 to 65535.
+        port: Option<u16>,
+    },
+    /// Clean URLs drop the port from session URLs. They are set up, and turned off, in the
+    /// Dailies app: Settings › Domains & HTTPS.
+    #[command(name = "clean-urls")]
+    CleanUrls {
+        /// `on` or `off`: refused, as only the app can do the setup.
+        state: Option<String>,
+    },
 }
 
 // `dailies settings browser` and `… editor`; their help is the variants'.
@@ -600,6 +614,10 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             }
             Some(SettingsCommand::Editor(choice)) => {
                 commands::settings::editor(choice.key.as_deref(), choice.default)
+            }
+            Some(SettingsCommand::Port { port }) => commands::settings::port(port),
+            Some(SettingsCommand::CleanUrls { state }) => {
+                commands::settings::clean_urls(state.as_deref())
             }
         },
         Command::Trust { remove } => commands::trust::run(remove),
