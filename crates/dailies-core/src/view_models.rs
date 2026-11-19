@@ -4,6 +4,7 @@
 mod keep;
 mod overview;
 mod review;
+mod settings;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -32,6 +33,7 @@ use crate::store::{ProjectRow, SessionAgent, SessionRecord, SingleRow, StepOutco
 pub use keep::*;
 pub use overview::*;
 pub use review::*;
+pub use settings::*;
 
 /// A session: a worktree session, with its own branch, worktree and environment, or a
 /// single session, whose agent works in the main checkout. A single session has none of
