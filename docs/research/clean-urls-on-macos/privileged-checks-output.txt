@@ -1,0 +1,105 @@
+
+== Undo of any earlier run
+INFO  done
+
+== Machine
+INFO  macOS 15.8.3 (24H241)
+INFO  mDNSResponder-2600.140.3.705.1
+INFO  python Python 3.15.2, node v25.9.0, php 8.4.27, curl 8.7.1
+INFO  already listening: 53 -> [] 80 -> [] 443 -> []
+INFO  before: /etc/resolver: test 
+INFO  before: /etc/resolver/localhost: absent
+INFO  before: pf: Status: Disabled
+INFO  before: pf anchors under com.apple: com.apple/200.AirDrop com.apple/250.ApplicationFirewall com.apple/dailies-research-33 
+INFO  before: pf rdr rules in the research anchor: 0
+INFO  before: pf references held by pfctl: 0
+INFO  before: launchd research jobs: 0
+INFO  before: scutil --dns resolvers for localhost: 0
+
+== Q2. Does macOS send *.localhost to /etc/resolver/localhost?
+INFO  before setup: feature-x.shop.localhost -> ERR [Errno 8] nodename nor servname provided, or not known (228 ms)
+INFO  before setup: localhost -> ::1,127.0.0.1 (7 ms)
+FAIL  scutil --dns does not list a resolver for localhost
+INFO  right after the file, no flush: feature-x.shop.localhost -> 127.0.0.1 (8 ms)
+PASS  getaddrinfo after flush: feature-x.shop.localhost -> 127.0.0.1 (7 ms)
+PASS  getaddrinfo, one label: b.localhost -> 127.0.0.1 (8 ms)
+PASS  plain localhost still comes from /etc/hosts: localhost -> ::1,127.0.0.1 (7 ms)
+PASS  dscacheutil -q host: name: feature-x.shop.localhost ip_address: 127.0.0.1  
+INFO  dns-sd -G v4v6: A/R Address TTL;Add 0000:0000:0000:0000:0000:0000:0000:0000%<0> 77;Add 127.0.0.1 15;
+PASS  a name outside localhost still resolves: apple.com -> 17.253.144.10 (14 ms)
+PASS  the DNS server on 127.0.0.1:15353 got 7 queries
+      dns: AAAA feature-x.shop.localhost -> rcode 0, 0 record(s)
+      dns: 64 _dns.resolver.arpa -> rcode 5, 0 record(s)
+      dns: A feature-x.shop.localhost -> rcode 0, 1 record(s)
+      dns: AAAA feature-x.shop.localhost -> rcode 0, 0 record(s)
+      dns: A b.localhost -> rcode 0, 1 record(s)
+      dns: AAAA b.localhost -> rcode 0, 0 record(s)
+
+== Q2. A only, or AAAA ::1 too? (the backend listens on 127.0.0.1 only)
+INFO  with AAAA ::1: feature-x.shop.localhost -> ::1,127.0.0.1 (8 ms)
+INFO  with AAAA ::1: curl -> dailies-backend
+INFO  with AAAA ::1: python -> dailies-backend
+INFO  with AAAA ::1: node-fetch -> dailies-backend
+INFO  with AAAA ::1: node-http -> dailies-backend
+INFO  with AAAA ::1: php-stream -> dailies-backend
+INFO  with AAAA ::1: php-curl -> dailies-backend
+
+== Q2. What a lookup does when Dailies' DNS server is not running
+INFO  server stopped: feature-x.shop.localhost -> ERR [Errno 8] nodename nor servname provided, or not known (30008 ms)
+PASS  server stopped, a name outside localhost: apple.com -> 17.253.144.10 (11 ms)
+
+== Q1. Port 443 (and 80) through a LaunchAgent's launchd sockets, no root
+PASS  launchctl bootstrap gui/501 (no sudo)
+INFO  listening: 443 -> [127.0.0.1.443 ] 80 -> [127.0.0.1.80 ]
+PASS  curl http://127.0.0.1:443/ -> dailies-backend
+PASS  curl http://127.0.0.1:80/ -> dailies-backend
+
+== Q4. A root server (like Valet's nginx) starting while the agent holds 127.0.0.1:443
+PASS  a root bind of 127.0.0.1:443 (none) is refused: [Errno 48] Address already in use
+PASS  a root bind of 127.0.0.1:443 (SO_REUSEADDR) is refused: [Errno 48] Address already in use
+PASS  a root bind of 127.0.0.1:443 (SO_REUSEPORT) is refused: [Errno 48] Address already in use
+
+== Q3. Clients with the resolver and the agent in place
+PASS  curl http://feature-x.shop.localhost:443/ -> dailies-backend
+PASS  curl http://feature-x.shop.localhost/ -> dailies-backend
+PASS  python http://feature-x.shop.localhost:443/ -> dailies-backend
+PASS  python http://feature-x.shop.localhost/ -> dailies-backend
+PASS  node-fetch http://feature-x.shop.localhost:443/ -> dailies-backend
+PASS  node-fetch http://feature-x.shop.localhost/ -> dailies-backend
+PASS  node-http http://feature-x.shop.localhost:443/ -> dailies-backend
+PASS  node-http http://feature-x.shop.localhost/ -> dailies-backend
+PASS  php-stream http://feature-x.shop.localhost:443/ -> dailies-backend
+PASS  php-stream http://feature-x.shop.localhost/ -> dailies-backend
+PASS  php-curl http://feature-x.shop.localhost:443/ -> dailies-backend
+PASS  php-curl http://feature-x.shop.localhost/ -> dailies-backend
+PASS  php gethostbyname -> 127.0.0.1
+PASS  node dns.lookup -> [{"address":"127.0.0.1","family":4}]
+
+Open these in Safari now, then type what each showed (for example: ok ok):
+  http://feature-x.shop.localhost/        and        http://feature-x.shop.localhost:443/
+> INFO  Safari: dailies-backend
+PASS  bootout frees 127.0.0.1:443
+
+== Q1. Port 443 through a pf rdr rule
+PASS  pfctl -E took a reference (9791832863296037024)
+PASS  loaded: rdr pass on lo0 inet proto tcp from any to 127.0.0.1 port 443 -> 127.0.0.1 port 17080
+PASS  curl http://127.0.0.1:443/ -> dailies-backend
+PASS  curl http://feature-x.shop.localhost:443/ -> dailies-backend
+PASS  python http://feature-x.shop.localhost:443/ -> dailies-backend
+PASS  curl http://127.0.0.1:443/ -> dailies-backend-2
+
+== Q4. pf rdr in front of a root server already on 127.0.0.1:443
+INFO  with the rule loaded, 127.0.0.1:443 answers: dailies-backend-2
+INFO  with the rule flushed, 127.0.0.1:443 answers: other-tool-on-443
+
+== Q6. Undo
+INFO  after: /etc/resolver: test 
+INFO  after: /etc/resolver/localhost: absent
+INFO  after: pf: Status: Disabled
+INFO  after: pf anchors under com.apple: com.apple/200.AirDrop com.apple/250.ApplicationFirewall com.apple/dailies-research-33 
+INFO  after: pf rdr rules in the research anchor: 0
+INFO  after: pf references held by pfctl: 0
+INFO  after: launchd research jobs: 0
+INFO  after: scutil --dns resolvers for localhost: 0
+PASS  /etc/resolver, pf and launchd are as they were before
+INFO  after undo: feature-x.shop.localhost -> ERR [Errno 8] nodename nor servname provided, or not known (232 ms)
