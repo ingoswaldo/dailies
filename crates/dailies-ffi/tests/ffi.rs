@@ -358,7 +358,9 @@ async fn the_overview_shows_a_session_a_listener_heard_created() {
     let dir = TempDir::new().unwrap();
     let host = start(&dir.path().join("home")).await.unwrap();
     let core = host.core();
-    let repo = repo(&dir.path().join("worker"));
+    // Still running when the overview is read: a worker that exits at once can read as
+    // crashing by then.
+    let repo = repo_with_worker(&dir.path().join("worker"), "sleep 30");
     core.add_project(
         repo.display().to_string(),
         ProjectChoices {
@@ -616,11 +618,17 @@ async fn a_log_listener_receives_a_batch_of_lines_and_an_event_listener_a_setup_
     host.shutdown().await.unwrap();
 }
 
+/// A git repository at `path` whose one process, `worker`, prints a line and exits.
 fn repo(path: &Path) -> std::path::PathBuf {
+    repo_with_worker(path, "echo hello")
+}
+
+/// A git repository at `path` whose one process, `worker`, runs `command`.
+fn repo_with_worker(path: &Path, command: &str) -> std::path::PathBuf {
     fs::create_dir_all(path).unwrap();
     fs::write(
         path.join(".dailies.toml"),
-        "[processes]\nworker = \"echo hello\"\n",
+        format!("[processes]\nworker = \"{command}\"\n"),
     )
     .unwrap();
     git(path, &["init", "--quiet", "--initial-branch=main"]);
