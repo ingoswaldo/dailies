@@ -13,24 +13,15 @@ use std::time::Duration;
 
 use dailies_core::host::{Host, HostOptions};
 use dailies_core::view_models::{SessionOutcomeView, SessionStatus, SessionView};
-use support::{TestHost, commit_config, pid_of};
+use support::{TestHost, commit_config, free_port, pid_of};
 
 /// How to run a host on `home` whose proxy port is `proxy_port`, so the session URLs of
 /// one host and the next are comparable.
 fn options_with_proxy_port(home: &std::path::Path, proxy_port: u16) -> HostOptions {
     HostOptions {
-        proxy_port,
+        proxy_port: Some(proxy_port),
         ..support::options(home)
     }
-}
-
-/// A port nothing listens on right now.
-fn free_port() -> u16 {
-    std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
 }
 
 /// Stops `host` and starts a new one on its home with the same proxy port, then waits

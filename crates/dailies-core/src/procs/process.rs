@@ -134,7 +134,12 @@ pub(crate) struct Process {
     commands: mpsc::Sender<Request>,
     stop: Option<oneshot::Sender<()>>,
     supervisor: JoinHandle<()>,
+    /// The variables each run starts with, shared with its supervisor.
+    variables: Variables,
 }
+
+/// The variables a process's runs start with. Changing them changes the next run only.
+type Variables = Arc<Mutex<BTreeMap<String, String>>>;
 
 impl Process {
     /// Runs `command` with `sh -c` in `dir`, with `variables` added to the host's, and
@@ -149,11 +154,12 @@ impl Process {
         owner: Owner,
     ) -> io::Result<Self> {
         let logs = owner.logs.clone();
+        let variables: Variables = Arc::new(Mutex::new(variables.clone()));
         let launch = Launch {
             name: name.clone(),
             command: command.to_owned(),
             dir: dir.to_owned(),
-            variables: variables.clone(),
+            variables: Arc::clone(&variables),
             host_env: host_env.clone(),
             owner,
         };
@@ -185,7 +191,17 @@ impl Process {
             commands,
             stop: Some(stop),
             supervisor,
+            variables,
         })
+    }
+
+    /// Sets `variables` for the process's next runs, keeping the others it has: the run in
+    /// progress keeps what it started with.
+    pub(crate) fn set_variables(&self, variables: &BTreeMap<String, String>) {
+        self.variables
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend(variables.clone());
     }
 
     pub(crate) fn name(&self) -> &ProcessName {
@@ -352,7 +368,7 @@ struct Launch {
     name: ProcessName,
     command: String,
     dir: PathBuf,
-    variables: BTreeMap<String, String>,
+    variables: Variables,
     host_env: HostEnv,
     owner: Owner,
 }
@@ -370,8 +386,13 @@ struct Running {
 impl Launch {
     /// Starts a run, with its output going to the process's logs.
     fn start(&self) -> io::Result<Running> {
+        let variables = self
+            .variables
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         let mut child = shell(&self.host_env, &self.command, &self.dir)
-            .envs(&self.variables)
+            .envs(&variables)
             .spawn()?;
         let pid = child.id().expect("a child that was just spawned has an id");
         let group = group_of(&child);

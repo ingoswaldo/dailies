@@ -11,6 +11,7 @@
 mod listener;
 mod log_stream;
 mod records;
+mod relay;
 mod terminal_stream;
 
 use std::future::Future;
@@ -18,7 +19,8 @@ use std::io;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use dailies_core::DailiesHome;
-use dailies_core::host::{DEFAULT_HTTP_PORT, DEFAULT_PROXY_PORT, Host, HostOptions, LoginShell};
+use dailies_core::clean_urls::CleanUrlsOptions;
+use dailies_core::host::{DEFAULT_HTTP_PORT, Host, HostOptions, LoginShell};
 use nix::sys::signal::{SigSet, SigmaskHow, pthread_sigmask};
 use tokio::runtime::Runtime;
 use tokio::sync::RwLock;
@@ -28,20 +30,22 @@ pub use listener::{EventListener, Subscription};
 pub use log_stream::{LogListener, LogStream};
 pub use records::{
     ActiveSingleView, AddedProjectView, AgentEdit, AgentStateView, AgentView, BaseBranchView,
-    BeforeDelete, BranchCheckView, BranchCommitView, BranchOutcome, ChangedFileView, ChangesKind,
-    ChangesView, CleanupItemView, ColourFamily, CommitListingView, CommitView, CommittedView,
-    ConfigFileView, CoreError, CutView, DatabaseEngine, DatabaseMode, DatabasePreviewView,
-    DatabaseView, DiffLineKind, DiffLineView, DiffView, EndedView, EnvValueView, EnvValuesView,
-    EnvironmentView, ErrorKind, EventView, FileKind, FileListingView, FindingView, HostError,
-    HunkView, KeepCheckView, KeepChoices, KeepConflictView, KeepOutcomeView, KeptView, LeftView,
-    LogLineView, LogSource, LossView, LossesView, MainCheckoutView, MergePlace, NeedsInputView,
-    NewAgent, OfferedOutcome, OverviewView, OwnedView, PreconditionKind, PreconditionView,
-    ProcessState, ProcessView, ProjectChoices, ProjectOverviewView, ProjectPreviewView,
-    ProjectView, PromptArgumentView, QuitView, RebaseRequestView, ReminderCommandView,
-    ReminderView, RowStateView, SessionAgentView, SessionChoices, SessionOutcome,
-    SessionPreviewView, SessionRowView, SessionStatus, SessionView, SetupStepOutcome,
-    SetupStepView, SourcedStateView, SplitRowView, StagingState, StateSourceView, TerminalRunView,
+    BeforeDelete, BranchCheckView, BranchCommitView, BranchOutcome, CertificateAuthorityView,
+    ChangedFileView, ChangesKind, ChangesView, CleanUrlsView, CleanupItemView, ColourFamily,
+    CommitListingView, CommitView, CommittedView, ConfigFileView, CoreError, CutView,
+    DatabaseEngine, DatabaseMode, DatabasePreviewView, DatabaseView, DiffLineKind, DiffLineView,
+    DiffView, EndedView, EnvValueView, EnvValuesView, EnvironmentView, ErrorKind, EventView,
+    FileKind, FileListingView, FindingView, HostError, HunkView, KeepCheckView, KeepChoices,
+    KeepConflictView, KeepOutcomeView, KeptView, KnownAppView, LeftView, LogLineView, LogSource,
+    LossView, LossesView, MainCheckoutView, MergePlace, NeedsInputView, NewAgent, OfferedOutcome,
+    OverviewView, OwnedView, Port443View, PreconditionKind, PreconditionView, ProcessState,
+    ProcessView, ProjectChoices, ProjectOverviewView, ProjectPreviewView, ProjectView,
+    PromptArgumentView, QuitView, RebaseRequestView, ReminderCommandView, ReminderView,
+    RowStateView, SessionAgentView, SessionChoices, SessionOutcome, SessionPreviewView,
+    SessionRowView, SessionStatus, SessionView, SettingsView, SetupStepOutcome, SetupStepView,
+    SourcedStateView, SplitRowView, StagingState, StateSourceView, TerminalRunView, TrustOutcome,
 };
+pub use relay::run_clean_url_relay;
 pub use terminal_stream::{TerminalKind, TerminalListener, TerminalStream};
 
 uniffi::setup_scaffolding!();
@@ -108,8 +112,8 @@ pub struct DailiesHost {
 #[uniffi::export]
 impl DailiesHost {
     /// Becomes the host for `home` (`$DAILIES_HOME` or `~/.dailies` when `None`), with the
-    /// proxy on `proxy_port` and its HTTP redirect on `http_port` (the defaults when `None`,
-    /// a free port when 0). With `login_shell`, the host runs every program with the
+    /// proxy on `proxy_port` (the session URL port setting when `None`, a free port when 0)
+    /// and its HTTP redirect on `http_port` (the default when `None`, a free port when 0). With `login_shell`, the host runs every program with the
     /// variables the user's login shell sets, and reads `DAILIES_HOME` from them: an app
     /// opened from Finder inherits launchd's minimal `PATH`. Fails with
     /// [`HostError::AlreadyRunning`] while another host, such as `dailies serve`, is
@@ -123,9 +127,10 @@ impl DailiesHost {
     ) -> Result<Arc<Self>, HostError> {
         let options = HostOptions {
             home: home.map(DailiesHome::new),
-            proxy_port: proxy_port.unwrap_or(DEFAULT_PROXY_PORT),
+            proxy_port,
             http_port: http_port.unwrap_or(DEFAULT_HTTP_PORT),
             login_shell: login_shell.then(LoginShell::user),
+            clean_urls: CleanUrlsOptions::system(),
         };
         let host = on_runtime(Host::start(options))
             .await
@@ -242,6 +247,64 @@ impl DailiesCore {
     /// removed.
     pub async fn remove_agent(&self, key: String) -> Result<AgentView, CoreError> {
         core_call!(self, |core| Ok(core.remove_agent(&key).await?.into()))
+    }
+
+    /// The settings: the browser, the editor, the session URL port and clean URLs.
+    pub async fn settings(&self) -> Result<SettingsView, CoreError> {
+        core_call!(self, |core| Ok(core.settings().await?.into()))
+    }
+
+    /// Sets the session URL port, which the proxy listens on from the next host start.
+    pub async fn set_session_url_port(&self, port: u16) -> Result<SettingsView, CoreError> {
+        core_call!(self, |core| Ok(core
+            .set_session_url_port(port)
+            .await?
+            .into()))
+    }
+
+    /// Sets the port the clean URLs resolver answers on; refused while clean URLs are on.
+    pub async fn set_resolver_port(&self, port: u16) -> Result<SettingsView, CoreError> {
+        core_call!(self, |core| Ok(core.set_resolver_port(port).await?.into()))
+    }
+
+    /// Clean URLs as the setting says and the system is now.
+    pub async fn clean_urls(&self) -> Result<CleanUrlsView, CoreError> {
+        core_call!(self, |core| Ok(core.clean_urls().await?.into()))
+    }
+
+    /// The first part of turning clean URLs on: checks port 443, starts the resolver.
+    pub async fn prepare_clean_urls(&self) -> Result<CleanUrlsView, CoreError> {
+        core_call!(self, |core| Ok(core.prepare_clean_urls().await?.into()))
+    }
+
+    /// The last part of turning clean URLs on, once the app has done its part.
+    pub async fn finish_clean_urls(&self) -> Result<CleanUrlsView, CoreError> {
+        core_call!(self, |core| Ok(core.finish_clean_urls().await?.into()))
+    }
+
+    /// Gives up on turning clean URLs on, after the app's part failed or was cancelled.
+    pub async fn cancel_clean_urls(&self) -> Result<CleanUrlsView, CoreError> {
+        core_call!(self, |core| Ok(core.cancel_clean_urls().await?.into()))
+    }
+
+    /// The last part of turning clean URLs off, once the app has removed what it installed.
+    pub async fn turn_off_clean_urls(&self) -> Result<CleanUrlsView, CoreError> {
+        core_call!(self, |core| Ok(core.turn_off_clean_urls().await?.into()))
+    }
+
+    /// The certificate authority, and whether the system trusts it.
+    pub async fn certificate_authority(&self) -> Result<CertificateAuthorityView, CoreError> {
+        core_call!(self, |core| Ok(core.certificate_authority().await?.into()))
+    }
+
+    /// Makes the system trust the certificate authority, unless it already does.
+    pub async fn trust(&self) -> Result<TrustOutcome, CoreError> {
+        core_call!(self, |core| Ok(core.trust().await?.into()))
+    }
+
+    /// Stops the system trusting the certificate authority.
+    pub async fn untrust(&self) -> Result<TrustOutcome, CoreError> {
+        core_call!(self, |core| Ok(core.untrust().await?.into()))
     }
 
     /// Everything the sidebar and Home show: every project with its main checkout and
@@ -871,9 +934,15 @@ mod tests {
         git(&repo, &["commit", "--quiet", "--message", "initial commit"]);
         let options = HostOptions {
             home: Some(DailiesHome::new(dir.path().join("home"))),
-            proxy_port: 0,
+            proxy_port: Some(0),
             http_port: 0,
             login_shell: Some(LoginShell::new(login)),
+            clean_urls: CleanUrlsOptions {
+                https_port: 0,
+                resolver_port: Some(0),
+                home_pointer: std::env::temp_dir().join("dailies-test-clean-urls-home"),
+                ..CleanUrlsOptions::system()
+            },
         };
         let started = on_runtime(Host::start(options)).await.unwrap().unwrap();
         let host = DailiesHost {

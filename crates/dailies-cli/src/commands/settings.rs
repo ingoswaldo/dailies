@@ -1,14 +1,57 @@
-//! `dailies settings …` (EN-7, RV-3): the browser and the editor.
+//! `dailies settings …` (EN-6, EN-7, RV-3): the browser, the editor, the session URL port
+//! and clean URLs.
 
+use anyhow::bail;
 use dailies_core::view_models::SettingsView;
 
 use crate::output;
 
-/// `dailies settings`: the browser and the editor in use.
+/// Where clean URLs are set up and turned off.
+const CLEAN_URLS_IN_THE_APP: &str =
+    "clean URLs are set up and turned off in the Dailies app: Settings › Domains & HTTPS";
+
+/// `dailies settings`: the browser, the editor, the session URL port and clean URLs.
 pub(crate) fn show() -> anyhow::Result<()> {
     let settings = super::client()?.settings()?;
     output::line(&browser_line(&settings))?;
     output::line(&editor_line(&settings))?;
+    output::line(&port_line(&settings))?;
+    output::line(&clean_urls_line(&settings))?;
+    output::line(&resolver_port_line(&settings))?;
+    Ok(())
+}
+
+/// `dailies settings resolver-port [<port>]`: shows the resolver port, or changes it.
+pub(crate) fn resolver_port(port: Option<u16>) -> anyhow::Result<()> {
+    let client = super::client()?;
+    let settings = match port {
+        Some(port) => client.set_resolver_port(port)?,
+        None => client.settings()?,
+    };
+    output::line(&resolver_port_line(&settings))?;
+    Ok(())
+}
+
+/// `dailies settings port [<port>]`: shows the session URL port, or changes it.
+pub(crate) fn port(port: Option<u16>) -> anyhow::Result<()> {
+    let client = super::client()?;
+    let Some(port) = port else {
+        output::line(&port_line(&client.settings()?))?;
+        return Ok(());
+    };
+    let settings = client.set_session_url_port(port)?;
+    output::line(&port_line(&settings))?;
+    Ok(())
+}
+
+/// `dailies settings clean-urls [on | off]`: shows clean URLs; changing them is refused.
+pub(crate) fn clean_urls(state: Option<&str>) -> anyhow::Result<()> {
+    if state.is_some() {
+        bail!("{CLEAN_URLS_IN_THE_APP}");
+    }
+    let settings = super::client()?.settings()?;
+    output::line(&clean_urls_line(&settings))?;
+    output::note(&format!("note: {CLEAN_URLS_IN_THE_APP}"))?;
     Ok(())
 }
 
@@ -99,6 +142,33 @@ fn editor_line(settings: &SettingsView) -> String {
         (None, Some(first)) => format!("Editor: First detected ({})", first.name),
         (None, None) => "Editor: First detected (no editor found)".to_owned(),
     }
+}
+
+/// `Session URL port: 7443`, with the port the proxy listens on until the host starts
+/// again when that differs.
+fn port_line(settings: &SettingsView) -> String {
+    let port = settings.session_url_port;
+    if port == settings.proxy_port {
+        format!("Session URL port: {port}")
+    } else {
+        format!(
+            "Session URL port: {port} (from the next start; the proxy listens on {} now)",
+            settings.proxy_port
+        )
+    }
+}
+
+/// `Resolver port: 7053`.
+fn resolver_port_line(settings: &SettingsView) -> String {
+    format!("Resolver port: {}", settings.resolver_port)
+}
+
+/// `Clean URLs: On` or `Clean URLs: Off`.
+fn clean_urls_line(settings: &SettingsView) -> String {
+    format!(
+        "Clean URLs: {}",
+        if settings.clean_urls { "On" } else { "Off" }
+    )
 }
 
 fn chosen_mark(chosen: bool) -> String {

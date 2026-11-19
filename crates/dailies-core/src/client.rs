@@ -203,6 +203,18 @@ impl ControlClient {
         self.call(Method::PUT, &path, Some(&body))
     }
 
+    /// Sets the session URL port, which the proxy listens on from the next host start.
+    pub fn set_session_url_port(&self, port: u16) -> Result<SettingsView, ClientError> {
+        let path = format!("{}/session-url-port", control::SETTINGS);
+        self.call(Method::PUT, &path, Some(&control::SetPort { port }))
+    }
+
+    /// Sets the port the clean URLs resolver answers on; refused while clean URLs are on.
+    pub fn set_resolver_port(&self, port: u16) -> Result<SettingsView, ClientError> {
+        let path = format!("{}/resolver-port", control::SETTINGS);
+        self.call(Method::PUT, &path, Some(&control::SetPort { port }))
+    }
+
     /// Opens the checkout `target` names in the editor (RV-3): a project's main checkout
     /// (`<project>`) or a session's (`<project>/<slug>`), or `path` inside it.
     pub fn open_in_editor(

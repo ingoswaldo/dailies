@@ -5,6 +5,8 @@
 //! agent or its shell. Stopping only its environment, from the Environment tab, leaves its
 //! agent and its shell running.
 
+use std::collections::BTreeMap;
+
 use dailies_domain::environment::LifecycleHook;
 use dailies_domain::naming::SessionRef;
 use dailies_domain::session::{ResourceKind, SessionId, SetupState};
@@ -16,8 +18,8 @@ use crate::procs::ProcessGroup;
 use crate::store::{SessionEntry, SessionRecord, SessionRow, StoreError};
 use crate::workflows::changes;
 use crate::workflows::create_worktree::{
-    SetupError, allocate_ports, default_routed_process, launch, list_specs, load_config,
-    prepare_route, record_listing,
+    EnvFile, Pass, SetupError, allocate_ports, default_routed_process, launch, list_specs,
+    load_config, prepare_route, record_listing, rewrite_env_file,
 };
 use crate::workflows::hooks;
 use crate::workflows::values::SessionValues;
@@ -100,7 +102,9 @@ async fn start_now(
     Ok(record)
 }
 
-/// Runs the session's `before_start` hooks, then its processes, and routes its session URL.
+/// Rewrites the env file's values built from the session URL or the proxy port, since
+/// clean URLs or the session URL port may have changed since it last started (EN-6), then
+/// runs the session's `before_start` hooks, then its processes, and routes its session URL.
 async fn bring_up(
     core: &Core,
     reference: &SessionRef,
@@ -138,11 +142,18 @@ async fn bring_up(
         home: &core.home,
         session,
         host: &host,
-        proxy_port: core.proxy_port,
+        url_port: core.url_port(),
         ports: &ports,
         tls: tls.as_ref(),
         database: session.database.as_deref(),
     };
+    rewrite_env_file(
+        reference,
+        &EnvFile::of(config.env),
+        &values,
+        Pass::UrlValues,
+    )
+    .await?;
     hooks::run(
         core,
         reference,
@@ -152,6 +163,41 @@ async fn bring_up(
     )
     .await?;
     launch(core, reference, &specs, &routed, &values).await
+}
+
+/// Rewrites the env file's values built from the session URL or the proxy port, as a start
+/// does, for the running session `record` whose processes are about to start again, and
+/// returns the `DAILIES_*` variables they should start with now (EN-6).
+pub(crate) async fn refresh_url_values(
+    core: &Core,
+    reference: &SessionRef,
+    record: &SessionRecord,
+) -> Result<BTreeMap<String, String>, SetupError> {
+    let session = &record.row;
+    let config = load_config(session).await?;
+    let host = session.host();
+    let tls = record
+        .owned
+        .iter()
+        .any(|resource| resource.kind == ResourceKind::Route)
+        .then(|| core.certificates.files(host.as_str()));
+    let values = SessionValues {
+        home: &core.home,
+        session,
+        host: &host,
+        url_port: core.url_port(),
+        ports: &record.ports,
+        tls: tls.as_ref(),
+        database: session.database.as_deref(),
+    };
+    rewrite_env_file(
+        reference,
+        &EnvFile::of(config.env),
+        &values,
+        Pass::UrlValues,
+    )
+    .await?;
+    Ok(values.variables()?)
 }
 
 /// What a stop stops.

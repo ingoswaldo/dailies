@@ -356,8 +356,29 @@ enum PreviewData {
         key: "aider", name: "Aider", command: "aider", arguments: ["--model", "sonnet", "--no-auto-commits"],
         prompt: .flag(flag: "--message"), builtIn: false, found: "/opt/homebrew/bin/aider")
 
-    @MainActor static func model(agents: AgentList = .loading) -> HostModel {
-        HostModel(previewing: snapshot, agents: agents)
+    @MainActor static func model(agents: AgentList = .loading, domains: DomainsLoad = .loading) -> HostModel {
+        HostModel(previewing: snapshot, agents: agents, domains: domains)
+    }
+
+    /// Settings › Domains & HTTPS on the default port, with clean URLs off, or on while their
+    /// background item is turned off.
+    static func domains(cleanUrlsOn: Bool) -> Domains {
+        Domains(
+            settings: DailiesBindings.SettingsView(
+                browser: nil, editor: nil, firstDetectedEditor: nil, sessionUrlPort: 7443, proxyPort: 7443,
+                cleanUrls: cleanUrlsOn, resolverPort: 7053),
+            cleanUrls: CleanUrlsView(
+                on: cleanUrlsOn, port443: cleanUrlsOn ? .nothing : .unchecked, takePort443: true,
+                resolves: cleanUrlsOn, resolverPort: cleanUrlsOn ? 7053 : nil, installCommand: nil,
+                removeCommand: nil,
+                problem: cleanUrlsOn
+                    ? "Nothing answers on port 443, so session URLs keep port 7443: Dailies' background item "
+                        + "is off in System Settings › General › Login Items & Extensions. Set up clean URLs "
+                        + "again, or turn them off."
+                    : nil,
+                urlPattern: "https://<session>.<project>.localhost:7443",
+                exampleUrl: "https://feature-x.shop.localhost"),
+            authority: CertificateAuthorityView(certificate: "/Users/me/.dailies/ca/ca.crt", trusted: true))
     }
 }
 #endif

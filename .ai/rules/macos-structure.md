@@ -14,8 +14,10 @@ apps/macos/
 │   ├── DailiesUI/
 │   │   ├── Window/  MenuBar/  Sidebar/  Home/  Session/  Changes/  Environment/  NewSession/  AddProject/  Keep/  Cut/  Terminal/  Settings/
 │   │   └── Shared/                # views and helpers two or more features use, preview data
-│   └── Dailies/                   # DailiesApp, AppDelegate: scenes, commands, host start/stop
-├── Support/                       # Info.plist, entitlements, clean-URL helper (from M1)
+│   ├── Dailies/                   # DailiesApp, AppDelegate: scenes, commands, host start/stop, system integrations
+│   ├── DailiesCleanURLs/          # the clean URLs LaunchAgent's program: hands launchd's sockets to the core
+│   └── CLaunch/                   # module map for launch(3), which Swift's Darwin module doesn't expose
+├── Support/                       # Info.plist, entitlements, LaunchAgents/ (the clean URLs agent's plist)
 └── Tests/
     ├── DailiesDesignTests/
     └── DailiesModelTests/         # against a fake DailiesCoreProtocol
@@ -33,6 +35,7 @@ apps/macos/
 | How a core record reads on screen (`label`, `notice`, colour family) | An extension in `DailiesUI/Shared/CoreRecords+Display.swift`, or in the feature that alone uses it |
 | State only views need, such as the agent terminals | A store in its feature folder of `DailiesUI` (`Terminal/TerminalStore.swift`), handed down with `.environment` |
 | A scene, menu command, or app lifecycle code | `Dailies/` |
+| A system integration only the app bundle can do (`SMAppService`, an admin password prompt), behind a protocol `DailiesModel` defines | `Dailies/` |
 
 ## Dependency rules
 
@@ -40,7 +43,7 @@ apps/macos/
 - `DailiesModel` imports only `DailiesBindings`, Foundation and Observation: never SwiftUI, AppKit or SwiftTerm. It holds the core as `any DailiesCoreProtocol`, not `DailiesCore`.
 - `DailiesUI` reaches the core only through `HostModel`, never by calling `DailiesCore` itself.
 - Anything another target uses is `public`; everything else keeps the default `internal`, or `private`.
-- The `Dailies` executable stays thin: the `App`, its scenes and the `AppDelegate`. No views beyond what a scene declares.
+- The `Dailies` executable stays thin: the `App`, its scenes, the `AppDelegate`, and the system integrations it hands the model. No views beyond what a scene declares.
 - Logic that decides something (what a session can do, what a branch is called, which defaults apply) belongs in the Rust core, not in any of these targets (architecture principle 1). Swift renders what the core returns.
 
 ## Conventions

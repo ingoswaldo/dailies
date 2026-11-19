@@ -86,6 +86,10 @@ _Avoid_: branch database, child database
 The HTTPS address a worktree session's app is served at, of the form `<session>.<project>.localhost`.
 _Avoid_: preview URL, site URL
 
+**Clean URLs**:
+Session URLs without a port (`https://<session>.<project>.localhost`), which macOS itself resolves, after a one-time admin setup in Settings › Domains & HTTPS.
+_Avoid_: pretty URLs, short URLs
+
 **Owned resource**:
 Something Dailies created and recorded (a session database, worktree, branch or session URL), and therefore the only kind of thing it may remove.
 _Avoid_: managed resource

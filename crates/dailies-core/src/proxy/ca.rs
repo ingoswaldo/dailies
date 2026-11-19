@@ -14,7 +14,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 pub(crate) use authority::Authority;
-pub(crate) use leaf::{Certificates, TlsFiles};
+pub(crate) use leaf::{Certificates, PROBE_HOST, TlsFiles};
 
 /// Owner read and write, nothing for anyone else.
 const OWNER_ONLY: u32 = 0o600;

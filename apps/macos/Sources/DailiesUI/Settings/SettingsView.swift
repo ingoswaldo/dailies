@@ -6,12 +6,14 @@ import SwiftUI
 /// a new case and its view in `SettingsView.detail`.
 enum SettingsSection: String, CaseIterable, Identifiable {
     case agents
+    case domains
 
     var id: Self { self }
 
     var title: String {
         switch self {
         case .agents: "Agents"
+        case .domains: "Domains & HTTPS"
         }
     }
 }
@@ -45,6 +47,7 @@ public struct SettingsView: View {
     @ViewBuilder private var detail: some View {
         switch section {
         case .agents: AgentsSection(model: model)
+        case .domains: DomainsSection(model: model)
         }
     }
 }

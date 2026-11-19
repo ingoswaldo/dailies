@@ -45,7 +45,7 @@ pub(crate) async fn losses(core: &Core, reference: &SessionRef) -> Result<Vec<Lo
         unmerged: &unmerged,
         uncommitted: &uncommitted,
     };
-    Ok(destructive::losses(&record.owned, &work, core.proxy_port))
+    Ok(destructive::losses(&record.owned, &work, core.url_port()))
 }
 
 /// The branch of the session `reference` names when it exists but Dailies doesn't own it,

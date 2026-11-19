@@ -1,9 +1,13 @@
-//! Settings (EN-7, RV-3): the browser and the editor, kept in the store so the CLI and the
-//! app use the same ones. Changing one publishes no event.
+//! Settings (EN-6, EN-7, RV-3): the browser, the editor, the session URL port and clean
+//! URLs, kept in the store so the CLI and the app use the same ones. Changing one publishes
+//! no event. Clean URLs are turned on and off only by their setup (`api/clean_urls`).
 
 use std::collections::HashSet;
+use std::net::Ipv4Addr;
 
-use dailies_domain::settings::{Browser, BrowserSetting, Editor, EditorSetting};
+use dailies_domain::settings::{
+    Browser, BrowserSetting, Editor, EditorSetting, resolver_port, session_url_port,
+};
 
 use super::{ApiError, Core, parse};
 use crate::apps;
@@ -45,6 +49,54 @@ impl Core {
         Ok(self.settings_view(settings).await)
     }
 
+    /// Sets the session URL port, the port the proxy listens on from the next time the host
+    /// starts. Refused for a port only an admin can listen on, or one another program
+    /// listens on now.
+    pub async fn set_session_url_port(&self, port: u16) -> Result<SettingsView, ApiError> {
+        let port = session_url_port(port).map_err(|error| ApiError::invalid(error.to_string()))?;
+        if port != self.clean_urls.proxy_port()
+            && tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+                .await
+                .is_err()
+        {
+            return Err(ApiError::conflict(format!(
+                "another program listens on 127.0.0.1:{port}, so the proxy couldn't when \
+                 Dailies next starts; choose another port"
+            )));
+        }
+        let settings = self
+            .store
+            .run(move |store| {
+                store.set_session_url_port(port)?;
+                store.settings()
+            })
+            .await?;
+        Ok(self.settings_view(settings).await)
+    }
+
+    /// Sets the resolver port, the UDP port on `127.0.0.1` the clean URLs resolver answers on
+    /// from the next time it starts. Refused for a port only an admin can listen on, and
+    /// while clean URLs are on, since `/etc/resolver/localhost` names the port.
+    pub async fn set_resolver_port(&self, port: u16) -> Result<SettingsView, ApiError> {
+        let port = resolver_port(port).map_err(|error| ApiError::invalid(error.to_string()))?;
+        if self.clean_urls.is_on() {
+            return Err(ApiError::conflict(
+                "the resolver port can't change while clean URLs are on, as \
+                 /etc/resolver/localhost names it; turn clean URLs off, change it, then set \
+                 them up again",
+            ));
+        }
+        let settings = self
+            .store
+            .run(move |store| {
+                store.set_resolver_port(port)?;
+                store.settings()
+            })
+            .await?;
+        self.clean_urls.set_resolver_port(port);
+        Ok(self.settings_view(settings).await)
+    }
+
     /// Every known browser in list order, with whether it is detected and chosen.
     pub async fn browsers(&self) -> Result<Vec<BrowserView>, ApiError> {
         let settings = self.stored_settings().await?;
@@ -56,7 +108,7 @@ impl Core {
                 name: browser.name().to_owned(),
                 detected: detected.contains(browser.bundle_id()),
                 chosen: settings.browser == BrowserSetting::Chosen(browser),
-                needs_clean_urls: browser.needs_clean_urls(),
+                needs_clean_urls: browser.needs_clean_urls() && !settings.clean_urls,
             })
             .collect())
     }
@@ -96,6 +148,10 @@ impl Core {
             browser: settings.browser.chosen().map(KnownAppView::from),
             editor: settings.editor.chosen().map(KnownAppView::from),
             first_detected_editor: self.first_detected_editor().await.map(KnownAppView::from),
+            session_url_port: settings.session_url_port,
+            proxy_port: self.clean_urls.proxy_port(),
+            clean_urls: settings.clean_urls,
+            resolver_port: settings.resolver_port,
         }
     }
 }

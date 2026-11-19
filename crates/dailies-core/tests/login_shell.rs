@@ -66,9 +66,15 @@ async fn claude_found(host: &Host) -> Option<PathBuf> {
 fn options(home: Option<DailiesHome>, login_shell: Option<LoginShell>) -> HostOptions {
     HostOptions {
         home,
-        proxy_port: 0,
+        proxy_port: Some(0),
         http_port: 0,
         login_shell,
+        clean_urls: dailies_core::clean_urls::CleanUrlsOptions {
+            https_port: 0,
+            resolver_port: Some(0),
+            home_pointer: std::env::temp_dir().join("dailies-test-clean-urls-home"),
+            ..dailies_core::clean_urls::CleanUrlsOptions::system()
+        },
     }
 }
 

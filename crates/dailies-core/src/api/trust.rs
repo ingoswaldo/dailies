@@ -2,7 +2,7 @@
 
 use super::{ApiError, Core};
 use crate::proxy::ca::trust::{self, Trust};
-use crate::view_models::{TrustOutcome, TrustView};
+use crate::view_models::{CertificateAuthorityView, TrustOutcome, TrustView};
 
 impl Core {
     /// Makes the OS trust the certificate authority as a root, unless it already does: on
@@ -29,6 +29,21 @@ impl Core {
                 )
             })?;
         Ok(self.trust_view(done))
+    }
+
+    /// The certificate authority, and whether the OS trusts it.
+    pub async fn certificate_authority(&self) -> Result<CertificateAuthorityView, ApiError> {
+        let authority = self.certificates.authority();
+        let trusted = trust::is_trusted_root(authority).await.map_err(|error| {
+            ApiError::failed(
+                "could not check whether macOS trusts the Dailies certificate authority",
+                &error,
+            )
+        })?;
+        Ok(CertificateAuthorityView {
+            certificate: authority.certificate_file().to_owned(),
+            trusted,
+        })
     }
 
     fn trust_view(&self, done: Trust) -> TrustView {

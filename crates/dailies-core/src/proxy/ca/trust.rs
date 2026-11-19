@@ -50,6 +50,14 @@ pub(crate) async fn trust(authority: &Authority) -> Result<Trust, TrustError> {
     Ok(Trust::Trusted)
 }
 
+/// Whether the OS trusts `authority` as a root; `None` where Dailies can't tell.
+pub(crate) async fn is_trusted_root(authority: &Authority) -> Result<Option<bool>, TrustError> {
+    if !cfg!(target_os = "macos") {
+        return Ok(None);
+    }
+    is_trusted(authority.certificate_file()).await.map(Some)
+}
+
 /// Undoes [`trust`]: removes the trust settings `authority` has, then deletes it from the
 /// login keychain if it is there. Each step runs only when needed, so a certificate left in
 /// the keychain untrusted, as when the user cancelled the password dialog, is still removed.

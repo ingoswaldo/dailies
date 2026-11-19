@@ -33,7 +33,8 @@ file = ".env"
 APP_URL = "{{url}}"
 DB_DATABASE = "{{database}}"
 SESSION_DOMAIN = "{{domain}}"
-SANCTUM_STATEFUL_DOMAINS = "{{domain}}:{{proxy_port}}"
+# Without the port too: with clean URLs the port is 443, which a browser's Origin leaves out.
+SANCTUM_STATEFUL_DOMAINS = "{{domain}},{{domain}}:{{proxy_port}}"
 SERVER_PORT = "{{ports.server}}"
 
 [database.connection]

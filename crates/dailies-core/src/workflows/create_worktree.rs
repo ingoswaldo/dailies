@@ -336,7 +336,7 @@ async fn set_up(
         home: &core.home,
         session,
         host: &host,
-        proxy_port: core.proxy_port,
+        url_port: core.url_port(),
         ports: &ports,
         tls: tls.as_ref(),
         database: database.as_ref().map(|setup| setup.database.value()),
@@ -348,7 +348,7 @@ async fn set_up(
     run_create_hooks(&of, &config.hooks, &values, steps).await?;
     steps.start(core, "Starting the processes", "").await;
     let processes = launch(core, reference, &specs, &routed, &values).await?;
-    let (label, detail) = describe_started(&specs, &routed, &host, core.proxy_port);
+    let (label, detail) = describe_started(&specs, &routed, &host, core.url_port());
     steps.done(core, &label, &detail).await;
     Ok(processes)
 }
@@ -625,11 +625,24 @@ pub(super) async fn launch(
 }
 
 /// The session's env file and what setup sets in it.
-struct EnvFile<'a> {
-    file: CheckoutPath,
+pub(super) struct EnvFile<'a> {
+    pub(super) file: CheckoutPath,
     /// `[env.set]`.
-    set: IndexMap<EnvKey, Sourced<Template>>,
+    pub(super) set: IndexMap<EnvKey, Sourced<Template>>,
     database: Option<&'a DatabaseSetup>,
+}
+
+impl EnvFile<'_> {
+    /// `[env.set]` in `file`, without what a database adds, as a start rewrites it.
+    pub(super) fn of(env: EnvConfig) -> Self {
+        Self {
+            file: env
+                .file
+                .map_or_else(env::default_env_file, |file| file.value),
+            set: env.set,
+            database: None,
+        }
+    }
 }
 
 impl EnvFile<'_> {
@@ -644,12 +657,15 @@ impl EnvFile<'_> {
 
 /// Which of the env file's values a rewrite sets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Pass {
+pub(super) enum Pass {
     /// Before the processes are listed: every value but those that name a process's port
     /// or the session's certificate, which don't exist yet.
     BeforeProcesses,
     /// Every value.
     Full,
+    /// As the session starts again: only the values built from the session URL or the
+    /// proxy port, which change with clean URLs and the session URL port (EN-6).
+    UrlValues,
 }
 
 /// The environment's processes (EN-5, ADR-0006): those the process source lists, or the
@@ -676,7 +692,7 @@ async fn list_processes(
         home: &core.home,
         session,
         host,
-        proxy_port: core.proxy_port,
+        url_port: core.url_port(),
         ports: &BTreeMap::new(),
         tls: None,
         database: env.database.map(|setup| setup.database.value()),
@@ -1274,7 +1290,7 @@ async fn run_in_worktree(
 /// the values its database needs, which `[env.set]` can override. Renders every value before
 /// it writes, so a value it can't fill in leaves the file as it was. `pass` says which
 /// values it sets.
-async fn rewrite_env_file(
+pub(super) async fn rewrite_env_file(
     reference: &SessionRef,
     env: &EnvFile<'_>,
     values: &SessionValues<'_>,
@@ -1287,7 +1303,12 @@ async fn rewrite_env_file(
         return Ok(Vec::new());
     }
     for (key, template) in &env.set {
-        if pass == Pass::BeforeProcesses && needs_ports_or_tls(&template.value) {
+        let skipped = match pass {
+            Pass::BeforeProcesses => needs_ports_or_tls(&template.value),
+            Pass::Full => false,
+            Pass::UrlValues => !uses_session_url(&template.value),
+        };
+        if skipped {
             continue;
         }
         let value = template
@@ -1299,6 +1320,9 @@ async fn rewrite_env_file(
                 source,
             })?;
         rendered.insert(key.clone(), value);
+    }
+    if pass == Pass::UrlValues && rendered.is_empty() {
+        return Ok(Vec::new());
     }
     let shown = env.file.to_string();
     // In config order, then the keys only the database sets.
@@ -1319,6 +1343,11 @@ async fn rewrite_env_file(
             Pass::Full => {
                 info!(session = %reference, file = %shown, "rewrote the session's env file");
             }
+            Pass::UrlValues => debug!(
+                session = %reference,
+                file = %shown,
+                "rewrote the session URL's values in the session's env file"
+            ),
         },
         Replaced::Symlink => warn!(
             session = %reference,
@@ -1328,6 +1357,13 @@ async fn rewrite_env_file(
         ),
     }
     Ok(keys)
+}
+
+/// Whether `template` is built from the session URL or the proxy port.
+fn uses_session_url(template: &Template) -> bool {
+    template
+        .placeholders()
+        .any(|placeholder| matches!(placeholder, Placeholder::Url | Placeholder::ProxyPort))
 }
 
 /// Whether `template` names a process's port or the session's certificate, which only

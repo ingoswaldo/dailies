@@ -10,14 +10,19 @@ use std::path::PathBuf;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use dailies_domain::session_url::SessionHost;
-use rustls::ServerConfig;
 use rustls::crypto::CryptoProvider;
-use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::server::{ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
+use rustls::{ClientConfig, RootCertStore, ServerConfig};
 
 use super::{Authority, CaError, create_private_dir, write_private, write_whole};
 use crate::proxy::routes::host_of;
+
+/// The name only Dailies' proxy has a certificate for: one label under `localhost`, which
+/// no session host is, as those have two.
+pub(crate) const PROBE_HOST: &str = "dailies.localhost";
 
 /// Where a session host's certificate and private key are on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,6 +82,41 @@ impl Certificates {
             .with_no_client_auth()
             .with_cert_resolver(Arc::new(self.clone()));
         config.alpn_protocols = vec![b"http/1.1".to_vec()];
+        Ok(Arc::new(config))
+    }
+
+    /// Serves a certificate for [`PROBE_HOST`], kept in memory only, so a TLS handshake that
+    /// names it and trusts only this CA succeeds against Dailies' proxy alone: how clean
+    /// URLs check who answers on port 443.
+    pub(crate) fn serve_probe(&self) -> Result<(), CaError> {
+        let leaf = self.0.authority.issue(PROBE_HOST)?;
+        let certified = CertifiedKey::from_der(
+            vec![leaf.certificate.der().clone()],
+            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(leaf.key.serialize_der())),
+            &self.0.provider,
+        )?;
+        self.0
+            .by_host
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(PROBE_HOST.to_owned(), Arc::new(certified));
+        Ok(())
+    }
+
+    /// A TLS client config that trusts this CA alone, for the probe.
+    pub(crate) fn probe_config(&self) -> Result<Arc<ClientConfig>, CaError> {
+        let path = self.0.authority.certificate_file();
+        let certificate =
+            CertificateDer::from_pem_file(path).map_err(|source| CaError::InvalidCertificate {
+                path: path.to_owned(),
+                source,
+            })?;
+        let mut roots = RootCertStore::empty();
+        roots.add(certificate)?;
+        let config = ClientConfig::builder_with_provider(Arc::clone(&self.0.provider))
+            .with_safe_default_protocol_versions()?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
         Ok(Arc::new(config))
     }
 

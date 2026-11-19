@@ -76,7 +76,9 @@ pub(crate) fn agent_path(key: &str) -> String {
 }
 
 /// `GET /v1/settings` shows the settings; `GET …/browsers` and `…/editors` list the known
-/// browsers and editors; `PUT …/browser` and `…/editor` change one.
+/// browsers and editors; `PUT …/browser`, `…/editor`, `…/session-url-port` and
+/// `…/resolver-port` change one.
+/// Clean URLs have no route here: only the app can set them up.
 pub(crate) const SETTINGS: &str = "/v1/settings";
 
 /// `POST /v1/editor` opens a checkout, or a path inside it, in the editor.
@@ -87,6 +89,12 @@ pub(crate) const EDITOR: &str = "/v1/editor";
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct SetApp {
     pub(crate) key: Option<String>,
+}
+
+/// The body of `PUT /v1/settings/session-url-port` and `…/resolver-port`.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct SetPort {
+    pub(crate) port: u16,
 }
 
 /// The body of `POST /v1/editor`: `<project>` or `<project>/<slug>`, and a path inside its
@@ -712,6 +720,14 @@ async fn settings(
         },
         (&Method::PUT, ["editor"]) => match read_json::<SetApp>(body).await {
             Ok(set) => reply(StatusCode::OK, core.set_editor(set.key.as_deref()).await),
+            Err(failure) => error(&failure),
+        },
+        (&Method::PUT, ["session-url-port"]) => match read_json::<SetPort>(body).await {
+            Ok(set) => reply(StatusCode::OK, core.set_session_url_port(set.port).await),
+            Err(failure) => error(&failure),
+        },
+        (&Method::PUT, ["resolver-port"]) => match read_json::<SetPort>(body).await {
+            Ok(set) => reply(StatusCode::OK, core.set_resolver_port(set.port).await),
             Err(failure) => error(&failure),
         },
         _ => error(&ApiError::not_found(format!(

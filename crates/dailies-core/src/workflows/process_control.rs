@@ -5,12 +5,13 @@
 use dailies_domain::environment::ProcessName;
 use dailies_domain::naming::SessionRef;
 use tokio::task::JoinSet;
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::api::{ApiError, Chain, ErrorKind, no_process, not_running};
 use crate::app::Core;
 use crate::procs::{Control, RestartError};
 use crate::store::SessionRecord;
+use crate::workflows::stop_start;
 
 /// What to do with the processes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,7 +43,10 @@ impl Action {
 }
 
 /// Does `action` to `process` of the session `reference` names, whose record is `record`,
-/// or to every process of it when `process` is `None`, and waits until each is done.
+/// or to every process of it when `process` is `None`, and waits until each is done. A
+/// restart or start first rewrites the session URL's values in the env file and gives the
+/// processes the `DAILIES_*` variables of the URL as it is now, as starting the environment
+/// does (EN-6); if that fails, they start as before, with a warning.
 pub(crate) async fn run(
     core: &Core,
     reference: &SessionRef,
@@ -54,6 +58,20 @@ pub(crate) async fn run(
         && !record.ports.contains_key(name)
     {
         return Err(no_process(reference, name));
+    }
+    if action != Action::Stop {
+        match stop_start::refresh_url_values(core, reference, record).await {
+            Ok(variables) => {
+                if let Some(environment) = core.environments().get(&record.row.id) {
+                    environment.set_variables(&variables);
+                }
+            }
+            Err(error) => warn!(
+                session = %reference,
+                error = %Chain(&error),
+                "could not bring the session URL's values up to date before starting processes"
+            ),
+        }
     }
     // Taken out of the lock first: it is never held across an `.await`.
     let controls = {

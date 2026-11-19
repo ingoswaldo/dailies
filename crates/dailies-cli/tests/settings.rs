@@ -27,9 +27,91 @@ fn settings_shows_the_defaults_and_the_editor_first_detected_opens_in() {
     let output = sandbox.dailies(&["settings"]);
 
     assert_success(&output);
+    let text = stdout(&output);
+    let lines: Vec<&str> = text.lines().collect();
     assert_eq!(
-        stdout(&output),
-        "Browser: System default\nEditor: First detected (PhpStorm)\n"
+        lines[..2],
+        [
+            "Browser: System default",
+            "Editor: First detected (PhpStorm)"
+        ]
+    );
+    // `serve` here runs with `--proxy-port 0`, so the proxy isn't on the stored port.
+    assert!(
+        lines[2].starts_with("Session URL port: 7443 (from the next start; the proxy listens on "),
+        "{text}"
+    );
+    assert_eq!(lines[3..], ["Clean URLs: Off", "Resolver port: 7053"]);
+}
+
+#[test]
+fn settings_port_changes_the_session_url_port_from_the_next_start() {
+    let sandbox = Sandbox::new();
+    let mut serve = sandbox.serve();
+    let port = std::net::TcpListener::bind(("127.0.0.1", 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+
+    let changed = sandbox.dailies(&["settings", "port", &port.to_string()]);
+
+    assert_success(&changed);
+    assert!(
+        stdout(&changed).starts_with(&format!("Session URL port: {port} (from the next start")),
+        "{}",
+        stdout(&changed)
+    );
+    let shown = sandbox.dailies(&["settings", "port"]);
+    assert_success(&shown);
+    assert_eq!(stdout(&shown), stdout(&changed));
+    serve.stop();
+}
+
+#[test]
+fn settings_resolver_port_changes_the_port_the_clean_urls_resolver_answers_on() {
+    let sandbox = Sandbox::new();
+    let _serve = sandbox.serve();
+    let port = std::net::UdpSocket::bind(("127.0.0.1", 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+
+    let changed = sandbox.dailies(&["settings", "resolver-port", &port.to_string()]);
+    let shown = sandbox.dailies(&["settings", "resolver-port"]);
+
+    assert_success(&changed);
+    assert_eq!(stdout(&changed), format!("Resolver port: {port}\n"));
+    assert_eq!(stdout(&shown), stdout(&changed));
+}
+
+#[test]
+fn settings_port_refuses_a_port_only_an_admin_can_listen_on() {
+    let sandbox = Sandbox::new();
+    let _serve = sandbox.serve();
+
+    let refused = sandbox.dailies(&["settings", "port", "443"]);
+
+    assert!(!refused.status.success());
+    assert!(stderr(&refused).contains("1024"), "{}", stderr(&refused));
+}
+
+#[test]
+fn settings_clean_urls_shows_them_and_refuses_to_change_them_pointing_to_the_app() {
+    let sandbox = Sandbox::new();
+    let _serve = sandbox.serve();
+
+    let shown = sandbox.dailies(&["settings", "clean-urls"]);
+    let refused = sandbox.dailies(&["settings", "clean-urls", "on"]);
+
+    assert_success(&shown);
+    assert_eq!(stdout(&shown), "Clean URLs: Off\n");
+    assert!(!refused.status.success());
+    assert!(
+        stderr(&refused).contains("Dailies app: Settings › Domains & HTTPS"),
+        "{}",
+        stderr(&refused)
     );
 }
 
@@ -141,12 +223,15 @@ fn choosing_an_editor_and_going_back_to_the_defaults() {
     let defaults = stdout(&sandbox.dailies(&["settings"]));
 
     assert_eq!(stdout(&chose), "Editor: PhpStorm\n");
-    assert_eq!(chosen, "Browser: Arc\nEditor: PhpStorm\n");
+    assert!(
+        chosen.starts_with("Browser: Arc\nEditor: PhpStorm\nSession URL port: "),
+        "{chosen}"
+    );
     assert_eq!(stdout(&browser_back), "Browser: System default\n");
     assert_eq!(stdout(&editor_back), "Editor: First detected (Zed)\n");
-    assert_eq!(
-        defaults,
-        "Browser: System default\nEditor: First detected (Zed)\n"
+    assert!(
+        defaults.starts_with("Browser: System default\nEditor: First detected (Zed)\n"),
+        "{defaults}"
     );
 }
 

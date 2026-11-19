@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Dailies' clean URLs agent (EN-6, ADR-0014). The app registers it with
+  SMAppService.agent(plistName: "dev.dailies.clean-urls.plist") when clean URLs are set up,
+  and unregisters it when they are turned off. It ships at
+  Dailies.app/Contents/Library/LaunchAgents/dev.dailies.clean-urls.plist, its program at
+  Dailies.app/Contents/MacOS/DailiesCleanURLs, both signed with the app (#35).
+
+  launchd binds both sockets as root, so port 443 needs no admin rights, and starts the
+  program on the first connection. Loopback only (NF-7).
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>dev.dailies.clean-urls</string>
+    <key>BundleProgram</key>
+    <string>Contents/MacOS/DailiesCleanURLs</string>
+    <key>Sockets</key>
+    <dict>
+        <key>Listeners</key>
+        <array>
+            <dict>
+                <key>SockNodeName</key>
+                <string>127.0.0.1</string>
+                <key>SockServiceName</key>
+                <string>443</string>
+                <key>SockFamily</key>
+                <string>IPv4</string>
+            </dict>
+            <dict>
+                <key>SockNodeName</key>
+                <string>::1</string>
+                <key>SockServiceName</key>
+                <string>443</string>
+                <key>SockFamily</key>
+                <string>IPv6</string>
+            </dict>
+        </array>
+    </dict>
+</dict>
+</plist>

@@ -162,7 +162,7 @@ fn variables(core: &Core, record: &SessionRecord) -> Result<BTreeMap<String, Str
         home: &core.home,
         session,
         host: &session.host(),
-        proxy_port: core.proxy_port,
+        url_port: core.url_port(),
         ports: &record.ports,
         tls: None,
         database: session.database.as_deref(),

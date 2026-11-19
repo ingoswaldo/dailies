@@ -30,6 +30,11 @@ let package = Package(
         ),
         // The app: its scenes, and starting and shutting down the host.
         .executableTarget(name: "Dailies", dependencies: ["DailiesUI", "DailiesModel", "DailiesBindings"]),
+        // The clean URLs agent (ADR-0014): what Dailies' LaunchAgent runs, relaying port 443
+        // to the proxy. Its plist is Support/LaunchAgents/dev.dailies.clean-urls.plist.
+        // launch(3) for the agent, which Swift's Darwin module doesn't expose.
+        .systemLibrary(name: "CLaunch", path: "Sources/CLaunch"),
+        .executableTarget(name: "DailiesCleanURLs", dependencies: ["CLaunch", "DailiesBindings"]),
         .testTarget(name: "DailiesDesignTests", dependencies: ["DailiesDesign"]),
         .testTarget(name: "DailiesModelTests", dependencies: ["DailiesModel", "DailiesBindings"]),
     ],

@@ -182,20 +182,20 @@ dailies-procs/src/
 
 ```
 dailies-proxy/src/
-├── server          ⚙       # single app-wide HTTPS reverse proxy, loopback :7443, WebSockets  EN-6
+├── server          ⚙       # single app-wide HTTPS reverse proxy, 127.0.0.1 and ::1 on the session URL port (:7443), WebSockets  EN-6
 ├── redirect        ⚙       # plain HTTP on loopback :7080, sends session hosts to HTTPS  EN-6
 ├── routes          ƒ       # host → port table
 ├── activity        ƒ       # last request time per route               EN-11
 ├── control         ⚙       # local control endpoint (CLI clients, agent hooks)  NF-7 NF-10
 ├── auth            ƒ       # loopback only + per-install token + per-session hook tokens  NF-7
-├── resolver        ⚙       # tiny DNS for *.localhost, for clean URLs on macOS 14–15 only  M1
+├── resolver        ⚙       # tiny DNS for *.localhost on 127.0.0.1 UDP, the resolver port (:7053), while clean URLs are on  M1
 └── ca/
     ├── authority   ƒ       # local certificate authority (rcgen + rustls)  EN-6
     ├── leaf        ƒ       # per-host certificates, also written to disk for dev servers
     └── trust       ƒ       # one-time OS trust step                    Risks §13
 ```
 
-Clean URLs have no privileged helper ([ADR-0014](../adr/0014-clean-urls-from-a-launchd-socket-and-the-system-resolver.md)). Port 443 comes from a LaunchAgent inside `apps/macos`, registered with `SMAppService`, whose launchd socket on `127.0.0.1:443` and `::1:443` forwards to the proxy. macOS 26 resolves `*.localhost` itself. On macOS 14 and 15, one admin prompt writes `/etc/resolver/localhost`, which points at `resolver`. The agent and the admin prompt live in `apps/macos`; `resolver` stays in the proxy, unprivileged.
+Clean URLs have no privileged helper ([ADR-0014](../adr/0014-clean-urls-from-a-launchd-socket-and-the-system-resolver.md)). Port 443 comes from a LaunchAgent inside `apps/macos` (`Support/LaunchAgents/dev.dailies.clean-urls.plist`, program `DailiesCleanURLs`), registered with `SMAppService`, whose launchd sockets on `127.0.0.1:443` and `::1:443` the agent checks out (`launch_activate_socket`, through the `CLaunch` module map) and hands, through `dailies-ffi`, to the core's `relay`. The relay passes each connection to the proxy whose address the host lock file holds, in the Dailies home the host writes to `~/Library/Application Support/Dailies/clean-urls-home` while clean URLs are on, as launchd starts the agent without the user's `DAILIES_HOME`. macOS 26 resolves `*.localhost` itself. On macOS 14 and 15, one admin prompt writes `/etc/resolver/localhost`, which points at `resolver`; the core gives the command, the app runs it. The core's `clean_urls` checks the system (who answers on port 443, by a TLS handshake for a name only the proxy has a certificate for; whether `*.localhost` resolves; Valet's and Herd's nginx config) and keeps the one port every session URL is built with: 443 while clean URLs are on and Dailies holds the port, otherwise the proxy's. When another program holds port 443, or Valet's or Herd's config claims it, the app doesn't register the agent, and resolution is still set up. Starting a session, or starting or restarting its processes, rewrites the values in its env file built from `{{url}}` or `{{proxy_port}}` and its processes' `DAILIES_*` variables, so it follows the mode and the session URL port. The agent and the admin prompt live in `apps/macos`; `resolver` stays in the proxy, unprivileged.
 
 ### 4.8 `dailies-herd` — ƒ (P2)
 

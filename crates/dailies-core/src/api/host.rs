@@ -44,7 +44,7 @@ impl Core {
                         environment,
                         terminals,
                         self.agent_states.state(record.row.id),
-                        self.proxy_port,
+                        self.url_port(),
                     )
                 })
             })
