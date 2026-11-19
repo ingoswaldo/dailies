@@ -36,6 +36,18 @@ _Avoid_: infrastructure, backing services
 Dailies' built-in defaults for one kind of project (for example Laravel): which env values to rewrite, where the database connection comes from, how dependencies are installed, and the process source. A project's config names its preset and only states what differs.
 _Avoid_: template, starter, profile
 
+**Landing mode**:
+How a project's worktree sessions reach their base branch: **merge**, where Dailies merges the session branch on Keep, or **pull request**, where the session branch is merged on the code host and the session is kept afterwards. Merge unless the project's config says otherwise.
+_Avoid_: strategy (Keep's squash, merge commit or rebase), workflow, flow
+
+**Code host**:
+The service a project's remote lives on, GitHub or GitLab, on their own sites or self-hosted.
+_Avoid_: forge, remote (the git remote itself), provider
+
+**Pull request**:
+The code host's request to merge a session branch into its base branch, whoever opened it: Dailies, the agent or the user.
+_Avoid_: merge request (GitLab's name for it), PR (in the app's text)
+
 ### Sessions
 
 **Session**:
@@ -121,11 +133,11 @@ Pause a session: stop its agent, its session shell and its processes, keeping it
 _Avoid_: pause, suspend, end
 
 **Keep**:
-Merge a worktree session's branch into its base branch, then remove the owned resources the user picks. Its processes and session URL always go; an owned resource the user leaves stays where it is and is no longer owned. The session then leaves Dailies.
+Finish a worktree session whose work is in its base branch, then remove the owned resources the user picks. In a merge project Dailies merges the branch first; in a pull-request project its pull request has been merged on the code host, and Dailies merges nothing. Its processes and session URL always go; an owned resource the user leaves stays where it is and is no longer owned. The session then leaves Dailies.
 _Avoid_: accept, approve, ship
 
 **Cut**:
-Remove a worktree session and all its owned resources, including its branch, without merging.
+Remove a worktree session and all its owned resources, including its branch, without merging. What was pushed stays on the remote.
 _Avoid_: delete, discard, end
 
 **End**:
@@ -139,12 +151,20 @@ A coding-agent command-line tool the user has installed and logged in to, such a
 _Avoid_: model, assistant, bot
 
 **Agent definition**:
-The data that tells Dailies how to launch an agent: name, command, arguments, and how to pass it a first prompt. Each is built in (Claude Code, Codex, Gemini CLI, OpenCode) or custom (added by the user).
+The data that tells Dailies how to launch an agent: name, command, arguments, how to pass it a first prompt, and how to resume its conversation. Each is built in (Claude Code, Codex, Gemini CLI, OpenCode) or custom (added by the user).
 _Avoid_: agent config, agent profile
 
 **Detected**:
 An agent whose command is found on the host's `PATH`; or a known browser or editor that macOS has an app installed for, by its bundle identifier.
 _Avoid_: installed, available
+
+**Conversation**:
+An agent's own record of one chat with it, kept by the agent in its own storage. A session's agent has at most one current conversation, the one Dailies resumes.
+_Avoid_: agent session, chat, thread, history
+
+**Resume**:
+Start a session's agent again in its current conversation, rather than in a new one.
+_Avoid_: continue, restart, reopen
 
 **Agent terminal**:
 The terminal a session's agent runs in, showing the agent's own interface.
