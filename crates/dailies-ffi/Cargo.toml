@@ -33,7 +33,8 @@ tempfile.workspace = true
 
 # The workspace's lints, copied rather than inherited (`workspace = true` can't be combined
 # with overrides). Only `unsafe_code` differs, allowed instead of forbidden: UniFFI's
-# generated scaffolding is `unsafe extern "C"` code. This crate's own code has none.
+# generated scaffolding is `unsafe extern "C"` code. This crate's own code has two unsafe
+# blocks: checking out the sockets launchd holds for the clean URLs agent (src/relay.rs).
 [lints.rust]
 unsafe_code = "allow"
 missing_debug_implementations = "warn"

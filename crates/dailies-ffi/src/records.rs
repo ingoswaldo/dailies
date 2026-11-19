@@ -4,6 +4,7 @@
 mod cut;
 mod keep;
 mod review;
+mod settings;
 
 use std::fmt::Display;
 
@@ -13,6 +14,7 @@ use dailies_core::{api, host, view_models};
 pub use cut::*;
 pub use keep::*;
 pub use review::*;
+pub use settings::*;
 
 /// Why the host couldn't start or shut down.
 #[derive(Debug, thiserror::Error, uniffi::Error)]

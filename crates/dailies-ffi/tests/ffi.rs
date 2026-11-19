@@ -830,3 +830,39 @@ async fn the_core_adds_edits_and_removes_a_custom_agent() {
     assert_eq!(core.agents().await.unwrap().len(), 4);
     host.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn the_session_url_port_and_clean_urls_read_and_change_through_the_exports() {
+    let dir = TempDir::new().unwrap();
+    let host = start(&dir.path().join("home")).await.unwrap();
+    let core = host.core();
+    let port = std::net::TcpListener::bind(("127.0.0.1", 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+
+    let defaults = core.settings().await.unwrap();
+    let changed = core.set_session_url_port(port).await.unwrap();
+    let clean_urls = core.clean_urls().await.unwrap();
+
+    assert_eq!(defaults.session_url_port, 7443);
+    assert!(!defaults.clean_urls);
+    assert_eq!(changed.session_url_port, port);
+    assert_eq!(
+        changed.proxy_port, defaults.proxy_port,
+        "until the host starts again"
+    );
+    assert_eq!(core.settings().await.unwrap().session_url_port, port);
+    assert!(!clean_urls.on);
+    assert_eq!(clean_urls.problem, None);
+    assert_eq!(
+        clean_urls.url_pattern,
+        format!(
+            "https://<session>.<project>.localhost:{}",
+            defaults.proxy_port
+        )
+    );
+    assert_eq!(clean_urls.example_url, "https://feature-x.shop.localhost");
+    host.shutdown().await.unwrap();
+}
