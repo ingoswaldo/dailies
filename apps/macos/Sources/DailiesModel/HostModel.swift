@@ -145,6 +145,16 @@ public final class HostModel {
     private var startProblems: [String: String] = [:]
     /// The agent definitions Settings › Agents shows, as the core last listed them.
     public internal(set) var agents = AgentList.loading
+    /// What Settings › Domains & HTTPS shows, as the core last said.
+    public internal(set) var domains = DomainsLoad.loading
+    /// Why the last change in Settings › Domains & HTTPS failed, as the core or the system
+    /// said; cleared when the next one starts.
+    public internal(set) var domainsProblem: String?
+    /// A change in Settings › Domains & HTTPS is running, so another can't start.
+    public internal(set) var isChangingDomains = false
+    /// What only the app can do for clean URLs; the app sets it. Without it, setting clean
+    /// URLs up or off fails, saying so.
+    @ObservationIgnored public var cleanUrlsSystem: (any CleanUrlsSystem)?
     /// Shown once after adding a project whose `.dailies.toml` Dailies wrote: new worktree
     /// sessions won't read it until it is committed.
     public var addedNote: String?
@@ -166,10 +176,12 @@ public final class HostModel {
     public init() {}
 
     #if DEBUG
-    /// A model already showing `snapshot` and `agents`, with no host or core: for previews.
-    public init(previewing snapshot: Snapshot, agents: AgentList = .loading) {
+    /// A model already showing `snapshot`, `agents` and `domains`, with no host or core: for
+    /// previews.
+    public init(previewing snapshot: Snapshot, agents: AgentList = .loading, domains: DomainsLoad = .loading) {
         state = .running(snapshot)
         self.agents = agents
+        self.domains = domains
     }
     #endif
 

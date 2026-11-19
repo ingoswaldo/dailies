@@ -477,6 +477,187 @@ private func project(_ name: String, rows: [String]) -> ProjectOverviewView {
         })
 }
 
+/// Settings › Domains & HTTPS against a fake core and a fake system: the order of the clean
+/// URLs setup and undo, and what is left when a step fails or the prompt is cancelled.
+@MainActor
+final class DomainsSettingsTests: XCTestCase {
+    private func model(_ core: FakeCore, _ system: FakeCleanUrlsSystem) async throws -> HostModel {
+        let model = HostModel()
+        model.cleanUrlsSystem = system
+        try await model.run(core)
+        return model
+    }
+
+    func testLoadingShowsTheSettingsCleanUrlsAndTheCertificateAuthority() async throws {
+        let core = FakeCore(sessions: [])
+        let model = try await model(core, FakeCleanUrlsSystem())
+
+        await model.loadDomains()
+
+        guard case .loaded(let domains) = model.domains else { return XCTFail("\(model.domains)") }
+        XCTAssertEqual(domains.settings.sessionUrlPort, 7443)
+        XCTAssertEqual(domains.cleanUrls.urlPattern, "https://<session>.<project>.localhost:7443")
+        XCTAssertEqual(domains.authority.trusted, true)
+    }
+
+    func testChangingThePortShowsInTheSettingsAndARefusalIsThrown() async throws {
+        let core = FakeCore(sessions: [])
+        let model = try await model(core, FakeCleanUrlsSystem())
+
+        try await model.setSessionUrlPort(8443)
+        guard case .loaded(let domains) = model.domains else { return XCTFail("\(model.domains)") }
+        XCTAssertEqual(domains.settings.sessionUrlPort, 8443)
+
+        do {
+            try await model.setSessionUrlPort(443)
+            XCTFail("443 was accepted")
+        } catch {
+            XCTAssertEqual(message(of: error), "the session URL port can't be 443")
+        }
+    }
+
+    func testSettingUpPreparesRegistersRunsTheAdminCommandThenFinishes() async throws {
+        let core = FakeCore(sessions: [])
+        let system = FakeCleanUrlsSystem()
+        let model = try await model(core, system)
+
+        await model.setUpCleanUrls()
+
+        XCTAssertEqual(core.calls, ["prepare", "finish"])
+        XCTAssertEqual(system.calls, ["register", "admin: write the resolver file"])
+        XCTAssertNil(model.domainsProblem)
+        guard case .loaded(let domains) = model.domains else { return XCTFail("\(model.domains)") }
+        XCTAssertTrue(domains.cleanUrls.on)
+    }
+
+    func testWhereNamesResolveAlreadyNoAdminCommandRuns() async throws {
+        let core = FakeCore(sessions: [])
+        core.cleanUrls.resolves = true
+        let system = FakeCleanUrlsSystem()
+        let model = try await model(core, system)
+
+        await model.setUpCleanUrls()
+
+        XCTAssertEqual(system.calls, ["register"])
+        XCTAssertEqual(core.calls, ["prepare", "finish"])
+    }
+
+    func testCancellingThePromptUnregistersCancelsAndSaysNothing() async throws {
+        let core = FakeCore(sessions: [])
+        let system = FakeCleanUrlsSystem()
+        system.adminFailure = CleanUrlsCancelled()
+        let model = try await model(core, system)
+
+        await model.setUpCleanUrls()
+
+        XCTAssertEqual(system.calls, ["register", "admin: write the resolver file", "unregister"])
+        XCTAssertEqual(core.calls, ["prepare", "cancel"])
+        XCTAssertNil(model.domainsProblem)
+        XCTAssertFalse(core.settings.cleanUrls)
+    }
+
+    func testAFailingFinishUndoesWhatWasDoneAndShowsWhy() async throws {
+        let core = FakeCore(sessions: [])
+        core.cleanUrlsFailures["finish"] = CoreError.Api(
+            kind: .failed, message: "macOS still doesn't resolve *.localhost names, so clean URLs stay off")
+        let system = FakeCleanUrlsSystem()
+        let model = try await model(core, system)
+        system.onAdmin = { @Sendable command in
+            if command == "write the resolver file" { core.cleanUrls.removeCommand = "remove the resolver file" }
+        }
+
+        await model.setUpCleanUrls()
+
+        XCTAssertEqual(
+            system.calls,
+            ["register", "admin: write the resolver file", "admin: remove the resolver file", "unregister"])
+        XCTAssertEqual(core.calls, ["prepare", "finish", "cancel"])
+        XCTAssertEqual(
+            model.domainsProblem, "macOS still doesn't resolve *.localhost names, so clean URLs stay off")
+        XCTAssertFalse(model.isChangingDomains)
+    }
+
+    func testARefusedPrepareChangesNothingElseAndShowsWhy() async throws {
+        let core = FakeCore(sessions: [])
+        core.cleanUrlsFailures["prepare"] = CoreError.Api(
+            kind: .conflict, message: "another program answers on 127.0.0.1:443")
+        let system = FakeCleanUrlsSystem()
+        let model = try await model(core, system)
+
+        await model.setUpCleanUrls()
+
+        XCTAssertEqual(system.calls, [])
+        XCTAssertEqual(core.calls, ["prepare"])
+        XCTAssertEqual(model.domainsProblem, "another program answers on 127.0.0.1:443")
+    }
+
+    func testTurningOffRemovesTheFileUnregistersThenTurnsOff() async throws {
+        let core = FakeCore(sessions: [])
+        core.cleanUrls.on = true
+        core.cleanUrls.removeCommand = "remove the resolver file"
+        let system = FakeCleanUrlsSystem()
+        let model = try await model(core, system)
+
+        await model.turnOffCleanUrls()
+
+        XCTAssertEqual(system.calls, ["admin: remove the resolver file", "unregister"])
+        XCTAssertEqual(core.calls, ["turn off"])
+        XCTAssertNil(model.domainsProblem)
+    }
+
+    func testCancellingTheRemovalLeavesCleanUrlsOn() async throws {
+        let core = FakeCore(sessions: [])
+        core.cleanUrls.on = true
+        core.cleanUrls.removeCommand = "remove the resolver file"
+        let system = FakeCleanUrlsSystem()
+        system.adminFailure = CleanUrlsCancelled()
+        let model = try await model(core, system)
+
+        await model.turnOffCleanUrls()
+
+        XCTAssertEqual(system.calls, ["admin: remove the resolver file"])
+        XCTAssertEqual(core.calls, [])
+        XCTAssertTrue(core.cleanUrls.on)
+    }
+
+    func testWithoutTheAppsSystemCleanUrlsCantBeSetUp() async throws {
+        let core = FakeCore(sessions: [])
+        let model = HostModel()
+        try await model.run(core)
+
+        await model.setUpCleanUrls()
+
+        XCTAssertEqual(core.calls, [])
+        XCTAssertEqual(model.domainsProblem, "clean URLs are set up only by the Dailies app")
+    }
+
+    func testReinstallingTheCertificateUntrustsThenTrusts() async throws {
+        let core = FakeCore(sessions: [])
+        let model = try await model(core, FakeCleanUrlsSystem())
+
+        await model.reinstallCertificate()
+
+        XCTAssertEqual(core.calls, ["untrust", "trust"])
+    }
+}
+
+/// A clean URLs system that records what it is asked to do.
+private final class FakeCleanUrlsSystem: CleanUrlsSystem, @unchecked Sendable {
+    var calls: [String] = []
+    /// What running an admin command throws, while set.
+    var adminFailure: Error?
+    /// Called with each admin command that succeeds.
+    var onAdmin: (@Sendable (String) -> Void)?
+
+    func registerAgent() async throws { calls.append("register") }
+    func unregisterAgent() async throws { calls.append("unregister") }
+    func runAsAdmin(_ command: String, why: String) async throws {
+        calls.append("admin: \(command)")
+        if let adminFailure { throw adminFailure }
+        onAdmin?(command)
+    }
+}
+
 /// A core whose overview projects and sessions the test sets, with no projects unless it
 /// says. Calls a test doesn't make fail it.
 private final class FakeCore: DailiesCoreProtocol, @unchecked Sendable {
@@ -529,6 +710,66 @@ private final class FakeCore: DailiesCoreProtocol, @unchecked Sendable {
         if let agentFailure { throw agentFailure }
         guard let index = agents.firstIndex(where: { $0.key == key }) else { unused() }
         return agents.remove(at: index)
+    }
+
+    /// The settings Settings › Domains & HTTPS reads, and what it changes.
+    var settings = SettingsView(
+        browser: nil, editor: nil, firstDetectedEditor: nil, sessionUrlPort: 7443, proxyPort: 7443,
+        cleanUrls: false)
+    var cleanUrls = CleanUrlsView(
+        on: false, port443: .unchecked, resolves: false, resolverPort: nil, resolverFileInstalled: false,
+        installCommand: nil, removeCommand: nil, problem: nil,
+        urlPattern: "https://<session>.<project>.localhost:7443", exampleUrl: "https://feature-x.shop.localhost")
+    /// What each clean URLs call, by name, throws, while set.
+    var cleanUrlsFailures: [String: Error] = [:]
+
+    func settings() async throws -> SettingsView { settings }
+    func setSessionUrlPort(port: UInt16) async throws -> SettingsView {
+        calls.append("set port \(port)")
+        if port < 1024 { throw CoreError.Api(kind: .invalid, message: "the session URL port can't be \(port)") }
+        settings.sessionUrlPort = port
+        return settings
+    }
+    func cleanUrls() async throws -> CleanUrlsView { cleanUrls }
+    func prepareCleanUrls() async throws -> CleanUrlsView {
+        try cleanUrlsCall("prepare")
+        cleanUrls.resolverPort = 7053
+        cleanUrls.installCommand = cleanUrls.resolves ? nil : "write the resolver file"
+        return cleanUrls
+    }
+    func finishCleanUrls() async throws -> CleanUrlsView {
+        try cleanUrlsCall("finish")
+        cleanUrls.on = true
+        cleanUrls.resolves = true
+        settings.cleanUrls = true
+        return cleanUrls
+    }
+    func cancelCleanUrls() async throws -> CleanUrlsView {
+        try cleanUrlsCall("cancel")
+        if !cleanUrls.on { cleanUrls.resolverPort = nil }
+        return cleanUrls
+    }
+    func turnOffCleanUrls() async throws -> CleanUrlsView {
+        try cleanUrlsCall("turn off")
+        cleanUrls.on = false
+        settings.cleanUrls = false
+        return cleanUrls
+    }
+    func certificateAuthority() async throws -> CertificateAuthorityView {
+        CertificateAuthorityView(certificate: "/home/.dailies/ca/ca.crt", trusted: true)
+    }
+    func trust() async throws -> TrustOutcome {
+        calls.append("trust")
+        return .trusted
+    }
+    func untrust() async throws -> TrustOutcome {
+        calls.append("untrust")
+        return .removed
+    }
+
+    private func cleanUrlsCall(_ call: String) throws {
+        calls.append(call)
+        if let failure = cleanUrlsFailures[call] { throw failure }
     }
 
     func addProject(path: String, choices: ProjectChoices) async throws -> AddedProjectView { unused() }

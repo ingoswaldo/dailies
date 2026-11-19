@@ -30,6 +30,9 @@ let package = Package(
         ),
         // The app: its scenes, and starting and shutting down the host.
         .executableTarget(name: "Dailies", dependencies: ["DailiesUI", "DailiesModel", "DailiesBindings"]),
+        // The clean URLs agent (ADR-0014): what Dailies' LaunchAgent runs, relaying port 443
+        // to the proxy. Its plist is Support/LaunchAgents/dev.dailies.clean-urls.plist.
+        .executableTarget(name: "DailiesCleanURLs", dependencies: ["DailiesBindings"]),
         .testTarget(name: "DailiesDesignTests", dependencies: ["DailiesDesign"]),
         .testTarget(name: "DailiesModelTests", dependencies: ["DailiesModel", "DailiesBindings"]),
     ],

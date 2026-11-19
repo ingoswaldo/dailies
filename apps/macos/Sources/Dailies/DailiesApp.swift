@@ -64,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     override init() {
         terminals = TerminalStore(model: model)
         super.init()
+        model.cleanUrlsSystem = MacCleanUrlsSystem()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
