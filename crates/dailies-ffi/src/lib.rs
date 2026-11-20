@@ -37,14 +37,16 @@ pub use records::{
     DiffLineKind, DiffLineView, DiffView, EditorOpenedView, EditorView, EndedView, EnvValueView,
     EnvValuesView, EnvironmentView, ErrorKind, EventView, FileKind, FileListingView, FindingView,
     HostError, HunkView, KeepCheckView, KeepChoices, KeepConflictView, KeepOutcomeView, KeptView,
-    KnownAppView, LeftView, LogLineView, LogSource, LossView, LossesView, MainCheckoutView,
-    MergePlace, NeedsInputView, NewAgent, OfferedOutcome, OverviewView, OwnedView, Port443View,
-    PreconditionKind, PreconditionView, ProcessState, ProcessView, ProjectChoices,
-    ProjectOverviewView, ProjectPreviewView, ProjectView, PromptArgumentView, PushView, PushedView,
-    QuitView, RebaseRequestView, ReminderCommandView, ReminderView, ResumeArgumentView,
-    RowStateView, SessionAgentView, SessionChoices, SessionOutcome, SessionPreviewView,
-    SessionRowView, SessionStatus, SessionView, SettingsView, SetupStepOutcome, SetupStepView,
-    SourcedStateView, SplitRowView, StagingState, StateSourceView, TerminalRunView, TrustOutcome,
+    KnownAppView, LandingMode, LeftView, LogLineView, LogSource, LossView, LossesView,
+    MainCheckoutView, MergePlace, NeedsInputView, NewAgent, NewPullRequest, OfferedOutcome,
+    OverviewView, OwnedView, Port443View, PreconditionKind, PreconditionView, ProcessState,
+    ProcessView, ProjectChoices, ProjectOverviewView, ProjectPreviewView, ProjectView,
+    PromptArgumentView, PullRequestProposalView, PullRequestState, PullRequestStatusView,
+    PullRequestView, PushView, PushedView, QuitView, RebaseRequestView, ReminderCommandView,
+    ReminderView, ResumeArgumentView, RowStateView, SessionAgentView, SessionChoices,
+    SessionOutcome, SessionPreviewView, SessionRowView, SessionStatus, SessionView, SettingsView,
+    SetupStepOutcome, SetupStepView, SourcedStateView, SplitRowView, StagingState, StateSourceView,
+    TerminalRunView, TrustOutcome,
 };
 pub use relay::run_clean_url_relay;
 pub use terminal_stream::{TerminalKind, TerminalListener, TerminalStream};
@@ -661,6 +663,26 @@ impl DailiesCore {
     /// with git's own output; Dailies never forces and never fetches.
     pub async fn push(&self, session: String) -> Result<PushedView, CoreError> {
         core_call!(self, |core| Ok(core.push(&session).await?.into()))
+    }
+
+    /// The pull request of the worktree session `session` (RV-5), read from the code host
+    /// of its branch's remote now, through `gh` or `glab`. In a merge project no code host
+    /// is asked.
+    pub async fn pull_request(&self, session: String) -> Result<PullRequestStatusView, CoreError> {
+        core_call!(self, |core| Ok(core.pull_request(&session).await?.into()))
+    }
+
+    /// Creates the pull request of the worktree session `session` (RV-5) against its base
+    /// branch, pushing its branch first when it needs to.
+    pub async fn create_pull_request(
+        &self,
+        session: String,
+        new: NewPullRequest,
+    ) -> Result<PullRequestStatusView, CoreError> {
+        core_call!(self, |core| Ok(core
+            .create_pull_request(&session, &new.into())
+            .await?
+            .into()))
     }
 
     /// Stops the worktree session `session` (SE-8): its agent, its processes and its session

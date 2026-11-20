@@ -3,7 +3,7 @@
 
 use dailies_core::{api, view_models};
 
-use super::{ActiveSingleView, OwnedView};
+use super::{ActiveSingleView, LandingMode, OwnedView, PullRequestView};
 
 /// Everything the Keep dialog needs, read without changing anything.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -28,6 +28,13 @@ pub struct KeepCheckView {
     pub squash_message: String,
     pub main_database: Option<String>,
     pub can_keep: bool,
+    /// In a `pull-request` project Keep merges nothing, and `blocked` lists every reason
+    /// it is refused, one per line.
+    pub landing: LandingMode,
+    pub pull_request: Option<PullRequestView>,
+    /// Why Dailies asks the user to confirm the branch was merged, when it can't ask the
+    /// code host; Keep needs `merged_confirmed` then.
+    pub confirm_merged: Option<String>,
 }
 
 impl From<view_models::KeepCheckView> for KeepCheckView {
@@ -51,6 +58,9 @@ impl From<view_models::KeepCheckView> for KeepCheckView {
             squash_message: view.squash_message,
             main_database: view.main_database,
             can_keep: view.can_keep,
+            landing: view.landing.into(),
+            pull_request: view.pull_request.map(Into::into),
+            confirm_merged: view.confirm_merged,
         }
     }
 }
@@ -150,6 +160,8 @@ pub struct KeepChoices {
     pub leave: Vec<String>,
     /// Skip the `before_delete` hooks, as when they failed and the user chose to go on.
     pub skip_before_delete: bool,
+    /// The user confirms the branch was merged on the code host, when Dailies can't ask it.
+    pub merged_confirmed: bool,
 }
 
 impl From<KeepChoices> for api::KeepChoices {
@@ -164,7 +176,7 @@ impl From<KeepChoices> for api::KeepChoices {
             } else {
                 api::BeforeDelete::Run
             },
-            merged_confirmed: false,
+            merged_confirmed: choices.merged_confirmed,
         }
     }
 }
@@ -206,6 +218,9 @@ pub struct KeptView {
     pub left_behind: Vec<OwnedView>,
     pub failed: Vec<LeftView>,
     pub reminder: ReminderView,
+    /// In a `pull-request` project, the pull request the branch was merged through; Keep
+    /// merged nothing.
+    pub pull_request: Option<PullRequestView>,
 }
 
 impl From<view_models::KeptView> for KeptView {
@@ -220,6 +235,7 @@ impl From<view_models::KeptView> for KeptView {
             left_behind: view.left_behind.into_iter().map(Into::into).collect(),
             failed: view.failed.into_iter().map(Into::into).collect(),
             reminder: view.reminder.into(),
+            pull_request: view.pull_request.map(Into::into),
         }
     }
 }
