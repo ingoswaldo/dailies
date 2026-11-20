@@ -407,23 +407,25 @@ fn loss_lines(loss: &LossView) -> Vec<String> {
         LossView::Branch {
             name,
             base_branch,
-            unmerged,
+            lost,
+            pushed,
         } => {
-            let (summary, commits) = match unmerged {
+            let (summary, commits) = match lost {
                 ListingView::Listed { items } if items.is_empty() => (
-                    format!("with no commits {base_branch} doesn't have"),
+                    format!("with no commits that aren't in {base_branch} or on a remote branch"),
                     items.as_slice(),
                 ),
                 ListingView::Listed { items } => (
                     format!(
-                        "with {} {base_branch} doesn't have:",
+                        "with {} that neither {base_branch} nor any remote branch has:",
                         counted(items.len(), "commit")
                     ),
                     items.as_slice(),
                 ),
                 ListingView::Unknown { problem } => (
                     format!(
-                        "with commits {base_branch} may not have, which Dailies can't list: {problem}"
+                        "with commits that may be in neither {base_branch} nor a remote branch, \
+                         which Dailies can't list: {problem}"
                     ),
                     [].as_slice(),
                 ),
@@ -435,6 +437,11 @@ fn loss_lines(loss: &LossView) -> Vec<String> {
                         .iter()
                         .map(|commit| format!("{DETAIL}  {} {}", commit.id, commit.subject)),
                 )
+                .chain(pushed.iter().map(|remote| {
+                    format!(
+                        "{DETAIL}{remote} stays on the remote, with its pull request if it has one"
+                    )
+                }))
                 .collect()
         }
         LossView::Unreadable { resource } => vec![

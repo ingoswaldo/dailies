@@ -300,7 +300,8 @@ enum PreviewData {
             ]))
 
     /// What cutting `session` loses: its session URL, its MySQL database, its worktree with
-    /// an uncommitted file, and its branch with a commit `main` doesn't have.
+    /// an uncommitted file, and its branch with a commit neither `main` nor a remote branch
+    /// has; the branch pushed to `origin` stays.
     static let cutLosses = LossesView(
         session: "shop/checkout-v2",
         losses: [
@@ -311,7 +312,8 @@ enum PreviewData {
                 uncommitted: .listed(items: ["app/Http/Controllers/CheckoutController.php"])),
             .branch(
                 name: "checkout-v2", baseBranch: "main",
-                unmerged: .listed(items: [CommitView(id: "a1b2c3d", subject: "Add the one-page checkout")])),
+                lost: .listed(items: [CommitView(id: "a1b2c3d", subject: "Add the one-page checkout")]),
+                pushed: ["origin/checkout-v2"]),
         ],
         keptBranch: nil)
 

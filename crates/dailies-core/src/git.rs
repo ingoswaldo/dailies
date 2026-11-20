@@ -14,7 +14,7 @@ use tracing::debug;
 
 use crate::host::env::HostEnv;
 
-pub(crate) use status::{uncommitted_files, unmerged_commits, unmerged_log};
+pub(crate) use status::{lost_commits, uncommitted_files, unmerged_log};
 
 /// The top-level folder of the work tree that contains `path`.
 pub(crate) async fn toplevel(host_env: &HostEnv, path: &Path) -> Result<PathBuf, GitError> {

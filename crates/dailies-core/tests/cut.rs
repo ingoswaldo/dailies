@@ -23,8 +23,8 @@ fn work(losses: &LossesView) -> (Vec<String>, Vec<String>) {
     let mut files = Vec::new();
     for loss in &losses.losses {
         match loss {
-            LossView::Branch { unmerged, .. } => {
-                subjects.extend(listed(unmerged).iter().map(|commit| commit.subject.clone()));
+            LossView::Branch { lost, .. } => {
+                subjects.extend(listed(lost).iter().map(|commit| commit.subject.clone()));
             }
             LossView::Worktree { uncommitted, .. } => {
                 files.extend(listed(uncommitted).iter().cloned());

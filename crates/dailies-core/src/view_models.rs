@@ -1143,11 +1143,15 @@ pub enum LossView {
         path: PathBuf,
         uncommitted: ListingView<String>,
     },
-    /// The branch is deleted, with these commits that its base branch doesn't have.
+    /// The branch is deleted, with these commits that neither its base branch nor any
+    /// remote branch has. The remote branches in `pushed` (`origin/feat-x`) stay on the
+    /// remote, with any pull request.
     Branch {
         name: String,
         base_branch: String,
-        unmerged: ListingView<CommitView>,
+        lost: ListingView<CommitView>,
+        #[serde(default)]
+        pushed: Vec<String>,
     },
     /// An ownership record Dailies can't read; the cut tries to remove it all the same.
     Unreadable { resource: OwnedView },
@@ -1203,7 +1207,7 @@ impl DatabaseEngine {
     }
 }
 
-/// A commit on a session's branch.
+/// A commit on a session's branch that a cut loses.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommitView {
     /// The abbreviated hash.
@@ -1241,11 +1245,13 @@ impl From<Loss> for LossView {
             Loss::Branch {
                 name,
                 base_branch,
-                unmerged,
+                lost,
+                pushed,
             } => Self::Branch {
                 name,
                 base_branch,
-                unmerged: unmerged.into(),
+                lost: lost.into(),
+                pushed,
             },
             Loss::Unreadable(resource) => Self::Unreadable {
                 resource: OwnedView::from(&resource),

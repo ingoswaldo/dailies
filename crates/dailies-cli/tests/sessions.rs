@@ -259,7 +259,10 @@ fn cut_asks_with_the_unmerged_commit_subjects_and_the_uncommitted_file_paths() {
 
     assert!(!declined.status.success());
     let asked = stderr(&declined);
-    assert!(asked.contains("1 commit main doesn't have"), "{asked}");
+    assert!(
+        asked.contains("1 commit that neither main nor any remote branch has"),
+        "{asked}"
+    );
     assert!(asked.contains(" add the cart\n"), "{asked}");
     assert!(asked.contains("uncommitted changes to 2 files"), "{asked}");
     assert!(asked.contains("    README.md\n"), "{asked}");

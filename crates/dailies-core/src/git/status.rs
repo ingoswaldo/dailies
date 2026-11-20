@@ -7,15 +7,16 @@ use dailies_domain::policies::destructive::Commit;
 use super::changes::{LoggedCommit, log};
 use super::{GitError, HostEnv, branch_exists, git_untrimmed};
 
-/// The commits on `branch` that `base` doesn't have, newest first. When `base` no longer
-/// exists, the commits no other local branch has.
-pub(crate) async fn unmerged_commits(
+/// The commits on `branch` that a cut loses, newest first: those `base` doesn't have, or
+/// no other local branch when `base` no longer exists, that no remote-tracking branch has
+/// either, as the last fetch left them.
+pub(crate) async fn lost_commits(
     host_env: &HostEnv,
     repo: &Path,
     branch: &str,
     base: &str,
 ) -> Result<Vec<Commit>, GitError> {
-    Ok(unmerged_log(host_env, repo, branch, base)
+    Ok(log_not_in(host_env, repo, branch, base, &["--remotes"])
         .await?
         .into_iter()
         .map(|commit| Commit {
@@ -33,20 +34,30 @@ pub(crate) async fn unmerged_log(
     branch: &str,
     base: &str,
 ) -> Result<Vec<LoggedCommit>, GitError> {
+    log_not_in(host_env, repo, branch, base, &[]).await
+}
+
+/// The commits on `branch` that `base` doesn't have, or no other local branch when `base`
+/// no longer exists, nor any of the refs `also` names, such as `--remotes`.
+async fn log_not_in(
+    host_env: &HostEnv,
+    repo: &Path,
+    branch: &str,
+    base: &str,
+    also: &[&str],
+) -> Result<Vec<LoggedCommit>, GitError> {
     let branch_ref = format!("refs/heads/{branch}");
+    let base_ref = format!("refs/heads/{base}");
+    // Relative to refs/heads, as --branches wants it; a branch name has no glob characters.
+    let others = format!("--exclude={branch}");
+    let mut range = vec![branch_ref.as_str(), "--not"];
     if branch_exists(host_env, repo, base).await? {
-        let range = format!("refs/heads/{base}..{branch_ref}");
-        log(host_env, repo, &[range.as_str()]).await
+        range.push(base_ref.as_str());
     } else {
-        // Relative to refs/heads, as --branches wants it; a branch name has no glob characters.
-        let others = format!("--exclude={branch}");
-        log(
-            host_env,
-            repo,
-            &[branch_ref.as_str(), "--not", others.as_str(), "--branches"],
-        )
-        .await
+        range.extend([others.as_str(), "--branches"]);
     }
+    range.extend(also);
+    log(host_env, repo, &range).await
 }
 
 /// The files in the worktree at `worktree` whose changes aren't committed, staged or not,

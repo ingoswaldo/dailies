@@ -1,6 +1,6 @@
 //! Pushing a session's branch (RV-8) through the core's API, against bare remotes: which
 //! remote it goes to, the upstream it sets, what the changes view says is left to push, a
-//! push the remote rejects, and Commit & push.
+//! push the remote rejects, Commit & push, and what Cut then counts as lost (SE-8).
 
 #![allow(
     clippy::unwrap_used,
@@ -13,7 +13,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use dailies_core::api::{ErrorKind, NewAgent, ProjectChoices, SessionChoices};
-use dailies_core::view_models::{ChangesKindView, PromptArgumentView, PushView};
+use dailies_core::view_models::{
+    ChangesKindView, ListingView, LossView, LossesView, PromptArgumentView, PushView,
+};
 use support::{TestHost, commit_all, git, remote_with};
 
 /// A host with the project `shop`, whose main checkout has the remotes `remotes`, all
@@ -368,3 +370,64 @@ async fn a_push_that_fails_after_commit_and_push_committed_says_the_commit_went_
     host.host.shutdown().await;
 }
 
+/// The subjects of the commits cutting the session loses with its branch, and the remote
+/// branches that stay.
+fn branch_loss(losses: &LossesView) -> (Vec<String>, Vec<String>) {
+    let branch = losses.losses.iter().find_map(|loss| match loss {
+        LossView::Branch { lost, pushed, .. } => Some((lost, pushed)),
+        _ => None,
+    });
+    let Some((ListingView::Listed { items }, pushed)) = branch else {
+        panic!("no branch listed with its commits: {losses:?}");
+    };
+    (
+        items.iter().map(|commit| commit.subject.clone()).collect(),
+        pushed.clone(),
+    )
+}
+
+#[tokio::test]
+async fn cutting_a_session_whose_commits_were_all_pushed_loses_none_and_says_the_remote_branch_stays()
+ {
+    let (host, _worktree, _) = session(&["origin"]).await;
+    host.core().push("shop/feat-x").await.unwrap();
+
+    let losses = host.core().cut_losses("shop/feat-x").await.unwrap();
+
+    assert_eq!(
+        branch_loss(&losses),
+        (Vec::new(), vec!["origin/feat-x".to_owned()])
+    );
+    host.host.shutdown().await;
+}
+
+#[tokio::test]
+async fn cut_loses_only_the_commits_on_no_remote_branch() {
+    let (host, worktree, _) = session(&["origin"]).await;
+    host.core().push("shop/feat-x").await.unwrap();
+    commit_file(&worktree, "checkout.txt", "add the checkout");
+
+    let losses = host.core().cut_losses("shop/feat-x").await.unwrap();
+
+    assert_eq!(
+        branch_loss(&losses),
+        (
+            vec!["add the checkout".to_owned()],
+            vec!["origin/feat-x".to_owned()]
+        )
+    );
+    host.host.shutdown().await;
+}
+
+#[tokio::test]
+async fn cut_loses_the_commits_neither_the_base_branch_nor_a_remote_has() {
+    let (host, _worktree, _) = session(&[]).await;
+
+    let losses = host.core().cut_losses("shop/feat-x").await.unwrap();
+
+    assert_eq!(
+        branch_loss(&losses),
+        (vec!["add the cart".to_owned()], Vec::new())
+    );
+    host.host.shutdown().await;
+}

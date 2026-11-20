@@ -16,7 +16,8 @@ pub fn removal_order(owned: &[OwnedResource]) -> impl Iterator<Item = &OwnedReso
     owned.iter().rev()
 }
 
-/// A commit on a session's branch that its base branch doesn't have.
+/// A commit on a session's branch that a cut loses: neither its base branch nor any remote
+/// branch has it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Commit {
     /// The commit's abbreviated hash.
@@ -43,8 +44,12 @@ impl<T> Default for Listing<T> {
 #[derive(Debug, Clone, Copy)]
 pub struct SessionWork<'a> {
     pub base_branch: &'a str,
-    /// The branch's commits that the base branch doesn't have, newest first.
-    pub unmerged: &'a Listing<Commit>,
+    /// The branch's commits that neither the base branch nor any remote branch has, as the
+    /// last fetch left them, newest first.
+    pub lost: &'a Listing<Commit>,
+    /// The remote branches the session's branch was pushed to, such as `origin/feat-x`: a
+    /// cut leaves them, and any pull request, on the remote.
+    pub pushed: &'a [String],
     /// The worktree's files with changes that aren't committed, untracked ones included and
     /// ignored ones left out, relative to the worktree.
     pub uncommitted: &'a Listing<String>,
@@ -62,11 +67,13 @@ pub enum Loss {
         path: PathBuf,
         uncommitted: Listing<String>,
     },
-    /// The branch is deleted, with the commits on it that its base branch doesn't have.
+    /// The branch is deleted, with the commits on it that neither its base branch nor any
+    /// remote branch has. The remote branches it was pushed to stay.
     Branch {
         name: String,
         base_branch: String,
-        unmerged: Listing<Commit>,
+        lost: Listing<Commit>,
+        pushed: Vec<String>,
     },
     /// An ownership record Dailies can't read; the cut tries to remove it all the same.
     Unreadable(OwnedResource),
@@ -91,7 +98,8 @@ pub fn losses(owned: &[OwnedResource], work: &SessionWork<'_>, proxy_port: u16) 
             ResourceKind::Branch => Loss::Branch {
                 name: resource.name.clone(),
                 base_branch: work.base_branch.to_owned(),
-                unmerged: work.unmerged.clone(),
+                lost: work.lost.clone(),
+                pushed: work.pushed.to_vec(),
             },
         })
         .collect()
@@ -170,7 +178,8 @@ mod tests {
         ];
         let work = SessionWork {
             base_branch: "main",
-            unmerged: &Listing::default(),
+            lost: &Listing::default(),
+            pushed: &[],
             uncommitted: &Listing::default(),
         };
 
@@ -190,26 +199,29 @@ mod tests {
                 Loss::Branch {
                     name: "feat-x".to_owned(),
                     base_branch: "main".to_owned(),
-                    unmerged: Listing::default(),
+                    lost: Listing::default(),
+                    pushed: Vec::new(),
                 },
             ]
         );
     }
 
     #[test]
-    fn the_branch_loses_its_unmerged_commits_and_the_worktree_its_uncommitted_files_known_or_not() {
+    fn the_branch_loses_its_unpushed_commits_and_the_worktree_its_uncommitted_files_known_or_not() {
         let records = [
             owned(ResourceKind::Branch, "feat-x"),
             owned(ResourceKind::Worktree, WORKTREE),
         ];
-        let unmerged = Listing::Listed(vec![Commit {
+        let lost = Listing::Listed(vec![Commit {
             id: "1a2b3c4".to_owned(),
             subject: "add the cart".to_owned(),
         }]);
         let uncommitted = Listing::Unknown("its .git file is missing".to_owned());
+        let pushed = vec!["origin/feat-x".to_owned()];
         let work = SessionWork {
             base_branch: "develop",
-            unmerged: &unmerged,
+            lost: &lost,
+            pushed: &pushed,
             uncommitted: &uncommitted,
         };
 
@@ -225,7 +237,8 @@ mod tests {
                 Loss::Branch {
                     name: "feat-x".to_owned(),
                     base_branch: "develop".to_owned(),
-                    unmerged: unmerged.clone(),
+                    lost: lost.clone(),
+                    pushed: pushed.clone(),
                 },
             ]
         );
@@ -237,7 +250,8 @@ mod tests {
         let uncommitted = Listing::Listed(vec!["notes.txt".to_owned()]);
         let work = SessionWork {
             base_branch: "main",
-            unmerged: &Listing::default(),
+            lost: &Listing::default(),
+            pushed: &[],
             uncommitted: &uncommitted,
         };
 
@@ -248,7 +262,8 @@ mod tests {
             [Loss::Branch {
                 name: "feat-x".to_owned(),
                 base_branch: "main".to_owned(),
-                unmerged: Listing::default(),
+                lost: Listing::default(),
+                pushed: Vec::new(),
             }]
         );
         assert_eq!(super::losses(&[], &work, 7443), []);
@@ -262,7 +277,8 @@ mod tests {
         ];
         let work = SessionWork {
             base_branch: "main",
-            unmerged: &Listing::default(),
+            lost: &Listing::default(),
+            pushed: &[],
             uncommitted: &Listing::default(),
         };
 
