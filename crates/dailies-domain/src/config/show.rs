@@ -13,6 +13,7 @@ use super::schema::{BaseBranch, DependencyPair};
 use crate::checkout_path::CheckoutPath;
 use crate::database::DatabaseMode;
 use crate::environment::{ProcessName, ProcessSourceKind};
+use crate::pull_request::LandingMode;
 use crate::session::SessionMode;
 
 /// What a config that sets nothing shows.
@@ -48,6 +49,7 @@ impl Config {
             stack,
             default_mode,
             base_branch,
+            landing,
             copy: CopyConfig { files, link },
             env: EnvConfig { file, set },
             database:
@@ -85,6 +87,7 @@ impl Config {
             };
             root.line(text, Some(base.origin));
         }
+        root.value("landing", landing.as_ref());
 
         let mut copy = Section::new(Some("[copy]"));
         copy.paths("files", files);
@@ -284,6 +287,12 @@ impl ToToml for Stack {
 }
 
 impl ToToml for SessionMode {
+    fn to_toml(&self) -> String {
+        string(self.as_str())
+    }
+}
+
+impl ToToml for LandingMode {
     fn to_toml(&self) -> String {
         string(self.as_str())
     }
