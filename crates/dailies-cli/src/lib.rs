@@ -59,6 +59,14 @@ enum Command {
     /// checkout, on its current branch.
     #[command(subcommand)]
     Changes(ChangesCommand),
+    /// Push a session's branch: a worktree session's branch, or the main checkout's current
+    /// branch for a single session. It goes to the branch's upstream remote, else the only
+    /// remote, else origin, and a branch without an upstream gets one. Dailies never forces
+    /// and never fetches: a push the remote rejects prints git's own output.
+    Push {
+        /// The session, as <project>/<slug>.
+        session: String,
+    },
     /// Print the output of a session's processes, each line after its process's name. Dailies
     /// keeps the last 2,000 lines of each process while its session runs; its own notes about
     /// a process (it crashed, started again or stopped) start with [dailies].
@@ -581,6 +589,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
         }
         Command::Env(command) => env(command),
         Command::Changes(command) => changes(command),
+        Command::Push { session } => commands::changes::push(&session),
         Command::Agent(AgentCommand::List) => commands::agent::list(),
         Command::Agent(AgentCommand::Add {
             name,

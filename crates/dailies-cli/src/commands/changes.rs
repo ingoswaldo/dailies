@@ -1,5 +1,6 @@
 //! `dailies changes …` (RV-1, RV-2): a session's uncommitted changes or branch changes as
-//! the Changes tab shows them, one file's diff, and staging, discarding and committing.
+//! the Changes tab shows them, one file's diff, and staging, discarding and committing; and
+//! `dailies push` (RV-8).
 
 use anyhow::bail;
 use dailies_core::view_models::{
@@ -85,6 +86,22 @@ pub(crate) fn commit(reference: &str, message: &str) -> anyhow::Result<()> {
         "Committed {} in {}",
         committed.commit, committed.session
     ))?;
+    Ok(())
+}
+
+/// `dailies push <project>/<slug>`: what went where, and the upstream it set.
+pub(crate) fn push(reference: &str) -> anyhow::Result<()> {
+    let pushed = super::client()?.push(reference)?;
+    let to = format!("{}/{}", pushed.remote, pushed.remote_branch);
+    let commits = match pushed.commits {
+        0 => String::new(),
+        1 => "1 commit of ".to_owned(),
+        count => format!("{count} commits of "),
+    };
+    output::line(&format!("Pushed {commits}{} to {to}", pushed.branch))?;
+    if pushed.set_upstream {
+        output::line(&format!("{} now tracks {to}", pushed.branch))?;
+    }
     Ok(())
 }
 
