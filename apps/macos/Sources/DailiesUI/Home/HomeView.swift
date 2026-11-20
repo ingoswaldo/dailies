@@ -4,9 +4,8 @@ import DailiesModel
 import SwiftUI
 
 /// Home (prototype screen 01): the sessions needing input, then one card per project with
-/// its main checkout and its sessions.
-///
-/// The open-in-browser buttons on the rows come with #67.
+/// its main checkout and its sessions. A row with a session URL or a main checkout URL has
+/// the open-in-browser icon.
 struct HomeView: View {
     let model: HostModel
     let overview: OverviewView
@@ -31,7 +30,7 @@ struct HomeView: View {
                     ) {
                         ForEach(overview.projects, id: \.name) { project in
                             ProjectCard(
-                                project: project,
+                                model: model, project: project,
                                 select: { model.selection = .session($0) },
                                 newSession: { model.openNewSession(project: project.name) })
                         }
@@ -132,6 +131,7 @@ private struct EmptyHome: View {
 }
 
 private struct ProjectCard: View {
+    let model: HostModel
     let project: ProjectOverviewView
     let select: (String) -> Void
     let newSession: () -> Void
@@ -141,10 +141,16 @@ private struct ProjectCard: View {
             ProjectCardHeader(name: project.name, path: project.mainCheckout.path)
             ProjectChips(project: project)
             Hairline()
-            MainCheckoutCardRow(mainCheckout: project.mainCheckout)
+            MainCheckoutCardRow(mainCheckout: project.mainCheckout) {
+                await model.openMainCheckout(project: project.name)
+            }
             Hairline(.lineRow)
             ForEach(project.sessions, id: \.session) { session in
-                SessionCardRow(session: session) { select(session.session) }
+                SessionCardRow(session: session) {
+                    select(session.session)
+                } open: {
+                    await model.openInBrowser(session: session.session)
+                }
                 Hairline(.lineRow)
             }
             if project.sessions.isEmpty {
@@ -212,15 +218,17 @@ private struct ProjectChips: View {
 }
 
 extension View {
-    /// A card row's padding: 10pt above and below, 18pt before, 12pt after, where the open
-    /// button goes with #67.
+    /// A card row's padding: 10pt above and below, 18pt before, 12pt after the open button.
     fileprivate func cardRowPadding() -> some View {
         padding(.top, 10).padding(.bottom, 10).padding(.leading, 18).padding(.trailing, 12)
     }
 }
 
+/// Not selectable: Dailies doesn't run the main checkout. Opens its main checkout URL, when
+/// the project has one.
 private struct MainCheckoutCardRow: View {
     let mainCheckout: MainCheckoutView
+    let open: () async -> Void
 
     var body: some View {
         HStack(spacing: 12) {
@@ -254,19 +262,34 @@ private struct MainCheckoutCardRow: View {
                 .font(.system(size: 12))
                 .foregroundStyle(Color(.textFaint))
                 .fixedSize()
+            if let url = mainCheckout.url {
+                OpenInBrowserButton(url: url, open: open)
+            }
         }
         .frame(minHeight: 36)
         .cardRowPadding()
         .background(Color(.surfaceRowPinned))
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 }
 
+/// A session's row, with its open-in-browser icon when it has a session URL.
 private struct SessionCardRow: View {
     let session: SessionRowView
     let select: () -> Void
+    let open: () async -> Void
 
     var body: some View {
+        HStack(spacing: 12) {
+            row
+            if let url = session.url {
+                OpenInBrowserButton(url: url, open: open)
+            }
+        }
+        .cardRowPadding()
+    }
+
+    private var row: some View {
         Button(action: select) {
             HStack(spacing: 12) {
                 StateDot(colour: session.state.colour)
@@ -293,7 +316,6 @@ private struct SessionCardRow: View {
                     .fixedSize()
             }
             .frame(minHeight: 36)
-            .cardRowPadding()
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

@@ -225,21 +225,6 @@ private struct CertificatePart: View {
     }
 }
 
-/// What the core or the system said went wrong, in an error box.
-private struct ProblemBox: View {
-    let text: String
-
-    var body: some View {
-        Text(text)
-            .font(.system(size: 13))
-            .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .box(.error)
-    }
-}
-
 #Preview("Domains & HTTPS, clean URLs off") {
     DomainsSection(model: PreviewData.model(domains: .loaded(PreviewData.domains(cleanUrlsOn: false))))
         .padding(24)

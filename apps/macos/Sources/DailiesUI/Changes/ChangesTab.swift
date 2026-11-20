@@ -88,6 +88,9 @@ struct ChangesTab: View {
                     file: changes.files.first { $0.path == selected },
                     shown: shown?.diff.file.path == selected ? shown : nil,
                     layout: layout, problem: diffProblem,
+                    openInEditor: { file in
+                        Task { await model.openInEditor(session.reference, path: file.path) }
+                    },
                     discard: changes.view == .uncommitted ? { discarding = changes.files.first { $0.path == selected } } : nil)
             }
             .padding(EdgeInsets(top: 14, leading: 24, bottom: 16, trailing: 24))
@@ -215,7 +218,7 @@ struct ChangesTab: View {
             .frame(width: 340)
             DiffPane(
                 file: PreviewData.diff.file, shown: ShownDiff(PreviewData.diff), layout: layout, problem: nil,
-                discard: nil)
+                openInEditor: { _ in }, discard: nil)
         }
         .padding(24)
     }
