@@ -9,7 +9,9 @@ mod output;
 use std::path::PathBuf;
 
 use clap::{Args, CommandFactory, Parser, Subcommand};
-use dailies_core::api::{AgentEdit, KeepChoices, NewAgent, ProjectChoices, SessionChoices};
+use dailies_core::api::{
+    AgentEdit, KeepChoices, NewAgent, NewPullRequest, ProjectChoices, SessionChoices,
+};
 use dailies_core::host::DEFAULT_HTTP_PORT;
 use dailies_core::view_models::{PromptArgumentView, ResumeArgumentView};
 
@@ -67,6 +69,13 @@ enum Command {
         /// The session, as <project>/<slug>.
         session: String,
     },
+    /// Show a worktree session's pull request, or create one, in a project whose
+    /// .dailies.toml sets landing = "pull-request". Dailies asks the code host of the
+    /// branch's remote through gh (GitHub) or glab (GitLab), whichever is logged in to it;
+    /// without either, it only pushes. A pull request the agent or you opened is shown too.
+    /// --create, --title, --body or --draft create one against the session's base branch,
+    /// pushing the branch first when it needs to.
+    Pr(PullRequestArgs),
     /// Print the output of a session's processes, each line after its process's name. Dailies
     /// keeps the last 2,000 lines of each process while its session runs; its own notes about
     /// a process (it crashed, started again or stopped) start with [dailies].
@@ -207,6 +216,26 @@ enum ConfigCommand {
     },
 }
 
+// `dailies pr`'s arguments; its help is the Pr variant's.
+#[derive(Debug, Args)]
+struct PullRequestArgs {
+    /// The session, as <project>/<slug>.
+    session: String,
+    /// Create the pull request, with the proposed title and body unless given.
+    #[arg(long)]
+    create: bool,
+    /// The new pull request's title. By default, the only commit's subject, else the
+    /// branch name.
+    #[arg(long, value_name = "TEXT")]
+    title: Option<String>,
+    /// The new pull request's body. By default, the subject of each commit.
+    #[arg(long, value_name = "TEXT")]
+    body: Option<String>,
+    /// Create it as a draft.
+    #[arg(long)]
+    draft: bool,
+}
+
 // `dailies session keep`'s arguments; its help is the Keep variant's.
 #[derive(Debug, Args)]
 struct KeepSession {
@@ -237,6 +266,10 @@ struct KeepSession {
         value_parser = ["database", "worktree", "branch"]
     )]
     leave: Vec<String>,
+    /// In a pull-request project whose code host Dailies can't ask (no gh or glab logged
+    /// in, or the code host can't be reached): confirm the branch was merged there.
+    #[arg(long)]
+    merged: bool,
     /// Don't ask for confirmation, and clean up even when a `before_delete` hook fails.
     #[arg(long)]
     yes: bool,
@@ -331,7 +364,9 @@ enum SessionCommand {
     /// when that has the base branch checked out, is clean and has no active single
     /// session, and without a checkout when nothing has the base branch checked out.
     /// Dailies never switches, stashes or resets the main checkout. On a conflict nothing
-    /// changes.
+    /// changes. In a project whose .dailies.toml sets landing = "pull-request", Keep
+    /// merges nothing: it goes ahead once the session's pull request is merged on the code
+    /// host, and refuses while the session has uncommitted or unpushed work.
     Keep(KeepSession),
     /// Run a session's `before_delete` hooks, then stop its processes and remove its route,
     /// session database, worktree and branch, without merging. Only what Dailies created is
@@ -653,6 +688,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Env(command) => env(command),
         Command::Changes(command) => changes(command),
         Command::Push { session } => commands::changes::push(&session),
+        Command::Pr(args) => pull_request(args),
         Command::Agent(command) => agent(command),
         Command::Logs {
             session,
@@ -679,9 +715,23 @@ fn keep_session(keep: KeepSession) -> anyhow::Result<()> {
         message: keep.message,
         commit_message: keep.commit_message,
         leave: keep.leave,
+        merged_confirmed: keep.merged,
         ..KeepChoices::default()
     };
     commands::session::keep(&keep.session, choices, keep.yes)
+}
+
+/// `dailies pr …`.
+fn pull_request(args: PullRequestArgs) -> anyhow::Result<()> {
+    if !(args.create || args.draft || args.title.is_some() || args.body.is_some()) {
+        return commands::pull_request::show(&args.session);
+    }
+    let new = NewPullRequest {
+        title: args.title,
+        body: args.body,
+        draft: args.draft,
+    };
+    commands::pull_request::create(&args.session, &new)
 }
 
 /// `dailies settings …`.

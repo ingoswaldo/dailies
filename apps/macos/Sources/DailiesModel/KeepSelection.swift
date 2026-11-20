@@ -8,6 +8,13 @@ public struct KeepRequest: Identifiable, Equatable, Sendable {
     public let session: String
 }
 
+/// The Create pull request dialog, open for `session`.
+public struct PullRequestRequest: Identifiable, Equatable, Sendable {
+    public let id = UUID()
+    /// `<project>/<slug>`.
+    public let session: String
+}
+
 /// The clean-up items ticked in the Keep dialog. Which item needs which comes from the core
 /// (each item's `requires`); this only follows it: ticking an item ticks what it requires,
 /// unticking one unticks what requires it, and a required item never changes.

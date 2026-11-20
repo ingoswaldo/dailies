@@ -22,7 +22,8 @@ use tracing::debug;
 
 use crate::DailiesHome;
 use crate::api::{
-    AgentEdit, ApiError, BeforeDelete, KeepChoices, NewAgent, ProjectChoices, SessionChoices,
+    AgentEdit, ApiError, BeforeDelete, KeepChoices, NewAgent, NewPullRequest, ProjectChoices,
+    SessionChoices,
 };
 use crate::host::lock::HostInfo;
 use crate::proxy::auth::Token;
@@ -35,8 +36,8 @@ use crate::view_models::{
     ActiveSingleView, AddedProjectView, AgentView, BrowserOpenedView, BrowserView, ChangesKindView,
     ChangesView, CommittedView, ConfigView, CutView, DiffView, EditorOpenedView, EditorView,
     EndedView, EnvironmentView, KeepCheckView, KeepOutcomeView, LogsView, LossesView, OverviewView,
-    ProjectPreviewView, ProjectView, PushedView, QuitView, RebaseRequestView, SessionPreviewView,
-    SessionView, SettingsView, TrustView,
+    ProjectPreviewView, ProjectView, PullRequestStatusView, PushedView, QuitView,
+    RebaseRequestView, SessionPreviewView, SessionView, SettingsView, TrustView,
 };
 
 /// `path` made absolute against this process's current directory, not the host's.
@@ -344,6 +345,23 @@ impl ControlClient {
     ) -> Result<KeepOutcomeView, ClientError> {
         let path = format!("{}/keep", session_path(reference)?);
         self.call(Method::POST, &path, Some(choices))
+    }
+
+    /// The pull request of the worktree session `reference` names (RV-5), read from its
+    /// code host now.
+    pub fn pull_request(&self, reference: &str) -> Result<PullRequestStatusView, ClientError> {
+        let path = format!("{}/pull-request", session_path(reference)?);
+        self.call(Method::GET, &path, None::<&()>)
+    }
+
+    /// Creates the pull request of the worktree session `reference` names (RV-5).
+    pub fn create_pull_request(
+        &self,
+        reference: &str,
+        new: &NewPullRequest,
+    ) -> Result<PullRequestStatusView, ClientError> {
+        let path = format!("{}/pull-request", session_path(reference)?);
+        self.call(Method::POST, &path, Some(new))
     }
 
     /// Asks the agent of the session `reference` (`<project>/<slug>`) names to rebase onto

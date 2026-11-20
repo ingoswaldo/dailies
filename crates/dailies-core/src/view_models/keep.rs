@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use dailies_domain::policies::keep::{CleanupItem, MergePlace, Precondition, ReminderCommand};
 use serde::{Deserialize, Serialize};
 
-use super::{ActiveSingleView, LeftView, OwnedView};
+use super::{ActiveSingleView, LandingModeView, LeftView, OwnedView, PullRequestView};
 
 /// Everything the Keep dialog needs to keep a worktree session, read without changing
 /// anything.
@@ -46,6 +46,18 @@ pub struct KeepCheckView {
     pub main_database: Option<String>,
     /// Nothing blocks Keep and every precondition passes.
     pub can_keep: bool,
+    /// In a `pull-request` project Keep merges nothing: `place`, `preconditions` and the
+    /// squash message don't apply, and `blocked` lists every reason Keep is refused.
+    #[serde(default)]
+    pub landing: LandingModeView,
+    /// The session's pull request, in a `pull-request` project, as the code host said just
+    /// now.
+    #[serde(default)]
+    pub pull_request: Option<PullRequestView>,
+    /// In a `pull-request` project whose code host can't be asked, why Dailies asks the
+    /// user to confirm the branch was merged; Keep needs that confirmation.
+    #[serde(default)]
+    pub confirm_merged: Option<String>,
 }
 
 /// Where Keep merges.
@@ -197,6 +209,10 @@ pub struct KeptView {
     /// stays, broken and merged, and keeping it again retries these.
     pub failed: Vec<LeftView>,
     pub reminder: ReminderView,
+    /// In a `pull-request` project, the pull request the branch was merged through, as its
+    /// code host last said; Keep merged nothing, whatever `strategy` says.
+    #[serde(default)]
+    pub pull_request: Option<PullRequestView>,
 }
 
 /// What the main checkout may need after Keep. Dailies runs none of it (ADR-0004).

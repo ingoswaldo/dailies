@@ -25,8 +25,8 @@ use tracing::{debug, warn};
 
 use super::auth::{self, Token};
 use crate::api::{
-    AgentEdit, ApiError, BeforeDelete, Core, ErrorKind, KeepChoices, NewAgent, ProjectChoices,
-    SessionChoices,
+    AgentEdit, ApiError, BeforeDelete, Core, ErrorKind, KeepChoices, NewAgent, NewPullRequest,
+    ProjectChoices, SessionChoices,
 };
 use crate::view_models::{ChangesKindView, UnknownChangesKind};
 
@@ -129,7 +129,8 @@ pub(crate) const SINGLE_SESSIONS: &str = "/v1/single-sessions";
 /// database's connection URL; `POST …/end` ends a single session; `GET …/changes` shows its
 /// changes, `POST …/changes/diff` one file's diff, `POST …/changes/stage`, `…/unstage`,
 /// `…/discard` and `…/commit` act on its uncommitted changes, and `POST …/changes/push`
-/// pushes its branch.
+/// pushes its branch; `GET …/pull-request` reads its pull request from the code host and
+/// `POST …/pull-request` creates one.
 pub(crate) fn session_path(project: &str, slug: &str) -> String {
     format!("{SESSIONS}/{project}/{slug}")
 }
@@ -382,23 +383,9 @@ async fn handle(request: Request<Incoming>, token: &Token, core: &Core) -> Respo
             agents(method, key.first().copied(), body, core).await
         }
         (method, ["v1", "settings", rest @ ..]) => settings(method, rest, body, core).await,
-        (&Method::POST, ["v1", "editor"]) => match read_json::<OpenInEditor>(body).await {
-            Ok(open) => reply(
-                StatusCode::OK,
-                core.open_in_editor(&open.target, open.path.as_deref())
-                    .await,
-            ),
-            Err(failure) => error(&failure),
-        },
+        (&Method::POST, ["v1", "editor"]) => open_in_editor(body, core).await,
         (&Method::GET, ["v1", "sessions"]) => reply(StatusCode::OK, core.sessions().await),
-        (&Method::POST, ["v1", "sessions"]) => match read_json::<CreateSession>(body).await {
-            Ok(create) => reply(
-                StatusCode::CREATED,
-                core.create_session(&create.project, &create.branch, &create.choices)
-                    .await,
-            ),
-            Err(failure) => error(&failure),
-        },
+        (&Method::POST, ["v1", "sessions"]) => create_session(body, core).await,
         (&Method::POST, ["v1", "sessions", "preview"]) => preview_session(body, core).await,
         (&Method::POST, ["v1", "single-sessions"]) => create_single_session(body, core).await,
         (&Method::POST, ["v1", "sessions", project, slug, "end"]) => reply(
@@ -432,6 +419,9 @@ async fn handle(request: Request<Incoming>, token: &Token, core: &Core) -> Respo
                 ),
                 Err(failure) => error(&failure),
             }
+        }
+        (method, ["v1", "sessions", project, slug, "pull-request"]) => {
+            pull_request(method, &format!("{project}/{slug}"), body, core).await
         }
         (&Method::POST, ["v1", "sessions", project, slug, "changes", action]) => {
             changes_action(action, &format!("{project}/{slug}"), body, core).await
@@ -486,6 +476,30 @@ async fn session_outcome(
         _ => error(&ApiError::not_found(format!(
             "the control endpoint has no {method} {outcome} for {reference}"
         ))),
+    }
+}
+
+/// `POST /v1/editor`.
+async fn open_in_editor(body: Incoming, core: &Core) -> Response<Full<Bytes>> {
+    match read_json::<OpenInEditor>(body).await {
+        Ok(open) => reply(
+            StatusCode::OK,
+            core.open_in_editor(&open.target, open.path.as_deref())
+                .await,
+        ),
+        Err(failure) => error(&failure),
+    }
+}
+
+/// `POST /v1/sessions`.
+async fn create_session(body: Incoming, core: &Core) -> Response<Full<Bytes>> {
+    match read_json::<CreateSession>(body).await {
+        Ok(create) => reply(
+            StatusCode::CREATED,
+            core.create_session(&create.project, &create.branch, &create.choices)
+                .await,
+        ),
+        Err(failure) => error(&failure),
     }
 }
 
@@ -584,6 +598,29 @@ async fn session_action(
         ))),
     };
     reply(StatusCode::OK, result)
+}
+
+/// `GET /v1/sessions/<project>/<slug>/pull-request` reads the session's pull request from
+/// its code host; `POST` creates one.
+async fn pull_request(
+    method: &Method,
+    reference: &str,
+    body: Incoming,
+    core: &Core,
+) -> Response<Full<Bytes>> {
+    match *method {
+        Method::GET => reply(StatusCode::OK, core.pull_request(reference).await),
+        Method::POST => match read_json::<NewPullRequest>(body).await {
+            Ok(new) => reply(
+                StatusCode::OK,
+                core.create_pull_request(reference, &new).await,
+            ),
+            Err(failure) => error(&failure),
+        },
+        _ => error(&ApiError::not_found(format!(
+            "the control endpoint has no {method} {SESSIONS}/{reference}/pull-request"
+        ))),
+    }
 }
 
 /// `POST /v1/sessions/<project>/<slug>/changes/<action>`: a file's diff, the actions on

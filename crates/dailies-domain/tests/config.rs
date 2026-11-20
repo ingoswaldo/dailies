@@ -808,3 +808,40 @@ fn without_a_stack_there_are_no_fallback_processes() {
 
     assert_eq!(fallback(&config), Vec::new());
 }
+
+#[test]
+fn a_project_merges_on_keep_unless_its_config_sets_the_pull_request_landing_mode() {
+    use dailies_domain::pull_request::LandingMode;
+
+    assert_eq!(merged("", "").landing_mode(), LandingMode::Merge);
+    assert_eq!(
+        merged("landing = \"pull-request\"\n", "").landing_mode(),
+        LandingMode::PullRequest
+    );
+    assert_eq!(
+        merged("landing = \"pull-request\"\n", "landing = \"merge\"\n").landing_mode(),
+        LandingMode::Merge,
+        "the local file wins"
+    );
+}
+
+#[test]
+fn the_effective_config_shows_the_landing_mode_and_where_it_came_from() {
+    let shown = merged("", "landing = \"pull-request\"\n").to_string();
+
+    assert!(
+        shown.contains("landing = \"pull-request\"  # .dailies.local.toml"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn an_unknown_landing_mode_is_an_error_naming_the_known_ones() {
+    let (line, message) = parse_error("\nlanding = \"rebase\"\n");
+
+    assert_eq!(line, Some(2));
+    assert!(
+        message.contains("`merge`") && message.contains("`pull-request`"),
+        "{message}"
+    );
+}

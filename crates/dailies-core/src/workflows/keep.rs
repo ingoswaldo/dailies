@@ -4,6 +4,11 @@
 //! nothing. Dailies never switches, stashes, resets or discards anything in the main
 //! checkout (ADR-0004, NF-6): it merges there only by fast-forwarding a clean checkout on
 //! the base branch, or moves the base branch's ref when nothing has it checked out.
+//!
+//! In a `pull-request` project (RV-9, ADR-0013) Keep merges nothing: it goes ahead once the
+//! code host reports the session's pull request merged, or the user confirms it was when
+//! the code host can't be asked, and refuses while the session has work in no pull
+//! request, uncommitted or unpushed.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -15,6 +20,7 @@ use dailies_domain::policies::keep::{
     self, ActiveSingle, Blocked, CleanupItem, CleanupKind, MAIN_CHECKOUT_REMINDER,
     MainCheckoutFacts, MainHead, MergePlace, Precondition, Strategy,
 };
+use dailies_domain::pull_request::{self as landing, KeepGate, LandingMode};
 use dailies_domain::session::OwnedResource;
 use tracing::{info, warn};
 
@@ -27,9 +33,11 @@ use crate::store::{DatabaseDetails, Merged, SessionRecord, SessionRow};
 use crate::view_models::{
     ActiveSingleView, ChangesKindView, CleanupItemView, KeepCheckView, KeepConflictView,
     KeepOutcomeView, KeptView, LeftView, MergePlaceView, OwnedView, PreconditionView,
-    RebaseRequestView, ReminderCommandView, ReminderView,
+    PullRequestView, RebaseRequestView, ReminderCommandView, ReminderView,
 };
-use crate::workflows::{changes, removal};
+use crate::workflows::changes::Checkout;
+use crate::workflows::push::Plan as PushPlan;
+use crate::workflows::{changes, pull_request, removal};
 
 /// How long after typing the rebase request into the agent's terminal Dailies presses
 /// Enter, so an agent that reads fast typing as a paste still takes it as a submission.
@@ -46,6 +54,9 @@ pub(crate) struct Request {
     /// The clean-up items to leave.
     pub(crate) leave: Vec<CleanupKind>,
     pub(crate) before_delete: BeforeDelete,
+    /// In a `pull-request` project whose code host can't be asked, the user confirms the
+    /// branch was merged there.
+    pub(crate) merged_confirmed: bool,
 }
 
 /// What git and the store say about a session about to be kept, as of now.
@@ -63,6 +74,23 @@ struct Facts {
     singles: Vec<ActiveSingleView>,
     /// The full messages of the branch's commits its base doesn't have, oldest first.
     messages: Vec<String>,
+    landing: Landing,
+}
+
+/// How the session lands, and in a `pull-request` project what its pull request says.
+enum Landing {
+    Merge,
+    /// `None` once Keep went ahead before, so keeping it again only retries the clean-up.
+    PullRequest(Option<Box<Landed>>),
+}
+
+/// What Keep in a `pull-request` project goes by.
+struct Landed {
+    gate: KeepGate,
+    pull_request: Option<PullRequestView>,
+    /// Work in no pull request, and what the code host says of the pull request, as
+    /// reasons Keep is refused.
+    refusals: Vec<String>,
 }
 
 impl Facts {
@@ -70,9 +98,20 @@ impl Facts {
         self.record.row.merged.is_some()
     }
 
-    /// Every reason Keep is refused: what blocks it, or each failed precondition.
+    fn landed(&self) -> Option<&Landed> {
+        match &self.landing {
+            Landing::PullRequest(Some(landed)) => Some(landed),
+            _ => None,
+        }
+    }
+
+    /// Every reason Keep is refused: what blocks it, or each failed precondition; in a
+    /// `pull-request` project, work in no pull request or a pull request not merged.
     fn refusals(&self) -> Vec<String> {
         let base = &self.record.row.base_branch;
+        if let Some(landed) = self.landed() {
+            return landed.refusals.clone();
+        }
         match &self.place {
             Err(blocked) => vec![blocked.to_string()],
             Ok(MergePlace::WithoutCheckout) => Vec::new(),
@@ -127,6 +166,10 @@ fn refusal(precondition: &Precondition, base: &str) -> String {
 async fn gather(core: &Core, reference: &SessionRef) -> Result<Facts, ApiError> {
     let record = core.record_for(reference, WorktreeCall::Keep).await?;
     let items = keep::cleanup_items(&record.owned, &record.row.worktree, core.url_port());
+    let landing = match pull_request::landing(&record.row.project.path).await? {
+        LandingMode::Merge => Landing::Merge,
+        LandingMode::PullRequest => Landing::PullRequest(None),
+    };
     let mut facts = Facts {
         record,
         items,
@@ -136,9 +179,13 @@ async fn gather(core: &Core, reference: &SessionRef) -> Result<Facts, ApiError> 
         uncommitted: Vec::new(),
         singles: Vec::new(),
         messages: Vec::new(),
+        landing,
     };
     if facts.is_merged() {
         return Ok(facts);
+    }
+    if let Landing::PullRequest(_) = facts.landing {
+        return gather_landed(core, facts).await;
     }
     let failed = |error: &GitError| {
         ApiError::failed(
@@ -193,6 +240,97 @@ async fn gather(core: &Core, reference: &SessionRef) -> Result<Facts, ApiError> 
         .await
         .map_err(|error| failed(&error))?;
     Ok(facts)
+}
+
+/// Reads what Keep in a `pull-request` project goes by: the session's work in no pull
+/// request, and its pull request, which it asks the code host for now. Merges nothing, so
+/// the main checkout doesn't matter.
+async fn gather_landed(core: &Core, mut facts: Facts) -> Result<Facts, ApiError> {
+    let host_env = &core.host_env;
+    let session = &facts.record.row;
+    let reference = session.reference();
+    let repo = &session.project.path;
+    let failed = |error: &GitError| {
+        ApiError::failed(
+            format_args!("could not read what keeping {reference} would leave behind"),
+            error,
+        )
+    };
+    let mut refusals = Vec::new();
+    let checkout = Checkout::of_worktree(session);
+    if let Some(problem) = checkout.problem().await {
+        refusals.push(problem);
+    } else {
+        facts.uncommitted = git::uncommitted_files(host_env, &session.worktree)
+            .await
+            .map_err(|error| failed(&error))?;
+        if let Some(refusal) = uncommitted_refusal(facts.uncommitted.len()) {
+            refusals.push(refusal);
+        }
+        let plan = PushPlan::of(host_env, &checkout)
+            .await
+            .map_err(|error| failed(&error))?;
+        match plan {
+            Some(plan) if plan.commits > 0 => refusals.push(format!(
+                "{} {} of the branch {} pushed, so {} in no pull request: push first",
+                plan.commits,
+                if plan.commits == 1 {
+                    "commit"
+                } else {
+                    "commits"
+                },
+                if plan.commits == 1 { "isn't" } else { "aren't" },
+                if plan.commits == 1 {
+                    "it is"
+                } else {
+                    "they are"
+                },
+            )),
+            Some(plan) if plan.is_needed() => refusals.push(
+                "the branch isn't pushed, so it is in no pull request: push it first".to_owned(),
+            ),
+            _ => {}
+        }
+        facts.base = merge::commit_of(
+            host_env,
+            repo,
+            &format!("refs/heads/{}", session.base_branch),
+        )
+        .await
+        .map_err(|error| failed(&error))?;
+        facts.tip = merge::commit_of(host_env, repo, &format!("refs/heads/{}", session.branch))
+            .await
+            .map_err(|error| failed(&error))?;
+        if let (Some(base), Some(tip)) = (&facts.base, &facts.tip) {
+            facts.messages = merge::messages(host_env, repo, base, tip)
+                .await
+                .map_err(|error| failed(&error))?;
+        }
+    }
+    let read = pull_request::read(core, session).await?;
+    let gate = landing::keep_gate(&read.lookup);
+    if let KeepGate::Refused(refusal) = &gate {
+        refusals.push(refusal.clone());
+    }
+    facts.landing = Landing::PullRequest(Some(Box::new(Landed {
+        pull_request: read.pull_request().map(PullRequestView::from),
+        gate,
+        refusals,
+    })));
+    Ok(facts)
+}
+
+/// Why Keep in a `pull-request` project refuses a session with `count` uncommitted files.
+fn uncommitted_refusal(count: usize) -> Option<String> {
+    let (files, them) = match count {
+        0 => return None,
+        1 => ("file", "it"),
+        _ => ("files", "them"),
+    };
+    Some(format!(
+        "the session has {count} uncommitted {files}, in no pull request: commit and push \
+         {them}, or Cut the session"
+    ))
 }
 
 /// Where Keep merges the session `session` holds, from what git says of the main checkout
@@ -284,13 +422,17 @@ pub(crate) async fn check(core: &Core, reference: &SessionRef) -> Result<KeepChe
         removed,
         uncommitted: facts.uncommitted.clone(),
         main_checkout: session.project.path.clone(),
-        place: match (&facts.place, facts.is_merged()) {
-            (Ok(place), false) => Some(MergePlaceView::from(place)),
+        place: match (&facts.place, facts.is_merged(), &facts.landing) {
+            (Ok(place), false, Landing::Merge) => Some(MergePlaceView::from(place)),
             _ => None,
         },
         preconditions,
-        blocked: facts.place.as_ref().err().map(ToString::to_string),
+        blocked: match facts.landed() {
+            Some(landed) => (!landed.refusals.is_empty()).then(|| landed.refusals.join("\n")),
+            None => facts.place.as_ref().err().map(ToString::to_string),
+        },
         is_nothing_to_merge: !facts.is_merged()
+            && matches!(facts.landing, Landing::Merge)
             && facts.place.is_ok()
             && facts.messages.is_empty()
             && facts.uncommitted.is_empty(),
@@ -299,7 +441,31 @@ pub(crate) async fn check(core: &Core, reference: &SessionRef) -> Result<KeepChe
         squash_message: keep::default_squash_message(&session.branch, &facts.messages),
         main_database,
         can_keep: facts.is_merged() || facts.refusals().is_empty(),
+        landing: match facts.landing {
+            Landing::Merge => LandingMode::Merge.into(),
+            Landing::PullRequest(_) => LandingMode::PullRequest.into(),
+        },
+        pull_request: pull_request_view(&facts),
+        confirm_merged: facts.landed().and_then(|landed| match &landed.gate {
+            KeepGate::Confirm(reason) => Some(reason.clone()),
+            KeepGate::Merged | KeepGate::Refused(_) => None,
+        }),
     })
+}
+
+/// The session's pull request in a `pull-request` project: as the code host said just
+/// now, else as it last said.
+fn pull_request_view(facts: &Facts) -> Option<PullRequestView> {
+    match &facts.landing {
+        Landing::Merge => None,
+        Landing::PullRequest(Some(landed)) => landed.pull_request.clone(),
+        Landing::PullRequest(None) => facts
+            .record
+            .row
+            .pull_request
+            .as_deref()
+            .map(PullRequestView::from),
+    }
 }
 
 /// The main checkout's database, as the session's setup recorded it: the one a `clone`
@@ -353,6 +519,9 @@ pub(crate) async fn run(
         }
         return Err(ApiError::conflict(message));
     }
+    if let Some(landed) = facts.landed() {
+        return keep_landed(core, reference, &facts, landed, &request, &ticked).await;
+    }
     let Some(base) = facts.base.clone() else {
         unreachable!("a session that isn't blocked has a base branch");
     };
@@ -380,6 +549,57 @@ pub(crate) async fn run(
         reference,
         &facts,
         &ticked,
+        request.before_delete,
+        summary,
+    )
+    .await
+}
+
+/// Keeps a session of a `pull-request` project whose pull request the code host reports
+/// merged, or the user confirmed was: merges nothing, records that Keep went ahead so
+/// keeping it again only retries the clean-up, and cleans up.
+async fn keep_landed(
+    core: &Core,
+    reference: &SessionRef,
+    facts: &Facts,
+    landed: &Landed,
+    request: &Request,
+    ticked: &[CleanupKind],
+) -> Result<KeepOutcomeView, ApiError> {
+    if let KeepGate::Confirm(reason) = &landed.gate
+        && !request.merged_confirmed
+    {
+        return Err(ApiError::conflict(format!(
+            "Dailies can't keep {reference} yet; nothing has changed:\n  {reason}: confirm \
+             the branch was merged on the code host"
+        )));
+    }
+    // Nothing merged: the base branch's commit before and after are the same.
+    let commit = facts
+        .base
+        .clone()
+        .or_else(|| facts.tip.clone())
+        .unwrap_or_default();
+    let merged = Merged {
+        commit: commit.clone(),
+        from: commit,
+        strategy: request.strategy,
+    };
+    let id = facts.record.row.id;
+    core.store
+        .run(move |store| store.set_merged(id, &merged))
+        .await?;
+    info!(session = %reference, "keeping a pull-request session, merging nothing");
+    let summary = MergeSummary {
+        strategy: request.strategy,
+        commit: None,
+        commands: Vec::new(),
+    };
+    clean_up(
+        core,
+        reference,
+        facts,
+        ticked,
         request.before_delete,
         summary,
     )
@@ -742,6 +962,7 @@ async fn clean_up(
             general: MAIN_CHECKOUT_REMINDER.to_owned(),
             commands: summary.commands,
         },
+        pull_request: pull_request_view(facts),
     }))
 }
 

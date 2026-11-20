@@ -16,6 +16,7 @@ use crate::checkout_path::CheckoutPath;
 use crate::database::DatabaseMode;
 use crate::env_file::EnvKey;
 use crate::environment::{ProcessName, ProcessSourceKind};
+use crate::pull_request::LandingMode;
 use crate::session::SessionMode;
 
 /// What one config source sets: a stack preset, `.dailies.toml` or `.dailies.local.toml`.
@@ -28,6 +29,8 @@ pub struct Layer {
     pub default_mode: Option<SessionMode>,
     /// The branch a worktree session starts from (SE-11).
     pub base_branch: Option<BaseBranch>,
+    /// How worktree sessions reach their base branch (RV-5, RV-9).
+    pub landing: Option<LandingMode>,
     #[serde(default)]
     pub copy: CopyTable,
     #[serde(default)]

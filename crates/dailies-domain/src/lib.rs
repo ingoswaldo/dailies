@@ -17,6 +17,7 @@ mod hash;
 pub mod naming;
 pub mod policies;
 pub mod project;
+pub mod pull_request;
 pub mod session;
 pub mod session_url;
 pub mod settings;

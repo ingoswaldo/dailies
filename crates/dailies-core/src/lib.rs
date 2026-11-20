@@ -12,6 +12,7 @@ mod apps;
 mod browser;
 pub mod clean_urls;
 pub mod client;
+mod code_host;
 mod config;
 mod db;
 mod env;

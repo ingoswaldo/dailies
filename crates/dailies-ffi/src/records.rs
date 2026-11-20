@@ -3,6 +3,7 @@
 
 mod cut;
 mod keep;
+mod pull_request;
 mod review;
 mod settings;
 
@@ -13,6 +14,7 @@ use dailies_core::{api, host, view_models};
 
 pub use cut::*;
 pub use keep::*;
+pub use pull_request::*;
 pub use review::*;
 pub use settings::*;
 
@@ -138,6 +140,8 @@ pub struct SessionView {
     pub is_merged: bool,
     /// The session outcomes it offers now, in the order its screen shows them.
     pub outcomes: Vec<OfferedOutcome>,
+    /// A worktree session's pull request, as its code host last said.
+    pub pull_request: Option<PullRequestView>,
 }
 
 impl From<view_models::SessionView> for SessionView {
@@ -160,6 +164,7 @@ impl From<view_models::SessionView> for SessionView {
             shell: view.shell.into(),
             is_merged: view.is_merged,
             outcomes: view.outcomes.into_iter().map(Into::into).collect(),
+            pull_request: view.pull_request.map(Into::into),
         }
     }
 }
@@ -652,6 +657,8 @@ pub struct SessionRowView {
     pub detail: String,
     pub url: Option<String>,
     pub state: RowStateView,
+    /// Its pull request is merged, as the code host last said: ready to Keep.
+    pub is_pull_request_merged: bool,
 }
 
 impl From<view_models::SessionRowView> for SessionRowView {
@@ -664,6 +671,7 @@ impl From<view_models::SessionRowView> for SessionRowView {
             detail: view.detail,
             url: view.url,
             state: view.state.into(),
+            is_pull_request_merged: view.is_pull_request_merged,
         }
     }
 }

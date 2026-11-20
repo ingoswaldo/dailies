@@ -226,7 +226,8 @@ final class HostModelTests: XCTestCase {
         let outcome = try await model.keep(
             "shop/checkout",
             choices: KeepChoices(
-                strategy: "merge", message: nil, commitMessage: nil, leave: ["database"], skipBeforeDelete: false))
+                strategy: "merge", message: nil, commitMessage: nil, leave: ["database"], skipBeforeDelete: false,
+                mergedConfirmed: false))
 
         guard case .kept(let kept) = outcome else { return XCTFail("not kept: \(outcome)") }
         XCTAssertEqual(kept.commit, "c3f81d2")
@@ -265,7 +266,7 @@ private func session(
     SessionView(
         project: project, slug: slug, name: slug, mode: .worktree, branch: slug, baseBranch: "main",
         worktree: nil, mainCheckout: nil, status: status, problem: nil, url: nil, processes: [],
-        owned: [], agent: nil, shell: .notStarted, isMerged: false, outcomes: outcomes)
+        owned: [], agent: nil, shell: .notStarted, isMerged: false, outcomes: outcomes, pullRequest: nil)
 }
 
 /// `session` with an exited agent, for which the core offers Start new conversation or not.
@@ -282,6 +283,98 @@ private func session(
     _ project: String, _ slug: String, status: SessionStatus = .running, offering outcomes: [SessionOutcome]
 ) -> SessionView {
     session(project, slug, status: status, outcomes: outcomes.map { OfferedOutcome(outcome: $0, disabled: nil) })
+}
+
+/// What the core says of `session`'s pull request in a `pull-request` project on GitHub.
+private func pullRequestStatus(
+    _ session: String, pullRequest: PullRequestView? = nil, proposal: PullRequestProposalView? = nil
+) -> PullRequestStatusView {
+    PullRequestStatusView(
+        session: session, landing: .pullRequest, codeHost: "GitHub", pullRequest: pullRequest, problem: nil,
+        proposal: proposal)
+}
+
+private let proposal = PullRequestProposalView(
+    title: "Add the cart", body: "- Add the cart", baseBranch: "main", refused: nil)
+
+@MainActor
+final class PullRequestModelTests: XCTestCase {
+    func testReadingAPullRequestKeepsWhatTheCoreSaidAndReadsTheSessionsAgain() async throws {
+        let core = FakeCore(sessions: [session("shop", "checkout")])
+        let open = PullRequestView(number: 12, state: .open, url: "https://github.com/acme/shop/pull/12")
+        core.pullRequest = pullRequestStatus("shop/checkout", pullRequest: open)
+        let model = HostModel()
+        try await model.run(core)
+        core.sessions[0].pullRequest = open
+
+        await model.readPullRequest(of: "shop/checkout")
+
+        XCTAssertEqual(core.calls, ["pull request shop/checkout"])
+        XCTAssertEqual(model.pullRequest(of: "shop/checkout")?.pullRequest, open)
+        XCTAssertEqual(model.session("shop/checkout")?.pullRequest, open, "the sidebar and header read it again")
+        XCTAssertFalse(model.isReadingPullRequest(of: "shop/checkout"))
+    }
+
+    func testAPullRequestThatCantBeReadKeepsWhyUntilItIsReadAgain() async throws {
+        let core = FakeCore(sessions: [session("shop", "checkout")])
+        core.failure = CoreError.Api(kind: .failed, message: "could not read the config")
+        let model = HostModel()
+        try await model.run(core)
+
+        await model.readPullRequest(of: "shop/checkout")
+        let failed = model.pullRequestProblem(of: "shop/checkout")
+        core.failure = nil
+        core.pullRequest = pullRequestStatus("shop/checkout", proposal: proposal)
+        await model.readPullRequest(of: "shop/checkout")
+
+        XCTAssertEqual(failed, "could not read the config")
+        XCTAssertNil(model.pullRequestProblem(of: "shop/checkout"))
+    }
+
+    func testCreatePullRequestOpensOnlyWhenTheCoreProposesOne() async throws {
+        let core = FakeCore(sessions: [session("shop", "checkout"), session("shop", "search")])
+        core.pullRequest = pullRequestStatus("shop/checkout", proposal: proposal)
+        let model = HostModel()
+        try await model.run(core)
+        await model.readPullRequest(of: "shop/checkout")
+
+        model.openCreatePullRequest(for: "shop/search")
+        let unread = model.creatingPullRequest
+        model.openCreatePullRequest(for: "shop/checkout")
+
+        XCTAssertNil(unread, "nothing proposes one for a session whose pull request wasn't read")
+        XCTAssertEqual(model.creatingPullRequest?.session, "shop/checkout")
+    }
+
+    func testPushingInAPullRequestProjectReadsThePullRequestAgain() async throws {
+        let core = FakeCore(sessions: [session("shop", "checkout"), session("shop", "search")])
+        core.pullRequest = pullRequestStatus("shop/checkout", proposal: proposal)
+        let model = HostModel()
+        try await model.run(core)
+        await model.readPullRequest(of: "shop/checkout")
+        core.calls = []
+
+        _ = try await model.push(in: "shop/checkout")
+        _ = try await model.push(in: "shop/search")
+
+        XCTAssertEqual(
+            core.calls, ["push shop/checkout", "pull request shop/checkout", "push shop/search"],
+            "only a session whose pull request was read is read again")
+    }
+
+    func testCreatingAPullRequestKeepsWhatTheCoreSaysOfTheNewOne() async throws {
+        let core = FakeCore(sessions: [session("shop", "checkout")])
+        core.pullRequest = pullRequestStatus("shop/checkout", proposal: proposal)
+        let model = HostModel()
+        try await model.run(core)
+
+        try await model.createPullRequest(
+            in: "shop/checkout", new: NewPullRequest(title: "Add the cart", body: "", draft: true))
+
+        XCTAssertEqual(core.calls, ["create pull request shop/checkout Add the cart draft"])
+        XCTAssertEqual(model.pullRequest(of: "shop/checkout")?.pullRequest?.state, .draft)
+        XCTAssertNil(model.pullRequest(of: "shop/checkout")?.proposal)
+    }
 }
 
 @MainActor
@@ -541,7 +634,7 @@ private func project(_ name: String, rows: [String]) -> ProjectOverviewView {
         sessions: rows.map {
             SessionRowView(
                 session: $0, name: $0, mode: "worktree", agent: "Claude Code", detail: "Claude Code", url: nil,
-                state: RowStateView(label: "Working", colour: .blue, guess: false))
+                state: RowStateView(label: "Working", colour: .blue, guess: false), isPullRequestMerged: false)
         })
 }
 
@@ -1084,6 +1177,21 @@ private final class FakeCore: DailiesCoreProtocol, @unchecked Sendable {
         sessions.removeAll { $0.reference == session }
         return EndedView(session: session, name: session)
     }
+    /// What reading a session's pull request returns, while set.
+    var pullRequest: PullRequestStatusView?
+    func pullRequest(session: String) async throws -> PullRequestStatusView {
+        calls.append("pull request \(session)")
+        if let failure { throw failure }
+        guard let pullRequest else { unused() }
+        return pullRequest
+    }
+    func createPullRequest(session: String, new: NewPullRequest) async throws -> PullRequestStatusView {
+        calls.append("create pull request \(session) \(new.title)\(new.draft ? " draft" : "")")
+        let created = PullRequestView(
+            number: 7, state: new.draft ? .draft : .open, url: "https://github.com/acme/shop/pull/7")
+        pullRequest = pullRequestStatus(session, pullRequest: created)
+        return pullRequest!
+    }
     func keepCheck(session: String) async throws -> KeepCheckView { unused() }
     func keepSession(session: String, choices: KeepChoices) async throws -> KeepOutcomeView {
         calls.append("keep \(session) \(choices.strategy ?? "squash") leave \(choices.leave)")
@@ -1092,7 +1200,7 @@ private final class FakeCore: DailiesCoreProtocol, @unchecked Sendable {
             kept: KeptView(
                 session: session, branch: "checkout", baseBranch: "main", strategy: choices.strategy ?? "squash",
                 commit: "c3f81d2", removed: [], leftBehind: [], failed: [],
-                reminder: ReminderView(general: "", commands: [])))
+                reminder: ReminderView(general: "", commands: []), pullRequest: nil))
     }
     func askAgentToRebase(session: String) async throws -> RebaseRequestView { unused() }
     func stopSession(session: String) async throws -> SessionView {

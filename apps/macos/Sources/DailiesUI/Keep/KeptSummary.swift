@@ -43,6 +43,9 @@ struct KeptSummary: View {
 
     private var subtitle: Text {
         let base = Text(kept.baseBranch).monospaced()
+        if let pullRequest = kept.pullRequest {
+            return Text("Merged into \(base) through #\(pullRequest.number); Dailies merged nothing")
+        }
         guard let commit = kept.commit else { return Text("Nothing to merge into \(base)") }
         let hash = Text(commit).monospaced().foregroundStyle(Color(.textHighlight))
         return switch kept.strategy {

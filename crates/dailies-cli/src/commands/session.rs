@@ -7,9 +7,9 @@ use anyhow::bail;
 use dailies_core::api::{BeforeDelete, ErrorKind, KeepChoices, SessionChoices};
 use dailies_core::client::{ClientError, ControlClient};
 use dailies_core::view_models::{
-    KeepCheckView, KeepConflictView, KeepOutcomeView, KeptView, ListingView, LossView, LossesView,
-    MergePlaceView, OwnedView, PreconditionKind, PreconditionView, SessionModeView, SessionStatus,
-    SessionView, SourcedStateView,
+    KeepCheckView, KeepConflictView, KeepOutcomeView, KeptView, LandingModeView, ListingView,
+    LossView, LossesView, MergePlaceView, OwnedView, PreconditionKind, PreconditionView,
+    SessionModeView, SessionStatus, SessionView, SourcedStateView,
 };
 
 use crate::output;
@@ -496,7 +496,9 @@ pub(crate) fn keep_check(reference: &str) -> anyhow::Result<()> {
 pub(crate) fn keep(reference: &str, choices: KeepChoices, yes: bool) -> anyhow::Result<()> {
     let client = super::client()?;
     let check = client.keep_check(reference)?;
-    let needs_message = !check.is_merged && !check.uncommitted.is_empty();
+    let needs_message = !check.is_merged
+        && check.landing == LandingModeView::Merge
+        && !check.uncommitted.is_empty();
     if needs_message && choices.commit_message.is_none() {
         let mut message = vec![format!(
             "{} has {} uncommitted, which Keep commits first; give --commit-message:",
@@ -505,6 +507,22 @@ pub(crate) fn keep(reference: &str, choices: KeepChoices, yes: bool) -> anyhow::
         )];
         message.extend(check.uncommitted.iter().map(|file| format!("  {file}")));
         bail!(message.join("\n"));
+    }
+    let mut choices = choices;
+    if let Some(reason) = check.confirm_merged.as_ref().filter(|_| check.can_keep)
+        && !choices.merged_confirmed
+    {
+        if yes {
+            bail!(
+                "{reason}; pass --merged to confirm {} was merged on the code host",
+                check.branch
+            );
+        }
+        output::note(reason)?;
+        if !output::confirm(&format!("Was {} merged on the code host?", check.branch))? {
+            bail!("did not keep {}; nothing changed", check.session);
+        }
+        choices.merged_confirmed = true;
     }
     if !yes && check.can_keep {
         output::note(&check_lines(&check).join("\n"))?;
@@ -537,6 +555,9 @@ pub(crate) fn keep(reference: &str, choices: KeepChoices, yes: bool) -> anyhow::
 
 /// What keeping a session merges, where, and what it removes.
 fn check_lines(check: &KeepCheckView) -> Vec<String> {
+    if check.landing == LandingModeView::PullRequest {
+        return landed_check_lines(check);
+    }
     let mut lines = vec![format!(
         "Keep {} into {}: {}, {}, +{} -{}",
         check.session,
@@ -578,7 +599,38 @@ fn check_lines(check: &KeepCheckView) -> Vec<String> {
             counted(check.uncommitted.len(), "session file")
         ));
     }
-    lines.push("Then clean up:".to_owned());
+    lines.extend(cleanup_lines(check));
+    lines
+}
+
+/// What keeping a session of a `pull-request` project does: merges nothing, and removes
+/// what it removes.
+fn landed_check_lines(check: &KeepCheckView) -> Vec<String> {
+    let through = check.pull_request.as_ref().map_or_else(
+        || "its pull request".to_owned(),
+        |pull_request| format!("#{}", pull_request.number),
+    );
+    let mut lines = vec![format!(
+        "Keep {}: {} lands in {} through {through}, so Keep merges nothing.",
+        check.session, check.branch, check.base_branch
+    )];
+    if check.is_merged {
+        lines.push("Kept before; keeping it again only cleans up.".to_owned());
+    } else if let Some(blocked) = &check.blocked {
+        lines.push("Dailies can't keep it yet:".to_owned());
+        lines.extend(blocked.lines().map(|reason| format!("  {reason}")));
+    } else if let Some(reason) = &check.confirm_merged {
+        lines.push(format!("{reason}; --merged confirms it was."));
+    } else {
+        lines.push(format!("{through} is merged on the code host."));
+    }
+    lines.extend(cleanup_lines(check));
+    lines
+}
+
+/// "Then clean up:" and one line per clean-up item.
+fn cleanup_lines(check: &KeepCheckView) -> Vec<String> {
+    let mut lines = vec!["Then clean up:".to_owned()];
     for item in &check.cleanup {
         let name = item.name.as_deref().unwrap_or("no session URL");
         let note = if item.is_required {
@@ -660,11 +712,18 @@ fn conflict_message(conflict: &KeepConflictView) -> String {
 /// What keeping did: the merge, what it removed and left, and the reminder. Fails when it
 /// couldn't remove everything it was to.
 fn kept_lines(kept: &KeptView) -> anyhow::Result<()> {
-    let merged = match (&kept.commit, kept.strategy.as_str()) {
-        (None, _) => format!("nothing to merge into {}", kept.base_branch),
-        (Some(commit), "merge") => format!("merged into {} as {commit}", kept.base_branch),
-        (Some(commit), "rebase") => format!("rebased onto {} at {commit}", kept.base_branch),
-        (Some(commit), _) => format!("squashed into {} as {commit}", kept.base_branch),
+    let merged = if let Some(pull_request) = &kept.pull_request {
+        format!(
+            "merged through #{} on the code host; Dailies merged nothing",
+            pull_request.number
+        )
+    } else {
+        match (&kept.commit, kept.strategy.as_str()) {
+            (None, _) => format!("nothing to merge into {}", kept.base_branch),
+            (Some(commit), "merge") => format!("merged into {} as {commit}", kept.base_branch),
+            (Some(commit), "rebase") => format!("rebased onto {} at {commit}", kept.base_branch),
+            (Some(commit), _) => format!("squashed into {} as {commit}", kept.base_branch),
+        }
     };
     let done = if kept.failed.is_empty() {
         "Kept"

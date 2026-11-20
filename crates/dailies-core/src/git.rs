@@ -75,6 +75,16 @@ pub(crate) async fn remotes(host_env: &HostEnv, repo: &Path) -> Result<Vec<Strin
         .collect())
 }
 
+/// The URL of `remote` in `repo`, as `git remote get-url` gives it: the fetch URL, with
+/// `insteadOf` rewrites applied.
+pub(crate) async fn remote_url(
+    host_env: &HostEnv,
+    repo: &Path,
+    remote: &str,
+) -> Result<String, GitError> {
+    git(host_env, repo, ["remote", "get-url", remote]).await
+}
+
 /// Whether the commit `HEAD` names in `repo` has the file at `path`, relative to the top
 /// of the work tree. A file that is only staged, untracked or ignored isn't there, nor is
 /// any file before the first commit.

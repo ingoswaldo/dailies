@@ -5,9 +5,23 @@
 
 use dailies_domain::naming::SessionRef;
 
+use serde::{Deserialize, Serialize};
+
 use super::{ApiError, Core, parse};
-use crate::view_models::{ChangesKindView, ChangesView, CommittedView, DiffView, PushedView};
-use crate::workflows::{changes, push};
+use crate::view_models::{
+    ChangesKindView, ChangesView, CommittedView, DiffView, PullRequestStatusView, PushedView,
+};
+use crate::workflows::{changes, pull_request, push};
+
+/// What the user chose for a new pull request. A title or body left out is the proposed
+/// one: the only commit's subject or the branch name, and the list of commits.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NewPullRequest {
+    pub title: Option<String>,
+    pub body: Option<String>,
+    pub draft: bool,
+}
 
 impl Core {
     /// The `view` of the changes of the session `reference` (`<project>/<slug>`) names:
@@ -94,5 +108,32 @@ impl Core {
     pub async fn push(&self, reference: &str) -> Result<PushedView, ApiError> {
         let reference: SessionRef = parse(reference)?;
         push::run(self, &reference).await
+    }
+
+    /// The pull request of the worktree session `reference` names (RV-5), read from the
+    /// code host of its branch's remote now, through `gh` or `glab`, and recorded on the
+    /// session. In a merge project no code host is asked. Without either program logged in
+    /// there, or when the code host can't be reached, the view's `problem` says so.
+    pub async fn pull_request(&self, reference: &str) -> Result<PullRequestStatusView, ApiError> {
+        let reference: SessionRef = parse(reference)?;
+        pull_request::status(self, &reference).await
+    }
+
+    /// Creates the pull request of the worktree session `reference` names (RV-5) against
+    /// its base branch, pushing its branch first when it needs to. Only in `pull-request`
+    /// projects, and only when the branch has no pull request, or one closed without
+    /// merging; refused when the remote lacks the base branch.
+    pub async fn create_pull_request(
+        &self,
+        reference: &str,
+        new: &NewPullRequest,
+    ) -> Result<PullRequestStatusView, ApiError> {
+        let reference: SessionRef = parse(reference)?;
+        let request = pull_request::Request {
+            title: new.title.clone(),
+            body: new.body.clone(),
+            draft: new.draft,
+        };
+        pull_request::create(self, &reference, request).await
     }
 }

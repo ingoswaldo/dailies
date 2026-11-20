@@ -31,6 +31,10 @@ struct SessionDetailView: View {
     var body: some View {
         VStack(spacing: 0) {
             SessionHeader(model: model, session: session, rowState: rowState, mainCheckoutURL: mainCheckoutURL)
+                // A worktree session's pull request is read when its screen opens (RV-5).
+                .task(id: session.reference) {
+                    if session.mode == .worktree { await model.readPullRequest(of: session.reference) }
+                }
             SessionTabBar(selection: $model.sessionTab, tabs: tabs)
                 .task(id: session.reference) { await model.loadChangeCounts(of: session.reference) }
             if session.mode == .single, let mainCheckout = session.mainCheckout {
