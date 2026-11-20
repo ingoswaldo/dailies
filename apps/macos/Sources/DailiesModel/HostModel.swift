@@ -543,6 +543,21 @@ public final class HostModel {
         return committed
     }
 
+    /// Commits what is staged in the checkout of the session `reference` names, then pushes
+    /// its branch. A push that fails after the commit went in is the result's `pushFailure`.
+    public func commitAndPush(in reference: String, message: String) async throws -> CommittedView {
+        let committed = try await runningCore().commitAndPush(session: reference, message: message)
+        readChangesAgain(of: reference)
+        return committed
+    }
+
+    /// Pushes the branch of the session `reference` names (RV-8).
+    public func push(in reference: String) async throws -> PushedView {
+        let pushed = try await runningCore().push(session: reference)
+        readChangesAgain(of: reference)
+        return pushed
+    }
+
     /// An action changed the changes of `reference`: read them again now, rather than wait
     /// for the watcher's event.
     private func readChangesAgain(of reference: String) {

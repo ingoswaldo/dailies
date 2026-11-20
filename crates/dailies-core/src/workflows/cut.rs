@@ -8,11 +8,11 @@ use std::path::Path;
 use dailies_domain::naming::SessionRef;
 use dailies_domain::policies::destructive::{self, Commit, Listing, Loss, SessionWork};
 use dailies_domain::session::ResourceKind;
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::api::{ApiError, BeforeDelete, Chain, WorktreeCall};
 use crate::app::Core;
-use crate::git::{self, GitError};
+use crate::git::{self, GitError, push};
 use crate::host::env::HostEnv;
 use crate::store::SessionRow;
 use crate::workflows::{removal, session_branch};
@@ -30,10 +30,13 @@ pub(crate) async fn losses(core: &Core, reference: &SessionRef) -> Result<Vec<Lo
             .iter()
             .any(|resource| resource.kind == kind && resource.name == name)
     };
-    let unmerged = if owned(ResourceKind::Branch, &session.branch) {
-        listing(unmerged(&core.host_env, session).await)
+    let (lost, pushed) = if owned(ResourceKind::Branch, &session.branch) {
+        (
+            listing(lost(&core.host_env, session).await),
+            pushed(&core.host_env, session).await,
+        )
     } else {
-        Listing::default()
+        (Listing::default(), Vec::new())
     };
     let uncommitted = if owned(ResourceKind::Worktree, &session.worktree.to_string_lossy()) {
         listing(uncommitted(&core.host_env, &session.worktree).await)
@@ -42,7 +45,8 @@ pub(crate) async fn losses(core: &Core, reference: &SessionRef) -> Result<Vec<Lo
     };
     let work = SessionWork {
         base_branch: &session.base_branch,
-        unmerged: &unmerged,
+        lost: &lost,
+        pushed: &pushed,
         uncommitted: &uncommitted,
     };
     Ok(destructive::losses(&record.owned, &work, core.url_port()))
@@ -77,14 +81,49 @@ fn listing<T>(listed: Result<Vec<T>, WorkError>) -> Listing<T> {
     }
 }
 
-/// The commits on the session's branch that its base branch doesn't have; none once the
-/// branch is gone.
-async fn unmerged(host_env: &HostEnv, session: &SessionRow) -> Result<Vec<Commit>, WorkError> {
+/// The commits on the session's branch that neither its base branch nor any remote branch
+/// has; none once the branch is gone.
+async fn lost(host_env: &HostEnv, session: &SessionRow) -> Result<Vec<Commit>, WorkError> {
     let repo = &session.project.path;
     if !git::branch_exists(host_env, repo, &session.branch).await? {
         return Ok(Vec::new());
     }
-    Ok(git::unmerged_commits(host_env, repo, &session.branch, &session.base_branch).await?)
+    Ok(git::lost_commits(host_env, repo, &session.branch, &session.base_branch).await?)
+}
+
+/// The remote branches the session's branch was pushed to, as `<remote>/<branch>`, as the
+/// last fetch left them: its upstream, and any remote's branch of the same name. They stay
+/// on the remote. What git can't read is logged and left out: the list only says what a
+/// cut leaves, and a cut never touches a remote.
+async fn pushed(host_env: &HostEnv, session: &SessionRow) -> Vec<String> {
+    match remote_branches(host_env, session).await {
+        Ok(pushed) => pushed,
+        Err(error) => {
+            warn!(session = %session.reference(), error = %Chain(&error), "could not read where a session's branch was pushed");
+            Vec::new()
+        }
+    }
+}
+
+async fn remote_branches(
+    host_env: &HostEnv,
+    session: &SessionRow,
+) -> Result<Vec<String>, GitError> {
+    let repo = &session.project.path;
+    let mut pushed = Vec::new();
+    if let Some(upstream) = push::upstream(host_env, repo, &session.branch).await?
+        && let Some(short) = upstream.tracking.strip_prefix("refs/remotes/")
+        && git::ref_exists(host_env, repo, &upstream.tracking).await?
+    {
+        pushed.push(short.to_owned());
+    }
+    for remote in git::remotes_with_branch(host_env, repo, &session.branch).await? {
+        let short = format!("{remote}/{}", session.branch);
+        if !pushed.contains(&short) {
+            pushed.push(short);
+        }
+    }
+    Ok(pushed)
 }
 
 /// The files in `worktree` whose changes aren't committed; none once the worktree is gone.

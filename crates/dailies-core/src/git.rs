@@ -2,6 +2,7 @@
 
 pub(crate) mod changes;
 pub(crate) mod merge;
+pub(crate) mod push;
 mod status;
 
 use std::ffi::OsStr;
@@ -13,7 +14,7 @@ use tracing::debug;
 
 use crate::host::env::HostEnv;
 
-pub(crate) use status::{uncommitted_files, unmerged_commits, unmerged_log};
+pub(crate) use status::{lost_commits, uncommitted_files, unmerged_log};
 
 /// The top-level folder of the work tree that contains `path`.
 pub(crate) async fn toplevel(host_env: &HostEnv, path: &Path) -> Result<PathBuf, GitError> {
@@ -45,14 +46,33 @@ pub(crate) async fn branch_exists(
     repo: &Path,
     branch: &str,
 ) -> Result<bool, GitError> {
-    let reference = format!("refs/heads/{branch}");
+    ref_exists(host_env, repo, &format!("refs/heads/{branch}")).await
+}
+
+/// Whether `reference`, a full ref name such as `refs/remotes/origin/main`, exists in
+/// `repo`.
+pub(crate) async fn ref_exists(
+    host_env: &HostEnv,
+    repo: &Path,
+    reference: &str,
+) -> Result<bool, GitError> {
     let found = git_if(
         host_env,
         repo,
-        ["show-ref", "--verify", "--quiet", reference.as_str()],
+        ["show-ref", "--verify", "--quiet", reference],
     )
     .await?;
     Ok(found.is_some())
+}
+
+/// The remotes of `repo`, as `git remote` lists them.
+pub(crate) async fn remotes(host_env: &HostEnv, repo: &Path) -> Result<Vec<String>, GitError> {
+    let listed = git(host_env, repo, ["remote"]).await?;
+    Ok(listed
+        .lines()
+        .filter(|remote| !remote.is_empty())
+        .map(str::to_owned)
+        .collect())
 }
 
 /// Whether the commit `HEAD` names in `repo` has the file at `path`, relative to the top
@@ -132,19 +152,10 @@ pub(crate) async fn remotes_with_branch(
     repo: &Path,
     branch: &str,
 ) -> Result<Vec<String>, GitError> {
-    let remotes = git(host_env, repo, ["remote"]).await?;
     let mut found = Vec::new();
-    for remote in remotes.lines().filter(|remote| !remote.is_empty()) {
-        let reference = format!("refs/remotes/{remote}/{branch}");
-        if git_if(
-            host_env,
-            repo,
-            ["show-ref", "--verify", "--quiet", reference.as_str()],
-        )
-        .await?
-        .is_some()
-        {
-            found.push(remote.to_owned());
+    for remote in remotes(host_env, repo).await? {
+        if ref_exists(host_env, repo, &format!("refs/remotes/{remote}/{branch}")).await? {
+            found.push(remote);
         }
     }
     Ok(found)

@@ -49,10 +49,12 @@ struct ChangesTab: View {
                 failure(actionFailure) { self.actionFailure = nil }
             }
             content
-            if let changes, changes.view == .uncommitted, changes.problem == nil {
-                CommitBar(staged: Int(changes.stagedCount)) { message in
-                    _ = try await model.commit(in: session.reference, message: message)
-                }
+            // The branch view has no commit form, but an agent's own commits may wait to be
+            // pushed there too.
+            if let changes, changes.problem == nil, changes.view == .uncommitted || changes.push != nil {
+                CommitBar(
+                    staged: changes.view == .uncommitted ? Int(changes.stagedCount) : nil,
+                    push: changes.push, actions: commitActions)
             }
         }
         .task(id: ReadKey(kind: kind, revision: revision)) { await load() }
@@ -101,6 +103,14 @@ struct ChangesTab: View {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    private var commitActions: CommitActions {
+        let (model, reference) = (model, session.reference)
+        return CommitActions(
+            commit: { message in _ = try await model.commit(in: reference, message: message) },
+            commitAndPush: { message in try await model.commitAndPush(in: reference, message: message).pushFailure },
+            push: { _ = try await model.push(in: reference) })
     }
 
     private func failure(_ text: String, dismiss: (() -> Void)?) -> some View {

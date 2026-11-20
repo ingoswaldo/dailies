@@ -1,4 +1,4 @@
-//! What the Changes tab shows (RV-1, RV-2), as `UniFFI` records.
+//! What the Changes tab shows (RV-1, RV-2, RV-8), as `UniFFI` records.
 
 use dailies_core::view_models;
 
@@ -52,6 +52,8 @@ pub struct ChangesView {
     pub live: bool,
     /// Why the view can't be read; it then lists no files.
     pub problem: Option<String>,
+    /// What pushing the branch would send, when there is something to push.
+    pub push: Option<PushView>,
 }
 
 impl From<view_models::ChangesView> for ChangesView {
@@ -69,6 +71,7 @@ impl From<view_models::ChangesView> for ChangesView {
             commits: view.commits.into_iter().map(Into::into).collect(),
             live: view.live,
             problem: view.problem,
+            push: view.push.map(Into::into),
         }
     }
 }
@@ -259,6 +262,10 @@ pub struct CommittedView {
     pub session: String,
     /// The new commit's abbreviated hash.
     pub commit: String,
+    /// Commit & push: the push that followed.
+    pub pushed: Option<PushedView>,
+    /// Commit & push: why the push failed after the commit went in, saying it did.
+    pub push_failure: Option<String>,
 }
 
 impl From<view_models::CommittedView> for CommittedView {
@@ -266,6 +273,63 @@ impl From<view_models::CommittedView> for CommittedView {
         Self {
             session: view.session,
             commit: view.commit,
+            pushed: view.pushed.map(Into::into),
+            push_failure: view.push_failure,
+        }
+    }
+}
+
+/// What pushing a session's branch would send (RV-8), as the last fetch left the remote.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PushView {
+    /// The local branch.
+    pub branch: String,
+    /// The remote the push goes to; `None` when it is refused.
+    pub remote: Option<String>,
+    /// The commits its upstream lacks or, without one, those on no branch of the remote.
+    pub commits: u32,
+    /// The branch has an upstream; a push sets one when not.
+    pub has_upstream: bool,
+    /// Why Dailies won't push it, such as a repository with no remote.
+    pub refused: Option<String>,
+}
+
+impl From<view_models::PushView> for PushView {
+    fn from(view: view_models::PushView) -> Self {
+        Self {
+            branch: view.branch,
+            remote: view.remote,
+            commits: view.commits,
+            has_upstream: view.has_upstream,
+            refused: view.refused,
+        }
+    }
+}
+
+/// A push of a session's branch.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PushedView {
+    pub session: String,
+    /// The local branch pushed.
+    pub branch: String,
+    pub remote: String,
+    /// The branch on the remote it went to.
+    pub remote_branch: String,
+    /// The commits the remote lacked.
+    pub commits: u32,
+    /// The branch had no upstream, and now has this one.
+    pub set_upstream: bool,
+}
+
+impl From<view_models::PushedView> for PushedView {
+    fn from(view: view_models::PushedView) -> Self {
+        Self {
+            session: view.session,
+            branch: view.branch,
+            remote: view.remote,
+            remote_branch: view.remote_branch,
+            commits: view.commits,
+            set_upstream: view.set_upstream,
         }
     }
 }

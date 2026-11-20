@@ -272,7 +272,7 @@ async fn the_core_stops_starts_and_cuts_a_session_after_listing_what_the_cut_los
         LossView::Worktree {
             path, uncommitted, ..
         },
-        LossView::Branch { name, unmerged, .. },
+        LossView::Branch { name, lost, .. },
     ] = losses.losses.as_slice()
     else {
         panic!("{:?}", losses.losses);
@@ -285,7 +285,7 @@ async fn the_core_stops_starts_and_cuts_a_session_after_listing_what_the_cut_los
         }
     );
     assert_eq!(name, "feat-x");
-    assert_eq!(unmerged, &CommitListingView::Listed { items: vec![] });
+    assert_eq!(lost, &CommitListingView::Listed { items: vec![] });
     assert_eq!(cut.session, reference);
     assert_eq!(cut.removed.len(), 2, "{:?}", cut.removed);
     assert_eq!(cut.left, []);

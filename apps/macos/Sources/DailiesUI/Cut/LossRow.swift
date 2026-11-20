@@ -47,7 +47,7 @@ struct LossRow: View {
             Text("SQLite file \(mono(tilde(name))) is deleted")
         case .worktree(let path, _):
             Text("\(mono(tilde(path))) is removed")
-        case .branch(let name, _, _):
+        case .branch(let name, _, _, _):
             Text("\(mono(name)) is deleted")
         case .unreadable(let resource):
             mono("\(resource.kind) \(resource.name)")
@@ -64,19 +64,32 @@ struct LossRow: View {
             Capped(items: files) { file in mono(file) }
         case .worktree(_, .unknown(let problem)):
             unknown(Text("Dailies can't list its uncommitted changes: \(problem)"))
-        case .branch(_, let base, .listed(let commits)) where commits.isEmpty:
-            note(Text("It has no commits \(mono(base)) doesn't have."))
-        case .branch(_, let base, .listed(let commits)):
-            note(Text("with \(counted(commits.count, "commit")) \(mono(base)) doesn't have:"))
-            Capped(items: commits) { commit in
-                Text("\(mono(commit.id).foregroundStyle(Color(.textHighlight))) \(commit.subject)")
+        case .branch(_, let base, let lost, let pushed):
+            lostCommits(lost, base: base)
+            ForEach(pushed, id: \.self) { remote in
+                note(Text("\(mono(remote)) stays on the remote, with its pull request if it has one."))
             }
-        case .branch(_, let base, .unknown(let problem)):
-            unknown(Text("Dailies can't list the commits \(mono(base)) doesn't have: \(problem)"))
         case .unreadable:
             note(Text("A record Dailies can't read; the cut tries to remove it."))
         case .sessionUrl, .database:
             EmptyView()
+        }
+    }
+
+    /// The commits the branch takes with it: those neither its base branch nor any remote
+    /// branch has.
+    @ViewBuilder
+    private func lostCommits(_ lost: CommitListingView, base: String) -> some View {
+        switch lost {
+        case .listed(let commits) where commits.isEmpty:
+            note(Text("It has no commits that aren't in \(mono(base)) or on a remote branch."))
+        case .listed(let commits):
+            note(Text("with \(counted(commits.count, "commit")) that neither \(mono(base)) nor any remote branch has:"))
+            Capped(items: commits) { commit in
+                Text("\(mono(commit.id).foregroundStyle(Color(.textHighlight))) \(commit.subject)")
+            }
+        case .unknown(let problem):
+            unknown(Text("Dailies can't list the commits that neither \(mono(base)) nor a remote branch has: \(problem)"))
         }
     }
 

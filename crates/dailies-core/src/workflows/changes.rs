@@ -20,6 +20,7 @@ use tracing::{debug, info, warn};
 use crate::api::{ApiError, Chain, ErrorKind};
 use crate::app::Core;
 use crate::events::EventBus;
+use crate::git::GitError;
 use crate::git::changes::{self as git, ActionError};
 use crate::host::env::HostEnv;
 use crate::store::{SessionEntry, SessionRow, SingleRow};
@@ -88,6 +89,28 @@ impl Checkout {
         }
     }
 
+    pub(crate) fn reference(&self) -> &SessionRef {
+        &self.reference
+    }
+
+    /// A worktree session's worktree, or a single session's main checkout.
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The branch its commits go on: a worktree session's session branch, or the main
+    /// checkout's current branch; `None` when that branch is gone or `HEAD` is detached.
+    pub(crate) async fn branch(&self, host_env: &HostEnv) -> Result<Option<String>, GitError> {
+        match &self.place {
+            Place::Worktree { branch, .. } => {
+                Ok(crate::git::branch_exists(host_env, &self.path, branch)
+                    .await?
+                    .then(|| branch.clone()))
+            }
+            Place::MainCheckout => crate::git::current_branch(host_env, &self.path).await,
+        }
+    }
+
     /// A worktree session's base branch.
     fn base(&self) -> Option<&str> {
         match &self.place {
@@ -98,7 +121,7 @@ impl Checkout {
 
     /// Why the checkout's changes can't be read: the session is broken, or its checkout is
     /// missing.
-    async fn problem(&self) -> Option<String> {
+    pub(crate) async fn problem(&self) -> Option<String> {
         if let Place::Worktree {
             broken: Some(broken),
             ..
@@ -263,6 +286,7 @@ pub(crate) async fn view(
         commits: Vec::new(),
         live: false,
         problem: None,
+        push: None,
     };
     checkout.check_kind(kind)?;
     if let Some(problem) = checkout.problem().await {
@@ -270,6 +294,7 @@ pub(crate) async fn view(
         return Ok(view);
     }
     view.live = core.watches.is_watching(checkout.id);
+    view.push = super::push::state(host_env, &checkout).await;
     let uncommitted = checkout.uncommitted(host_env).await?;
     let branch = checkout.branch_changes(host_env).await?;
     view.uncommitted_count = count(uncommitted.len());
@@ -446,6 +471,8 @@ pub(crate) async fn commit(
     Ok(CommittedView {
         session: reference.to_string(),
         commit,
+        pushed: None,
+        push_failure: None,
     })
 }
 
