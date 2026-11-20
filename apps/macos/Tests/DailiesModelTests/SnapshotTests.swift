@@ -67,5 +67,5 @@ private func project(_ name: String, url: String? = nil, rows: [SessionRowView] 
 private func row(_ session: String, _ state: String) -> SessionRowView {
     SessionRowView(
         session: session, name: session, mode: "worktree", agent: "Claude Code", detail: "Claude Code", url: nil,
-        state: RowStateView(label: state, colour: .grey, guess: false))
+        state: RowStateView(label: state, colour: .grey, guess: false), isPullRequestMerged: false)
 }

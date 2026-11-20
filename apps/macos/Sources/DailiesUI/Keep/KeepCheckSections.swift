@@ -283,6 +283,10 @@ struct Footnote: View {
     private var text: String {
         let database = check.mainDatabase.map { "The main checkout's database \($0) is never touched." }
             ?? "The main checkout's database is never touched."
+        if check.landing == .pullRequest {
+            return
+                "Only resources Dailies created are removed. \(database) The branch on the remote and its pull request stay as they are."
+        }
         return
             "Only resources Dailies created are removed. \(database) On a merge conflict nothing changes, and Dailies offers to ask the agent to rebase onto \(check.baseBranch)."
     }

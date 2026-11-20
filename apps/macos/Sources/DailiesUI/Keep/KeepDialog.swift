@@ -6,7 +6,9 @@ import SwiftUI
 /// The Keep dialog (prototype screens 09, 10 and 11): reads the Keep check, shows where the
 /// merge runs and whether the main checkout is ready, then keeps the session with the
 /// strategy, messages and clean-up items picked, and shows what keeping did. The core
-/// decides everything; this view shows what it returns and sends what the user picked.
+/// decides everything; this view shows what it returns and sends what the user picked. In a
+/// `pull-request` project Keep merges nothing: it goes ahead once the pull request is
+/// merged, or once the user confirms it was when the code host can't be asked.
 struct KeepDialog: View {
     let model: HostModel
     /// `<project>/<slug>`.
@@ -21,6 +23,8 @@ struct KeepDialog: View {
     @State private var strategy = "squash"
     @State private var squashMessage = ""
     @State private var commitMessage = ""
+    /// The user confirms the branch was merged on the code host, when the core asks.
+    @State private var isMergeConfirmed = false
     @State private var selection: KeepSelection?
     @State private var isKeeping = false
     @State private var isChecking = false
@@ -73,6 +77,12 @@ struct KeepDialog: View {
     private var subtitle: Text? {
         guard let check else { return nil }
         let base = Text(check.baseBranch).monospaced()
+        if check.landing == .pullRequest {
+            guard let pullRequest = check.pullRequest else {
+                return Text("Lands in \(base) through its pull request, so Keep merges nothing")
+            }
+            return Text("Lands in \(base) through #\(pullRequest.number), so Keep merges nothing, then cleans up")
+        }
         if check.isMerged {
             return Text("Merged into \(base); only the clean-up is left")
         }
@@ -146,6 +156,50 @@ struct KeepDialog: View {
 
     @ViewBuilder
     private func ready(_ check: KeepCheckView) -> some View {
+        if check.landing == .pullRequest {
+            landed(check)
+        } else {
+            merging(check)
+        }
+    }
+
+    /// A `pull-request` project: the pull request is merged, or the user confirms it was.
+    @ViewBuilder
+    private func landed(_ check: KeepCheckView) -> some View {
+        if let reason = check.confirmMerged {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("\(reason).")
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    Checkbox("Merged on the code host", state: isMergeConfirmed ? .on : .off) {
+                        isMergeConfirmed.toggle()
+                    }
+                    Text("\(Text(check.branch).monospaced()) was merged into \(Text(check.baseBranch).monospaced()) on the code host")
+                }
+            }
+            .font(.system(size: 13))
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .box(.warning)
+        } else if let pullRequest = check.pullRequest {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "checkmark")
+                    .foregroundStyle(Color(.signalSuccess))
+                    .accessibilityHidden(true)
+                Text("#\(pullRequest.number) is merged on the code host, so Keep merges nothing: it only cleans up.")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .font(.system(size: 13))
+            .padding(.vertical, 12)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .box(.success)
+        }
+        cleanUp(check)
+    }
+
+    @ViewBuilder
+    private func merging(_ check: KeepCheckView) -> some View {
         if check.isNothingToMerge {
             Text("The branch has nothing to merge, so keeping it only cleans up.")
                 .font(.system(size: 13))
@@ -221,6 +275,7 @@ struct KeepDialog: View {
     private var canKeep: Bool {
         guard let check, check.canKeep, !isKeeping, !isChecking, selection != nil else { return false }
         if check.isMerged { return true }
+        if check.landing == .pullRequest { return check.confirmMerged == nil || isMergeConfirmed }
         if !check.uncommitted.isEmpty && commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return false
         }
@@ -260,7 +315,8 @@ struct KeepDialog: View {
         let choices = KeepChoices(
             strategy: strategy, message: message,
             commitMessage: check.uncommitted.isEmpty ? nil : commitMessage,
-            leave: selection.leave, skipBeforeDelete: skippingHooks)
+            leave: selection.leave, skipBeforeDelete: skippingHooks,
+            mergedConfirmed: check.landing == .pullRequest && isMergeConfirmed)
         do {
             switch try await model.keep(session, choices: choices) {
             case .kept(let kept): self.kept = kept
@@ -296,6 +352,14 @@ struct KeepDialog: View {
 
 #Preview("Keep · ready") {
     KeepDialog(model: PreviewData.model(), session: "shop/checkout-v2", check: PreviewData.keepCheck)
+}
+
+#Preview("Keep · pull request merged") {
+    KeepDialog(model: PreviewData.model(), session: "shop/checkout-v2", check: PreviewData.landedKeepCheck)
+}
+
+#Preview("Keep · confirm the merge") {
+    KeepDialog(model: PreviewData.model(), session: "shop/checkout-v2", check: PreviewData.unconfirmedKeepCheck)
 }
 
 #Preview("Keep · refused") {

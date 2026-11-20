@@ -67,6 +67,9 @@ public struct MainView: View {
         .sheet(item: $model.keeping) { request in
             KeepDialog(model: model, session: request.session)
         }
+        .sheet(item: $model.creatingPullRequest) { request in
+            CreatePullRequestDialog(model: model, session: request.session)
+        }
         .sheet(item: $model.confirming) { request in
             OutcomeConfirmation(model: model, request: request)
         }

@@ -12,7 +12,8 @@ import SwiftUI
 /// End…. Open in editor opens the session's checkout: a worktree session's worktree, a
 /// single session's main checkout. The URL chip's Open in browser opens a worktree
 /// session's session URL, or a single session's main checkout URL. Whether either can open
-/// is the core's call; what it refuses shows in the main window's alert.
+/// is the core's call; what it refuses shows in the main window's alert. In a
+/// `pull-request` project a worktree session's pull request shows under them.
 struct SessionHeader: View {
     let model: HostModel
     let session: SessionView
@@ -77,6 +78,9 @@ struct SessionHeader: View {
                 }
             }
             .padding(.top, 8)
+            if !isSingle {
+                PullRequestBar(model: model, session: session)
+            }
             if let problem = model.startProblem(of: session.reference) {
                 Text(problem)
                     .font(.system(size: 12))

@@ -211,6 +211,13 @@ private struct SessionSidebarRow: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                if session.isPullRequestMerged {
+                    Image(systemName: "arrow.triangle.merge")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color(.stateBlueDot))
+                        .help("Its pull request is merged: ready to Keep")
+                        .accessibilityLabel("Pull request merged, ready to Keep")
+                }
                 Text(session.mode)
                     .font(.system(size: 11))
                     .foregroundStyle(Color(.textFaint))

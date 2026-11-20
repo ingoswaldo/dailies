@@ -135,6 +135,16 @@ public final class HostModel {
     public var newSession: NewSessionRequest?
     /// The Keep dialog, while it is open.
     public var keeping: KeepRequest?
+    /// The Create pull request dialog, while it is open.
+    public var creatingPullRequest: PullRequestRequest?
+    /// Each worktree session's pull request, by `<project>/<slug>`, as the core last read it
+    /// from the code host: when its screen opened, after Create pull request, or on Refresh.
+    /// Dailies never polls the code host (RV-5).
+    private var pullRequests: [String: PullRequestStatusView] = [:]
+    /// Why reading each session's pull request last failed, as the core said.
+    private var pullRequestProblems: [String: String] = [:]
+    /// The sessions whose pull request is being read now.
+    private var readingPullRequests: Set<String> = []
     /// The confirmation of Stop…, Cut… or End…, while it is open. It closes once its session
     /// is gone or no longer offers its outcome.
     public var confirming: OutcomeRequest?
@@ -280,6 +290,7 @@ public final class HostModel {
     /// Whether a dialog covers the window, so nothing else can be chosen until it closes.
     private var isShowingDialog: Bool {
         isAddingProject || newSession != nil || keeping != nil || confirming != nil
+            || creatingPullRequest != nil
     }
 
     /// The session outcome the session `reference` names is running now, if any.
@@ -375,6 +386,55 @@ public final class HostModel {
         let outcome = try await runningCore().keepSession(session: reference, choices: choices)
         await refresh()
         return outcome
+    }
+
+    /// The pull request of the session `reference` names, as the core last read it; `nil`
+    /// until it has.
+    public func pullRequest(of reference: String) -> PullRequestStatusView? {
+        pullRequests[reference]
+    }
+
+    /// Why reading the pull request of the session `reference` names last failed.
+    public func pullRequestProblem(of reference: String) -> String? {
+        pullRequestProblems[reference]
+    }
+
+    /// Whether the pull request of the session `reference` names is being read now.
+    public func isReadingPullRequest(of reference: String) -> Bool {
+        readingPullRequests.contains(reference)
+    }
+
+    /// Reads the pull request of the session `reference` names from its code host, through
+    /// the core, then the sessions again, as the core records it on the session. Does
+    /// nothing while it is being read.
+    public func readPullRequest(of reference: String) async {
+        guard !readingPullRequests.contains(reference) else { return }
+        readingPullRequests.insert(reference)
+        defer { readingPullRequests.remove(reference) }
+        do {
+            pullRequests[reference] = try await runningCore().pullRequest(session: reference)
+            pullRequestProblems[reference] = nil
+            await refresh()
+        } catch {
+            pullRequestProblems[reference] = message(of: error)
+        }
+    }
+
+    /// Opens the Create pull request dialog for the session `reference` names, once the
+    /// core proposes one for it and no other dialog is open.
+    public func openCreatePullRequest(for reference: String) {
+        guard !isShowingDialog, pullRequests[reference]?.proposal != nil else { return }
+        creatingPullRequest = PullRequestRequest(session: reference)
+    }
+
+    /// Creates the pull request of the session `reference` names as `new` says, and keeps
+    /// what the core then reads of it.
+    public func createPullRequest(in reference: String, new: NewPullRequest) async throws {
+        let status = try await runningCore().createPullRequest(session: reference, new: new)
+        pullRequests[reference] = status
+        pullRequestProblems[reference] = nil
+        readChangesAgain(of: reference)
+        await refresh()
     }
 
     /// Asks the agent of the session `reference` names to rebase and resolve the conflicts
@@ -579,6 +639,7 @@ public final class HostModel {
     public func commitAndPush(in reference: String, message: String) async throws -> CommittedView {
         let committed = try await runningCore().commitAndPush(session: reference, message: message)
         readChangesAgain(of: reference)
+        if committed.pushed != nil { await readPullRequestAfterPush(of: reference) }
         return committed
     }
 
@@ -586,7 +647,15 @@ public final class HostModel {
     public func push(in reference: String) async throws -> PushedView {
         let pushed = try await runningCore().push(session: reference)
         readChangesAgain(of: reference)
+        await readPullRequestAfterPush(of: reference)
         return pushed
+    }
+
+    /// Reads the pull request of the session `reference` names again after Dailies pushed
+    /// its branch (RV-5), in a `pull-request` project, as its last read said.
+    private func readPullRequestAfterPush(of reference: String) async {
+        guard pullRequests[reference]?.landing == .pullRequest else { return }
+        await readPullRequest(of: reference)
     }
 
     /// An action changed the changes of `reference`: read them again now, rather than wait

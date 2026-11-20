@@ -8,17 +8,17 @@ enum PreviewData {
     static let running = SessionRowView(
         session: "shop/checkout-v2", name: "checkout-v2", mode: "worktree", agent: "Claude Code",
         detail: "Claude Code", url: "https://checkout-v2.shop.localhost",
-        state: RowStateView(label: "Working", colour: .blue, guess: false))
+        state: RowStateView(label: "Working", colour: .blue, guess: false), isPullRequestMerged: false)
 
     static let waiting = SessionRowView(
         session: "shop/fix-cart", name: "fix-cart", mode: "worktree", agent: "Codex",
         detail: "Codex", url: "https://fix-cart.shop.localhost",
-        state: RowStateView(label: "Needs input", colour: .amber, guess: false))
+        state: RowStateView(label: "Needs input", colour: .amber, guess: false), isPullRequestMerged: true)
 
     static let single = SessionRowView(
         session: "shop/claude-code-on-main", name: "Claude Code on main", mode: "single", agent: "Claude Code",
         detail: "Claude Code · in the main checkout", url: nil,
-        state: RowStateView(label: "Done", colour: .green, guess: false))
+        state: RowStateView(label: "Done", colour: .green, guess: false), isPullRequestMerged: false)
 
     static let mainCheckout = MainCheckoutView(
         path: "/Users/me/Code/shop", branch: "main", problem: nil, url: "https://shop.test", label: "shop.test")
@@ -56,7 +56,12 @@ enum PreviewData {
             key: "claude", name: "Claude Code", run: .running(pid: 4242),
             state: SourcedStateView(state: .working, source: .hooks), resumes: true,
             canStartNewConversation: false),
-        shell: .running(pid: 4244), isMerged: false, outcomes: offering(.keep, .stop, .cut))
+        shell: .running(pid: 4244), isMerged: false, outcomes: offering(.keep, .stop, .cut),
+        pullRequest: pullRequest)
+
+    /// `session`'s pull request, which its agent opened.
+    static let pullRequest = PullRequestView(
+        number: 128, state: .open, url: "https://github.com/acme/shop/pull/128")
 
     /// Each of `outcomes`, enabled, as the core offers them.
     static func offering(_ outcomes: SessionOutcome...) -> [OfferedOutcome] {
@@ -140,7 +145,7 @@ enum PreviewData {
             key: "claude", name: "Claude Code", run: .running(pid: 4343),
             state: SourcedStateView(state: .done, source: .hooks), resumes: true,
             canStartNewConversation: false),
-        shell: .running(pid: 4344), isMerged: false, outcomes: offering(.end))
+        shell: .running(pid: 4344), isMerged: false, outcomes: offering(.end), pullRequest: nil)
 
     /// A changed file of `session`, as the Changes tab lists it.
     static func changed(
@@ -259,7 +264,27 @@ enum PreviewData {
         ],
         blocked: nil, isNothingToMerge: false, isMerged: false, cleanup: keepCleanup,
         squashMessage: "checkout-v2\n\n- Add the Payment Element\n- Wire it to checkout\n- Fix the total",
-        mainDatabase: "shop", canKeep: true)
+        mainDatabase: "shop", canKeep: true, landing: .merge, pullRequest: nil, confirmMerged: nil)
+
+    /// The Keep check of `session` in a `pull-request` project, its pull request merged.
+    static let landedKeepCheck = KeepCheckView(
+        session: "shop/checkout-v2", branch: "checkout-v2", baseBranch: "main", commits: 3, files: 12, added: 348,
+        removed: 91, uncommitted: [], mainCheckout: "/Users/me/Code/shop", place: nil, preconditions: [],
+        blocked: nil, isNothingToMerge: false, isMerged: false, cleanup: keepCleanup, squashMessage: "checkout-v2",
+        mainDatabase: "shop", canKeep: true, landing: .pullRequest,
+        pullRequest: PullRequestView(number: 128, state: .merged, url: "https://github.com/acme/shop/pull/128"),
+        confirmMerged: nil)
+
+    /// The Keep check of `session` in a `pull-request` project whose code host can't be
+    /// asked.
+    static let unconfirmedKeepCheck = KeepCheckView(
+        session: "shop/checkout-v2", branch: "checkout-v2", baseBranch: "main", commits: 3, files: 12, added: 348,
+        removed: 91, uncommitted: [], mainCheckout: "/Users/me/Code/shop", place: nil, preconditions: [],
+        blocked: nil, isNothingToMerge: false, isMerged: false, cleanup: keepCleanup, squashMessage: "checkout-v2",
+        mainDatabase: "shop", canKeep: true, landing: .pullRequest, pullRequest: nil,
+        confirmMerged:
+            "neither gh nor glab is logged in to the remote's code host, so Dailies can't see whether the branch was merged"
+    )
 
     /// The Keep check with the main checkout on another branch, dirty, and a single session
     /// active, as screen 10 shows it.
@@ -282,7 +307,7 @@ enum PreviewData {
                 ]),
         ],
         blocked: nil, isNothingToMerge: false, isMerged: false, cleanup: keepCleanup, squashMessage: "checkout-v2",
-        mainDatabase: "shop", canKeep: false)
+        mainDatabase: "shop", canKeep: false, landing: .merge, pullRequest: nil, confirmMerged: nil)
 
     static let keepConflict = KeepConflictView(
         session: "shop/checkout-v2", baseBranch: "main", files: ["app/Models/Order.php"],
@@ -309,7 +334,8 @@ enum PreviewData {
                     command: "php artisan migrate", reason: "Adds 2026_11_02_140211_add_payment_intent_to_orders"),
                 ReminderCommandView(command: "composer install", reason: "composer.lock changed"),
                 ReminderCommandView(command: "npm ci", reason: "package-lock.json changed"),
-            ]))
+            ]),
+        pullRequest: nil)
 
     /// What cutting `session` loses: its session URL, its MySQL database, its worktree with
     /// an uncommitted file, and its branch with a commit neither `main` nor a remote branch
