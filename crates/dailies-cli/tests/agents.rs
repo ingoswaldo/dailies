@@ -47,13 +47,21 @@ fn list_shows_the_built_ins_and_whether_each_was_found() {
     assert_success(&list);
     let text = stdout(&list);
     let header = text.lines().next().unwrap();
-    for column in ["NAME", "KEY", "KIND", "COMMAND", "FOUND"] {
+    for column in ["NAME", "KEY", "KIND", "COMMAND", "RESUME", "FOUND"] {
         assert!(header.contains(column), "{text}");
     }
     let claude = listed(&sandbox, "Claude Code").unwrap();
-    for cell in ["claude-code", "built in", "claude", "not found"] {
+    for cell in [
+        "claude-code",
+        "built in",
+        "claude",
+        "by id: --session-id, --resume",
+        "not found",
+    ] {
         assert!(claude.contains(cell), "{claude}");
     }
+    let codex = listed(&sandbox, "Codex").unwrap();
+    assert!(codex.contains("latest: resume --last"), "{codex}");
     for name in ["Codex", "Gemini CLI", "OpenCode"] {
         assert!(listed(&sandbox, name).is_some(), "no {name} in:\n{text}");
     }
@@ -70,6 +78,10 @@ fn an_agent_can_be_added_listed_edited_and_removed() {
         "My Agent",
         "--prompt-flag",
         "--message",
+        "--resume-start-flag",
+        "--session",
+        "--resume-flag",
+        "--resume",
         "--",
         "fake-agent",
         "--model",
@@ -82,6 +94,7 @@ fn an_agent_can_be_added_listed_edited_and_removed() {
         "my-agent",
         "custom",
         "fake-agent --model sonnet",
+        "by id: --session, --resume",
         fake_agent.to_str().unwrap(),
     ] {
         assert!(row.contains(cell), "{cell} not in {row}");
@@ -94,13 +107,19 @@ fn an_agent_can_be_added_listed_edited_and_removed() {
         "--name",
         "Renamed",
         "--no-prompt",
+        "--no-resume",
         "--",
         "missing-agent",
         "--yes",
     ]);
     assert_success(&edited);
     let row = listed(&sandbox, "Renamed").unwrap();
-    for cell in ["my-agent", "missing-agent --yes", "not found"] {
+    for cell in [
+        "my-agent",
+        "missing-agent --yes",
+        "starts fresh",
+        "not found",
+    ] {
         assert!(row.contains(cell), "{cell} not in {row}");
     }
 
