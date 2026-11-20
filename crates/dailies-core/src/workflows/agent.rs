@@ -163,6 +163,10 @@ async fn launch_in(
     for (name, value) in TERMINAL_VARIABLES {
         env.insert(name.into(), value.into());
     }
+    // A Claude Code session's, which the host inherited when it was started from one.
+    for name in hooks::SESSION_VARIABLES {
+        env.remove(OsStr::new(name));
+    }
     let (token, extra) = match definition.state_source {
         StateSource::Hooks => {
             let (token, arguments) = hooks_for(core, reference)?;

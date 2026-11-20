@@ -24,18 +24,20 @@ use dailies_core::view_models::{PromptArgumentView, ResumeArgumentView, Terminal
 use support::TestHost;
 
 /// A stand-in agent that appends a line to `<launches>/<name>`: `token` when it got a hook
-/// token, then its arguments, each in brackets. Then it runs until it reads `exit`.
+/// token, then its arguments, each in brackets; and its `CLAUDE*` variables to
+/// `<launches>/<name>.env`. Then it runs until it reads `exit`.
 fn fake_agent(launches: &Path, name: &str) -> String {
     format!(
         r#"#!/bin/sh
 line="${{DAILIES_HOOK_TOKEN:+token}}"
 for arg in "$@"; do line="$line [$arg]"; done
-printf '%s\n' "$line" >> '{}'
+printf '%s\n' "$line" >> '{launches}'
+env | grep '^CLAUDE' | sort >> '{launches}.env'
 while IFS= read -r input; do
   [ "$input" = exit ] && exit 0
 done
 "#,
-        launches.join(name).display()
+        launches = launches.join(name).display()
     )
 }
 
@@ -46,7 +48,8 @@ fn script(path: &Path, body: &str) {
 }
 
 /// How to run a host on `dir` whose login shell puts the stand-in built-in agents first on
-/// the `PATH`.
+/// the `PATH`. The shell also has the variables a Claude Code session gives the commands it
+/// runs, as a host started from one inherits them, plus a setting of the user's own.
 fn options(dir: &Path) -> HostOptions {
     let mut options = support::options(&dir.join("home"));
     options.login_shell = Some(LoginShell::new(dir.join("login-shell")));
@@ -66,7 +69,7 @@ async fn host() -> TestHost {
     script(
         &dir.path().join("login-shell"),
         &format!(
-            "#!/bin/sh\n[ \"$1\" = -l ] && [ \"$2\" = -c ] || exit 64\nexport PATH='{}':\"$PATH\"\nshift\nexec /bin/sh \"$@\"\n",
+            "#!/bin/sh\n[ \"$1\" = -l ] && [ \"$2\" = -c ] || exit 64\nexport PATH='{}':\"$PATH\"\nexport CLAUDECODE=1 CLAUDE_CODE_SESSION_ID=parent CLAUDE_CODE_CHILD_SESSION=1 CLAUDE_CODE_ENTRYPOINT=cli CLAUDE_PID=1\nexport CLAUDE_CONFIG_DIR=/claude-config\nshift\nexec /bin/sh \"$@\"\n",
             bin.canonicalize().unwrap().display()
         ),
     );
@@ -399,6 +402,36 @@ async fn hooks_and_the_hook_token_come_with_a_resumed_launch() {
     let resumed = text.lines().nth(1).unwrap();
     assert!(resumed.starts_with("token "), "{resumed}");
     assert!(resumed.contains(" [--settings] "), "{resumed}");
+    host.host.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_agent_gets_none_of_the_claude_code_session_variables_its_host_inherited() {
+    let host = host().await;
+    // Claude Code launched as a child of another session saves no conversation, so it
+    // could never be resumed.
+    create(&host, "claude-code", "fix the bug").await;
+    launches(&host, "claude", 1).await;
+
+    let env = fs::read_to_string(host.dir.path().join("launches/claude.env")).unwrap();
+    let names: Vec<&str> = env
+        .lines()
+        .filter_map(|line| line.split('=').next())
+        .collect();
+
+    for inherited in [
+        "CLAUDECODE",
+        "CLAUDE_CODE_SESSION_ID",
+        "CLAUDE_CODE_CHILD_SESSION",
+        "CLAUDE_CODE_ENTRYPOINT",
+        "CLAUDE_PID",
+    ] {
+        assert!(
+            !names.contains(&inherited),
+            "{inherited} reached the agent: {env}"
+        );
+    }
+    assert!(env.contains("CLAUDE_CONFIG_DIR=/claude-config\n"), "{env}");
     host.host.shutdown().await;
 }
 
