@@ -1,6 +1,6 @@
-//! What Settings › Domains & HTTPS reads (EN-6, ADR-0014), as `UniFFI` records: the settings
-//! with the session URL port, clean URLs as the system is, and the certificate authority's
-//! trust.
+//! What Settings reads, as `UniFFI` records: the settings, the known browsers and editors
+//! (EN-7, RV-3) and what opening in one did; and for Domains & HTTPS (EN-6, ADR-0014) the
+//! session URL port, clean URLs as the system is, and the certificate authority's trust.
 
 use dailies_core::view_models;
 
@@ -49,6 +49,87 @@ impl From<view_models::SettingsView> for SettingsView {
             proxy_port: view.proxy_port,
             clean_urls: view.clean_urls,
             resolver_port: view.resolver_port,
+        }
+    }
+}
+
+/// A known browser, in list order.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct BrowserView {
+    pub key: String,
+    pub name: String,
+    /// macOS has an app installed with its bundle identifier, as of this listing.
+    pub detected: bool,
+    /// It is the browser setting.
+    pub chosen: bool,
+    /// It doesn't open session URLs until the clean URLs setup is done: Safari.
+    pub needs_clean_urls: bool,
+}
+
+impl From<view_models::BrowserView> for BrowserView {
+    fn from(view: view_models::BrowserView) -> Self {
+        Self {
+            key: view.key,
+            name: view.name,
+            detected: view.detected,
+            chosen: view.chosen,
+            needs_clean_urls: view.needs_clean_urls,
+        }
+    }
+}
+
+/// A known editor, in list order.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EditorView {
+    pub key: String,
+    pub name: String,
+    /// macOS has an app installed with its bundle identifier, as of this listing.
+    pub detected: bool,
+    /// It is the editor setting.
+    pub chosen: bool,
+}
+
+impl From<view_models::EditorView> for EditorView {
+    fn from(view: view_models::EditorView) -> Self {
+        Self {
+            key: view.key,
+            name: view.name,
+            detected: view.detected,
+            chosen: view.chosen,
+        }
+    }
+}
+
+/// What opening in the browser opened.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct BrowserOpenedView {
+    /// A worktree session's session URL, or a main checkout URL.
+    pub url: String,
+}
+
+impl From<view_models::BrowserOpenedView> for BrowserOpenedView {
+    fn from(view: view_models::BrowserOpenedView) -> Self {
+        Self { url: view.url }
+    }
+}
+
+/// What opening a checkout, or a path inside one, in the editor did.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EditorOpenedView {
+    /// The editor it opened in.
+    pub editor: KnownAppView,
+    /// The checkout: a worktree session's worktree, or the main checkout.
+    pub checkout: String,
+    /// What opened: the checkout, or the file or folder inside it.
+    pub opened: String,
+}
+
+impl From<view_models::EditorOpenedView> for EditorOpenedView {
+    fn from(view: view_models::EditorOpenedView) -> Self {
+        Self {
+            editor: view.editor.into(),
+            checkout: view.checkout.display().to_string(),
+            opened: view.opened.display().to_string(),
         }
     }
 }

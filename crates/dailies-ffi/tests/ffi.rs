@@ -19,7 +19,7 @@ use dailies_core::client::ControlClient;
 use dailies_core::view_models::PromptArgumentView;
 use dailies_ffi::{
     AgentStateView, BeforeDelete, BranchOutcome, ChangesKind, ColourFamily, CommitListingView,
-    DailiesHost, EventListener, EventView, FileListingView, HostError, KeepChoices,
+    DailiesHost, ErrorKind, EventListener, EventView, FileListingView, HostError, KeepChoices,
     KeepOutcomeView, LogLineView, LogListener, LogSource, LossView, MergePlace, OfferedOutcome,
     ProjectChoices, SessionChoices, SessionOutcome, SessionStatus, SourcedStateView, StagingState,
     StateSourceView, TerminalKind, TerminalListener,
@@ -865,5 +865,79 @@ async fn the_session_url_port_and_clean_urls_read_and_change_through_the_exports
         )
     );
     assert_eq!(clean_urls.example_url, "https://feature-x.shop.localhost");
+    host.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_browser_and_editor_list_set_and_read_back_through_the_exports() {
+    let dir = TempDir::new().unwrap();
+    let host = start(&dir.path().join("home")).await.unwrap();
+    let core = host.core();
+
+    let browsers = core.browsers().await.unwrap();
+    let editors = core.editors().await.unwrap();
+    let browser = core.set_browser(Some("safari".to_owned())).await.unwrap();
+    let editor = core.set_editor(Some("zed".to_owned())).await.unwrap();
+    let unknown = core.set_browser(Some("netscape".to_owned())).await;
+
+    let keys = |keys: Vec<&str>| keys.into_iter().map(str::to_owned).collect::<Vec<_>>();
+    assert_eq!(
+        browsers.iter().map(|b| b.key.clone()).collect::<Vec<_>>(),
+        keys(vec!["chrome", "firefox", "safari", "arc", "brave", "edge"])
+    );
+    assert!(browsers.iter().all(|browser| !browser.chosen));
+    let safari = browsers.iter().find(|b| b.key == "safari").unwrap();
+    assert!(safari.needs_clean_urls, "{safari:?}");
+    assert_eq!(
+        editors.iter().map(|e| e.key.clone()).collect::<Vec<_>>(),
+        keys(vec!["vscode", "cursor", "phpstorm", "zed", "sublime"])
+    );
+    assert_eq!(
+        browser.browser.map(|app| app.name),
+        Some("Safari".to_owned())
+    );
+    assert_eq!(editor.editor.map(|app| app.name), Some("Zed".to_owned()));
+    let read = core.settings().await.unwrap();
+    assert_eq!(read.browser.map(|app| app.key), Some("safari".to_owned()));
+    assert_eq!(read.editor.map(|app| app.key), Some("zed".to_owned()));
+    assert!(
+        core.browsers()
+            .await
+            .unwrap()
+            .iter()
+            .any(|browser| browser.key == "safari" && browser.chosen)
+    );
+    assert!(
+        matches!(&unknown, Err(dailies_ffi::CoreError::Api { kind: ErrorKind::Invalid, message }) if message.contains("netscape")),
+        "{unknown:?}"
+    );
+    let back = core.set_browser(None).await.unwrap();
+    assert_eq!(back.browser, None);
+    host.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn opening_in_the_browser_or_editor_gets_the_cores_refusal() {
+    let dir = TempDir::new().unwrap();
+    let host = start(&dir.path().join("home")).await.unwrap();
+    let core = host.core();
+    let repo = repo(&dir.path().join("worker"));
+    core.add_project(repo.display().to_string(), ProjectChoices::default())
+        .await
+        .unwrap();
+
+    let refused = core.open_main_checkout("worker".to_owned()).await;
+    let missing = core
+        .open_in_editor("worker".to_owned(), Some("no/such/file.txt".to_owned()))
+        .await;
+
+    assert!(
+        matches!(&refused, Err(dailies_ffi::CoreError::Api { kind: ErrorKind::Invalid, message }) if message.contains("worker has no main checkout URL")),
+        "{refused:?}"
+    );
+    assert!(
+        matches!(&missing, Err(dailies_ffi::CoreError::Api { message, .. }) if message.contains("no/such/file.txt")),
+        "{missing:?}"
+    );
     host.shutdown().await.unwrap();
 }

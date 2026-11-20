@@ -30,20 +30,21 @@ pub use listener::{EventListener, Subscription};
 pub use log_stream::{LogListener, LogStream};
 pub use records::{
     ActiveSingleView, AddedProjectView, AgentEdit, AgentStateView, AgentView, BaseBranchView,
-    BeforeDelete, BranchCheckView, BranchCommitView, BranchOutcome, CertificateAuthorityView,
-    ChangedFileView, ChangesKind, ChangesView, CleanUrlsView, CleanupItemView, ColourFamily,
-    CommitListingView, CommitView, CommittedView, ConfigFileView, CoreError, CutView,
-    DatabaseEngine, DatabaseMode, DatabasePreviewView, DatabaseView, DiffLineKind, DiffLineView,
-    DiffView, EndedView, EnvValueView, EnvValuesView, EnvironmentView, ErrorKind, EventView,
-    FileKind, FileListingView, FindingView, HostError, HunkView, KeepCheckView, KeepChoices,
-    KeepConflictView, KeepOutcomeView, KeptView, KnownAppView, LeftView, LogLineView, LogSource,
-    LossView, LossesView, MainCheckoutView, MergePlace, NeedsInputView, NewAgent, OfferedOutcome,
-    OverviewView, OwnedView, Port443View, PreconditionKind, PreconditionView, ProcessState,
-    ProcessView, ProjectChoices, ProjectOverviewView, ProjectPreviewView, ProjectView,
-    PromptArgumentView, QuitView, RebaseRequestView, ReminderCommandView, ReminderView,
-    RowStateView, SessionAgentView, SessionChoices, SessionOutcome, SessionPreviewView,
-    SessionRowView, SessionStatus, SessionView, SettingsView, SetupStepOutcome, SetupStepView,
-    SourcedStateView, SplitRowView, StagingState, StateSourceView, TerminalRunView, TrustOutcome,
+    BeforeDelete, BranchCheckView, BranchCommitView, BranchOutcome, BrowserOpenedView, BrowserView,
+    CertificateAuthorityView, ChangedFileView, ChangesKind, ChangesView, CleanUrlsView,
+    CleanupItemView, ColourFamily, CommitListingView, CommitView, CommittedView, ConfigFileView,
+    CoreError, CutView, DatabaseEngine, DatabaseMode, DatabasePreviewView, DatabaseView,
+    DiffLineKind, DiffLineView, DiffView, EditorOpenedView, EditorView, EndedView, EnvValueView,
+    EnvValuesView, EnvironmentView, ErrorKind, EventView, FileKind, FileListingView, FindingView,
+    HostError, HunkView, KeepCheckView, KeepChoices, KeepConflictView, KeepOutcomeView, KeptView,
+    KnownAppView, LeftView, LogLineView, LogSource, LossView, LossesView, MainCheckoutView,
+    MergePlace, NeedsInputView, NewAgent, OfferedOutcome, OverviewView, OwnedView, Port443View,
+    PreconditionKind, PreconditionView, ProcessState, ProcessView, ProjectChoices,
+    ProjectOverviewView, ProjectPreviewView, ProjectView, PromptArgumentView, QuitView,
+    RebaseRequestView, ReminderCommandView, ReminderView, RowStateView, SessionAgentView,
+    SessionChoices, SessionOutcome, SessionPreviewView, SessionRowView, SessionStatus, SessionView,
+    SettingsView, SetupStepOutcome, SetupStepView, SourcedStateView, SplitRowView, StagingState,
+    StateSourceView, TerminalRunView, TrustOutcome,
 };
 pub use relay::run_clean_url_relay;
 pub use terminal_stream::{TerminalKind, TerminalListener, TerminalStream};
@@ -252,6 +253,77 @@ impl DailiesCore {
     /// The settings: the browser, the editor, the session URL port and clean URLs.
     pub async fn settings(&self) -> Result<SettingsView, CoreError> {
         core_call!(self, |core| Ok(core.settings().await?.into()))
+    }
+
+    /// Every known browser in list order, with whether it is detected and chosen.
+    /// Detection runs on every call.
+    pub async fn browsers(&self) -> Result<Vec<BrowserView>, CoreError> {
+        core_call!(self, |core| Ok(core
+            .browsers()
+            .await?
+            .into_iter()
+            .map(BrowserView::from)
+            .collect()))
+    }
+
+    /// Every known editor in list order, with whether it is detected and chosen.
+    /// Detection runs on every call.
+    pub async fn editors(&self) -> Result<Vec<EditorView>, CoreError> {
+        core_call!(self, |core| Ok(core
+            .editors()
+            .await?
+            .into_iter()
+            .map(EditorView::from)
+            .collect()))
+    }
+
+    /// Sets the browser to the known browser `key` names, or to System default when it is
+    /// `None`.
+    pub async fn set_browser(&self, key: Option<String>) -> Result<SettingsView, CoreError> {
+        core_call!(self, |core| Ok(core
+            .set_browser(key.as_deref())
+            .await?
+            .into()))
+    }
+
+    /// Sets the editor to the known editor `key` names, or to First detected when it is
+    /// `None`.
+    pub async fn set_editor(&self, key: Option<String>) -> Result<SettingsView, CoreError> {
+        core_call!(self, |core| Ok(core
+            .set_editor(key.as_deref())
+            .await?
+            .into()))
+    }
+
+    /// Opens the session `session` (`<project>/<slug>`) names in the browser: a worktree
+    /// session's session URL, or a single session's main checkout URL.
+    pub async fn open_session(&self, session: String) -> Result<BrowserOpenedView, CoreError> {
+        core_call!(self, |core| Ok(core.open_session(&session).await?.into()))
+    }
+
+    /// Opens the main checkout URL of `project` in the browser.
+    pub async fn open_main_checkout(
+        &self,
+        project: String,
+    ) -> Result<BrowserOpenedView, CoreError> {
+        core_call!(self, |core| Ok(core
+            .open_main_checkout(&project)
+            .await?
+            .into()))
+    }
+
+    /// Opens a checkout in the editor: the main checkout of the project `target` names
+    /// (`<project>`), or the session's own checkout (`<project>/<slug>`); with `path`, a
+    /// file or folder inside it, relative to its top folder.
+    pub async fn open_in_editor(
+        &self,
+        target: String,
+        path: Option<String>,
+    ) -> Result<EditorOpenedView, CoreError> {
+        core_call!(self, |core| Ok(core
+            .open_in_editor(&target, path.as_deref())
+            .await?
+            .into()))
     }
 
     /// Sets the session URL port, which the proxy listens on from the next host start.
