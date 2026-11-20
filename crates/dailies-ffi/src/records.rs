@@ -228,6 +228,11 @@ pub struct SessionAgentView {
     pub name: String,
     pub run: TerminalRunView,
     pub state: Option<SourcedStateView>,
+    /// Starting it resumes its conversation: it has launched before, and its agent
+    /// definition says how.
+    pub resumes: bool,
+    /// Start new conversation can be chosen: it has launched before and isn't running.
+    pub can_start_new_conversation: bool,
 }
 
 impl From<view_models::SessionAgentView> for SessionAgentView {
@@ -237,6 +242,8 @@ impl From<view_models::SessionAgentView> for SessionAgentView {
             name: view.name,
             run: view.run.into(),
             state: view.state.map(Into::into),
+            resumes: view.resumes,
+            can_start_new_conversation: view.can_start_new_conversation,
         }
     }
 }
@@ -1117,6 +1124,7 @@ pub struct AgentView {
     pub command: String,
     pub arguments: Vec<String>,
     pub prompt: PromptArgumentView,
+    pub resume: ResumeArgumentView,
     pub built_in: bool,
     pub found: Option<String>,
 }
@@ -1129,6 +1137,7 @@ impl From<view_models::AgentView> for AgentView {
             command: view.command,
             arguments: view.arguments,
             prompt: view.prompt.into(),
+            resume: view.resume.into(),
             built_in: view.built_in,
             found: view.found.map(|path| path.display().to_string()),
         }
@@ -1143,6 +1152,7 @@ pub struct NewAgent {
     pub command: String,
     pub arguments: Vec<String>,
     pub prompt: PromptArgumentView,
+    pub resume: ResumeArgumentView,
 }
 
 impl From<NewAgent> for api::NewAgent {
@@ -1152,7 +1162,7 @@ impl From<NewAgent> for api::NewAgent {
             command: agent.command,
             arguments: agent.arguments,
             prompt: agent.prompt.into(),
-            resume: view_models::ResumeArgumentView::None,
+            resume: agent.resume.into(),
         }
     }
 }
@@ -1165,6 +1175,8 @@ pub struct AgentEdit {
     pub arguments: Option<Vec<String>>,
     /// [`PromptArgumentView::None`] removes the prompt argument.
     pub prompt: Option<PromptArgumentView>,
+    /// [`ResumeArgumentView::None`] removes the resume argument.
+    pub resume: Option<ResumeArgumentView>,
 }
 
 impl From<AgentEdit> for api::AgentEdit {
@@ -1174,7 +1186,55 @@ impl From<AgentEdit> for api::AgentEdit {
             command: edit.command,
             arguments: edit.arguments,
             prompt: edit.prompt.map(Into::into),
-            resume: None,
+            resume: edit.resume.map(Into::into),
+        }
+    }
+}
+
+/// How an agent resumes its conversation.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum ResumeArgumentView {
+    /// It can't: the agent starts fresh every time.
+    None,
+    /// These arguments resume the latest conversation in the checkout.
+    Latest { arguments: Vec<String> },
+    /// Dailies picks the conversation's id, passed after `start_flag` when a conversation
+    /// starts and after `resume_flag` when it resumes.
+    Exact {
+        start_flag: String,
+        resume_flag: String,
+    },
+}
+
+impl From<view_models::ResumeArgumentView> for ResumeArgumentView {
+    fn from(view: view_models::ResumeArgumentView) -> Self {
+        use view_models::ResumeArgumentView as Core;
+        match view {
+            Core::None => Self::None,
+            Core::Latest { arguments } => Self::Latest { arguments },
+            Core::Exact {
+                start_flag,
+                resume_flag,
+            } => Self::Exact {
+                start_flag,
+                resume_flag,
+            },
+        }
+    }
+}
+
+impl From<ResumeArgumentView> for view_models::ResumeArgumentView {
+    fn from(view: ResumeArgumentView) -> Self {
+        match view {
+            ResumeArgumentView::None => Self::None,
+            ResumeArgumentView::Latest { arguments } => Self::Latest { arguments },
+            ResumeArgumentView::Exact {
+                start_flag,
+                resume_flag,
+            } => Self::Exact {
+                start_flag,
+                resume_flag,
+            },
         }
     }
 }

@@ -41,10 +41,10 @@ pub use records::{
     MergePlace, NeedsInputView, NewAgent, OfferedOutcome, OverviewView, OwnedView, Port443View,
     PreconditionKind, PreconditionView, ProcessState, ProcessView, ProjectChoices,
     ProjectOverviewView, ProjectPreviewView, ProjectView, PromptArgumentView, PushView, PushedView,
-    QuitView, RebaseRequestView, ReminderCommandView, ReminderView, RowStateView, SessionAgentView,
-    SessionChoices, SessionOutcome, SessionPreviewView, SessionRowView, SessionStatus, SessionView,
-    SettingsView, SetupStepOutcome, SetupStepView, SourcedStateView, SplitRowView, StagingState,
-    StateSourceView, TerminalRunView, TrustOutcome,
+    QuitView, RebaseRequestView, ReminderCommandView, ReminderView, ResumeArgumentView,
+    RowStateView, SessionAgentView, SessionChoices, SessionOutcome, SessionPreviewView,
+    SessionRowView, SessionStatus, SessionView, SettingsView, SetupStepOutcome, SetupStepView,
+    SourcedStateView, SplitRowView, StagingState, StateSourceView, TerminalRunView, TrustOutcome,
 };
 pub use relay::run_clean_url_relay;
 pub use terminal_stream::{TerminalKind, TerminalListener, TerminalStream};
@@ -489,9 +489,19 @@ impl DailiesCore {
             .into()))
     }
 
-    /// Starts the agent of `session` (`<project>/<slug>`).
+    /// Starts the agent of `session` (`<project>/<slug>`), resuming its conversation once
+    /// it has launched before.
     pub async fn start_agent(&self, session: String) -> Result<SessionView, CoreError> {
         core_call!(self, |core| Ok(core.start_agent(&session).await?.into()))
+    }
+
+    /// Starts the agent of `session` in a new conversation, which becomes its current one.
+    /// Refused while the agent runs.
+    pub async fn start_new_conversation(&self, session: String) -> Result<SessionView, CoreError> {
+        core_call!(self, |core| Ok(core
+            .start_new_conversation(&session)
+            .await?
+            .into()))
     }
 
     /// Stops the agent of `session`, leaving its environment running.
