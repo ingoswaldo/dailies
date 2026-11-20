@@ -21,7 +21,7 @@ use dailies_core::api::{
 };
 use dailies_core::view_models::{
     EventView, KeepCheckView, KeepConflictView, KeepOutcomeView, KeptView, MergePlaceView,
-    PreconditionKind, PromptArgumentView, TerminalOutputView,
+    PreconditionKind, PromptArgumentView, ResumeArgumentView, TerminalOutputView,
 };
 use support::{TestHost, git, write};
 
@@ -990,6 +990,7 @@ async fn add_fake_agent(host: &TestHost) {
             command: file.display().to_string(),
             arguments: Vec::new(),
             prompt: PromptArgumentView::None,
+            resume: ResumeArgumentView::None,
         })
         .await
         .unwrap();

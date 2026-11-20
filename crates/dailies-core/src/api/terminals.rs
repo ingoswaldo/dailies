@@ -27,13 +27,23 @@ pub enum TerminalKind {
 impl Core {
     /// Starts the agent of the session `reference` (`<project>/<slug>`) names, with its
     /// agent definition as it is now. Its first launch gets the session's first prompt;
-    /// later ones get none. Refused while its agent runs, when it has none, and when its
-    /// agent definition was removed or its command isn't found; and while a worktree
-    /// session is being set up, stopped or broken. A worktree session whose setup failed
-    /// starts it anyway; a single session starts it whenever it isn't running.
+    /// later ones get none, and resume its current conversation (AG-7) when the agent
+    /// definition has a resume argument. Refused while its agent runs, when it has none,
+    /// and when its agent definition was removed or its command isn't found; and while a
+    /// worktree session is being set up, stopped or broken. A worktree session whose setup
+    /// failed starts it anyway; a single session starts it whenever it isn't running.
     pub async fn start_agent(&self, reference: &str) -> Result<SessionView, ApiError> {
         let reference: SessionRef = parse(reference)?;
-        let entry = agent::start(self, &reference).await?;
+        let entry = agent::start(self, &reference, agent::Start::CurrentConversation).await?;
+        Ok(self.entry_view(&entry))
+    }
+
+    /// Starts the agent of the session `reference` names in a new conversation, without
+    /// resuming, and makes it the session's current one (AG-7). Refused as
+    /// [`start_agent`](Self::start_agent) is, so while the agent runs.
+    pub async fn start_new_conversation(&self, reference: &str) -> Result<SessionView, ApiError> {
+        let reference: SessionRef = parse(reference)?;
+        let entry = agent::start(self, &reference, agent::Start::NewConversation).await?;
         Ok(self.entry_view(&entry))
     }
 

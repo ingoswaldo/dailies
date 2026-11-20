@@ -12,7 +12,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use dailies_core::api::{AgentEdit, ErrorKind, NewAgent};
-use dailies_core::view_models::{AgentView, PromptArgumentView};
+use dailies_core::view_models::{AgentView, PromptArgumentView, ResumeArgumentView};
 use support::TestHost;
 
 /// An executable script at `<dir>/<name>`, standing in for an agent's command.
@@ -32,6 +32,7 @@ fn new_agent(name: &str, command: &str) -> NewAgent {
         prompt: PromptArgumentView::Flag {
             flag: "--message".to_owned(),
         },
+        resume: ResumeArgumentView::None,
     }
 }
 
@@ -130,6 +131,9 @@ async fn a_custom_agent_can_be_edited_and_keeps_its_key() {
                 command: Some("aider-pro".to_owned()),
                 arguments: Some(vec!["--yes".to_owned()]),
                 prompt: Some(PromptArgumentView::None),
+                resume: Some(ResumeArgumentView::Latest {
+                    arguments: vec!["--restore-chat-history".to_owned()],
+                }),
             },
         )
         .await
@@ -140,7 +144,86 @@ async fn a_custom_agent_can_be_edited_and_keeps_its_key() {
     assert_eq!(edited.command, "aider-pro");
     assert_eq!(edited.arguments, ["--yes"]);
     assert_eq!(edited.prompt, PromptArgumentView::None);
+    assert_eq!(
+        edited.resume,
+        ResumeArgumentView::Latest {
+            arguments: vec!["--restore-chat-history".to_owned()]
+        }
+    );
     assert_eq!(host.core().agents().await.unwrap()[4], edited);
+}
+
+#[tokio::test]
+async fn a_custom_agent_keeps_a_resume_argument_by_id_and_can_drop_it() {
+    let host = TestHost::start().await;
+    let exact = ResumeArgumentView::Exact {
+        start_flag: "--session".to_owned(),
+        resume_flag: "--resume".to_owned(),
+    };
+    host.core()
+        .add_agent(NewAgent {
+            resume: exact.clone(),
+            ..new_agent("Aider", "aider")
+        })
+        .await
+        .unwrap();
+    let added = host.core().agents().await.unwrap().remove(4);
+
+    let dropped = host
+        .core()
+        .edit_agent(
+            "aider",
+            AgentEdit {
+                resume: Some(ResumeArgumentView::None),
+                ..AgentEdit::default()
+            },
+        )
+        .await
+        .unwrap();
+    let empty = host
+        .core()
+        .edit_agent(
+            "aider",
+            AgentEdit {
+                resume: Some(ResumeArgumentView::Latest {
+                    arguments: Vec::new(),
+                }),
+                ..AgentEdit::default()
+            },
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(added.resume, exact);
+    assert_eq!(dropped.resume, ResumeArgumentView::None);
+    assert_eq!(empty.kind, ErrorKind::Invalid, "{empty:?}");
+}
+
+#[tokio::test]
+async fn the_built_ins_resume_their_conversation() {
+    let host = TestHost::start().await;
+
+    let agents = host.core().agents().await.unwrap();
+
+    let latest = |arguments: &[&str]| ResumeArgumentView::Latest {
+        arguments: arguments
+            .iter()
+            .map(|&argument| argument.to_owned())
+            .collect(),
+    };
+    let resumes: Vec<&ResumeArgumentView> = agents.iter().map(|agent| &agent.resume).collect();
+    assert_eq!(
+        resumes,
+        [
+            &ResumeArgumentView::Exact {
+                start_flag: "--session-id".to_owned(),
+                resume_flag: "--resume".to_owned(),
+            },
+            &latest(&["resume", "--last"]),
+            &latest(&["--resume", "latest"]),
+            &latest(&["--continue"]),
+        ]
+    );
 }
 
 #[tokio::test]

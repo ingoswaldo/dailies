@@ -90,7 +90,9 @@ pub(crate) async fn run(
     let reference = row.reference();
     // Announced only once its agent started: a session whose agent can't start is removed
     // again, so it was never there for anyone to see.
-    if let Err(error) = agent::launch_single(core, &reference, &row).await {
+    if let Err(error) =
+        agent::launch_single(core, &reference, &row, agent::Start::CurrentConversation).await
+    {
         forget(core, &row, &reference).await;
         return Err(error);
     }

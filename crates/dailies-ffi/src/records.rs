@@ -1152,6 +1152,7 @@ impl From<NewAgent> for api::NewAgent {
             command: agent.command,
             arguments: agent.arguments,
             prompt: agent.prompt.into(),
+            resume: view_models::ResumeArgumentView::None,
         }
     }
 }
@@ -1173,6 +1174,7 @@ impl From<AgentEdit> for api::AgentEdit {
             command: edit.command,
             arguments: edit.arguments,
             prompt: edit.prompt.map(Into::into),
+            resume: None,
         }
     }
 }

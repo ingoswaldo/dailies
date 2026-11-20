@@ -1,7 +1,7 @@
 //! `dailies agent …` (AG-1, AG-3).
 
 use dailies_core::api::{AgentEdit, NewAgent};
-use dailies_core::view_models::{AgentView, PromptArgumentView};
+use dailies_core::view_models::{AgentView, PromptArgumentView, ResumeArgumentView};
 
 use crate::output;
 
@@ -41,6 +41,7 @@ pub(crate) fn add(
         command: command.unwrap_or_default(),
         arguments,
         prompt,
+        resume: ResumeArgumentView::None,
     })?;
     output::line(&format!("Added the agent {} ({})", agent.name, agent.key))?;
     note_if_not_found(&agent)
@@ -62,6 +63,7 @@ pub(crate) fn edit(
             command,
             arguments: has_command.then_some(arguments),
             prompt,
+            resume: None,
         },
     )?;
     output::line(&format!("Changed the agent {} ({})", agent.name, agent.key))?;

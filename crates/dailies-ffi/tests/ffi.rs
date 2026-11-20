@@ -16,7 +16,7 @@ use std::time::Duration;
 use dailies_core::DailiesHome;
 use dailies_core::api::NewAgent;
 use dailies_core::client::ControlClient;
-use dailies_core::view_models::PromptArgumentView;
+use dailies_core::view_models::{PromptArgumentView, ResumeArgumentView};
 use dailies_ffi::{
     AgentStateView, BeforeDelete, BranchOutcome, ChangesKind, ColourFamily, CommitListingView,
     DailiesHost, ErrorKind, EventListener, EventView, FileListingView, HostError, KeepChoices,
@@ -478,6 +478,7 @@ async fn a_terminal_listener_receives_the_agents_output_and_its_exit_and_its_sta
         command: agent.display().to_string(),
         arguments: Vec::new(),
         prompt: PromptArgumentView::Positional,
+        resume: ResumeArgumentView::None,
     };
     tokio::task::spawn_blocking(move || {
         ControlClient::connect(&DailiesHome::new(home))

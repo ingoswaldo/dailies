@@ -576,6 +576,7 @@ async fn session_action(
         ["stop"] => core.stop_session(reference).await,
         ["start"] => core.start_session(reference).await,
         ["agent", "start"] => core.start_agent(reference).await,
+        ["agent", "new-conversation"] => core.start_new_conversation(reference).await,
         ["agent", "stop"] => core.stop_agent(reference).await,
         _ => Err(ApiError::not_found(format!(
             "the control endpoint has no POST {SESSIONS}/{reference}/{}",

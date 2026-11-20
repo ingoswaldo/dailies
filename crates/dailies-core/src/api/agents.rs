@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::{ApiError, Core, parse};
 use crate::store::Store;
 use crate::store::StoreError;
-use crate::view_models::{AgentView, PromptArgumentView};
+use crate::view_models::{AgentView, PromptArgumentView, ResumeArgumentView};
 
 /// A new custom agent, as the user describes it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,6 +25,9 @@ pub struct NewAgent {
     #[serde(default)]
     pub arguments: Vec<String>,
     pub prompt: PromptArgumentView,
+    /// How it resumes its conversation; by default it can't, and starts fresh every time.
+    #[serde(default)]
+    pub resume: ResumeArgumentView,
 }
 
 /// What an edit of a custom agent changes; a field left `None` stays as it is.
@@ -36,6 +39,8 @@ pub struct AgentEdit {
     pub arguments: Option<Vec<String>>,
     /// [`PromptArgumentView::None`] removes the prompt argument.
     pub prompt: Option<PromptArgumentView>,
+    /// [`ResumeArgumentView::None`] removes the resume argument.
+    pub resume: Option<ResumeArgumentView>,
 }
 
 impl Core {
@@ -56,6 +61,7 @@ impl Core {
             command: agent.command,
             arguments: agent.arguments,
             prompt: agent.prompt.into(),
+            resume: agent.resume.into(),
         };
         let added = self
             .store
@@ -80,6 +86,7 @@ impl Core {
             command: edit.command,
             arguments: edit.arguments,
             prompt: edit.prompt.map(Into::into),
+            resume: edit.resume.map(Into::into),
         };
         let edited = self
             .store

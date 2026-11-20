@@ -12,7 +12,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
 use dailies_core::api::{ErrorKind, NewAgent, ProjectChoices};
-use dailies_core::view_models::{PromptArgumentView, SessionView};
+use dailies_core::view_models::{PromptArgumentView, ResumeArgumentView, SessionView};
 use support::{TestHost, wait_for_file, with_url};
 
 #[tokio::test]
@@ -119,6 +119,7 @@ async fn single_session(host: &TestHost) -> SessionView {
             command: agent.display().to_string(),
             arguments: Vec::new(),
             prompt: PromptArgumentView::None,
+            resume: ResumeArgumentView::None,
         })
         .await
         .unwrap();

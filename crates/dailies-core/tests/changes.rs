@@ -21,7 +21,7 @@ use dailies_core::api::{
 };
 use dailies_core::view_models::{
     ChangesKindView, ChangesView, DiffLineKind, DiffView, EventView, FileKindView,
-    PromptArgumentView, StagingView,
+    PromptArgumentView, ResumeArgumentView, StagingView,
 };
 use support::{TestHost, commit_all, git, write};
 
@@ -797,6 +797,7 @@ async fn single_session() -> (TestHost, PathBuf, String) {
             prompt: PromptArgumentView::Flag {
                 flag: "--prompt".to_owned(),
             },
+            resume: ResumeArgumentView::None,
         })
         .await
         .unwrap();
