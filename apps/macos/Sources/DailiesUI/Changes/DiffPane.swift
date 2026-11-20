@@ -3,14 +3,16 @@ import DailiesDesign
 import SwiftUI
 
 /// The diff pane of the Changes tab (the prototype's `.term` beside the file list): the
-/// selected file's path, counts and Discard file over its hunks, unified or split. The
-/// core pairs a split diff's rows; this only lays them out.
+/// selected file's path, counts, Open in editor and Discard file over its hunks, unified or
+/// split. The core pairs a split diff's rows; this only lays them out.
 struct DiffPane: View {
     let file: ChangedFileView?
     let shown: ShownDiff?
     let layout: DiffLayout
     /// Why the diff couldn't be read.
     let problem: String?
+    /// Opens the file in the editor; disabled for a deleted file, which isn't there to open.
+    let openInEditor: (ChangedFileView) -> Void
     /// Discard file, in the uncommitted view only.
     let discard: (() -> Void)?
 
@@ -37,6 +39,11 @@ struct DiffPane: View {
             Spacer(minLength: 8)
             LineCounts(file: file)
                 .font(.system(size: 12))
+            Button("Open in editor") { openInEditor(file) }
+                .buttonStyle(.secondary)
+                .controlSize(.small)
+                .disabled(file.kind == .deleted)
+                .help(file.kind == .deleted ? "Deleted, so there is no file to open" : "Open \(file.path) in your editor")
             if let discard {
                 Button("Discard file", action: discard)
                     .buttonStyle(.danger)
@@ -260,7 +267,7 @@ extension DiffLineKind {
 #Preview("Unified") {
     DiffPane(
         file: PreviewData.diff.file, shown: ShownDiff(PreviewData.diff), layout: .unified, problem: nil,
-        discard: {}
+        openInEditor: { _ in }, discard: {}
     )
     .padding(24)
     .frame(width: 900, height: 520)
@@ -270,7 +277,7 @@ extension DiffLineKind {
 #Preview("Split") {
     DiffPane(
         file: PreviewData.diff.file, shown: ShownDiff(PreviewData.diff), layout: .split, problem: nil,
-        discard: nil
+        openInEditor: { _ in }, discard: nil
     )
     .padding(24)
     .frame(width: 900, height: 520)
@@ -278,7 +285,7 @@ extension DiffLineKind {
 }
 
 #Preview("No changes") {
-    DiffPane(file: nil, shown: nil, layout: .unified, problem: nil, discard: nil)
+    DiffPane(file: nil, shown: nil, layout: .unified, problem: nil, openInEditor: { _ in }, discard: nil)
         .padding(24)
         .frame(width: 600, height: 300)
         .background(Color(.surfaceApp))

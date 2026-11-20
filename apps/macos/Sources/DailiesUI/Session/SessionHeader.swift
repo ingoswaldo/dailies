@@ -7,9 +7,12 @@ import SwiftUI
 /// name with its mode, agent and row state, and its URL. One row while it fits, the URL under
 /// the title when it doesn't.
 ///
-/// The session outcomes the core offers sit under its name, as it lists them: a worktree
-/// session's Keep…, Stop… or Start, and Cut…; a single session's End…. Open in browser and
-/// Open in editor (#67) join them when their issue lands.
+/// Open in editor, then the session outcomes the core offers, sit under its name, as it
+/// lists them: a worktree session's Keep…, Stop… or Start, and Cut…; a single session's
+/// End…. Open in editor opens the session's checkout: a worktree session's worktree, a
+/// single session's main checkout. The URL chip's Open in browser opens a worktree
+/// session's session URL, or a single session's main checkout URL. Whether either can open
+/// is the core's call; what it refuses shows in the main window's alert.
 struct SessionHeader: View {
     let model: HostModel
     let session: SessionView
@@ -57,20 +60,23 @@ struct SessionHeader: View {
                     RowStateBadge(rowState: rowState)
                 }
             }
-            if !session.outcomes.isEmpty {
-                HStack(spacing: 10) {
-                    ForEach(session.outcomes, id: \.outcome) { offered in
-                        OutcomeButton(
-                            offered: offered,
-                            isRunning: model.runningOutcome(of: session.reference) == offered.outcome,
-                            canChoose: model.canChoose(offered.outcome, for: session)
-                        ) {
-                            model.choose(offered.outcome, for: session)
-                        }
+            HStack(spacing: 10) {
+                Button("Open in editor") {
+                    Task { await model.openInEditor(session.reference) }
+                }
+                .buttonStyle(.secondary)
+                .help(isSingle ? "Open the main checkout in your editor" : "Open the worktree in your editor")
+                ForEach(session.outcomes, id: \.outcome) { offered in
+                    OutcomeButton(
+                        offered: offered,
+                        isRunning: model.runningOutcome(of: session.reference) == offered.outcome,
+                        canChoose: model.canChoose(offered.outcome, for: session)
+                    ) {
+                        model.choose(offered.outcome, for: session)
                     }
                 }
-                .padding(.top, 8)
             }
+            .padding(.top, 8)
             if let problem = model.startProblem(of: session.reference) {
                 Text(problem)
                     .font(.system(size: 12))
@@ -94,10 +100,15 @@ struct SessionHeader: View {
     @ViewBuilder
     private var urlChip: some View {
         if isSingle, let mainCheckoutURL {
-            URLChip(icon: "house", iconColor: .textMuted, text: mainCheckoutURL, label: "Main checkout URL")
+            URLChip(
+                icon: "house", iconColor: .textMuted, text: mainCheckoutURL, label: "Main checkout URL", open: open)
         } else if !isSingle, let url = session.url {
-            URLChip(icon: "lock", iconColor: .signalSuccess, text: withoutScheme(url), label: "Session URL")
+            URLChip(icon: "lock", iconColor: .signalSuccess, text: withoutScheme(url), label: "Session URL", open: open)
         }
+    }
+
+    private func open() async {
+        await model.openInBrowser(session: session.reference)
     }
 }
 
@@ -144,12 +155,13 @@ private struct RowStateBadge: View {
     }
 }
 
-/// The prototype's `.urlchip`: an icon and a URL in mono on a panel.
+/// The prototype's `.urlchip`: an icon and a URL in mono on a panel, with Open in browser.
 private struct URLChip: View {
     let icon: String
     let iconColor: ColorToken
     let text: String
     let label: String
+    let open: () async -> Void
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 10)
@@ -162,14 +174,23 @@ private struct URLChip: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .textSelection(.enabled)
+                .accessibilityLabel(label)
+                .accessibilityValue(text)
+            Button {
+                Task { await open() }
+            } label: {
+                Label("Open in browser", systemImage: "arrow.up.forward.square")
+            }
+            .buttonStyle(.primary)
+            .controlSize(.small)
+            .fixedSize()
         }
-        .padding(.horizontal, 12)
+        .padding(.leading, 12)
+        .padding(.trailing, 4)
         .frame(minHeight: 44)
         .background(Color(.surfacePanel), in: shape)
         .overlay(shape.strokeBorder(Color(.lineControl)))
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(label)
-        .accessibilityValue(text)
+        .accessibilityElement(children: .contain)
     }
 }
 

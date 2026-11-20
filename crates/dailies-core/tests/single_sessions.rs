@@ -433,7 +433,6 @@ async fn the_environment_calls_refuse_a_single_session_and_change_nothing() {
                 .map(drop),
         ),
         ("cut losses", core.cut_losses(&reference).await.map(drop)),
-        ("open", core.open_session(&reference).await.map(drop)),
     ];
 
     for (call, result) in refusals {

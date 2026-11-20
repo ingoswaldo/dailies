@@ -20,7 +20,7 @@ struct Sidebar: View {
                             .id(Selection.home)
                         ProjectsCaption()
                         ForEach(overview.projects, id: \.name) { project in
-                            SidebarProject(project: project, selection: model.selection, select: select)
+                            SidebarProject(model: model, project: project, selection: model.selection, select: select)
                         }
                     }
                     .padding(.horizontal, 12)
@@ -95,6 +95,7 @@ private struct ProjectsCaption: View {
 
 /// One project: its header, its main checkout and its sessions, 10pt above the next.
 private struct SidebarProject: View {
+    let model: HostModel
     let project: ProjectOverviewView
     let selection: Selection
     let select: (Selection) -> Void
@@ -102,11 +103,17 @@ private struct SidebarProject: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             ProjectHeader(project: project)
-            MainCheckoutRow(mainCheckout: project.mainCheckout)
+            MainCheckoutRow(mainCheckout: project.mainCheckout) {
+                await model.openMainCheckout(project: project.name)
+            }
             ForEach(project.sessions, id: \.session) { session in
                 let row = Selection.session(session.session)
-                SessionSidebarRow(session: session, isSelected: selection == row) { select(row) }
-                    .id(row)
+                SessionSidebarRow(session: session, isSelected: selection == row) {
+                    select(row)
+                } open: {
+                    await model.openInBrowser(session: session.session)
+                }
+                .id(row)
             }
         }
         .padding(.bottom, 10)
@@ -155,9 +162,11 @@ private struct ProjectHeader: View {
     }
 }
 
-/// Not selectable: Dailies doesn't run the main checkout.
+/// Not selectable: Dailies doesn't run the main checkout. Opens its main checkout URL, when
+/// the project has one.
 private struct MainCheckoutRow: View {
     let mainCheckout: MainCheckoutView
+    let open: () async -> Void
 
     var body: some View {
         HStack(spacing: 8) {
@@ -172,6 +181,9 @@ private struct MainCheckoutRow: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .layoutPriority(1)
+            if let url = mainCheckout.url {
+                OpenInBrowserButton(url: url, isCompact: true, open: open)
+            }
         }
         .font(.system(size: 13))
         .foregroundStyle(Color(.textMuted))
@@ -184,10 +196,12 @@ private struct MainCheckoutRow: View {
     }
 }
 
+/// A session's row, with its open-in-browser icon when it has a session URL.
 private struct SessionSidebarRow: View {
     let session: SessionRowView
     let isSelected: Bool
     let select: () -> Void
+    let open: () async -> Void
 
     var body: some View {
         Button(action: select) {
@@ -203,7 +217,9 @@ private struct SessionSidebarRow: View {
                     .fixedSize()
             }
             .padding(.leading, 14)
-            .padding(.trailing, 8)
+            // Room for the icon (20pt and its 8pt margin), which sits over the row so the
+            // row keeps its highlight.
+            .padding(.trailing, session.url == nil ? 8 : 32)
             .frame(minHeight: 34)
         }
         .buttonStyle(.sidebarRow(isSelected: isSelected))
@@ -211,6 +227,12 @@ private struct SessionSidebarRow: View {
         .accessibilityElement(children: .combine)
         .accessibilityValue(session.state.label)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .overlay(alignment: .trailing) {
+            if let url = session.url {
+                OpenInBrowserButton(url: url, isCompact: true, open: open)
+                    .padding(.trailing, 8)
+            }
+        }
     }
 }
 

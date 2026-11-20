@@ -133,3 +133,55 @@ fn open_with_a_chosen_browser_that_is_not_installed_fails_and_opens_nothing() {
     assert_eq!(apps.opened(), None, "an app was opened");
     assert!(!opened_by_browser.exists(), "fell back to $BROWSER");
 }
+
+#[test]
+fn open_with_a_project_opens_its_main_checkout_url_in_the_browser() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.repo("shop");
+    let (browser, opened) = recording_browser(&sandbox);
+    let _serve = sandbox.serve_with(|command| {
+        command.env("BROWSER", &browser);
+    });
+    assert_success(&sandbox.dailies(&[
+        "project",
+        "add",
+        repo.to_str().unwrap(),
+        "--url",
+        "http://shop.test:8080",
+    ]));
+
+    let output = sandbox.dailies(&["open", "shop"]);
+
+    assert_success(&output);
+    assert_eq!(support::wait_for_file(&opened), "http://shop.test:8080");
+    assert!(
+        stdout(&output).contains("Opened http://shop.test:8080"),
+        "{}",
+        stdout(&output)
+    );
+}
+
+#[test]
+fn open_with_a_project_without_a_main_checkout_url_fails_and_says_how_to_set_one() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.repo("shop");
+    let (browser, opened) = recording_browser(&sandbox);
+    let _serve = sandbox.serve_with(|command| {
+        command.env("BROWSER", &browser);
+    });
+    assert_success(&sandbox.dailies(&["project", "add", repo.to_str().unwrap()]));
+
+    let output = sandbox.dailies(&["open", "shop"]);
+
+    assert!(!output.status.success());
+    let message = stderr(&output);
+    assert!(
+        message.contains("shop has no main checkout URL"),
+        "{message}"
+    );
+    assert!(
+        message.contains("`dailies project url shop <url>`"),
+        "{message}"
+    );
+    assert!(!opened.exists(), "the browser was opened");
+}

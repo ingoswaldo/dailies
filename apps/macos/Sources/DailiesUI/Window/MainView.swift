@@ -80,6 +80,16 @@ public struct MainView: View {
         } message: {
             Text(model.addedNote ?? "")
         }
+        .alert(
+            "Couldn't open it",
+            isPresented: Binding(
+                get: { model.openProblem != nil },
+                set: { if !$0 { model.openProblem = nil } })
+        ) {
+            Button("OK") { model.openProblem = nil }
+        } message: {
+            Text(model.openProblem ?? "")
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
             model.scheduleRefresh()
         }

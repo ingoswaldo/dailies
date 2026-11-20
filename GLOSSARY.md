@@ -21,7 +21,7 @@ The project's own working directory, on whatever branch you have checked out. Yo
 _Avoid_: main environment, main session, root
 
 **Main checkout URL**:
-The address the user's own setup serves the main checkout at, such as `https://shop.test`. The user tells Dailies; Dailies only shows it.
+The address the user's own setup serves the main checkout at, such as `https://shop.test`. The user tells Dailies; Dailies only shows it and opens it in the browser, without checking that anything serves it.
 _Avoid_: main URL, project URL, site URL
 
 **Project preview**:

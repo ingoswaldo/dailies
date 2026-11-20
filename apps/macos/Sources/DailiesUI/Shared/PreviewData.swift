@@ -356,9 +356,30 @@ enum PreviewData {
         key: "aider", name: "Aider", command: "aider", arguments: ["--model", "sonnet", "--no-auto-commits"],
         prompt: .flag(flag: "--message"), builtIn: false, found: "/opt/homebrew/bin/aider")
 
-    @MainActor static func model(agents: AgentList = .loading, domains: DomainsLoad = .loading) -> HostModel {
-        HostModel(previewing: snapshot, agents: agents, domains: domains)
+    @MainActor static func model(
+        agents: AgentList = .loading, domains: DomainsLoad = .loading, knownApps: KnownAppsLoad = .loading
+    ) -> HostModel {
+        HostModel(previewing: snapshot, agents: agents, domains: domains, knownApps: knownApps)
     }
+
+    /// Settings › Browser and General: Firefox chosen, Arc chosen once but no longer found,
+    /// and PhpStorm the editor First detected opens in.
+    static let knownApps = KnownApps(
+        settings: DailiesBindings.SettingsView(
+            browser: KnownAppView(key: "firefox", name: "Firefox"), editor: nil,
+            firstDetectedEditor: KnownAppView(key: "phpstorm", name: "PhpStorm"), sessionUrlPort: 7443,
+            proxyPort: 7443, cleanUrls: false, resolverPort: 7053),
+        browsers: [
+            BrowserView(key: "chrome", name: "Google Chrome", detected: true, chosen: false, needsCleanUrls: false),
+            BrowserView(key: "firefox", name: "Firefox", detected: true, chosen: true, needsCleanUrls: false),
+            BrowserView(key: "safari", name: "Safari", detected: true, chosen: false, needsCleanUrls: true),
+            BrowserView(key: "arc", name: "Arc", detected: false, chosen: false, needsCleanUrls: false),
+        ],
+        editors: [
+            EditorView(key: "vscode", name: "VS Code", detected: false, chosen: false),
+            EditorView(key: "phpstorm", name: "PhpStorm", detected: true, chosen: false),
+            EditorView(key: "zed", name: "Zed", detected: true, chosen: false),
+        ])
 
     /// Settings › Domains & HTTPS on the default port, with clean URLs off, or on while their
     /// background item is turned off.

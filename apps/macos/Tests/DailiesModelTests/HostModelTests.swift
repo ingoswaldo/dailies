@@ -674,6 +674,101 @@ final class DomainsSettingsTests: XCTestCase {
     }
 }
 
+/// Settings › Browser and General, and opening sessions, checkouts and files in the browser
+/// and the editor.
+@MainActor
+final class KnownAppsTests: XCTestCase {
+    func testTheBrowserAndEditorPickersOfferWhatIsDetectedAndWhatIsChosen() async throws {
+        let core = FakeCore(sessions: [])
+        core.browsers = [
+            browser("chrome", detected: true), browser("firefox", detected: false),
+            browser("safari", detected: true), browser("arc", detected: false, chosen: true),
+        ]
+        core.editors = [editor("vscode", detected: false), editor("phpstorm", detected: true)]
+        let model = HostModel()
+        try await model.run(core)
+
+        await model.loadKnownApps()
+
+        guard case .loaded(let apps) = model.knownApps else { return XCTFail("\(model.knownApps)") }
+        XCTAssertEqual(apps.browserChoices.map(\.key), ["chrome", "safari", "arc"])
+        XCTAssertEqual(apps.editorChoices.map(\.key), ["phpstorm"])
+    }
+
+    func testChoosingABrowserSavesItThroughTheCoreAndReadsTheSettingsAgain() async throws {
+        let core = FakeCore(sessions: [])
+        core.browsers = [browser("chrome", detected: true), browser("firefox", detected: true)]
+        let model = HostModel()
+        try await model.run(core)
+        await model.loadKnownApps()
+
+        try await model.setBrowser("firefox")
+        try await model.setEditor(nil)
+
+        XCTAssertEqual(core.calls, ["set browser firefox", "set editor first detected"])
+        guard case .loaded(let apps) = model.knownApps else { return XCTFail("\(model.knownApps)") }
+        XCTAssertEqual(apps.settings.browser?.key, "firefox")
+        XCTAssertEqual(apps.browsers.filter(\.chosen).map(\.key), ["firefox"])
+    }
+
+    func testABrowserTheCoreRefusesThrowsItsMessageAndChangesNothing() async throws {
+        let core = FakeCore(sessions: [])
+        let model = HostModel()
+        try await model.run(core)
+
+        do {
+            try await model.setBrowser("netscape")
+            XCTFail("the core's refusal wasn't thrown")
+        } catch {
+            XCTAssertEqual(message(of: error), "there is no browser netscape")
+        }
+        XCTAssertNil(core.settings.browser)
+    }
+
+    func testOpeningCallsTheCoreAndLeavesTheSelectionAsItIs() async throws {
+        let core = FakeCore(sessions: [session("shop", "checkout")])
+        let model = HostModel()
+        try await model.run(core)
+        model.selection = .session("shop/checkout")
+
+        await model.openInBrowser(session: "shop/checkout")
+        await model.openMainCheckout(project: "shop")
+        await model.openInEditor("shop/checkout")
+        await model.openInEditor("shop/checkout", path: "app/Cart.php")
+
+        XCTAssertEqual(
+            core.calls,
+            [
+                "open shop/checkout", "open main checkout shop", "edit shop/checkout",
+                "edit shop/checkout app/Cart.php",
+            ])
+        XCTAssertNil(model.openProblem)
+        XCTAssertEqual(model.selection, .session("shop/checkout"))
+    }
+
+    func testWhatTheCoreRefusesWhenOpeningIsShownWithItsMessage() async throws {
+        let core = FakeCore(sessions: [session("shop", "checkout")])
+        core.failure = CoreError.Api(
+            kind: .failed, message: "Firefox isn't installed, so it can't open https://checkout.shop.localhost")
+        let model = HostModel()
+        try await model.run(core)
+
+        await model.openInBrowser(session: "shop/checkout")
+
+        XCTAssertEqual(model.openProblem, "Firefox isn't installed, so it can't open https://checkout.shop.localhost")
+    }
+}
+
+/// A known browser by `key`, named after it.
+private func browser(_ key: String, detected: Bool, chosen: Bool = false) -> BrowserView {
+    BrowserView(key: key, name: key.capitalized, detected: detected, chosen: chosen, needsCleanUrls: key == "safari")
+}
+
+/// A known editor by `key`, named after it.
+private func editor(_ key: String, detected: Bool, chosen: Bool = false) -> EditorView {
+    EditorView(key: key, name: key.capitalized, detected: detected, chosen: chosen)
+}
+
 /// A clean URLs system that records what it is asked to do.
 private final class FakeCleanUrlsSystem: CleanUrlsSystem, @unchecked Sendable {
     var calls: [String] = []
@@ -794,6 +889,48 @@ private final class FakeCore: DailiesCoreProtocol, @unchecked Sendable {
         settings.cleanUrls = false
         return cleanUrls
     }
+    /// The known browsers and editors, in the order the core lists them.
+    var browsers: [BrowserView] = []
+    var editors: [EditorView] = []
+
+    func browsers() async throws -> [BrowserView] { browsers }
+    func editors() async throws -> [EditorView] { editors }
+    func setBrowser(key: String?) async throws -> SettingsView {
+        calls.append("set browser \(key ?? "system default")")
+        guard let key else {
+            settings.browser = nil
+            return settings
+        }
+        guard let index = browsers.firstIndex(where: { $0.key == key }) else {
+            throw CoreError.Api(kind: .invalid, message: "there is no browser \(key)")
+        }
+        for other in browsers.indices { browsers[other].chosen = other == index }
+        settings.browser = KnownAppView(key: key, name: browsers[index].name)
+        return settings
+    }
+    func setEditor(key: String?) async throws -> SettingsView {
+        calls.append("set editor \(key ?? "first detected")")
+        settings.editor = key.map { KnownAppView(key: $0, name: $0.capitalized) }
+        return settings
+    }
+    func openSession(session: String) async throws -> BrowserOpenedView {
+        calls.append("open \(session)")
+        if let failure { throw failure }
+        return BrowserOpenedView(url: "https://\(session).localhost")
+    }
+    func openMainCheckout(project: String) async throws -> BrowserOpenedView {
+        calls.append("open main checkout \(project)")
+        if let failure { throw failure }
+        return BrowserOpenedView(url: "https://\(project).test")
+    }
+    func openInEditor(target: String, path: String?) async throws -> EditorOpenedView {
+        calls.append(["edit", target, path].compactMap { $0 }.joined(separator: " "))
+        if let failure { throw failure }
+        return EditorOpenedView(
+            editor: KnownAppView(key: "zed", name: "Zed"), checkout: "/code/\(target)",
+            opened: "/code/\(target)/\(path ?? "")")
+    }
+
     func certificateAuthority() async throws -> CertificateAuthorityView {
         CertificateAuthorityView(certificate: "/home/.dailies/ca/ca.crt", trusted: true)
     }
