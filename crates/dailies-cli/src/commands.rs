@@ -8,6 +8,7 @@ pub(crate) mod env;
 pub(crate) mod logs;
 pub(crate) mod open;
 pub(crate) mod project;
+pub(crate) mod pull_request;
 pub(crate) mod serve;
 pub(crate) mod session;
 pub(crate) mod settings;
