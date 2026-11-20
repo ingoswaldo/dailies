@@ -333,6 +333,30 @@ final class ChangesModelTests: XCTestCase {
         XCTAssertEqual(model.changesRevisions["shop/checkout"], 2)
     }
 
+    func testPushingCallsTheCoreAndReadsTheChangesAgain() async throws {
+        let core = FakeCore(sessions: [session("shop", "checkout")])
+        let model = HostModel()
+        try await model.run(core)
+
+        let pushed = try await model.push(in: "shop/checkout")
+
+        XCTAssertEqual(core.calls, ["push shop/checkout"])
+        XCTAssertEqual(pushed.remote, "origin")
+        XCTAssertEqual(model.changesRevisions["shop/checkout"], 1)
+    }
+
+    func testCommitAndPushCallsTheCoreOnceAndReadsTheChangesAgain() async throws {
+        let core = FakeCore(sessions: [session("shop", "checkout")])
+        let model = HostModel()
+        try await model.run(core)
+
+        let committed = try await model.commitAndPush(in: "shop/checkout", message: "add the cart")
+
+        XCTAssertEqual(core.calls, ["commit and push shop/checkout add the cart"])
+        XCTAssertEqual(committed.pushed?.remote, "origin")
+        XCTAssertEqual(model.changesRevisions["shop/checkout"], 1)
+    }
+
     func testAShellStartedEventAsksTheShellToAttachAgain() async throws {
         let model = HostModel()
         try await model.run(FakeCore(sessions: [session("shop", "checkout")]))
@@ -377,7 +401,7 @@ private func changesView(files: [String], uncommitted: UInt32, branch: UInt32?) 
                 staging: nil, discard: nil)
         },
         added: 1, removed: 0, uncommittedCount: uncommitted, branchCount: branch, stagedCount: 0, commits: [],
-        live: true, problem: nil)
+        live: true, problem: nil, push: nil)
 }
 
 @MainActor
@@ -990,6 +1014,19 @@ private final class FakeCore: DailiesCoreProtocol, @unchecked Sendable {
     }
     func discard(session: String, paths: [String]) async throws { unused() }
     func commit(session: String, message: String) async throws -> CommittedView { unused() }
+    func commitAndPush(session: String, message: String) async throws -> CommittedView {
+        calls.append("commit and push \(session) \(message)")
+        return CommittedView(session: session, commit: "1a2b3c4", pushed: pushed(session), pushFailure: nil)
+    }
+    func push(session: String) async throws -> PushedView {
+        calls.append("push \(session)")
+        return pushed(session)
+    }
+    private func pushed(_ session: String) -> PushedView {
+        PushedView(
+            session: session, branch: "checkout", remote: "origin", remoteBranch: "checkout", commits: 1,
+            setUpstream: false)
+    }
     func attachLogs(session: String, process: String?, listener: LogListener) async throws -> LogStream {
         unused()
     }

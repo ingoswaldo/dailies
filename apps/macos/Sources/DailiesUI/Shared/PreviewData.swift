@@ -150,6 +150,14 @@ enum PreviewData {
             staging: staging, discard: staging.map { _ in "\(path) goes back to how it was last committed" })
     }
 
+    /// What pushing `session`'s branch sends: two commits its upstream on `origin` lacks.
+    static let push = PushView(branch: "checkout-v2", remote: "origin", commits: 2, hasUpstream: true, refused: nil)
+
+    /// A push Dailies refuses: the repository has no remote.
+    static let refusedPush = PushView(
+        branch: "checkout-v2", remote: nil, commits: 2, hasUpstream: false,
+        refused: "the repository has no remote to push to: add one with `git remote add`")
+
     /// The branch changes of `session`, as screen 03 shows them.
     static let changes = ChangesView(
         session: "shop/checkout-v2", view: .branch, baseBranch: "main",
@@ -173,7 +181,8 @@ enum PreviewData {
                 id: "7d02b3a", subject: "Create PaymentIntent on checkout behind feature flag",
                 author: "Claude Code", time: 1_794_829_600),
         ],
-        live: true, problem: nil)
+        live: true, problem: nil,
+        push: push)
 
     /// The uncommitted changes of `session`, one staged and one partly.
     static let uncommittedChanges = ChangesView(
@@ -185,7 +194,8 @@ enum PreviewData {
             changed("routes/old.php", .deleted, "D", 0, 14, .unstaged),
         ],
         added: 136, removed: 18, uncommittedCount: 4, branchCount: 7, stagedCount: 2, commits: [], live: true,
-        problem: nil)
+        problem: nil,
+        push: push)
 
     private static func line(_ kind: DiffLineKind, _ text: String, _ old: UInt32?, _ new: UInt32?) -> DiffLineView {
         DiffLineView(kind: kind, text: text, old: old, new: new, noNewline: false)
