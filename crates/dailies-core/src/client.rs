@@ -32,9 +32,9 @@ use crate::proxy::control::{
     SetMainCheckoutUrl,
 };
 use crate::view_models::{
-    ActiveSingleView, AddedProjectView, AgentView, BrowserView, ChangesKindView, ChangesView,
-    CommittedView, ConfigView, CutView, DiffView, EditorOpenedView, EditorView, EndedView,
-    EnvironmentView, KeepCheckView, KeepOutcomeView, LogsView, LossesView, OverviewView,
+    ActiveSingleView, AddedProjectView, AgentView, BrowserOpenedView, BrowserView, ChangesKindView,
+    ChangesView, CommittedView, ConfigView, CutView, DiffView, EditorOpenedView, EditorView,
+    EndedView, EnvironmentView, KeepCheckView, KeepOutcomeView, LogsView, LossesView, OverviewView,
     ProjectPreviewView, ProjectView, QuitView, RebaseRequestView, SessionPreviewView, SessionView,
     SettingsView, TrustView,
 };
@@ -380,10 +380,17 @@ impl ControlClient {
         self.call(Method::POST, &path, None::<&()>)
     }
 
-    /// Opens the session URL of the session `reference` (`<project>/<slug>`) names in the
-    /// browser (EN-7).
-    pub fn open_session(&self, reference: &str) -> Result<SessionView, ClientError> {
+    /// Opens the session `reference` (`<project>/<slug>`) names in the browser (EN-7): a
+    /// worktree session's session URL, or a single session's main checkout URL.
+    pub fn open_session(&self, reference: &str) -> Result<BrowserOpenedView, ClientError> {
         let path = format!("{}/open", session_path(reference)?);
+        self.call(Method::POST, &path, None::<&()>)
+    }
+
+    /// Opens the main checkout URL of `project` in the browser (EN-7).
+    pub fn open_main_checkout(&self, project: &str) -> Result<BrowserOpenedView, ClientError> {
+        let project: ProjectName = project.parse().map_err(invalid_name)?;
+        let path = control::open_main_checkout_path(project.as_str());
         self.call(Method::POST, &path, None::<&()>)
     }
 

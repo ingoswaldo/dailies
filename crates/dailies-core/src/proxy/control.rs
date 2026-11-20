@@ -58,6 +58,11 @@ pub(crate) fn main_checkout_url_path(project: &str) -> String {
     format!("{PROJECTS}/{project}/url")
 }
 
+/// `POST` opens a project's main checkout URL in the browser.
+pub(crate) fn open_main_checkout_path(project: &str) -> String {
+    format!("{PROJECTS}/{project}/open")
+}
+
 /// `GET /v1/overview` shows every project with its main checkout and sessions, and the
 /// sessions needing input.
 pub(crate) const OVERVIEW: &str = "/v1/overview";
@@ -560,10 +565,12 @@ async fn session_action(
     if let Some(process_action_of) = process_action_of {
         return process_action(process_action_of, reference, body, core).await;
     }
+    if action == ["open"] {
+        return reply(StatusCode::OK, core.open_session(reference).await);
+    }
     let result = match action {
         ["stop"] => core.stop_session(reference).await,
         ["start"] => core.start_session(reference).await,
-        ["open"] => core.open_session(reference).await,
         ["agent", "start"] => core.start_agent(reference).await,
         ["agent", "stop"] => core.stop_agent(reference).await,
         _ => Err(ApiError::not_found(format!(
@@ -692,6 +699,9 @@ async fn projects(
             ),
             Err(failure) => error(&failure),
         },
+        (&Method::POST, [project, "open"]) => {
+            reply(StatusCode::OK, core.open_main_checkout(project).await)
+        }
         (&Method::GET, [project, "config"]) => reply(StatusCode::OK, core.config(project).await),
         (&Method::GET, [project, "single-sessions"]) => {
             reply(StatusCode::OK, core.active_single_sessions(project).await)

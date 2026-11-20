@@ -113,6 +113,40 @@ impl TestHost {
         Self { host, dir }
     }
 
+    /// A host whose login shell sets `$BROWSER` to a script that writes the URL it gets to
+    /// a file, so opening in the browser with System default opens nothing real. Returns
+    /// the host and that file, which exists only once something opened.
+    pub async fn with_recording_browser() -> (Self, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let opened = dir.path().join("opened.txt");
+        let browser = dir.path().join("browser");
+        fs::write(
+            &browser,
+            format!("#!/bin/sh\necho \"$1\" >> '{}'\n", opened.display()),
+        )
+        .unwrap();
+        let shell = dir.path().join("login-shell");
+        fs::write(
+            &shell,
+            format!(
+                "#!/bin/sh\nexport BROWSER='{}'\nshift\nexec /bin/sh \"$@\"\n",
+                browser.display()
+            ),
+        )
+        .unwrap();
+        for script in [&browser, &shell] {
+            fs::set_permissions(script, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let host = Host::start(HostOptions {
+            login_shell: Some(dailies_core::host::LoginShell::new(shell)),
+            ..options(&dir.path().join("home"))
+        })
+        .await
+        .unwrap();
+        (Self { host, dir }, opened)
+    }
+
     pub fn core(&self) -> &dailies_core::api::Core {
         self.host.core()
     }

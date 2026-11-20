@@ -71,12 +71,13 @@ enum Command {
         #[arg(long, short)]
         follow: bool,
     },
-    /// Open a session's URL in the browser your settings choose (`dailies settings
-    /// browser`). With System default, that is `$BROWSER` when the Dailies host runs with it
-    /// set, otherwise your default browser.
+    /// Open a session's URL, or a project's main checkout URL, in the browser your settings
+    /// choose (`dailies settings browser`). A single session has no session URL, so it opens
+    /// its project's main checkout URL. With System default, that is `$BROWSER` when the
+    /// Dailies host runs with it set, otherwise your default browser.
     Open {
-        /// The session, as <project>/<slug>.
-        session: String,
+        /// The session, as <project>/<slug>, or the project, as <project>.
+        target: String,
     },
     /// Open a checkout in the editor your settings choose (`dailies settings editor`): a
     /// session's checkout, whatever its status, or a project's main checkout, which the
@@ -613,7 +614,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Session(SessionCommand::Cut { session, yes }) => {
             commands::session::cut(&session, yes)
         }
-        Command::Open { session } => commands::open::run(&session),
+        Command::Open { target } => commands::open::run(&target),
         Command::Edit { target, path } => commands::edit::run(&target, path.as_deref()),
         Command::Settings { setting } => settings(setting),
         Command::Trust { remove } => commands::trust::run(remove),

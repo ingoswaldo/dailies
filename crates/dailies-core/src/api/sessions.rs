@@ -339,7 +339,6 @@ pub(crate) enum WorktreeCall {
     Logs,
     Cut,
     Keep,
-    Open,
     /// Any other, without a hint of its own.
     Any,
 }
@@ -359,7 +358,6 @@ impl WorktreeCall {
                 "there is nothing to merge: end it instead, which leaves the main checkout as \
                  it is"
             }
-            Self::Open => "it has no session URL",
             Self::Any => "only its agent starts and stops, and ending it finishes it",
         };
         ApiError::invalid(format!(

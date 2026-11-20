@@ -130,6 +130,13 @@ pub struct EditorView {
     pub chosen: bool,
 }
 
+/// What opening in the browser opened (EN-7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrowserOpenedView {
+    /// A worktree session's session URL, or a main checkout URL.
+    pub url: String,
+}
+
 /// What opening a checkout, or a path inside one, in the editor did (RV-3).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EditorOpenedView {
