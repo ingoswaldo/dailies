@@ -1,0 +1,335 @@
+<!doctype html>
+<!--
+  PROTOTYPE, throwaway. Not production.
+  Question: what should the Dailies logo be, and how does the "Dailies" sidebar row say it opens Home?
+  Five logo directions (?variant=A..E) x three versions of Home option (b) (?home=1..3), on one page.
+  Every logo is shown as the macOS app icon (1024 down to 16 px, in a Dock), as the sidebar mark,
+  and bare (how Linux and Windows show it), in dark and light.
+  Run: open prototype/logo-and-home.prototype.html
+  Keys: ← → change the logo, Shift + ← → change the Home version.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PROTOTYPE · Dailies logo and Home</title>
+<style>
+:root{
+  --amber:#F2A93B; --amber-dk:#D18A16; --ink:#1A1204;
+  --sans:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;
+  --mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:#0B0C0E;color:#ECECEE;font-family:var(--sans);font-size:14px;-webkit-font-smoothing:antialiased}
+.page{max-width:1180px;margin:0 auto;padding:32px 28px 120px}
+.banner{font:600 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#0B0C0E;background:var(--amber);display:inline-block;padding:4px 8px;border-radius:4px}
+h1{font-size:28px;margin:14px 0 4px}
+.why{color:#A0A3AB;max-width:760px;line-height:1.5;margin:0 0 28px}
+h2{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#8A8E97;margin:36px 0 12px;font-weight:600}
+.row{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end}
+.pane{border-radius:14px;padding:24px;flex:1 1 520px}
+.pane.dark{background:#141518;border:1px solid #26272C}
+.pane.light{background:#F5F5F7;border:1px solid #E3E4E8;color:#1C1D21}
+.sizes{display:flex;align-items:flex-end;gap:22px;flex-wrap:wrap}
+.sizes figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:8px}
+.sizes figcaption{font:11px var(--mono);color:#8A8E97}
+.tile{filter:drop-shadow(0 6px 14px rgba(0,0,0,.35))}
+.light .tile{filter:drop-shadow(0 6px 14px rgba(0,0,0,.18))}
+
+/* Dock */
+.wall{border-radius:14px;padding:70px 20px 18px;display:flex;justify-content:center;flex:1 1 520px}
+.wall.dark{background:linear-gradient(135deg,#2B2440,#11202E 60%,#1A1A1A)}
+.wall.light{background:linear-gradient(135deg,#CFE0F5,#F3E6D2 60%,#E9E9EE)}
+.dock{display:flex;gap:10px;align-items:flex-end;padding:8px 10px;border-radius:22px;backdrop-filter:blur(20px)}
+.wall.dark .dock{background:rgba(40,40,46,.55);border:1px solid rgba(255,255,255,.12)}
+.wall.light .dock{background:rgba(255,255,255,.45);border:1px solid rgba(255,255,255,.7)}
+.dock .app{position:relative;display:flex;flex-direction:column;align-items:center}
+.dock .app .tip{position:absolute;top:-34px;white-space:nowrap;font-size:12px;padding:3px 9px;border-radius:6px;background:rgba(30,30,34,.85);color:#fff}
+.dock .app .run{width:4px;height:4px;border-radius:50%;margin-top:4px}
+.wall.dark .run{background:#ddd} .wall.light .run{background:#333}
+
+/* Bare marks (Linux / Windows) */
+.bare{display:flex;gap:26px;align-items:flex-end}
+.bare figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:8px}
+.bare figcaption{font:11px var(--mono);color:#8A8E97}
+
+/* Sidebar mockups, tokens from prototype/prototype.html and prototype-light.html */
+.app-mock{display:flex;border-radius:12px;overflow:hidden;height:460px;flex:1 1 520px}
+.app-mock.dark{--side:#141518;--bg:#111214;--line:#26272C;--text:#ECECEE;--soft:#C9CBD1;--faint:#8A8E97;--hov:#1D1E22;--on:#25262B;--onText:#fff;border:1px solid #26272C}
+.app-mock.light{--side:#EDEEF1;--bg:#F5F5F7;--line:#E3E4E8;--text:#1C1D21;--soft:#3B3E46;--faint:#73777F;--hov:#E2E3E7;--on:#D9DADF;--onText:#000;border:1px solid #E3E4E8}
+.side{width:250px;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;gap:2px;padding:16px 12px;color:var(--text)}
+.mainmock{flex:1;background:var(--bg);color:var(--faint);display:flex;align-items:center;justify-content:center;font-size:13px;padding:20px;text-align:center}
+.mainmock b{display:block;color:var(--text);font-size:18px;margin-bottom:6px}
+.cap{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);padding:4px 8px 6px}
+.proj{display:flex;justify-content:space-between;align-items:center;padding:6px 8px;font-size:13px;font-weight:600}
+.proj span{font-size:11px;font-weight:500;color:var(--faint)}
+.sess{display:flex;align-items:center;gap:8px;min-height:34px;padding:0 8px 0 14px;border-radius:6px;font-size:13px;color:var(--soft);cursor:pointer;user-select:none}
+.sess:hover{background:var(--hov);color:var(--text)}
+.sess.on{background:var(--on);color:var(--onText)}
+.sess .b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sess .m{font-size:11px;color:var(--faint)}
+.sess.checkout{cursor:default} .sess.checkout:hover{background:none;color:var(--soft)}
+.dot{width:8px;height:8px;border-radius:50%;flex:none}
+.sidefoot{margin-top:auto;border-top:1px solid var(--line);padding-top:10px;display:flex;flex-direction:column;gap:2px}
+.sidefoot div{display:flex;align-items:center;gap:10px;min-height:32px;padding:0 8px;border-radius:6px;color:var(--soft);font-size:13px}
+
+/* The brand row: option (b), three versions */
+.brand{display:flex;align-items:center;gap:10px;padding:6px 8px;margin:0 0 12px;border-radius:8px;cursor:pointer;user-select:none;color:var(--text);min-height:44px;position:relative}
+.brand .name{font-weight:700;font-size:16px;line-height:1.1}
+.brand .sub{font-size:11.5px;color:var(--faint);font-weight:500}
+.brand .txt{display:flex;flex-direction:column;gap:2px}
+.brand:hover,.brand.force-hover{background:var(--hov)}
+.brand.on{background:var(--on)}
+/* home=1: "Home" appears under the name on hover and when selected */
+.h1 .brand .sub{display:none}
+.h1 .brand:hover .sub,.h1 .brand.force-hover .sub,.h1 .brand.on .sub{display:block}
+/* home=2: "Home" always under the name; highlight on hover and when selected */
+.h2 .brand .sub{display:block}
+/* home=3: a "Home" pill with a house appears at the right on hover and when selected */
+.h3 .brand .sub{display:none}
+.h3 .brand .pill{margin-left:auto;display:none;align-items:center;gap:4px;font-size:11px;font-weight:600;padding:2px 8px 2px 6px;border-radius:999px;background:rgba(242,169,59,.16);color:var(--amber-t,#F2A93B)}
+.app-mock.light{--amber-t:#9A5F00}
+.h3 .brand:hover .pill,.h3 .brand.force-hover .pill,.h3 .brand.on .pill{display:inline-flex}
+.h1 .pill,.h2 .pill{display:none}
+.brand.on .name{color:var(--onText)}
+
+.states{display:flex;gap:16px;flex-wrap:wrap}
+.state{flex:1 1 260px;border-radius:12px;padding:12px}
+.state .lbl{font:11px var(--mono);color:#8A8E97;margin-bottom:8px}
+.state .side{width:auto;padding:8px;border:none;background:var(--side)}
+
+/* Switcher bar: not part of the design */
+.switcher{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);display:flex;gap:6px;align-items:center;background:#fff;color:#000;border-radius:999px;padding:6px;box-shadow:0 10px 30px rgba(0,0,0,.5);font:600 13px var(--sans);z-index:10}
+.switcher button{border:none;background:#000;color:#fff;width:30px;height:30px;border-radius:50%;cursor:pointer;font-size:14px}
+.switcher .lab{padding:0 10px;min-width:220px;text-align:center}
+.switcher .sep{width:1px;height:22px;background:#ccc;margin:0 4px}
+.switcher small{display:block;font-weight:500;font-size:10px;color:#666;letter-spacing:.06em;text-transform:uppercase}
+</style>
+</head>
+<body>
+<div class="page" id="page"></div>
+<div class="switcher" role="toolbar" aria-label="Prototype switcher">
+  <button type="button" data-k="variant" data-d="-1" aria-label="Previous logo">←</button>
+  <div class="lab"><small>Logo</small><span id="lab-variant"></span></div>
+  <button type="button" data-k="variant" data-d="1" aria-label="Next logo">→</button>
+  <div class="sep"></div>
+  <button type="button" data-k="home" data-d="-1" aria-label="Previous Home version">←</button>
+  <div class="lab"><small>Home (b) · Shift + arrows</small><span id="lab-home"></span></div>
+  <button type="button" data-k="home" data-d="1" aria-label="Next Home version">→</button>
+</div>
+<script>
+/* Each mark is drawn on a 64 x 64 grid: fg is the mark's colour, ink is whatever is behind it
+   (holes and windows are painted in ink, so they read as cut-outs). */
+function rect(x,y,w,h,r,fill,extra){ return '<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="'+r+'" fill="'+fill+'"'+(extra||'')+'/>'; }
+
+var LOGOS = {
+  A: { name:'Film strip', why:'The mark the app already has, made solid: one strip, two frames, sprocket holes down both sides. Says "film" at once; says nothing yet about keep or cut.',
+    draw:function(fg,ink){
+      var s = rect(14,5,36,54,5,fg);
+      [10,20,30,40,50].forEach(function(y){ s += rect(17.5,y,4,4.5,1,ink) + rect(42.5,y,4,4.5,1,ink); });
+      s += rect(25,10,14,20,2,ink) + rect(25,34,14,20,2,ink);
+      return s;
+    }},
+  B: { name:'Film-edge D', why:'A bold D whose straight side is the edge of a film strip. Reads as a letter at 16 px and as film up close, the way a monogram wordmark would.',
+    draw:function(fg,ink){
+      var s = '<path d="M12 6 H31 A26 26 0 0 1 31 58 H12 Z" fill="'+fg+'"/>';
+      [11,21,31,41,51].forEach(function(y){ s += rect(16,y,5,4,1,ink); });
+      s += '<path d="M27 18 H31 A14 14 0 0 1 31 46 H27 Z" fill="'+ink+'"/>';
+      return s;
+    }},
+  C: { name:'Keep or cut', why:'Three frames on a strip, and the one in the middle has a tick: one take made the cut. It tells the product\'s story (watch every take, keep the good one) but has the most detail to lose at small sizes.',
+    draw:function(fg,ink){
+      var s = rect(3,14,58,36,5,fg);
+      [7,15,23,31,39,47,55].forEach(function(x){ s += rect(x-1.5,17,3.5,3.5,.8,ink) + rect(x-1.5,43.5,3.5,3.5,.8,ink); });
+      s += rect(7,23,14,18,2,ink,' opacity=".55"') + rect(43,23,14,18,2,ink,' opacity=".55"');
+      s += rect(23.5,22,17,20,2,ink);
+      s += '<path d="M26.5 32.5 L30.5 36.5 L37.5 27.5" fill="none" stroke="'+fg+'" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>';
+      return s;
+    }},
+  D: { name:'Clapperboard', why:'The clapper that marks the start of every take: each session is a take. The most familiar film symbol, also the most used by other apps.',
+    draw:function(fg,ink){
+      var s = rect(8,26,48,31,4,fg);
+      s += '<g transform="rotate(-12 8 24)">' + rect(8,13,48,10,2.5,fg);
+      [0,1,2,3].forEach(function(i){ var x = 15 + i*11; s += '<path d="M'+x+' 13 h6 l-5 10 h-6 z" fill="'+ink+'"/>'; });
+      s += '</g>';
+      s += '<path d="M27 34 L27 50 L40 42 Z" fill="'+ink+'"/>';
+      return s;
+    }},
+  E: { name:'Parallel takes', why:'Three frames stacked, the front one playing: several sessions running side by side, one in front of you. Abstract, not tied to film props, and keeps its shape at 16 px.',
+    draw:function(fg,ink){
+      return rect(24,5,35,35,7,fg,' opacity=".35"') + rect(15,14,35,35,7,fg,' opacity=".62"') +
+             rect(6,23,36,36,7,fg) + '<path d="M19 33 L19 49 L32 41 Z" fill="'+ink+'"/>';
+    }},
+  F: { name:'Film-edge D with the cut (B + C)', why:'B\'s bold D, its film edge holding three frames instead of five sprocket holes, and the middle frame ticked as in C: the letter, the film and the take that made the cut, in one mark.',
+    draw:function(fg,ink){
+      var s = '<path d="M8 6 H32 A26 26 0 0 1 32 58 H8 Z" fill="'+fg+'"/>';
+      s += rect(12,10,12,12,2,ink) + rect(12,26,12,12,2,ink) + rect(12,42,12,12,2,ink);
+      s += '<path d="M14.8 32.4 L17.4 35 L21.4 29.2" fill="none" stroke="'+fg+'" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>';
+      s += '<path d="M28 18 H32 A14 14 0 0 1 32 46 H28 Z" fill="'+ink+'"/>';
+      return s;
+    }},
+  G: { name:'B + C, side frames dimmed', why:'Same as F, with the two outer frames half-filled as in C, so the ticked middle frame stands out as the one kept.',
+    draw:function(fg,ink){
+      var s = '<path d="M8 6 H32 A26 26 0 0 1 32 58 H8 Z" fill="'+fg+'"/>';
+      s += rect(12,10,12,12,2,ink,' opacity=".55"') + rect(12,26,12,12,2,ink) + rect(12,42,12,12,2,ink,' opacity=".55"');
+      s += '<path d="M14.8 32.4 L17.4 35 L21.4 29.2" fill="none" stroke="'+fg+'" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>';
+      s += '<path d="M28 18 H32 A14 14 0 0 1 32 46 H28 Z" fill="'+ink+'"/>';
+      return s;
+    }},
+  H: { name:'Branch D', why:'The D is a git graph: the straight side is the base branch, the bowl is a session branch that leaves it and merges back. Every developer reads a branch-and-merge; the D shape comes for free.',
+    draw:function(fg,ink){
+      var line = ' fill="none" stroke="'+fg+'" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"';
+      var s = '<path d="M16 5 V59"'+line+'/>';
+      s += '<path d="M16 14 H28 A18 18 0 0 1 28 50 H16"'+line+'/>';
+      s += '<circle cx="16" cy="14" r="6" fill="'+fg+'"/><circle cx="16" cy="14" r="2.4" fill="'+ink+'"/>';
+      s += '<circle cx="46" cy="32" r="6" fill="'+fg+'"/><circle cx="46" cy="32" r="2.4" fill="'+ink+'"/>';
+      s += '<circle cx="16" cy="50" r="7" fill="'+fg+'"/>';
+      return s;
+    }},
+  I: { name:'Branches, one kept', why:'Three session branches leave the base branch at once; the outer one, in full colour, merges back and makes the D, the other two fade out unmerged. Many agents, one keep, in git\'s own picture.',
+    draw:function(fg,ink){
+      var line = function(op){ return ' fill="none" stroke="'+fg+'" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"'+(op?' opacity="'+op+'"':''); };
+      var s = '<path d="M14 5 V59"'+line()+'/>';
+      s += '<path d="M14 26 H20 A6 6 0 0 1 26 32"'+line('.38')+'/>';
+      s += '<path d="M14 19 H24 A13 13 0 0 1 37 32"'+line('.38')+'/>';
+      s += '<path d="M14 12 H30 A20 20 0 0 1 30 52 H14"'+line()+'/>';
+      s += '<circle cx="14" cy="12" r="5.5" fill="'+fg+'"/><circle cx="14" cy="52" r="6.5" fill="'+fg+'"/>';
+      return s;
+    }},
+  J: { name:'Prompt D', why:'A solid D with a terminal prompt cut into it: the agents run in a terminal, and so does every dev tool. Plain and instantly "developer", but says nothing about branches or keeping.',
+    draw:function(fg,ink){
+      var cut = ' fill="none" stroke="'+ink+'" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"';
+      return '<path d="M8 6 H32 A26 26 0 0 1 32 58 H8 Z" fill="'+fg+'"/>' +
+        '<path d="M17 22 L27 32 L17 42"'+cut+'/><path d="M31 43 H43"'+cut+'/>';
+    }}
+};
+
+var HOMES = {
+  1: { name:'Subtitle on hover / selected', why:'The row highlights like a session row, and "Home" appears under "Dailies" on hover and while Home is open.' },
+  2: { name:'Subtitle always', why:'"Home" always sits under "Dailies" in muted text; the row highlights on hover and while Home is open. Discoverable without hovering.' },
+  3: { name:'Home pill on hover / selected', why:'The row highlights and an amber "⌂ Home" pill appears at its right on hover and while Home is open. The name stays one line.' }
+};
+
+var TILES = {
+  dark:  { bg:'#1C1D21', bg2:'#111214', fg:'#F2A93B', label:'Graphite tile' },
+  amber: { bg:'#F6B34D', bg2:'#E89A22', fg:'#1A1204', label:'Amber tile' }
+};
+
+function mark(v,size,fg,ink){ return '<svg width="'+size+'" height="'+size+'" viewBox="0 0 64 64" aria-hidden="true">'+LOGOS[v].draw(fg,ink)+'</svg>'; }
+
+/* macOS icon grid: 824 px body in a 1024 canvas, corner radius 185. */
+var gid = 0;
+function tile(v,size,t){
+  var T = TILES[t], id = 'g'+(gid++);
+  var ink = t==='dark' ? '#16171A' : '#EFA638';
+  return '<svg class="tile" width="'+size+'" height="'+size+'" viewBox="0 0 1024 1024" aria-label="Dailies app icon">'+
+    '<defs><linearGradient id="'+id+'" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="'+T.bg+'"/><stop offset="1" stop-color="'+T.bg2+'"/></linearGradient></defs>'+
+    '<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#'+id+')"/>'+
+    (t==='dark' ? '<rect x="100.5" y="100.5" width="823" height="823" rx="185" fill="none" stroke="#3A3B42" stroke-width="3"/>' : '')+
+    '<g transform="translate(232 232) scale(8.75)">'+LOGOS[v].draw(T.fg,ink)+'</g></svg>';
+}
+
+function otherApp(color,letter){
+  return '<svg class="tile" width="58" height="58" viewBox="0 0 1024 1024"><rect x="100" y="100" width="824" height="824" rx="185" fill="'+color+'"/><text x="512" y="640" font-size="380" text-anchor="middle" fill="#fff" font-family="-apple-system,sans-serif" font-weight="700">'+letter+'</text></svg>';
+}
+
+function dock(v,t,theme){
+  return '<div class="wall '+theme+'"><div class="dock">'+
+    '<div class="app">'+otherApp('#3478F6','F')+'<span class="run"></span></div>'+
+    '<div class="app">'+otherApp('#2B2B2F','>_')+'<span class="run"></span></div>'+
+    '<div class="app"><span class="tip">Dailies</span>'+tile(v,58,t)+'<span class="run"></span></div>'+
+    '<div class="app">'+otherApp('#E8433A','C')+'<span class="run"></span></div>'+
+    '<div class="app">'+otherApp('#7B4CE0','P')+'<span class="run" style="visibility:hidden"></span></div>'+
+  '</div></div>';
+}
+
+function brandRow(v,theme,extraClass){
+  var ink = theme==='dark' ? '#141518' : '#EDEEF1';
+  return '<div class="brand'+(extraClass||'')+'" data-sel="home" role="button" tabindex="0" aria-label="Dailies, Home">'+
+    mark(v,22,theme==='dark'?'#F2A93B':'#D18A16',ink)+'<span class="txt"><span class="name">Dailies</span><span class="sub">Home</span></span>'+
+    '<span class="pill"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/></svg>Home</span></div>';
+}
+
+var SESSIONS = [['feat-checkout-v2','#6AA5FF','worktree'],['fix-cart-totals','#46D39A','worktree'],['Claude Code on main','#F2A93B','single']];
+function sidebar(v,theme,selected){
+  var h = '<nav class="side">'+brandRow(v,theme, selected==='home'?' on':'')+'<div class="cap">Projects</div>';
+  h += '<div class="proj">shop<span>Laravel</span></div><div class="sess checkout"><span class="b">Main checkout</span><span class="m">shop.test</span></div>';
+  SESSIONS.forEach(function(s){
+    h += '<div class="sess'+(selected===s[0]?' on':'')+'" data-sel="'+s[0]+'"><span class="dot" style="background:'+s[1]+'"></span><span class="b">'+s[0]+'</span><span class="m">'+s[2]+'</span></div>';
+  });
+  h += '<div class="proj" style="margin-top:10px">crm<span>Laravel</span></div><div class="sess checkout"><span class="b">Main checkout</span><span class="m">crm.test</span></div>';
+  h += '<div class="sidefoot"><div>＋ Add project</div><div>⚙ Settings</div></div></nav>';
+  var main = selected==='home' ? '<div><b>Home</b>Every project, its main checkout and its sessions.</div>' : '<div><b>'+selected+'</b>A session. Click the Dailies row to go Home.</div>';
+  return '<div class="app-mock '+theme+' h'+state.home+'">'+h+'<div class="mainmock">'+main+'</div></div>';
+}
+
+function states(v,theme){
+  var bg = theme==='dark' ? 'background:#141518;border:1px solid #26272C' : 'background:#EDEEF1;border:1px solid #E3E4E8';
+  var cell = function(lbl,cls){ return '<div class="state app-mock '+theme+' h'+state.home+'" style="height:auto;'+bg+'"><div style="width:100%"><div class="lbl">'+lbl+'</div><div class="side" style="background:transparent">'+brandRow(v,theme,cls)+'</div></div></div>'; };
+  return '<div class="states">'+cell(theme+' · rest','')+cell(theme+' · hover',' force-hover')+cell(theme+' · Home open',' on')+'</div>';
+}
+
+var state = { variant:'H', home:'3', sel:{dark:'home', light:'feat-checkout-v2'} };
+var VK = Object.keys(LOGOS), HK = Object.keys(HOMES);
+
+function render(){
+  var v = state.variant, L = LOGOS[v], H = HOMES[state.home];
+  var sizes = function(t,theme){
+    return '<div class="pane '+theme+'"><div class="sizes">'+
+      [[256,'1024 (at 256)'],[128,'128'],[64,'64'],[32,'32'],[16,'16']].map(function(s){ return '<figure>'+tile(v,s[0],t)+'<figcaption>'+s[1]+'</figcaption></figure>'; }).join('')+
+      '</div><div style="margin-top:12px;font:11px var(--mono);color:#8A8E97">'+TILES[t].label+' on '+theme+'</div></div>';
+  };
+  var bare = function(theme){
+    var ink = theme==='dark' ? '#141518' : '#F5F5F7';
+    return '<div class="pane '+theme+'"><div class="bare">'+[64,48,32,24,16].map(function(s){ return '<figure>'+mark(v,s,theme==='dark'?'#F2A93B':'#D18A16',ink)+'<figcaption>'+s+'</figcaption></figure>'; }).join('')+'</div></div>';
+  };
+  document.getElementById('page').innerHTML =
+    '<span class="banner">Prototype · throwaway</span>'+
+    '<h1>Logo '+v+': '+L.name+'</h1><p class="why">'+L.why+'</p>'+
+    '<h2>macOS app icon, graphite tile</h2><div class="row">'+sizes('dark','dark')+sizes('dark','light')+'</div>'+
+    '<h2>macOS app icon, amber tile</h2><div class="row">'+sizes('amber','dark')+sizes('amber','light')+'</div>'+
+    '<h2>In the Dock (instead of the terminal icon)</h2><div class="row">'+dock(v,'dark','dark')+dock(v,'amber','light')+'</div>'+
+    '<h2>Bare mark (Linux and Windows icons, favicons)</h2><div class="row">'+bare('dark')+bare('light')+'</div>'+
+    '<h2>Sidebar · Home '+state.home+': '+H.name+'</h2><p class="why" style="margin-bottom:14px">'+H.why+' Hover the "Dailies" row; click it or a session to move the selection.</p>'+
+    '<div class="row">'+sidebar(v,'dark',state.sel.dark)+sidebar(v,'light',state.sel.light)+'</div>'+
+    '<h2>Brand row states</h2>'+states(v,'dark')+'<div style="height:12px"></div>'+states(v,'light');
+  document.getElementById('lab-variant').textContent = v+' · '+L.name;
+  document.getElementById('lab-home').textContent = state.home+' · '+H.name;
+  document.title = 'PROTOTYPE · Logo '+v+' · Home '+state.home;
+}
+
+function readUrl(){
+  var p = new URLSearchParams(location.search);
+  if (LOGOS[p.get('variant')]) state.variant = p.get('variant');
+  if (HOMES[p.get('home')]) state.home = p.get('home');
+}
+function writeUrl(){
+  var p = new URLSearchParams(location.search);
+  p.set('variant',state.variant); p.set('home',state.home);
+  history.replaceState(null,'','?'+p.toString());
+}
+function step(k,d){
+  var keys = k==='variant' ? VK : HK, i = keys.indexOf(state[k]);
+  state[k] = keys[(i+d+keys.length)%keys.length];
+  writeUrl(); render();
+}
+document.querySelector('.switcher').addEventListener('click',function(e){
+  var b = e.target.closest('button'); if (b) step(b.dataset.k, +b.dataset.d);
+});
+document.addEventListener('keydown',function(e){
+  if (e.target.closest('input,textarea,[contenteditable]')) return;
+  if (e.key==='ArrowLeft' || e.key==='ArrowRight'){
+    e.preventDefault();
+    step(e.shiftKey ? 'home' : 'variant', e.key==='ArrowLeft' ? -1 : 1);
+  }
+});
+document.getElementById('page').addEventListener('click',function(e){
+  var el = e.target.closest('[data-sel]'), mock = e.target.closest('.app-mock');
+  if (!el || !mock || mock.classList.contains('state')) return;
+  state.sel[mock.classList.contains('dark') ? 'dark' : 'light'] = el.dataset.sel;
+  render();
+});
+readUrl(); writeUrl(); render();
+</script>
+</body>
+</html>
