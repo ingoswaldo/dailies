@@ -246,7 +246,7 @@ dailies-core/src/
 │   ├── compare             # same prompt → many agents                  SE-6
 │   ├── move_to_worktree                                                 SE-9
 │   ├── review_comments     # diff comments → follow-up prompt           RV-4
-│   ├── open_session        # a running session's URL in the browser     EN-7
+│   ├── open_in_browser     # a session or main checkout URL → browser   EN-7
 │   └── open_in_editor      # a checkout, or a file in it, in the editor  RV-3
 ├── api/                    # public surface, one module per UI area
 │   ├── projects                                                         PR-*
@@ -437,7 +437,7 @@ Not needed for M0: `agents`, `herd`, `ffi`.
 | EN-4 | `env/dotenv`, `domain/env_file`, `domain/environment`, `domain/config/placeholders` |
 | EN-5 | `procs/source`, `procs/process`, `procs/ports`, `store/ports` |
 | EN-6 | `proxy/server`, `proxy/redirect`, `proxy/routes`, `proxy/ca`, `proxy/resolver`, `domain/session_url`, `core/api/trust` |
-| EN-7, EN-14 | `core/api/launch`, `core/api/settings`, `core/workflows/open_session`, `core/apps`, `domain/settings`, `store/settings` |
+| EN-7, EN-14 | `core/api/launch`, `core/api/settings`, `core/workflows/open_in_browser`, `core/apps`, `domain/settings`, `store/settings` |
 | EN-8 | `core/workflows/hooks` (M0; `env/hooks` once promoted) |
 | EN-9 | `procs/group`, `procs/logs`, `core/api/environments` |
 | EN-10 | `db/redis` |
