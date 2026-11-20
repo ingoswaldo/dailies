@@ -10,6 +10,7 @@ use dailies_domain::naming::{ProjectName, SessionRef, SessionSlug};
 use dailies_domain::policies::conflict::SessionPlace;
 use dailies_domain::policies::keep::Strategy;
 use dailies_domain::project::ProjectId;
+use dailies_domain::pull_request::PullRequest;
 use dailies_domain::session::{OwnedResource, SessionId, SessionMode, SetupState};
 use dailies_domain::session_url::SessionHost;
 use rusqlite::{OptionalExtension, Row, params};
@@ -42,6 +43,9 @@ pub(crate) struct SessionRow {
     /// What Keep merged, once it has (RV-6); a merged session that is still here has
     /// clean-up left to retry. Boxed, as most sessions have none.
     pub(crate) merged: Option<Box<Merged>>,
+    /// Its pull request, as the code host last said (RV-5). Boxed, as most sessions have
+    /// none.
+    pub(crate) pull_request: Option<Box<PullRequest>>,
 }
 
 /// A merge Keep made of a session's branch into its base branch.
@@ -201,7 +205,8 @@ const SELECT_SESSIONS: &str = "
            s.database, s.stopped, s.broken, p.id, p.name, p.path, p.main_checkout_url,
            s.agent, s.agent_prompt, s.agent_launched, a.name, s.mode, s.name, s.merged,
            s.merged_from, s.merged_strategy, s.agent_conversation,
-           a.resume_argument IS NOT NULL
+           a.resume_argument IS NOT NULL, s.pull_request_number, s.pull_request_state,
+           s.pull_request_url
     FROM sessions s JOIN projects p ON p.id = s.project_id
     LEFT JOIN agents a ON a.key = s.agent";
 
@@ -246,6 +251,7 @@ impl Store {
                 resumable: false,
             }),
             merged: None,
+            pull_request: None,
         })
     }
 
@@ -376,6 +382,30 @@ impl Store {
         Ok(())
     }
 
+    /// Records the pull request of `session` as the code host said, or that it has none.
+    pub(crate) fn set_pull_request(
+        &mut self,
+        session: SessionId,
+        pull_request: Option<&PullRequest>,
+    ) -> Result<(), StoreError> {
+        let number = pull_request
+            .map(|pull_request| i64::try_from(pull_request.number))
+            .transpose()
+            .map_err(|_| StoreError::Corrupt("a pull request number out of range".to_owned()))?;
+        self.connection.execute(
+            "UPDATE sessions SET pull_request_number = ?2, pull_request_state = ?3,
+                 pull_request_url = ?4
+             WHERE id = ?1",
+            params![
+                session.0,
+                number,
+                pull_request.map(|pull_request| pull_request.state.as_str()),
+                pull_request.map(|pull_request| pull_request.url.as_str()),
+            ],
+        )?;
+        Ok(())
+    }
+
     /// Records that Keep merged `session` as `merged` says.
     pub(crate) fn set_merged(
         &mut self,
@@ -485,6 +515,9 @@ struct SessionColumns {
     merged: Option<String>,
     merged_from: Option<String>,
     merged_strategy: Option<String>,
+    pull_request_number: Option<i64>,
+    pull_request_state: Option<String>,
+    pull_request_url: Option<String>,
 }
 
 /// A session's checked columns.
@@ -563,21 +596,14 @@ impl SessionColumns {
             "failed" => SetupState::Failed,
             other => return Err(corrupt(format!("unknown setup state `{other}`"))),
         };
-        let merged = match (self.merged, self.merged_from, self.merged_strategy) {
-            (Some(commit), Some(from), Some(strategy)) => Some(Box::new(Merged {
-                commit,
-                from,
-                strategy: strategy
-                    .parse()
-                    .map_err(|error| corrupt(format!("{error}")))?,
-            })),
-            (None, None, None) => None,
-            _ => {
-                return Err(corrupt(
-                    "a merge without its commits or strategy".to_owned(),
-                ));
-            }
-        };
+        let merged =
+            merged(self.merged, self.merged_from, self.merged_strategy).map_err(corrupt)?;
+        let pull_request = pull_request(
+            self.pull_request_number,
+            self.pull_request_state,
+            self.pull_request_url,
+        )
+        .map_err(corrupt)?;
         Ok(Parsed::Worktree(SessionRow {
             id: SessionId(id),
             project,
@@ -592,8 +618,42 @@ impl SessionColumns {
             broken: self.broken,
             agent,
             merged,
+            pull_request,
         }))
     }
+}
+
+/// What Keep merged of a session, from its columns, which are all set or all `NULL`.
+fn merged(
+    commit: Option<String>,
+    from: Option<String>,
+    strategy: Option<String>,
+) -> Result<Option<Box<Merged>>, String> {
+    match (commit, from, strategy) {
+        (Some(commit), Some(from), Some(strategy)) => Ok(Some(Box::new(Merged {
+            commit,
+            from,
+            strategy: strategy.parse().map_err(|error| format!("{error}"))?,
+        }))),
+        (None, None, None) => Ok(None),
+        _ => Err("a merge without its commits or strategy".to_owned()),
+    }
+}
+
+/// A session's pull request from its columns, which are all set or all `NULL`.
+fn pull_request(
+    number: Option<i64>,
+    state: Option<String>,
+    url: Option<String>,
+) -> Result<Option<Box<PullRequest>>, String> {
+    let (Some(number), Some(state), Some(url)) = (number, state, url) else {
+        return Ok(None);
+    };
+    Ok(Some(Box::new(PullRequest {
+        number: u64::try_from(number).map_err(|_| format!("pull request number {number}"))?,
+        state: state.parse().map_err(|error| format!("{error}"))?,
+        url,
+    })))
 }
 
 fn session_columns(row: &Row<'_>) -> rusqlite::Result<SessionColumns> {
@@ -620,5 +680,8 @@ fn session_columns(row: &Row<'_>) -> rusqlite::Result<SessionColumns> {
         merged_strategy: row.get(18 + PROJECT_COLUMNS)?,
         agent_conversation: row.get(19 + PROJECT_COLUMNS)?,
         agent_custom_resumes: row.get(20 + PROJECT_COLUMNS)?,
+        pull_request_number: row.get(21 + PROJECT_COLUMNS)?,
+        pull_request_state: row.get(22 + PROJECT_COLUMNS)?,
+        pull_request_url: row.get(23 + PROJECT_COLUMNS)?,
     })
 }

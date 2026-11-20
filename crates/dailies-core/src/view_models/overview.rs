@@ -67,6 +67,10 @@ pub struct SessionRowView {
     /// Its session URL, once it has a route; a single session has none.
     pub url: Option<String>,
     pub state: RowStateView,
+    /// Its pull request is merged, as the code host last said: the session is ready to
+    /// Keep (RV-5).
+    #[serde(default)]
+    pub is_pull_request_merged: bool,
 }
 
 /// What a session row says about where the session is, and in which colour.

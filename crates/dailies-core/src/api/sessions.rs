@@ -339,6 +339,7 @@ pub(crate) enum WorktreeCall {
     Logs,
     Cut,
     Keep,
+    PullRequest,
     /// Any other, without a hint of its own.
     Any,
 }
@@ -357,6 +358,10 @@ impl WorktreeCall {
             Self::Keep => {
                 "there is nothing to merge: end it instead, which leaves the main checkout as \
                  it is"
+            }
+            Self::PullRequest => {
+                "it has no session branch of its own to open a pull request for: push the main \
+                 checkout's branch, and open one on the code host"
             }
             Self::Any => "only its agent starts and stops, and ending it finishes it",
         };
@@ -426,6 +431,9 @@ pub struct KeepChoices {
     /// those that need it, such as the branch with the worktree.
     pub leave: Vec<String>,
     pub before_delete: BeforeDelete,
+    /// In a `pull-request` project whose code host can't be asked, the user confirms the
+    /// branch was merged there.
+    pub merged_confirmed: bool,
 }
 
 impl KeepChoices {
@@ -445,6 +453,7 @@ impl KeepChoices {
                 .map(|kind| parse(kind))
                 .collect::<Result<_, _>>()?,
             before_delete: self.before_delete,
+            merged_confirmed: self.merged_confirmed,
         })
     }
 }

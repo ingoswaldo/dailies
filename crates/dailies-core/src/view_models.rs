@@ -3,6 +3,7 @@
 
 mod keep;
 mod overview;
+mod pull_request;
 mod review;
 mod settings;
 
@@ -33,6 +34,7 @@ use crate::store::{ProjectRow, SessionAgent, SessionRecord, SingleRow, StepOutco
 
 pub use keep::*;
 pub use overview::*;
+pub use pull_request::*;
 pub use review::*;
 pub use settings::*;
 
@@ -78,6 +80,10 @@ pub struct SessionView {
     /// The session outcomes it offers now (SE-8), in the order its screen shows them.
     #[serde(default)]
     pub outcomes: Vec<OfferedOutcomeView>,
+    /// A worktree session's pull request, as its code host last said (RV-5); `None` until
+    /// Dailies has seen one.
+    #[serde(default)]
+    pub pull_request: Option<PullRequestView>,
 }
 
 /// A session outcome a session offers, and whether it can be chosen now.
@@ -322,6 +328,7 @@ impl SessionView {
                 status: domain_status,
                 is_merged: row.merged.is_some(),
             }),
+            pull_request: row.pull_request.as_deref().map(PullRequestView::from),
         }
     }
 
@@ -354,6 +361,7 @@ impl SessionView {
             shell: TerminalRunView::of(terminals.shell),
             is_merged: false,
             outcomes: offered_outcomes(outcomes::Session::Single),
+            pull_request: None,
         }
     }
 

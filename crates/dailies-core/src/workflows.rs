@@ -18,6 +18,7 @@ pub(crate) mod open_in_editor;
 pub(crate) mod preview_project;
 pub(crate) mod preview_session;
 pub(crate) mod process_control;
+pub(crate) mod pull_request;
 pub(crate) mod push;
 mod removal;
 pub(crate) mod restore;

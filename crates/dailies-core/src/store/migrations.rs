@@ -223,6 +223,16 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE sessions ADD COLUMN agent_conversation TEXT
         CHECK (agent_conversation IS NULL OR agent IS NOT NULL);
     ",
+    // 14: a worktree session's pull request, as its code host last said (RV-5), so the
+    // session header and the sidebar show it before the code host is asked again.
+    "
+    ALTER TABLE sessions ADD COLUMN pull_request_number INTEGER;
+    ALTER TABLE sessions ADD COLUMN pull_request_state TEXT
+        CHECK (pull_request_state IN ('open', 'draft', 'merged', 'closed'));
+    ALTER TABLE sessions ADD COLUMN pull_request_url TEXT
+        CHECK ((pull_request_number IS NULL) = (pull_request_state IS NULL)
+            AND (pull_request_number IS NULL) = (pull_request_url IS NULL));
+    ",
 ];
 
 /// Runs the migrations `connection` hasn't run yet, all in one transaction. Foreign keys

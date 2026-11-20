@@ -164,6 +164,7 @@ impl From<KeepChoices> for api::KeepChoices {
             } else {
                 api::BeforeDelete::Run
             },
+            merged_confirmed: false,
         }
     }
 }

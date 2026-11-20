@@ -9,6 +9,7 @@ use dailies_domain::policies::push::{RemoteRefused, push_remote};
 use tracing::{info, warn};
 
 use super::changes::{self, Checkout};
+use super::pull_request;
 use crate::api::{ApiError, Chain, ErrorKind};
 use crate::app::Core;
 use crate::git::GitError;
@@ -18,9 +19,9 @@ use crate::view_models::{CommittedView, PushView, PushedView};
 
 /// Where pushing a checkout's branch goes, and what it sends.
 #[derive(Debug)]
-struct Plan {
-    branch: String,
-    remote: Result<String, RemoteRefused>,
+pub(crate) struct Plan {
+    pub(crate) branch: String,
+    pub(crate) remote: Result<String, RemoteRefused>,
     /// The branch on the remote, such as `refs/heads/feat-x`: the upstream's, else one of
     /// the same name.
     destination: String,
@@ -29,12 +30,15 @@ struct Plan {
     /// That upstream's remote-tracking branch exists, as the last fetch left it.
     has_upstream: bool,
     /// The commits the upstream lacks or, without one, those on no branch of the remote.
-    commits: u32,
+    pub(crate) commits: u32,
 }
 
 impl Plan {
     /// What pushing `checkout`'s branch would do, or `None` when it has no branch.
-    async fn of(host_env: &HostEnv, checkout: &Checkout) -> Result<Option<Self>, GitError> {
+    pub(crate) async fn of(
+        host_env: &HostEnv,
+        checkout: &Checkout,
+    ) -> Result<Option<Self>, GitError> {
         let repo = checkout.path();
         let Some(branch) = checkout.branch(host_env).await? else {
             return Ok(None);
@@ -73,8 +77,15 @@ impl Plan {
     }
 
     /// Whether there is something to push: commits the upstream lacks, or no upstream.
-    fn is_needed(&self) -> bool {
+    pub(crate) fn is_needed(&self) -> bool {
         self.commits > 0 || !self.has_upstream
+    }
+
+    /// The branch's name on the remote, such as `feat-x`.
+    pub(crate) fn remote_branch(&self) -> &str {
+        self.destination
+            .strip_prefix("refs/heads/")
+            .unwrap_or(&self.destination)
     }
 }
 
@@ -106,8 +117,10 @@ pub(crate) async fn state(host_env: &HostEnv, checkout: &Checkout) -> Option<Pus
 
 /// Pushes the branch of the session `reference` names.
 pub(crate) async fn run(core: &Core, reference: &SessionRef) -> Result<PushedView, ApiError> {
-    let checkout = Checkout::of(&core.entry(reference).await?);
-    push(&core.host_env, &checkout).await
+    let entry = core.entry(reference).await?;
+    let pushed = push(&core.host_env, &Checkout::of(&entry)).await?;
+    pull_request::read_after_push(core, &entry).await;
+    Ok(pushed)
 }
 
 /// Commits what is staged in the checkout of the session `reference` names, with
@@ -119,10 +132,14 @@ pub(crate) async fn commit_and_push(
     message: &str,
 ) -> Result<CommittedView, ApiError> {
     // Read first: once the commit is in, nothing may fail as if it weren't.
-    let checkout = Checkout::of(&core.entry(reference).await?);
+    let entry = core.entry(reference).await?;
+    let checkout = Checkout::of(&entry);
     let mut committed = changes::commit(core, reference, message).await?;
     match push(&core.host_env, &checkout).await {
-        Ok(pushed) => committed.pushed = Some(pushed),
+        Ok(pushed) => {
+            committed.pushed = Some(pushed);
+            pull_request::read_after_push(core, &entry).await;
+        }
         Err(error) => {
             committed.push_failure = Some(format!(
                 "Committed {} in {reference}, but didn't push it: {}",
@@ -133,7 +150,9 @@ pub(crate) async fn commit_and_push(
     Ok(committed)
 }
 
-async fn push(host_env: &HostEnv, checkout: &Checkout) -> Result<PushedView, ApiError> {
+/// Pushes `checkout`'s branch: refused when the checkout is broken or missing, has no
+/// branch, or no remote to push to.
+pub(crate) async fn push(host_env: &HostEnv, checkout: &Checkout) -> Result<PushedView, ApiError> {
     let reference = checkout.reference();
     if let Some(problem) = checkout.problem().await {
         return Err(ApiError::conflict(problem));
@@ -146,6 +165,7 @@ async fn push(host_env: &HostEnv, checkout: &Checkout) -> Result<PushedView, Api
                 "{reference} has no branch to push: HEAD is detached, or its branch is gone"
             ))
         })?;
+    let remote_branch = plan.remote_branch().to_owned();
     let remote = plan
         .remote
         .map_err(|refused| ApiError::conflict(format!("{reference} can't be pushed: {refused}")))?;
@@ -164,11 +184,6 @@ async fn push(host_env: &HostEnv, checkout: &Checkout) -> Result<PushedView, Api
         ),
         PushError::Git(error) => ApiError::failed(format!("could not push {reference}"), &error),
     })?;
-    let remote_branch = plan
-        .destination
-        .strip_prefix("refs/heads/")
-        .unwrap_or(&plan.destination)
-        .to_owned();
     info!(session = %reference, %remote, branch = %plan.branch, commits = plan.commits, "pushed a session's branch");
     Ok(PushedView {
         session: reference.to_string(),

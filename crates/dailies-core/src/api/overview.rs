@@ -13,7 +13,8 @@ use crate::git::{self, GitError};
 use crate::store::{ProjectRow, SessionEntry};
 use crate::view_models::{
     AgentStateView, MainCheckoutView, NeedsInputView, OverviewView, ProjectOverviewView,
-    RowStateView, SessionRowView, SessionView, StateSourceView, TerminalRunView,
+    PullRequestStateView, RowStateView, SessionRowView, SessionView, StateSourceView,
+    TerminalRunView,
 };
 use crate::workflows::findings;
 
@@ -169,6 +170,10 @@ fn session_row(view: &SessionView) -> SessionRowView {
         detail,
         url: view.url.clone(),
         state,
+        is_pull_request_merged: view
+            .pull_request
+            .as_ref()
+            .is_some_and(|pull_request| pull_request.state == PullRequestStateView::Merged),
     }
 }
 
