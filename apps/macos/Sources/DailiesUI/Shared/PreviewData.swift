@@ -54,7 +54,8 @@ enum PreviewData {
         owned: [OwnedView(kind: "database", name: "/Users/me/.dailies/databases/shop/checkout-v2.sqlite")],
         agent: SessionAgentView(
             key: "claude", name: "Claude Code", run: .running(pid: 4242),
-            state: SourcedStateView(state: .working, source: .hooks)),
+            state: SourcedStateView(state: .working, source: .hooks), resumes: true,
+            canStartNewConversation: false),
         shell: .running(pid: 4244), isMerged: false, outcomes: offering(.keep, .stop, .cut))
 
     /// Each of `outcomes`, enabled, as the core offers them.
@@ -137,7 +138,8 @@ enum PreviewData {
         processes: [], owned: [],
         agent: SessionAgentView(
             key: "claude", name: "Claude Code", run: .running(pid: 4343),
-            state: SourcedStateView(state: .done, source: .hooks)),
+            state: SourcedStateView(state: .done, source: .hooks), resumes: true,
+            canStartNewConversation: false),
         shell: .running(pid: 4344), isMerged: false, outcomes: offering(.end))
 
     /// A changed file of `session`, as the Changes tab lists it.
@@ -350,23 +352,25 @@ enum PreviewData {
     static let agents = [
         AgentView(
             key: "claude-code", name: "Claude Code", command: "claude", arguments: [], prompt: .positional,
-            builtIn: true, found: "/Users/me/.local/bin/claude"),
+            resume: .exact(startFlag: "--session-id", resumeFlag: "--resume"), builtIn: true,
+            found: "/Users/me/.local/bin/claude"),
         AgentView(
-            key: "codex", name: "Codex", command: "codex", arguments: [], prompt: .positional, builtIn: true,
-            found: "/opt/homebrew/bin/codex"),
+            key: "codex", name: "Codex", command: "codex", arguments: [], prompt: .positional,
+            resume: .latest(arguments: ["resume", "--last"]), builtIn: true, found: "/opt/homebrew/bin/codex"),
         AgentView(
             key: "gemini-cli", name: "Gemini CLI", command: "gemini", arguments: [], prompt: .flag(flag: "-i"),
-            builtIn: true, found: nil),
+            resume: .latest(arguments: ["--resume", "latest"]), builtIn: true, found: nil),
         AgentView(
             key: "opencode", name: "OpenCode", command: "opencode", arguments: [], prompt: .flag(flag: "--prompt"),
-            builtIn: true, found: nil),
+            resume: .latest(arguments: ["--continue"]), builtIn: true, found: nil),
         aider,
     ]
 
     /// A custom agent with arguments and a flag prompt argument.
     static let aider = AgentView(
         key: "aider", name: "Aider", command: "aider", arguments: ["--model", "sonnet", "--no-auto-commits"],
-        prompt: .flag(flag: "--message"), builtIn: false, found: "/opt/homebrew/bin/aider")
+        prompt: .flag(flag: "--message"), resume: .latest(arguments: ["--restore-chat-history"]), builtIn: false,
+        found: "/opt/homebrew/bin/aider")
 
     @MainActor static func model(
         agents: AgentList = .loading, domains: DomainsLoad = .loading, knownApps: KnownAppsLoad = .loading

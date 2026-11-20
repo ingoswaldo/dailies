@@ -143,6 +143,9 @@ public final class HostModel {
     private var runningOutcomes: [String: SessionOutcome] = [:]
     /// Why starting each session last failed, by `<project>/<slug>`, as the core said.
     private var startProblems: [String: String] = [:]
+    /// Why starting each session's agent in a new conversation last failed, by
+    /// `<project>/<slug>`, as the core said.
+    private var newConversationProblems: [String: String] = [:]
     /// The agent definitions Settings › Agents shows, as the core last listed them.
     public internal(set) var agents = AgentList.loading
     /// What Settings › Domains & HTTPS shows, as the core last said.
@@ -421,6 +424,34 @@ public final class HostModel {
         guard let core else { return }
         _ = try await core.startAgent(session: session.reference)
         await refresh()
+    }
+
+    /// Whether Start new conversation can be chosen for `session` (AG-7): the core offers
+    /// it, as its agent has launched before and isn't running, and no dialog is open. The
+    /// core refuses whatever else keeps the agent from starting, such as a stopped session.
+    public func canStartNewConversation(for session: SessionView) -> Bool {
+        !isShowingDialog && session.agent?.canStartNewConversation == true
+    }
+
+    /// Starts the agent of `session` in a new conversation, which the next Resume agent
+    /// resumes. A refusal is kept as the session's new conversation problem until the next
+    /// try.
+    public func startNewConversation(_ session: SessionView) async {
+        let reference = session.reference
+        newConversationProblems[reference] = nil
+        guard let core else { return }
+        do {
+            _ = try await core.startNewConversation(session: reference)
+        } catch {
+            newConversationProblems[reference] = message(of: error)
+        }
+        await refresh()
+    }
+
+    /// Why starting the agent of the session `reference` names in a new conversation last
+    /// failed, if it did.
+    public func newConversationProblem(of reference: String) -> String? {
+        newConversationProblems[reference]
     }
 
     /// Stops the agent of `session`, leaving its environment running.

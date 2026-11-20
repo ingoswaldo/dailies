@@ -268,6 +268,15 @@ private func session(
         owned: [], agent: nil, shell: .notStarted, isMerged: false, outcomes: outcomes)
 }
 
+/// `session` with an exited agent, for which the core offers Start new conversation or not.
+private func withAgent(_ session: SessionView, offeringNewConversation: Bool) -> SessionView {
+    var session = session
+    session.agent = SessionAgentView(
+        key: "claude-code", name: "Claude Code", run: .exited(code: 1, status: "exit status: 1"), state: nil,
+        resumes: true, canStartNewConversation: offeringNewConversation)
+    return session
+}
+
 /// A worktree session `status` offering only `outcomes`, each enabled.
 private func session(
     _ project: String, _ slug: String, status: SessionStatus = .running, offering outcomes: [SessionOutcome]
@@ -383,6 +392,35 @@ final class ChangesModelTests: XCTestCase {
         XCTAssertEqual(snapshot.session("shop/checkout")?.shell, .running(pid: 4242))
     }
 
+    func testStartNewConversationCanBeChosenWhenTheCoreOffersItAndNoDialogIsOpen() async throws {
+        let model = HostModel()
+        try await model.run(FakeCore(sessions: []))
+        let offered = withAgent(session("shop", "a"), offeringNewConversation: true)
+        let notOffered = withAgent(session("shop", "b"), offeringNewConversation: false)
+
+        XCTAssertTrue(model.canStartNewConversation(for: offered))
+        XCTAssertFalse(model.canStartNewConversation(for: notOffered))
+        XCTAssertFalse(model.canStartNewConversation(for: session("shop", "c")))
+        model.isAddingProject = true
+        XCTAssertFalse(model.canStartNewConversation(for: offered))
+    }
+
+    func testStartingANewConversationCallsTheCoreAndKeepsItsRefusalAsTheAgentProblem() async throws {
+        let stopped = withAgent(session("shop", "checkout"), offeringNewConversation: true)
+        let core = FakeCore(sessions: [stopped])
+        let model = HostModel()
+        try await model.run(core)
+        core.failure = CoreError.Api(kind: .conflict, message: "shop/checkout is stopped")
+
+        await model.startNewConversation(stopped)
+        XCTAssertEqual(model.newConversationProblem(of: "shop/checkout"), "shop/checkout is stopped")
+        core.failure = nil
+        await model.startNewConversation(stopped)
+
+        XCTAssertEqual(core.calls, ["new conversation shop/checkout", "new conversation shop/checkout"])
+        XCTAssertNil(model.newConversationProblem(of: "shop/checkout"))
+    }
+
     func testTheSelectedFileStaysWhileListedAndMovesToTheFirstOnceGone() {
         XCTAssertEqual(ChangesSelection.keeping("b.txt", in: ["a.txt", "b.txt"]), "b.txt")
         XCTAssertEqual(ChangesSelection.keeping("gone.txt", in: ["a.txt", "b.txt"]), "a.txt")
@@ -444,14 +482,19 @@ final class AgentSettingsTests: XCTestCase {
         await model.loadAgents()
 
         try await model.addAgent(
-            NewAgent(name: "aider", command: "aider", arguments: ["--no-git"], prompt: .flag(flag: "--message")))
+            NewAgent(
+                name: "aider", command: "aider", arguments: ["--no-git"], prompt: .flag(flag: "--message"),
+                resume: .latest(arguments: ["--continue"])))
         guard case .loaded(let added) = model.agents else { return XCTFail("not listed: \(model.agents)") }
         XCTAssertEqual(added.map(\.key), ["claude-code", "aider"])
         XCTAssertEqual(added.last?.arguments, ["--no-git"])
         XCTAssertEqual(added.last?.prompt, .flag(flag: "--message"))
+        XCTAssertEqual(added.last?.resume, .latest(arguments: ["--continue"]))
 
         try await model.editAgent(
-            "aider", edit: AgentEdit(name: "Aider", command: "aider", arguments: [], prompt: PromptArgumentView.none))
+            "aider",
+            edit: AgentEdit(
+                name: "Aider", command: "aider", arguments: [], prompt: PromptArgumentView.none, resume: nil))
         guard case .loaded(let edited) = model.agents else { return XCTFail("not listed: \(model.agents)") }
         XCTAssertEqual(edited.last?.name, "Aider")
         XCTAssertEqual(edited.last?.arguments, [])
@@ -473,7 +516,8 @@ final class AgentSettingsTests: XCTestCase {
         core.agentFailure = CoreError.Api(kind: .conflict, message: "Claude Code has that name already")
 
         do {
-            try await model.addAgent(NewAgent(name: "claude code", command: "claude", arguments: [], prompt: .positional))
+            try await model.addAgent(
+                NewAgent(name: "claude code", command: "claude", arguments: [], prompt: .positional, resume: .none))
             XCTFail("the refusal wasn't thrown")
         } catch {
             XCTAssertEqual(message(of: error), "Claude Code has that name already")
@@ -485,7 +529,7 @@ final class AgentSettingsTests: XCTestCase {
 /// An agent definition whose name is its key, found on `PATH` unless built in.
 private func agent(_ key: String, builtIn: Bool = false) -> AgentView {
     AgentView(
-        key: key, name: key, command: key, arguments: [], prompt: .positional, builtIn: builtIn,
+        key: key, name: key, command: key, arguments: [], prompt: .positional, resume: .none, builtIn: builtIn,
         found: builtIn ? nil : "/usr/local/bin/\(key)")
 }
 
@@ -844,7 +888,7 @@ private final class FakeCore: DailiesCoreProtocol, @unchecked Sendable {
         if let agentFailure { throw agentFailure }
         let added = AgentView(
             key: agent.name, name: agent.name, command: agent.command, arguments: agent.arguments,
-            prompt: agent.prompt, builtIn: false, found: "/usr/local/bin/\(agent.command)")
+            prompt: agent.prompt, resume: agent.resume, builtIn: false, found: "/usr/local/bin/\(agent.command)")
         agents.append(added)
         return added
     }
@@ -994,6 +1038,11 @@ private final class FakeCore: DailiesCoreProtocol, @unchecked Sendable {
     { unused() }
     func setMainCheckoutUrl(project: String, url: String?) async throws -> ProjectView { unused() }
     func startAgent(session: String) async throws -> SessionView { unused() }
+    func startNewConversation(session: String) async throws -> SessionView {
+        calls.append("new conversation \(session)")
+        if let failure { throw failure }
+        return sessions.first { $0.reference == session }!
+    }
     func stopAgent(session: String) async throws -> SessionView { unused() }
     func subscribe(listener: EventListener) async throws -> Subscription { unused() }
     func environment(session: String) async throws -> EnvironmentView { unused() }
