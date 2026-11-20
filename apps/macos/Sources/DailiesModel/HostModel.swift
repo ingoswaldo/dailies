@@ -152,6 +152,11 @@ public final class HostModel {
     public internal(set) var domainsProblem: String?
     /// A change in Settings › Domains & HTTPS is running, so another can't start.
     public internal(set) var isChangingDomains = false
+    /// What Settings › Browser and Settings › General show, as the core last said.
+    public internal(set) var knownApps = KnownAppsLoad.loading
+    /// Why opening in the browser or the editor failed, as the core said, until the alert
+    /// showing it is dismissed.
+    public var openProblem: String?
     /// What only the app can do for clean URLs; the app sets it. Without it, setting clean
     /// URLs up or off fails, saying so.
     @ObservationIgnored public var cleanUrlsSystem: (any CleanUrlsSystem)?
@@ -176,12 +181,16 @@ public final class HostModel {
     public init() {}
 
     #if DEBUG
-    /// A model already showing `snapshot`, `agents` and `domains`, with no host or core: for
-    /// previews.
-    public init(previewing snapshot: Snapshot, agents: AgentList = .loading, domains: DomainsLoad = .loading) {
+    /// A model already showing `snapshot`, `agents`, `domains` and `knownApps`, with no host
+    /// or core: for previews.
+    public init(
+        previewing snapshot: Snapshot, agents: AgentList = .loading, domains: DomainsLoad = .loading,
+        knownApps: KnownAppsLoad = .loading
+    ) {
         state = .running(snapshot)
         self.agents = agents
         self.domains = domains
+        self.knownApps = knownApps
     }
     #endif
 
