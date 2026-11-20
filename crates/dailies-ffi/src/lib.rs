@@ -40,8 +40,8 @@ pub use records::{
     KnownAppView, LeftView, LogLineView, LogSource, LossView, LossesView, MainCheckoutView,
     MergePlace, NeedsInputView, NewAgent, OfferedOutcome, OverviewView, OwnedView, Port443View,
     PreconditionKind, PreconditionView, ProcessState, ProcessView, ProjectChoices,
-    ProjectOverviewView, ProjectPreviewView, ProjectView, PromptArgumentView, QuitView,
-    RebaseRequestView, ReminderCommandView, ReminderView, RowStateView, SessionAgentView,
+    ProjectOverviewView, ProjectPreviewView, ProjectView, PromptArgumentView, PushView, PushedView,
+    QuitView, RebaseRequestView, ReminderCommandView, ReminderView, RowStateView, SessionAgentView,
     SessionChoices, SessionOutcome, SessionPreviewView, SessionRowView, SessionStatus, SessionView,
     SettingsView, SetupStepOutcome, SetupStepView, SourcedStateView, SplitRowView, StagingState,
     StateSourceView, TerminalRunView, TrustOutcome,
@@ -631,6 +631,26 @@ impl DailiesCore {
             .commit(&session, &message)
             .await?
             .into()))
+    }
+
+    /// Commits as `commit` does, then pushes as `push` does. A push that fails after the
+    /// commit went in is the view's `push_failure`, not an error.
+    pub async fn commit_and_push(
+        &self,
+        session: String,
+        message: String,
+    ) -> Result<CommittedView, CoreError> {
+        core_call!(self, |core| Ok(core
+            .commit_and_push(&session, &message)
+            .await?
+            .into()))
+    }
+
+    /// Pushes the branch of `session` (RV-8): to its upstream remote, else the only remote,
+    /// else `origin`, setting an upstream when it has none. A push the remote rejects fails
+    /// with git's own output; Dailies never forces and never fetches.
+    pub async fn push(&self, session: String) -> Result<PushedView, CoreError> {
+        core_call!(self, |core| Ok(core.push(&session).await?.into()))
     }
 
     /// Stops the worktree session `session` (SE-8): its agent, its processes and its session
