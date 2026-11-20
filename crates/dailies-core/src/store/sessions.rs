@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use dailies_domain::agent::AgentKey;
+use dailies_domain::agent::{AgentKey, ConversationId, built_ins};
 use dailies_domain::environment::ProcessName;
 use dailies_domain::naming::{ProjectName, SessionRef, SessionSlug};
 use dailies_domain::policies::conflict::SessionPlace;
@@ -62,10 +62,17 @@ pub(crate) struct SessionAgent {
     pub(crate) key: AgentKey,
     /// What its first launch is sent.
     pub(crate) first_prompt: Option<String>,
-    /// It has launched before, so it launches without the first prompt.
+    /// It has launched before, so it launches without the first prompt, and resumes its
+    /// conversation (AG-7).
     pub(crate) launched: bool,
+    /// The id of its current conversation, when its agent takes one and it has launched
+    /// since Dailies recorded ids.
+    pub(crate) conversation: Option<ConversationId>,
     /// The name of the custom agent the key names, when there is one.
     pub(crate) custom_name: Option<String>,
+    /// Its agent definition has a resume argument, so a launch after its first resumes
+    /// its conversation (AG-7). False once the definition was removed.
+    pub(crate) resumable: bool,
 }
 
 impl SessionRow {
@@ -193,7 +200,8 @@ const SELECT_SESSIONS: &str = "
     SELECT s.id, s.slug, s.branch, s.base_branch, s.worktree, s.setup, s.setup_error,
            s.database, s.stopped, s.broken, p.id, p.name, p.path, p.main_checkout_url,
            s.agent, s.agent_prompt, s.agent_launched, a.name, s.mode, s.name, s.merged,
-           s.merged_from, s.merged_strategy
+           s.merged_from, s.merged_strategy, s.agent_conversation,
+           a.resume_argument IS NOT NULL
     FROM sessions s JOIN projects p ON p.id = s.project_id
     LEFT JOIN agents a ON a.key = s.agent";
 
@@ -233,7 +241,9 @@ impl Store {
                 key: key.clone(),
                 first_prompt: first_prompt.map(str::to_owned),
                 launched: false,
+                conversation: None,
                 custom_name: None,
+                resumable: false,
             }),
             merged: None,
         })
@@ -265,7 +275,9 @@ impl Store {
                 key: new.agent.clone(),
                 first_prompt: new.first_prompt.map(str::to_owned),
                 launched: false,
+                conversation: None,
                 custom_name: None,
+                resumable: false,
             },
         })
     }
@@ -395,12 +407,17 @@ impl Store {
         Ok(())
     }
 
-    /// Records that `session`'s agent has launched, so it launches without its first prompt
-    /// from now on.
-    pub(crate) fn set_agent_launched(&mut self, session: SessionId) -> Result<(), StoreError> {
+    /// Records that `session`'s agent has launched in the conversation `conversation`
+    /// names, `None` when its agent takes no id. It launches without its first prompt from
+    /// now on, and resumes that conversation.
+    pub(crate) fn set_agent_launched(
+        &mut self,
+        session: SessionId,
+        conversation: Option<&ConversationId>,
+    ) -> Result<(), StoreError> {
         self.connection.execute(
-            "UPDATE sessions SET agent_launched = 1 WHERE id = ?1",
-            [session.0],
+            "UPDATE sessions SET agent_launched = 1, agent_conversation = ?2 WHERE id = ?1",
+            params![session.0, conversation.map(ConversationId::as_str)],
         )?;
         Ok(())
     }
@@ -461,7 +478,10 @@ struct SessionColumns {
     agent: Option<String>,
     agent_prompt: Option<String>,
     agent_launched: bool,
+    agent_conversation: Option<String>,
     agent_name: Option<String>,
+    /// The custom agent the key names has a resume argument; false for a built-in key.
+    agent_custom_resumes: bool,
     merged: Option<String>,
     merged_from: Option<String>,
     merged_strategy: Option<String>,
@@ -481,16 +501,32 @@ impl SessionColumns {
             .slug
             .parse()
             .map_err(|error| corrupt(format!("{error}")))?;
+        let conversation = self
+            .agent_conversation
+            .map(|id| id.parse())
+            .transpose()
+            .map_err(|error| corrupt(format!("agent conversation: {error}")))?;
         let agent = self
             .agent
             .map(|key| {
                 key.parse()
                     .map_err(|error| corrupt(format!("agent: {error}")))
-                    .map(|key| SessionAgent {
-                        key,
-                        first_prompt: self.agent_prompt,
-                        launched: self.agent_launched,
-                        custom_name: self.agent_name,
+                    .map(|key: AgentKey| {
+                        let resumable = if self.agent_name.is_some() {
+                            self.agent_custom_resumes
+                        } else {
+                            built_ins()
+                                .iter()
+                                .any(|built_in| built_in.key == key && built_in.resume.is_some())
+                        };
+                        SessionAgent {
+                            key,
+                            first_prompt: self.agent_prompt,
+                            launched: self.agent_launched,
+                            conversation,
+                            custom_name: self.agent_name,
+                            resumable,
+                        }
                     })
             })
             .transpose()?;
@@ -582,5 +618,7 @@ fn session_columns(row: &Row<'_>) -> rusqlite::Result<SessionColumns> {
         merged: row.get(16 + PROJECT_COLUMNS)?,
         merged_from: row.get(17 + PROJECT_COLUMNS)?,
         merged_strategy: row.get(18 + PROJECT_COLUMNS)?,
+        agent_conversation: row.get(19 + PROJECT_COLUMNS)?,
+        agent_custom_resumes: row.get(20 + PROJECT_COLUMNS)?,
     })
 }

@@ -206,6 +206,23 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE settings ADD COLUMN resolver_port INTEGER
         CHECK (resolver_port BETWEEN 1 AND 65535);
     ",
+    // 13: resuming the agent's conversation (AG-7). A custom agent's resume argument:
+    // `latest` with the arguments that resume the latest conversation, as a JSON array, or
+    // `exact` with the flags that start and resume a conversation by its id; NULL when it
+    // can't resume. And the id of a session's current conversation, when its agent takes
+    // one; sessions launched before have none.
+    "
+    ALTER TABLE agents ADD COLUMN resume_argument TEXT
+        CHECK (resume_argument IN ('latest', 'exact'));
+    ALTER TABLE agents ADD COLUMN resume_arguments TEXT
+        CHECK ((resume_argument IS 'latest') = (resume_arguments IS NOT NULL));
+    ALTER TABLE agents ADD COLUMN resume_start_flag TEXT
+        CHECK ((resume_argument IS 'exact') = (resume_start_flag IS NOT NULL));
+    ALTER TABLE agents ADD COLUMN resume_flag TEXT
+        CHECK ((resume_argument IS 'exact') = (resume_flag IS NOT NULL));
+    ALTER TABLE sessions ADD COLUMN agent_conversation TEXT
+        CHECK (agent_conversation IS NULL OR agent IS NOT NULL);
+    ",
 ];
 
 /// Runs the migrations `connection` hasn't run yet, all in one transaction. Foreign keys
@@ -509,6 +526,46 @@ mod tests {
             [],
         );
         assert!(out_of_range.is_err(), "a port above 65535 was stored");
+    }
+
+    #[test]
+    fn the_conversation_migration_leaves_sessions_and_agents_without_one() {
+        let mut connection = m0_store();
+        for migration in &MIGRATIONS[4..12] {
+            connection.execute_batch(migration).unwrap();
+        }
+        connection.pragma_update(None, "user_version", 12).unwrap();
+        connection
+            .execute_batch(
+                "UPDATE sessions SET agent = 'claude-code', agent_launched = 1;
+                 INSERT INTO agents (key, name, command) VALUES ('aider', 'Aider', 'aider');",
+            )
+            .unwrap();
+
+        migrate(&mut connection).unwrap();
+
+        let session = row_text(
+            &connection,
+            "SELECT agent_launched, agent_conversation FROM sessions",
+        );
+        assert_eq!(session, ["Integer(1)|Null"]);
+        let agent = row_text(
+            &connection,
+            "SELECT resume_argument, resume_arguments, resume_start_flag, resume_flag FROM agents",
+        );
+        assert_eq!(agent, ["Null|Null|Null|Null"]);
+        let latest_without_arguments =
+            connection.execute("UPDATE agents SET resume_argument = 'latest'", []);
+        let exact_without_flags =
+            connection.execute("UPDATE agents SET resume_argument = 'exact'", []);
+        let conversation_without_agent = connection.execute(
+            "UPDATE sessions SET agent = NULL, agent_prompt = NULL,
+                 agent_conversation = '00000000-0000-4000-8000-000000000000'",
+            [],
+        );
+        assert!(latest_without_arguments.is_err());
+        assert!(exact_without_flags.is_err());
+        assert!(conversation_without_agent.is_err());
     }
 
     #[test]

@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 use dailies_core::api::{NewAgent, ProjectChoices, SessionChoices};
 use dailies_core::view_models::{
-    BranchOutcomeView, PromptArgumentView, SessionModeView, SessionPreviewView,
+    BranchOutcomeView, PromptArgumentView, ResumeArgumentView, SessionModeView, SessionPreviewView,
 };
 use support::{TestHost, branch_with_commit, commit_config, git, remote_with};
 
@@ -321,6 +321,7 @@ async fn add_agent(host: &TestHost, name: &str, command: &str) {
             command: command.to_owned(),
             arguments: Vec::new(),
             prompt: PromptArgumentView::None,
+            resume: ResumeArgumentView::None,
         })
         .await
         .unwrap();

@@ -367,9 +367,17 @@ impl ControlClient {
         self.call(Method::POST, &path, None::<&()>)
     }
 
-    /// Starts the agent of the session `reference` (`<project>/<slug>`) names (SE-10).
+    /// Starts the agent of the session `reference` (`<project>/<slug>`) names (SE-10),
+    /// resuming its conversation once it has launched before (AG-7).
     pub fn start_agent(&self, reference: &str) -> Result<SessionView, ClientError> {
         let path = format!("{}/agent/start", session_path(reference)?);
+        self.call(Method::POST, &path, None::<&()>)
+    }
+
+    /// Starts the agent of the session `reference` (`<project>/<slug>`) names in a new
+    /// conversation, which becomes its current one (AG-7).
+    pub fn start_new_conversation(&self, reference: &str) -> Result<SessionView, ClientError> {
+        let path = format!("{}/agent/new-conversation", session_path(reference)?);
         self.call(Method::POST, &path, None::<&()>)
     }
 

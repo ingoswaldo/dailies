@@ -1,7 +1,8 @@
 //! Start a session's agent in its agent terminal (SE-10, SE-12, AG-2): with its agent
 //! definition as it is now, in a worktree session's worktree or a single session's main
 //! checkout, with the host's variables and an xterm's. Only the first launch gets the
-//! first prompt.
+//! first prompt. Every later launch resumes the session's current conversation (AG-7),
+//! unless it starts a new one, which becomes the current one.
 //!
 //! Then follow its agent state (AG-5): an agent with hooks gets the `--settings` that
 //! point them at the session's hook route, and a fresh hook token in its environment; every
@@ -16,7 +17,9 @@ use dailies_agents::heuristics::{Heuristics, Thresholds};
 use dailies_agents::pty::PtyCommand;
 use dailies_agents::runner::{Activity, TerminalRunner};
 use dailies_agents::{detect, hooks};
-use dailies_domain::agent::{AgentDefinition, AgentKey, AgentState, SourcedState, StateSource};
+use dailies_domain::agent::{
+    AgentDefinition, AgentKey, AgentState, Conversation, ConversationId, SourcedState, StateSource,
+};
 use dailies_domain::events::{AgentChange, AgentEvent};
 use dailies_domain::naming::SessionRef;
 use dailies_domain::session::{SessionId, SetupState};
@@ -32,8 +35,22 @@ use crate::proxy::control;
 use crate::store::{SessionAgent, SessionEntry, SessionRecord, SingleRow};
 use crate::view_models::SessionStatus;
 
-/// Starts the agent of the session `reference` names, and returns the session.
-pub(crate) async fn start(core: &Core, reference: &SessionRef) -> Result<SessionEntry, ApiError> {
+/// Which conversation a start of a session's agent is in (AG-7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Start {
+    /// Its current one: a new one on its first launch, resumed on every later one.
+    CurrentConversation,
+    /// A new one, which becomes its current one.
+    NewConversation,
+}
+
+/// Starts the agent of the session `reference` names in the conversation `start` says,
+/// and returns the session.
+pub(crate) async fn start(
+    core: &Core,
+    reference: &SessionRef,
+    start: Start,
+) -> Result<SessionEntry, ApiError> {
     // Refused before waiting for the workflow lock, which the setup holds until it ends.
     if let SessionEntry::Worktree(record) = core.entry(reference).await?
         && record.row.setup == SetupState::Creating
@@ -42,8 +59,8 @@ pub(crate) async fn start(core: &Core, reference: &SessionRef) -> Result<Session
     }
     let _workflow = core.begin_workflow().await?;
     match core.entry(reference).await? {
-        SessionEntry::Worktree(record) => launch(core, reference, &record).await?,
-        SessionEntry::Single(row) => launch_single(core, reference, &row).await?,
+        SessionEntry::Worktree(record) => launch(core, reference, &record, start).await?,
+        SessionEntry::Single(row) => launch_single(core, reference, &row, start).await?,
     }
     core.entry(reference).await
 }
@@ -56,6 +73,7 @@ pub(crate) async fn launch(
     core: &Core,
     reference: &SessionRef,
     record: &SessionRecord,
+    start: Start,
 ) -> Result<(), ApiError> {
     let session = &record.row;
     let Some(agent) = &session.agent else {
@@ -78,7 +96,7 @@ pub(crate) async fn launch(
             )));
         }
     }
-    launch_in(core, reference, session.id, agent, &session.worktree).await
+    launch_in(core, reference, session.id, agent, &session.worktree, start).await
 }
 
 /// Starts the agent of the single session `row` in the main checkout, while the caller
@@ -88,17 +106,29 @@ pub(crate) async fn launch_single(
     core: &Core,
     reference: &SessionRef,
     row: &SingleRow,
+    start: Start,
 ) -> Result<(), ApiError> {
-    launch_in(core, reference, row.id, &row.agent, &row.project.path).await
+    launch_in(
+        core,
+        reference,
+        row.id,
+        &row.agent,
+        &row.project.path,
+        start,
+    )
+    .await
 }
 
-/// Starts `agent`, the agent of the session `id`, in `dir`, unless it runs already.
+/// Starts `agent`, the agent of the session `id`, in `dir`, unless it runs already. A
+/// resume that fails exits as any agent exit does: Dailies never starts a new conversation
+/// on its own.
 async fn launch_in(
     core: &Core,
     reference: &SessionRef,
     id: SessionId,
     agent: &SessionAgent,
     dir: &Path,
+    start: Start,
 ) -> Result<(), ApiError> {
     let is_running = core
         .agent_runners()
@@ -122,9 +152,20 @@ async fn launch_in(
     } else {
         agent.first_prompt.as_deref()
     };
+    let conversation = match start {
+        Start::CurrentConversation if agent.launched => {
+            Conversation::Current(agent.conversation.as_ref())
+        }
+        Start::CurrentConversation | Start::NewConversation => Conversation::New,
+    };
+    let conversation = definition.conversation_launch(conversation, new_conversation_id()?);
     let mut env = core.host_env.vars();
     for (name, value) in TERMINAL_VARIABLES {
         env.insert(name.into(), value.into());
+    }
+    // A Claude Code session's, which the host inherited when it was started from one.
+    for name in hooks::SESSION_VARIABLES {
+        env.remove(OsStr::new(name));
     }
     let (token, extra) = match definition.state_source {
         StateSource::Hooks => {
@@ -141,7 +182,7 @@ async fn launch_in(
     let command = PtyCommand {
         program,
         arguments: definition
-            .launch_arguments(&extra, first_prompt)
+            .launch_arguments(&conversation.arguments, &extra, first_prompt)
             .into_iter()
             .skip(1)
             .collect(),
@@ -151,10 +192,10 @@ async fn launch_in(
     let runner = TerminalRunner::start(&command).map_err(|error| {
         ApiError::failed(format!("could not start the agent of {reference}"), &error)
     })?;
-    if !agent.launched
+    if (!agent.launched || conversation.id != agent.conversation)
         && let Err(error) = core
             .store
-            .run(move |store| store.set_agent_launched(id))
+            .run(move |store| store.set_agent_launched(id, conversation.id.as_ref()))
             .await
     {
         runner.stop().await;
@@ -172,6 +213,15 @@ async fn launch_in(
     };
     follow_state(core, reference, id, launch_state, token, runner);
     Ok(())
+}
+
+/// A fresh id for a conversation a launch may start.
+fn new_conversation_id() -> Result<ConversationId, ApiError> {
+    let mut random = [0_u8; 16];
+    getrandom::fill(&mut random).map_err(|error| {
+        ApiError::failed("could not make an id for the agent's conversation", &error)
+    })?;
+    Ok(ConversationId::from_random(random))
 }
 
 /// Records a new launch of the agent of the session `id`, which `reference` names, in

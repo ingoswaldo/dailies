@@ -19,8 +19,8 @@ use dailies_core::api::{
     TerminalKind,
 };
 use dailies_core::view_models::{
-    ColourFamily, EventView, OfferedOutcomeView, PromptArgumentView, SessionModeView,
-    SessionOutcomeView, SessionView, TerminalOutputView, TerminalRunView,
+    ColourFamily, EventView, OfferedOutcomeView, PromptArgumentView, ResumeArgumentView,
+    SessionModeView, SessionOutcomeView, SessionView, TerminalOutputView, TerminalRunView,
 };
 use support::{TestHost, git};
 
@@ -66,6 +66,7 @@ async fn add_agent(host: &TestHost, name: &str, command: &str) {
             prompt: PromptArgumentView::Flag {
                 flag: "--prompt".to_owned(),
             },
+            resume: ResumeArgumentView::None,
         })
         .await
         .unwrap();

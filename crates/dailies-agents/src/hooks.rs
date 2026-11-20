@@ -32,6 +32,24 @@ const EVENTS: [&str; 9] = [
     "StopFailure",
 ];
 
+/// The variables a Claude Code session gives the commands it runs. A host started from one,
+/// as from its terminal, inherits them, and an agent launched with them acts as a child of
+/// that session: Claude Code then saves no conversation of its own, so it can't be resumed
+/// (AG-7). None is the user's own setting, such as `CLAUDE_CONFIG_DIR`, which is kept.
+pub const SESSION_VARIABLES: &[&str] = &[
+    "CLAUDECODE",
+    "CLAUDE_CODE_CHILD_NOTES_DIR",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_EFFORT",
+    "CLAUDE_PID",
+];
+
 /// The arguments that make Claude Code report its state to `url`, the session's hook
 /// route: `--settings` and the settings JSON.
 pub fn launch_arguments(url: &str) -> [String; 2] {

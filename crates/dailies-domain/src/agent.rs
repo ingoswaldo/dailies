@@ -1,6 +1,7 @@
 //! Agent definitions (AG-3): how Dailies launches an agent. Each is built in, for the
-//! agents Dailies knows, or custom, added by the user. And agent states (AG-5): what a
-//! running agent is doing, reported by its hooks or guessed from its output.
+//! agents Dailies knows, or custom, added by the user. How a launch resumes the agent's
+//! conversation (AG-7). And agent states (AG-5): what a running agent is doing, reported by
+//! its hooks or guessed from its output.
 
 use std::error::Error;
 use std::fmt;
@@ -48,6 +49,111 @@ pub enum PromptArgument {
     Positional,
     /// After this flag.
     Flag(String),
+}
+
+/// How an agent resumes its conversation (AG-7).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ResumeArgument {
+    /// These arguments resume the latest conversation in the checkout.
+    Latest(Vec<String>),
+    /// Dailies picks the conversation's id. A launch that starts a conversation passes it
+    /// after `start_flag`; one that resumes it passes it after `resume_flag`.
+    Exact {
+        start_flag: String,
+        resume_flag: String,
+        /// The arguments that resume the latest conversation in the checkout, for a session
+        /// that launched before its conversation's id was recorded. Without them, such a
+        /// launch starts a conversation with a new id.
+        latest: Option<Vec<String>>,
+    },
+}
+
+/// The id Dailies gives an agent's conversation, when the agent takes one: a random UUID.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ConversationId(String);
+
+impl ConversationId {
+    /// The version 4 UUID that `random` makes.
+    pub fn from_random(random: [u8; 16]) -> Self {
+        const DIGITS: &[u8; 16] = b"0123456789abcdef";
+        let mut bytes = random;
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        let hex: String = bytes
+            .iter()
+            .flat_map(|byte| [byte >> 4, byte & 0x0f])
+            .map(|digit| char::from(DIGITS[usize::from(digit)]))
+            .collect();
+        Self(format!(
+            "{}-{}-{}-{}-{}",
+            &hex[..8],
+            &hex[8..12],
+            &hex[12..16],
+            &hex[16..20],
+            &hex[20..]
+        ))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl FromStr for ConversationId {
+    type Err = InvalidConversationId;
+
+    /// Parses an id Dailies gave a conversation earlier: a UUID in lowercase hex.
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let groups: Vec<&str> = text.split('-').collect();
+        let lengths: Vec<usize> = groups.iter().map(|group| group.len()).collect();
+        let hex = groups.iter().all(|group| {
+            group
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        });
+        if lengths == [8, 4, 4, 4, 12] && hex {
+            Ok(Self(text.to_owned()))
+        } else {
+            Err(InvalidConversationId(text.to_owned()))
+        }
+    }
+}
+
+impl fmt::Display for ConversationId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Text that isn't a conversation id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidConversationId(String);
+
+impl fmt::Display for InvalidConversationId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "`{}` is not a conversation id", self.0)
+    }
+}
+
+impl Error for InvalidConversationId {}
+
+/// Which conversation a launch of a session's agent is in (AG-7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Conversation<'a> {
+    /// A new one: the session's first launch, or Start new conversation.
+    New,
+    /// The session's current one, by its id when Dailies recorded one.
+    Current(Option<&'a ConversationId>),
+}
+
+/// What puts a launch in its conversation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConversationLaunch {
+    /// The arguments to launch with, after the agent's own.
+    pub arguments: Vec<String>,
+    /// The id of the conversation the launch is in, when the agent takes one: the session's
+    /// current conversation from now on.
+    pub id: Option<ConversationId>,
 }
 
 /// Whether Dailies or the user made an agent definition.
@@ -126,6 +232,9 @@ pub struct AgentDefinition {
     pub arguments: Vec<String>,
     /// How the agent takes a first prompt; `None` when it takes none.
     pub prompt: Option<PromptArgument>,
+    /// How the agent resumes its conversation; `None` when it can't, so it starts fresh
+    /// every time.
+    pub resume: Option<ResumeArgument>,
     pub origin: AgentOrigin,
     /// How its state is known. Only the built-in Claude Code has hooks; every other
     /// agent, custom ones included, is guessed.
@@ -139,6 +248,7 @@ pub struct AgentDraft {
     pub command: String,
     pub arguments: Vec<String>,
     pub prompt: Option<PromptArgument>,
+    pub resume: Option<ResumeArgument>,
 }
 
 /// What an edit of a custom agent changes; `None` leaves that part as it is.
@@ -149,6 +259,8 @@ pub struct AgentChanges {
     pub arguments: Option<Vec<String>>,
     /// `Some(None)` removes the prompt argument.
     pub prompt: Option<Option<PromptArgument>>,
+    /// `Some(None)` removes the resume argument.
+    pub resume: Option<Option<ResumeArgument>>,
 }
 
 impl AgentDefinition {
@@ -160,6 +272,7 @@ impl AgentDefinition {
             command,
             arguments,
             prompt,
+            resume,
         } = draft;
         let name = check_name(&name)?;
         let agent = Self {
@@ -168,6 +281,7 @@ impl AgentDefinition {
             command,
             arguments,
             prompt,
+            resume,
             origin: AgentOrigin::Custom,
             state_source: StateSource::Guess,
         };
@@ -193,6 +307,7 @@ impl AgentDefinition {
             command,
             arguments,
             prompt,
+            resume,
         } = changes;
         let agent = Self {
             key: self.key.clone(),
@@ -200,6 +315,7 @@ impl AgentDefinition {
             command: command.unwrap_or_else(|| self.command.clone()),
             arguments: arguments.unwrap_or_else(|| self.arguments.clone()),
             prompt: prompt.unwrap_or_else(|| self.prompt.clone()),
+            resume: resume.unwrap_or_else(|| self.resume.clone()),
             origin: AgentOrigin::Custom,
             state_source: StateSource::Guess,
         };
@@ -223,6 +339,11 @@ impl AgentDefinition {
         {
             return Err(AgentError::EmptyFlag);
         }
+        if let Some(resume) = &self.resume
+            && resume.has_empty_part()
+        {
+            return Err(AgentError::EmptyResume);
+        }
         let name = self.name.to_lowercase();
         if let Some(holder) = others.find(|other| other.name.to_lowercase() == name) {
             return Err(AgentError::NameTaken(holder.name.clone()));
@@ -230,13 +351,67 @@ impl AgentDefinition {
         Ok(())
     }
 
+    /// How a launch in `conversation` puts the agent in it, `new_id` being the id a
+    /// conversation it starts gets when the agent takes one. A new conversation resumes
+    /// nothing; the current one is resumed as the resume argument says, and an agent
+    /// without one starts fresh.
+    pub fn conversation_launch(
+        &self,
+        conversation: Conversation<'_>,
+        new_id: ConversationId,
+    ) -> ConversationLaunch {
+        let fresh = ConversationLaunch {
+            arguments: Vec::new(),
+            id: None,
+        };
+        let Some(resume) = &self.resume else {
+            return fresh;
+        };
+        match (resume, conversation) {
+            (ResumeArgument::Latest(_), Conversation::New) => fresh,
+            (ResumeArgument::Latest(arguments), Conversation::Current(_))
+            | (
+                ResumeArgument::Exact {
+                    latest: Some(arguments),
+                    ..
+                },
+                Conversation::Current(None),
+            ) => ConversationLaunch {
+                arguments: arguments.clone(),
+                id: None,
+            },
+            (ResumeArgument::Exact { resume_flag, .. }, Conversation::Current(Some(id))) => {
+                ConversationLaunch {
+                    arguments: vec![resume_flag.clone(), id.to_string()],
+                    id: Some(id.clone()),
+                }
+            }
+            (
+                ResumeArgument::Exact { start_flag, .. },
+                Conversation::New | Conversation::Current(None),
+            ) => ConversationLaunch {
+                arguments: vec![start_flag.clone(), new_id.to_string()],
+                id: Some(new_id),
+            },
+        }
+    }
+
     /// The full argument list that launches the agent: its command, its arguments, the
-    /// `extra` arguments Dailies adds, then `first_prompt` the way its prompt argument
-    /// says. Without a first prompt, or a prompt argument, no prompt is added.
-    pub fn launch_arguments(&self, extra: &[String], first_prompt: Option<&str>) -> Vec<String> {
-        let mut launch = Vec::with_capacity(self.arguments.len() + extra.len() + 3);
+    /// `conversation` arguments that resume or start its conversation, the `extra`
+    /// arguments Dailies adds, then `first_prompt` the way its prompt argument says.
+    /// Without a first prompt, or a prompt argument, no prompt is added. The conversation
+    /// arguments come before the rest, as Codex's are a subcommand.
+    pub fn launch_arguments(
+        &self,
+        conversation: &[String],
+        extra: &[String],
+        first_prompt: Option<&str>,
+    ) -> Vec<String> {
+        let mut launch =
+            Vec::with_capacity(self.arguments.len() + conversation.len() + extra.len() + 3);
         launch.push(self.command.clone());
         launch.extend(self.arguments.iter().cloned());
+        launch.extend(conversation.iter().cloned());
         launch.extend(extra.iter().cloned());
         match (&self.prompt, first_prompt) {
             (Some(PromptArgument::Positional), Some(prompt)) => launch.push(prompt.to_owned()),
@@ -256,6 +431,22 @@ impl AgentDefinition {
             AgentState::Working
         } else {
             AgentState::NeedsInput
+        }
+    }
+}
+
+impl ResumeArgument {
+    /// It has a flag or an argument with nothing in it, or no arguments at all.
+    fn has_empty_part(&self) -> bool {
+        match self {
+            Self::Latest(arguments) => {
+                arguments.is_empty() || arguments.iter().any(String::is_empty)
+            }
+            Self::Exact {
+                start_flag,
+                resume_flag,
+                ..
+            } => start_flag.is_empty() || resume_flag.is_empty(),
         }
     }
 }
@@ -285,38 +476,62 @@ fn check_command(command: &str) -> Result<(), AgentError> {
 /// interactive interface, with the first prompt already sent when there is one. They take
 /// no arguments of their own: to run one with some, the user adds a custom agent.
 pub fn built_ins() -> Vec<AgentDefinition> {
-    let built_in = |key: &str, name: &str, command: &str, prompt| AgentDefinition {
-        key: AgentKey(key.to_owned()),
-        name: name.to_owned(),
-        command: command.to_owned(),
-        arguments: Vec::new(),
-        prompt: Some(prompt),
-        origin: AgentOrigin::BuiltIn,
-        state_source: StateSource::Guess,
+    let strings = |arguments: &[&str]| {
+        arguments
+            .iter()
+            .map(|&argument| argument.to_owned())
+            .collect()
     };
+    let built_in =
+        |key: &str, name: &str, command: &str, prompt, latest: &[&str]| AgentDefinition {
+            key: AgentKey(key.to_owned()),
+            name: name.to_owned(),
+            command: command.to_owned(),
+            arguments: Vec::new(),
+            prompt: Some(prompt),
+            resume: Some(ResumeArgument::Latest(strings(latest))),
+            origin: AgentOrigin::BuiltIn,
+            state_source: StateSource::Guess,
+        };
     vec![
         AgentDefinition {
             state_source: StateSource::Hooks,
+            // `--continue` resumes sessions launched before their id was recorded.
+            resume: Some(ResumeArgument::Exact {
+                start_flag: "--session-id".to_owned(),
+                resume_flag: "--resume".to_owned(),
+                latest: Some(strings(&["--continue"])),
+            }),
             ..built_in(
                 "claude-code",
                 "Claude Code",
                 "claude",
                 PromptArgument::Positional,
+                &[],
             )
         },
-        built_in("codex", "Codex", "codex", PromptArgument::Positional),
+        // A subcommand; `--last` picks the latest conversation in the checkout.
+        built_in(
+            "codex",
+            "Codex",
+            "codex",
+            PromptArgument::Positional,
+            &["resume", "--last"],
+        ),
         // `-i` sends the prompt and stays interactive; `-p` would answer it and exit.
         built_in(
             "gemini-cli",
             "Gemini CLI",
             "gemini",
             PromptArgument::Flag("-i".to_owned()),
+            &["--resume", "latest"],
         ),
         built_in(
             "opencode",
             "OpenCode",
             "opencode",
             PromptArgument::Flag("--prompt".to_owned()),
+            &["--continue"],
         ),
     ]
 }
@@ -336,6 +551,8 @@ pub enum AgentError {
     /// A command that is a path, but not an absolute one.
     RelativeCommand(String),
     EmptyFlag,
+    /// A resume argument without arguments, or with an empty flag or argument.
+    EmptyResume,
     /// The built-in agent named here is read-only.
     BuiltIn(String),
     /// An edit that names nothing to change.
@@ -359,13 +576,18 @@ impl fmt::Display for AgentError {
                  absolute path"
             ),
             Self::EmptyFlag => f.write_str("an agent's prompt flag can't be empty"),
+            Self::EmptyResume => f.write_str(
+                "an agent's resume argument needs its flags, or the arguments that resume the \
+                 latest conversation, none of them empty",
+            ),
             Self::BuiltIn(name) => write!(
                 f,
                 "{name} is built in, so it can't be changed or removed; to run it differently, \
                  add a custom agent"
             ),
             Self::NoChanges => f.write_str(
-                "there is nothing to change: give a new name, command or prompt argument",
+                "there is nothing to change: give a new name, command, prompt argument or resume \
+                 argument",
             ),
         }
     }
@@ -397,7 +619,7 @@ mod tests {
         ];
         for (key, expected) in cases {
             assert_eq!(
-                built_in(key).launch_arguments(&[], Some("fix the login bug")),
+                built_in(key).launch_arguments(&[], &[], Some("fix the login bug")),
                 expected,
                 "{key}"
             );
@@ -414,7 +636,7 @@ mod tests {
         ];
         for (key, command) in cases {
             assert_eq!(
-                built_in(key).launch_arguments(&[], None),
+                built_in(key).launch_arguments(&[], &[], None),
                 [command],
                 "{key}"
             );
@@ -427,6 +649,7 @@ mod tests {
             command: "aider".to_owned(),
             arguments: vec!["--model".to_owned(), "sonnet".to_owned()],
             prompt,
+            resume: None,
         }
     }
 
@@ -444,19 +667,19 @@ mod tests {
         let none = custom(draft("None", None));
 
         assert_eq!(
-            positional.launch_arguments(&[], Some("hi")),
+            positional.launch_arguments(&[], &[], Some("hi")),
             ["aider", "--model", "sonnet", "hi"]
         );
         assert_eq!(
-            flag.launch_arguments(&[], Some("hi")),
+            flag.launch_arguments(&[], &[], Some("hi")),
             ["aider", "--model", "sonnet", "--message", "hi"]
         );
         assert_eq!(
-            none.launch_arguments(&[], Some("hi")),
+            none.launch_arguments(&[], &[], Some("hi")),
             ["aider", "--model", "sonnet"]
         );
         assert_eq!(
-            flag.launch_arguments(&[], None),
+            flag.launch_arguments(&[], &[], None),
             ["aider", "--model", "sonnet"]
         );
     }
@@ -476,6 +699,7 @@ mod tests {
             command: "claude".to_owned(),
             arguments: Vec::new(),
             prompt: Some(PromptArgument::Positional),
+            resume: None,
         });
         assert_eq!(claude.state_source, StateSource::Guess);
     }
@@ -484,7 +708,7 @@ mod tests {
     fn arguments_dailies_adds_go_after_the_agents_own_and_before_the_first_prompt() {
         let extra = ["--settings".to_owned(), "{}".to_owned()];
         assert_eq!(
-            built_in("claude-code").launch_arguments(&extra, Some("hi")),
+            built_in("claude-code").launch_arguments(&[], &extra, Some("hi")),
             ["claude", "--settings", "{}", "hi"]
         );
         let flag = custom(draft(
@@ -492,7 +716,7 @@ mod tests {
             Some(PromptArgument::Flag("--message".to_owned())),
         ));
         assert_eq!(
-            flag.launch_arguments(&extra, Some("hi")),
+            flag.launch_arguments(&[], &extra, Some("hi")),
             [
                 "aider",
                 "--model",
@@ -512,6 +736,216 @@ mod tests {
         assert_eq!(claude.state_at_launch(Some("hi")), AgentState::Working);
         assert_eq!(claude.state_at_launch(None), AgentState::NeedsInput);
         assert_eq!(none.state_at_launch(Some("hi")), AgentState::NeedsInput);
+    }
+
+    /// A conversation id from `byte` repeated.
+    fn id(byte: u8) -> ConversationId {
+        ConversationId::from_random([byte; 16])
+    }
+
+    /// The full launch of `agent` in `conversation`, `new_id` being the id a new
+    /// conversation gets, with `first_prompt`.
+    fn launch(
+        agent: &AgentDefinition,
+        conversation: Conversation<'_>,
+        new_id: ConversationId,
+        first_prompt: Option<&str>,
+    ) -> Vec<String> {
+        let conversation = agent.conversation_launch(conversation, new_id);
+        agent.launch_arguments(&conversation.arguments, &[], first_prompt)
+    }
+
+    #[test]
+    fn a_conversation_id_is_a_version_4_uuid_made_from_random_bytes() {
+        assert_eq!(
+            ConversationId::from_random([0; 16]).as_str(),
+            "00000000-0000-4000-8000-000000000000"
+        );
+        assert_eq!(
+            ConversationId::from_random([0xff; 16]).as_str(),
+            "ffffffff-ffff-4fff-bfff-ffffffffffff"
+        );
+        let parsed: ConversationId = "00000000-0000-4000-8000-000000000000".parse().unwrap();
+        assert_eq!(parsed, ConversationId::from_random([0; 16]));
+        for bad in [
+            "",
+            "not-a-uuid",
+            "00000000-0000-4000-8000-00000000000g",
+            "--resume",
+        ] {
+            assert!(bad.parse::<ConversationId>().is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn claude_code_starts_its_first_conversation_with_the_id_dailies_picks() {
+        let claude = built_in("claude-code");
+
+        let started = claude.conversation_launch(Conversation::New, id(1));
+
+        assert_eq!(started.id, Some(id(1)));
+        assert_eq!(
+            claude.launch_arguments(&started.arguments, &[], Some("fix the bug")),
+            [
+                "claude",
+                "--session-id",
+                "01010101-0101-4101-8101-010101010101",
+                "fix the bug"
+            ]
+        );
+    }
+
+    #[test]
+    fn claude_code_resumes_its_current_conversation_by_its_id() {
+        let claude = built_in("claude-code");
+        let current = id(1);
+
+        let resumed = claude.conversation_launch(Conversation::Current(Some(&current)), id(2));
+
+        assert_eq!(resumed.id, Some(id(1)));
+        assert_eq!(
+            claude.launch_arguments(&resumed.arguments, &[], None),
+            ["claude", "--resume", "01010101-0101-4101-8101-010101010101"]
+        );
+    }
+
+    #[test]
+    fn claude_code_launched_before_its_id_was_recorded_resumes_the_latest_conversation() {
+        let claude = built_in("claude-code");
+
+        let resumed = claude.conversation_launch(Conversation::Current(None), id(2));
+
+        assert_eq!(resumed.id, None);
+        assert_eq!(
+            claude.launch_arguments(&resumed.arguments, &[], None),
+            ["claude", "--continue"]
+        );
+    }
+
+    #[test]
+    fn the_other_built_ins_resume_the_latest_conversation_in_the_checkout() {
+        let cases = [
+            ("codex", vec!["codex", "resume", "--last"]),
+            ("gemini-cli", vec!["gemini", "--resume", "latest"]),
+            ("opencode", vec!["opencode", "--continue"]),
+        ];
+        for (key, expected) in cases {
+            let agent = built_in(key);
+            let resumed = agent.conversation_launch(Conversation::Current(None), id(1));
+            assert_eq!(resumed.id, None, "{key}");
+            assert_eq!(
+                agent.launch_arguments(&resumed.arguments, &[], None),
+                expected,
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_new_conversation_launches_without_resuming_and_claude_code_gets_a_new_id() {
+        assert_eq!(
+            launch(&built_in("claude-code"), Conversation::New, id(2), None),
+            [
+                "claude",
+                "--session-id",
+                "02020202-0202-4202-8202-020202020202"
+            ]
+        );
+        for (key, command) in [
+            ("codex", "codex"),
+            ("gemini-cli", "gemini"),
+            ("opencode", "opencode"),
+        ] {
+            assert_eq!(
+                launch(&built_in(key), Conversation::New, id(2), None),
+                [command],
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn conversation_arguments_go_after_the_agents_own_and_before_those_dailies_adds() {
+        let latest = AgentDefinition {
+            resume: Some(ResumeArgument::Latest(vec!["--continue".to_owned()])),
+            ..custom(draft("Latest", Some(PromptArgument::Positional)))
+        };
+        let resumed = latest.conversation_launch(Conversation::Current(None), id(1));
+
+        assert_eq!(
+            latest.launch_arguments(&resumed.arguments, &["--settings".to_owned()], None),
+            ["aider", "--model", "sonnet", "--continue", "--settings"]
+        );
+    }
+
+    #[test]
+    fn a_custom_agent_without_a_resume_argument_starts_fresh_every_time() {
+        let none = custom(draft("None", Some(PromptArgument::Positional)));
+        let current = id(1);
+
+        for conversation in [Conversation::New, Conversation::Current(Some(&current))] {
+            let launched = none.conversation_launch(conversation, id(2));
+            assert_eq!(launched.id, None);
+            assert_eq!(
+                none.launch_arguments(&launched.arguments, &[], None),
+                ["aider", "--model", "sonnet"]
+            );
+        }
+    }
+
+    #[test]
+    fn a_custom_agent_that_takes_ids_starts_one_when_its_session_has_none_yet() {
+        let exact = custom(AgentDraft {
+            resume: Some(ResumeArgument::Exact {
+                start_flag: "--id".to_owned(),
+                resume_flag: "--resume".to_owned(),
+                latest: None,
+            }),
+            ..draft("Exact", None)
+        });
+        let current = id(1);
+
+        let fresh = exact.conversation_launch(Conversation::Current(None), id(2));
+        let resumed = exact.conversation_launch(Conversation::Current(Some(&current)), id(2));
+
+        assert_eq!(fresh.id, Some(id(2)));
+        assert_eq!(
+            fresh.arguments,
+            ["--id", "02020202-0202-4202-8202-020202020202"]
+        );
+        assert_eq!(resumed.id, Some(id(1)));
+        assert_eq!(
+            resumed.arguments,
+            ["--resume", "01010101-0101-4101-8101-010101010101"]
+        );
+    }
+
+    #[test]
+    fn a_resume_argument_with_nothing_in_it_is_refused() {
+        let cases = [
+            ResumeArgument::Latest(Vec::new()),
+            ResumeArgument::Latest(vec![String::new()]),
+            ResumeArgument::Exact {
+                start_flag: String::new(),
+                resume_flag: "--resume".to_owned(),
+                latest: None,
+            },
+            ResumeArgument::Exact {
+                start_flag: "--id".to_owned(),
+                resume_flag: String::new(),
+                latest: None,
+            },
+        ];
+        for resume in cases {
+            let refused = AgentDefinition::custom(
+                AgentDraft {
+                    resume: Some(resume.clone()),
+                    ..draft("Aider", None)
+                },
+                &built_ins(),
+            );
+            assert_eq!(refused, Err(AgentError::EmptyResume), "{resume:?}");
+        }
     }
 
     #[test]

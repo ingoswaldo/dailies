@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use dailies_core::api::{ErrorKind, NewAgent, ProjectChoices, SessionChoices};
 use dailies_core::view_models::{
     ChangesKindView, ListingView, LossView, LossesView, PromptArgumentView, PushView,
+    ResumeArgumentView,
 };
 use support::{TestHost, commit_all, git, remote_with};
 
@@ -284,6 +285,7 @@ async fn a_single_session_pushes_the_main_checkouts_current_branch_and_changes_n
             command: "/bin/cat".to_owned(),
             arguments: Vec::new(),
             prompt: PromptArgumentView::None,
+            resume: ResumeArgumentView::None,
         })
         .await
         .unwrap();

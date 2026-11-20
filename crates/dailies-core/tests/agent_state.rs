@@ -21,8 +21,8 @@ use std::time::Duration;
 use dailies_core::api::{Events, NewAgent, ProjectChoices, SessionChoices, Terminal, TerminalKind};
 use dailies_core::host::{Host, LoginShell};
 use dailies_core::view_models::{
-    AgentStateView, EventView, PromptArgumentView, SessionView, SourcedStateView, StateSourceView,
-    TerminalOutputView,
+    AgentStateView, EventView, PromptArgumentView, ResumeArgumentView, SessionView,
+    SourcedStateView, StateSourceView, TerminalOutputView,
 };
 use support::{TestHost, commit_config};
 
@@ -101,6 +101,7 @@ async fn host() -> TestHost {
             command: bin.join("fake-agent").display().to_string(),
             arguments: Vec::new(),
             prompt: PromptArgumentView::Positional,
+            resume: ResumeArgumentView::None,
         })
         .await
         .unwrap();

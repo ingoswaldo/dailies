@@ -97,10 +97,26 @@ pub(crate) fn end(reference: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `dailies session agent start <project>/<slug>`.
-pub(crate) fn start_agent(reference: &str) -> anyhow::Result<()> {
-    let session = super::client()?.start_agent(reference)?;
-    output::line(&format!("Started the agent of {}", session.reference()))?;
+/// `dailies session agent start <project>/<slug> [--new]`: resumes the agent's
+/// conversation once it has launched before, or starts a new one with `new`.
+pub(crate) fn start_agent(reference: &str, new: bool) -> anyhow::Result<()> {
+    let client = super::client()?;
+    if new {
+        let session = client.start_new_conversation(reference)?;
+        output::line(&format!(
+            "Started the agent of {} in a new conversation",
+            session.reference()
+        ))?;
+        return Ok(());
+    }
+    // Known before the start, which records the first launch.
+    let resumes = client
+        .session(reference)?
+        .agent
+        .is_some_and(|agent| agent.resumes);
+    let session = client.start_agent(reference)?;
+    let started = if resumes { "Resumed" } else { "Started" };
+    output::line(&format!("{started} the agent of {}", session.reference()))?;
     Ok(())
 }
 

@@ -9,9 +9,9 @@ mod output;
 use std::path::PathBuf;
 
 use clap::{Args, CommandFactory, Parser, Subcommand};
-use dailies_core::api::{KeepChoices, ProjectChoices, SessionChoices};
+use dailies_core::api::{AgentEdit, KeepChoices, NewAgent, ProjectChoices, SessionChoices};
 use dailies_core::host::DEFAULT_HTTP_PORT;
-use dailies_core::view_models::PromptArgumentView;
+use dailies_core::view_models::{PromptArgumentView, ResumeArgumentView};
 
 /// The parsed `dailies` command line.
 #[derive(Debug, Parser)]
@@ -451,11 +451,15 @@ enum ChangesCommand {
 
 #[derive(Debug, Subcommand)]
 enum SessionAgentCommand {
-    /// Start the session's agent with its agent definition as it is now, without the first
-    /// prompt once it has launched before. A session whose setup failed starts it anyway.
+    /// Start the session's agent with its agent definition as it is now. Once it has
+    /// launched before, it gets no first prompt and resumes its conversation, when its
+    /// agent definition says how. A session whose setup failed starts it anyway.
     Start {
         /// The session, as <project>/<slug>.
         session: String,
+        /// Start a new conversation instead of resuming, and resume that one from now on.
+        #[arg(long)]
+        new: bool,
     },
     /// Stop the session's agent, leaving its environment running.
     Stop {
@@ -482,6 +486,8 @@ enum AgentCommand {
         name: String,
         #[command(flatten)]
         prompt: PromptOption,
+        #[command(flatten)]
+        resume: ResumeOption,
         /// The program, a name on PATH or an absolute path, then its arguments.
         #[arg(last = true, required = true, value_name = "COMMAND")]
         launch: Vec<String>,
@@ -499,6 +505,11 @@ enum AgentCommand {
         /// The agent takes no first prompt.
         #[arg(long, group = "prompt_argument")]
         no_prompt: bool,
+        #[command(flatten)]
+        resume: ResumeOption,
+        /// The agent can't resume its conversation, so it starts fresh every time.
+        #[arg(long, conflicts_with_all = ["resume_args", "resume_start_flag"])]
+        no_resume: bool,
         /// A new program, a name on PATH or an absolute path, then its arguments.
         #[arg(last = true, value_name = "COMMAND")]
         launch: Vec<String>,
@@ -537,6 +548,58 @@ impl PromptOption {
     }
 }
 
+/// How an agent resumes its conversation (AG-7). Without any option, it can't, and starts
+/// fresh every time.
+#[derive(Debug, clap::Args)]
+struct ResumeOption {
+    /// An argument that resumes the latest conversation in the checkout, such as
+    /// --continue. Repeat it for each argument.
+    #[arg(
+        long = "resume-arg",
+        id = "resume_args",
+        value_name = "ARG",
+        allow_hyphen_values = true,
+        conflicts_with = "resume_start_flag"
+    )]
+    args: Vec<String>,
+    /// The flag that starts a conversation with the id Dailies picks, such as
+    /// --session-id. Needs --resume-flag.
+    #[arg(
+        long = "resume-start-flag",
+        id = "resume_start_flag",
+        value_name = "FLAG",
+        allow_hyphen_values = true,
+        requires = "resume_flag"
+    )]
+    start_flag: Option<String>,
+    /// The flag that resumes a conversation by its id, such as --resume. Needs
+    /// --resume-start-flag.
+    #[arg(
+        long = "resume-flag",
+        id = "resume_flag",
+        value_name = "FLAG",
+        allow_hyphen_values = true,
+        requires = "resume_start_flag"
+    )]
+    flag: Option<String>,
+}
+
+impl ResumeOption {
+    /// The resume argument these options give, if any.
+    fn given(self) -> Option<ResumeArgumentView> {
+        match (self.start_flag, self.flag) {
+            (Some(start_flag), Some(resume_flag)) => Some(ResumeArgumentView::Exact {
+                start_flag,
+                resume_flag,
+            }),
+            _ if !self.args.is_empty() => Some(ResumeArgumentView::Latest {
+                arguments: self.args,
+            }),
+            _ => None,
+        }
+    }
+}
+
 /// Runs the command `cli` asks for.
 pub fn run(cli: Cli) -> anyhow::Result<()> {
     let Some(command) = cli.command else {
@@ -570,8 +633,8 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Config(ConfigCommand::Show { project }) => commands::config::show(&project),
         Command::Session(SessionCommand::Create(create)) => create_session(create),
         Command::Session(SessionCommand::End { session }) => commands::session::end(&session),
-        Command::Session(SessionCommand::Agent(SessionAgentCommand::Start { session })) => {
-            commands::session::start_agent(&session)
+        Command::Session(SessionCommand::Agent(SessionAgentCommand::Start { session, new })) => {
+            commands::session::start_agent(&session, new)
         }
         Command::Session(SessionCommand::Agent(SessionAgentCommand::Stop { session })) => {
             commands::session::stop_agent(&session)
@@ -590,31 +653,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Env(command) => env(command),
         Command::Changes(command) => changes(command),
         Command::Push { session } => commands::changes::push(&session),
-        Command::Agent(AgentCommand::List) => commands::agent::list(),
-        Command::Agent(AgentCommand::Add {
-            name,
-            prompt,
-            launch,
-        }) => commands::agent::add(
-            name,
-            prompt.given().unwrap_or(PromptArgumentView::None),
-            launch,
-        ),
-        Command::Agent(AgentCommand::Edit {
-            key,
-            name,
-            prompt,
-            no_prompt,
-            launch,
-        }) => commands::agent::edit(
-            &key,
-            name,
-            prompt
-                .given()
-                .or(no_prompt.then_some(PromptArgumentView::None)),
-            launch,
-        ),
-        Command::Agent(AgentCommand::Remove { key }) => commands::agent::remove(&key),
+        Command::Agent(command) => agent(command),
         Command::Logs {
             session,
             process,
@@ -660,6 +699,51 @@ fn settings(setting: Option<SettingsCommand>) -> anyhow::Result<()> {
         Some(SettingsCommand::CleanUrls { state }) => {
             commands::settings::clean_urls(state.as_deref())
         }
+    }
+}
+
+/// `dailies agent …`.
+fn agent(command: AgentCommand) -> anyhow::Result<()> {
+    match command {
+        AgentCommand::List => commands::agent::list(),
+        AgentCommand::Add {
+            name,
+            prompt,
+            resume,
+            launch,
+        } => commands::agent::add(
+            NewAgent {
+                name,
+                command: String::new(),
+                arguments: Vec::new(),
+                prompt: prompt.given().unwrap_or(PromptArgumentView::None),
+                resume: resume.given().unwrap_or_default(),
+            },
+            launch,
+        ),
+        AgentCommand::Edit {
+            key,
+            name,
+            prompt,
+            no_prompt,
+            resume,
+            no_resume,
+            launch,
+        } => commands::agent::edit(
+            &key,
+            AgentEdit {
+                name,
+                prompt: prompt
+                    .given()
+                    .or(no_prompt.then_some(PromptArgumentView::None)),
+                resume: resume
+                    .given()
+                    .or(no_resume.then_some(ResumeArgumentView::None)),
+                ..AgentEdit::default()
+            },
+            launch,
+        ),
+        AgentCommand::Remove { key } => commands::agent::remove(&key),
     }
 }
 

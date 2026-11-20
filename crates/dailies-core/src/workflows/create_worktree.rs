@@ -254,7 +254,8 @@ async fn finish(core: &Core, recorded: Recorded) -> Result<SessionRecord, ApiErr
 /// same when it can't start: its agent can start later.
 async fn start_agent(core: &Core, reference: &SessionRef, record: &SessionRecord) {
     if record.row.agent.is_some()
-        && let Err(error) = agent::launch(core, reference, record).await
+        && let Err(error) =
+            agent::launch(core, reference, record, agent::Start::CurrentConversation).await
     {
         warn!(session = %reference, error = %error, "could not start a new session's agent");
     }

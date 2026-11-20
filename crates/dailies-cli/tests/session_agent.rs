@@ -116,6 +116,49 @@ fn a_session_created_with_an_agent_runs_it_and_its_agent_stops_and_starts() {
 }
 
 #[test]
+fn starting_the_agent_again_resumes_and_new_starts_a_new_conversation() {
+    let sandbox = Sandbox::new();
+    let _serve = sandbox.serve();
+    shop_with_fake_agent(&sandbox);
+    assert_success(&sandbox.dailies(&["agent", "edit", "fake", "--resume-arg", "--continue"]));
+    assert_success(&sandbox.dailies(&[
+        "session",
+        "create",
+        "shop",
+        "feat-x",
+        "--agent",
+        "fake",
+        "--prompt",
+        "fix the cart",
+    ]));
+    launches(&sandbox, 1);
+    let stop = || assert_success(&sandbox.dailies(&["session", "agent", "stop", "shop/feat-x"]));
+
+    stop();
+    let resumed = sandbox.dailies(&["session", "agent", "start", "shop/feat-x"]);
+    assert_success(&resumed);
+    launches(&sandbox, 2);
+    stop();
+    let fresh = sandbox.dailies(&["session", "agent", "start", "shop/feat-x", "--new"]);
+    assert_success(&fresh);
+
+    assert_eq!(
+        launches(&sandbox, 3),
+        [
+            "launch:--prompt fix the cart",
+            "launch:--continue",
+            "launch:"
+        ]
+    );
+    assert!(stdout(&resumed).contains("Resumed"), "{}", stdout(&resumed));
+    assert!(
+        stdout(&fresh).contains("new conversation"),
+        "{}",
+        stdout(&fresh)
+    );
+}
+
+#[test]
 fn a_first_prompt_without_an_agent_is_refused() {
     let sandbox = Sandbox::new();
 

@@ -19,7 +19,8 @@ use dailies_core::api::{
 };
 use dailies_core::client::ControlClient;
 use dailies_core::view_models::{
-    EventView, PromptArgumentView, SessionStatus, TerminalOutputView, TerminalRunView,
+    EventView, PromptArgumentView, ResumeArgumentView, SessionStatus, TerminalOutputView,
+    TerminalRunView,
 };
 use support::{TestHost, commit_config};
 
@@ -61,6 +62,7 @@ async fn add_fake_agent(host: &TestHost, script: &str) {
             prompt: PromptArgumentView::Flag {
                 flag: "--prompt".to_owned(),
             },
+            resume: ResumeArgumentView::None,
         })
         .await
         .unwrap();
@@ -408,6 +410,7 @@ async fn an_unknown_or_undetected_agent_is_refused_before_anything_is_created() 
             command: "/nowhere/missing-agent".to_owned(),
             arguments: Vec::new(),
             prompt: PromptArgumentView::Positional,
+            resume: ResumeArgumentView::None,
         })
         .await
         .unwrap();

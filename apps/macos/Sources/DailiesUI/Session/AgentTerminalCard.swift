@@ -4,8 +4,9 @@ import DailiesModel
 import SwiftUI
 
 /// The session's agent terminal (AG-2) in a card (the prototype's `.term`): a head with the
-/// agent, where it works, where its state comes from (AG-5) and Start or Stop, over the
-/// agent's own interface.
+/// agent, where it works, where its state comes from (AG-5) and Start, Resume (AG-7) or
+/// Stop, over the agent's own interface. An agent that exited with an error also offers
+/// Start new conversation, as a resume that fails exits that way.
 struct AgentTerminalCard: View {
     let model: HostModel
     let session: SessionView
@@ -18,7 +19,7 @@ struct AgentTerminalCard: View {
     var body: some View {
         VStack(spacing: 0) {
             head
-            if let problem {
+            if let problem = problem ?? model.newConversationProblem(of: session.reference) {
                 Text(problem)
                     .font(.system(size: 12))
                     .foregroundStyle(Color(.signalDanger))
@@ -61,8 +62,17 @@ struct AgentTerminalCard: View {
                         .buttonStyle(.danger)
                 } else {
                     Text(agent.run.notice(of: .agent))
-                    Button("Start agent") { act { try await model.startAgent(session) } }
-                        .buttonStyle(.primary)
+                    if agent.state?.state == .error, model.canStartNewConversation(for: session) {
+                        Button("Start new conversation") {
+                            problem = nil
+                            Task { await model.startNewConversation(session) }
+                        }
+                        .buttonStyle(.secondary)
+                    }
+                    Button(agent.resumes ? "Resume agent" : "Start agent") {
+                        act { try await model.startAgent(session) }
+                    }
+                    .buttonStyle(.primary)
                 }
             }
             .fixedSize()
@@ -114,10 +124,11 @@ extension StateSourceView {
 
 #Preview("Agent exited") {
     let model = PreviewData.model()
-    var agent = PreviewData.session.agent!
-    agent.run = .exited(code: 1, status: "exit status: 1")
-    agent.state = SourcedStateView(state: .error, source: .guess)
-    return AgentTerminalCard(model: model, session: PreviewData.session, agent: agent)
+    var session = PreviewData.session
+    session.agent?.run = .exited(code: 1, status: "exit status: 1")
+    session.agent?.state = SourcedStateView(state: .error, source: .guess)
+    session.agent?.canStartNewConversation = true
+    return AgentTerminalCard(model: model, session: session, agent: session.agent!)
         .environment(TerminalStore(model: model))
         .padding(24)
         .frame(width: 800, height: 500)

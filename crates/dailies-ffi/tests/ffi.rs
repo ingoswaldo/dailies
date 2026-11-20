@@ -16,7 +16,7 @@ use std::time::Duration;
 use dailies_core::DailiesHome;
 use dailies_core::api::NewAgent;
 use dailies_core::client::ControlClient;
-use dailies_core::view_models::PromptArgumentView;
+use dailies_core::view_models::{PromptArgumentView, ResumeArgumentView};
 use dailies_ffi::{
     AgentStateView, BeforeDelete, BranchOutcome, ChangesKind, ColourFamily, CommitListingView,
     DailiesHost, ErrorKind, EventListener, EventView, FileListingView, HostError, KeepChoices,
@@ -478,6 +478,7 @@ async fn a_terminal_listener_receives_the_agents_output_and_its_exit_and_its_sta
         command: agent.display().to_string(),
         arguments: Vec::new(),
         prompt: PromptArgumentView::Positional,
+        resume: ResumeArgumentView::None,
     };
     tokio::task::spawn_blocking(move || {
         ControlClient::connect(&DailiesHome::new(home))
@@ -762,7 +763,7 @@ async fn the_core_lists_the_built_in_agents_with_where_each_command_was_found() 
 
 #[tokio::test]
 async fn the_core_adds_edits_and_removes_a_custom_agent() {
-    use dailies_ffi::{AgentEdit, ErrorKind, NewAgent, PromptArgumentView};
+    use dailies_ffi::{AgentEdit, ErrorKind, NewAgent, PromptArgumentView, ResumeArgumentView};
 
     let dir = TempDir::new().unwrap();
     let host = start(&dir.path().join("home")).await.unwrap();
@@ -779,11 +780,20 @@ async fn the_core_adds_edits_and_removes_a_custom_agent() {
             prompt: PromptArgumentView::Flag {
                 flag: "--message".to_owned(),
             },
+            resume: ResumeArgumentView::Latest {
+                arguments: vec!["--restore-chat-history".to_owned()],
+            },
         })
         .await
         .unwrap();
     assert_eq!(added.key, "aider");
     assert!(!added.built_in);
+    assert_eq!(
+        added.resume,
+        ResumeArgumentView::Latest {
+            arguments: vec!["--restore-chat-history".to_owned()]
+        }
+    );
     assert_eq!(added.found, Some(command.display().to_string()));
     let keys: Vec<_> = core
         .agents()
@@ -802,11 +812,13 @@ async fn the_core_adds_edits_and_removes_a_custom_agent() {
                 command: Some("/nowhere/aider".to_owned()),
                 arguments: Some(vec!["--no-git".to_owned()]),
                 prompt: Some(PromptArgumentView::None),
+                resume: Some(ResumeArgumentView::None),
             },
         )
         .await
         .unwrap();
     assert_eq!(edited.key, "aider");
+    assert_eq!(edited.resume, ResumeArgumentView::None);
     assert_eq!(edited.name, "Aider Chat");
     assert_eq!(edited.arguments, ["--no-git"]);
     assert_eq!(edited.prompt, PromptArgumentView::None);
@@ -818,6 +830,7 @@ async fn the_core_adds_edits_and_removes_a_custom_agent() {
             command: "claude".to_owned(),
             arguments: Vec::new(),
             prompt: PromptArgumentView::Positional,
+            resume: ResumeArgumentView::None,
         })
         .await;
     assert!(

@@ -23,7 +23,8 @@ use dailies_core::api::{
 use dailies_core::client::ControlClient;
 use dailies_core::host::{Host, LoginShell};
 use dailies_core::view_models::{
-    EventView, PromptArgumentView, SessionStatus, TerminalOutputView, TerminalRunView,
+    EventView, PromptArgumentView, ResumeArgumentView, SessionStatus, TerminalOutputView,
+    TerminalRunView,
 };
 use support::{TestHost, commit_config, project, write};
 
@@ -317,6 +318,7 @@ async fn a_single_sessions_shell_runs_in_the_main_checkout_without_session_varia
             command: agent.display().to_string(),
             arguments: Vec::new(),
             prompt: PromptArgumentView::Positional,
+            resume: ResumeArgumentView::None,
         })
         .await
         .unwrap();
@@ -566,6 +568,7 @@ async fn ending_a_single_session_ends_its_shell() {
             command: host.dir.path().join("bin/fake-shell").display().to_string(),
             arguments: Vec::new(),
             prompt: PromptArgumentView::Positional,
+            resume: ResumeArgumentView::None,
         })
         .await
         .unwrap();
@@ -609,6 +612,7 @@ async fn stopping_the_agent_or_the_environment_leaves_the_shell_running() {
             command: host.dir.path().join("bin/fake-shell").display().to_string(),
             arguments: Vec::new(),
             prompt: PromptArgumentView::Positional,
+            resume: ResumeArgumentView::None,
         })
         .await
         .unwrap();

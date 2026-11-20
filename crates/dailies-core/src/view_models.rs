@@ -11,7 +11,8 @@ use std::path::PathBuf;
 
 use dailies_agents::runner::TerminalRunner;
 use dailies_domain::agent::{
-    AgentDefinition, AgentOrigin, AgentState, PromptArgument, SourcedState, StateSource, built_ins,
+    AgentDefinition, AgentOrigin, AgentState, PromptArgument, ResumeArgument, SourcedState,
+    StateSource, built_ins,
 };
 use dailies_domain::database::DbRef;
 use dailies_domain::environment::ProcessName;
@@ -449,6 +450,13 @@ pub struct SessionAgentView {
     /// `None` when it never started, or Dailies stopped it.
     #[serde(default)]
     pub state: Option<SourcedStateView>,
+    /// Starting it resumes its conversation (AG-7): it has launched before, and its agent
+    /// definition says how. The app's button reads Resume agent, not Start agent.
+    #[serde(default)]
+    pub resumes: bool,
+    /// Start new conversation can be chosen: it has launched before and isn't running.
+    #[serde(default)]
+    pub can_start_new_conversation: bool,
 }
 
 impl SessionAgentView {
@@ -464,11 +472,14 @@ impl SessionAgentView {
                 .map_or_else(|| agent.key.to_string(), |built_in| built_in.name)
         });
         let run = TerminalRunView::of(runner);
+        let is_running = matches!(run, TerminalRunView::Running { .. });
         Self {
             key: agent.key.to_string(),
             name,
             run,
             state: state.map(SourcedStateView::from),
+            resumes: agent.launched && agent.resumable,
+            can_start_new_conversation: agent.launched && !is_running,
         }
     }
 }
@@ -1395,6 +1406,9 @@ pub struct AgentView {
     pub arguments: Vec<String>,
     /// How the agent takes a first prompt.
     pub prompt: PromptArgumentView,
+    /// How the agent resumes its conversation (AG-7).
+    #[serde(default)]
+    pub resume: ResumeArgumentView,
     /// Defined by Dailies and read-only, rather than added by the user.
     pub built_in: bool,
     /// Where the command was found when the agents were listed; `None` when it wasn't, so
@@ -1410,6 +1424,7 @@ impl AgentView {
             command: agent.command.clone(),
             arguments: agent.arguments.clone(),
             prompt: PromptArgumentView::from(agent.prompt.as_ref()),
+            resume: ResumeArgumentView::from(agent.resume.as_ref()),
             built_in: agent.origin == AgentOrigin::BuiltIn,
             found,
         }
@@ -1444,6 +1459,59 @@ impl From<PromptArgumentView> for Option<PromptArgument> {
             PromptArgumentView::None => None,
             PromptArgumentView::Positional => Some(PromptArgument::Positional),
             PromptArgumentView::Flag { flag } => Some(PromptArgument::Flag(flag)),
+        }
+    }
+}
+
+/// How an agent resumes its conversation (AG-7).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ResumeArgumentView {
+    /// It can't: the agent starts fresh every time.
+    #[default]
+    None,
+    /// These arguments resume the latest conversation in the checkout.
+    Latest { arguments: Vec<String> },
+    /// Dailies picks the conversation's id: a launch that starts a conversation passes it
+    /// after `start_flag`, and one that resumes it after `resume_flag`.
+    Exact {
+        start_flag: String,
+        resume_flag: String,
+    },
+}
+
+impl From<Option<&ResumeArgument>> for ResumeArgumentView {
+    fn from(resume: Option<&ResumeArgument>) -> Self {
+        match resume {
+            None => Self::None,
+            Some(ResumeArgument::Latest(arguments)) => Self::Latest {
+                arguments: arguments.clone(),
+            },
+            Some(ResumeArgument::Exact {
+                start_flag,
+                resume_flag,
+                ..
+            }) => Self::Exact {
+                start_flag: start_flag.clone(),
+                resume_flag: resume_flag.clone(),
+            },
+        }
+    }
+}
+
+impl From<ResumeArgumentView> for Option<ResumeArgument> {
+    fn from(resume: ResumeArgumentView) -> Self {
+        match resume {
+            ResumeArgumentView::None => None,
+            ResumeArgumentView::Latest { arguments } => Some(ResumeArgument::Latest(arguments)),
+            ResumeArgumentView::Exact {
+                start_flag,
+                resume_flag,
+            } => Some(ResumeArgument::Exact {
+                start_flag,
+                resume_flag,
+                latest: None,
+            }),
         }
     }
 }
