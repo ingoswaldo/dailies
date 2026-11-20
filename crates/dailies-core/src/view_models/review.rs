@@ -42,6 +42,44 @@ pub struct ChangesView {
     /// Why the view can't be read, such as a missing checkout or base branch. It then
     /// lists no files.
     pub problem: Option<String>,
+    /// What pushing the session's branch would send, when there is something to push: the
+    /// branch has commits its upstream lacks, or has no upstream. `None` when it is pushed,
+    /// or there is no branch, as on a detached `HEAD`.
+    #[serde(default)]
+    pub push: Option<PushView>,
+}
+
+/// What pushing a session's branch would send (RV-8), as the last fetch left the remote.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushView {
+    /// The local branch: a worktree session's session branch, or the main checkout's
+    /// current branch.
+    pub branch: String,
+    /// The remote the push goes to; `None` when it is refused.
+    pub remote: Option<String>,
+    /// The commits its upstream lacks or, without one, the commits on no branch of the
+    /// remote.
+    pub commits: u32,
+    /// The branch has an upstream, as the last fetch left it; a push sets one when not.
+    pub has_upstream: bool,
+    /// Why Dailies won't push it, such as a repository with no remote.
+    pub refused: Option<String>,
+}
+
+/// A push of a session's branch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushedView {
+    /// `<project>/<slug>`.
+    pub session: String,
+    /// The local branch pushed.
+    pub branch: String,
+    pub remote: String,
+    /// The branch on the remote it went to.
+    pub remote_branch: String,
+    /// The commits the remote lacked, as the last fetch left it.
+    pub commits: u32,
+    /// The branch had no upstream, and now has this one.
+    pub set_upstream: bool,
 }
 
 /// Which view of a session's changes.
@@ -366,4 +404,10 @@ pub struct CommittedView {
     pub session: String,
     /// The new commit's abbreviated hash.
     pub commit: String,
+    /// Commit & push: the push that followed.
+    #[serde(default)]
+    pub pushed: Option<PushedView>,
+    /// Commit & push: why the push failed after the commit went in.
+    #[serde(default)]
+    pub push_failure: Option<String>,
 }

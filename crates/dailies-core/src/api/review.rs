@@ -1,13 +1,13 @@
 //! A session's changes (RV-1, RV-2): its uncommitted changes and, for a worktree session,
-//! its branch changes, each file's diff, and staging, discarding and committing its
-//! uncommitted changes. Dailies changes a checkout only through these actions, when the
-//! user calls one, never on its own.
+//! its branch changes, each file's diff, staging, discarding and committing its
+//! uncommitted changes, and pushing its branch (RV-8). Dailies changes a checkout only
+//! through these actions, when the user calls one, never on its own.
 
 use dailies_domain::naming::SessionRef;
 
 use super::{ApiError, Core, parse};
-use crate::view_models::{ChangesKindView, ChangesView, CommittedView, DiffView};
-use crate::workflows::changes;
+use crate::view_models::{ChangesKindView, ChangesView, CommittedView, DiffView, PushedView};
+use crate::workflows::{changes, push};
 
 impl Core {
     /// The `view` of the changes of the session `reference` (`<project>/<slug>`) names:
@@ -71,5 +71,28 @@ impl Core {
     pub async fn commit(&self, reference: &str, message: &str) -> Result<CommittedView, ApiError> {
         let reference: SessionRef = parse(reference)?;
         changes::commit(self, &reference, message).await
+    }
+
+    /// Commits as [`commit`](Self::commit) does, then pushes as [`push`](Self::push) does.
+    /// A push that fails after the commit went in is the view's `push_failure`, which says
+    /// so, rather than an error.
+    pub async fn commit_and_push(
+        &self,
+        reference: &str,
+        message: &str,
+    ) -> Result<CommittedView, ApiError> {
+        let reference: SessionRef = parse(reference)?;
+        push::commit_and_push(self, &reference, message).await
+    }
+
+    /// Pushes the branch of the session `reference` names (RV-8): a worktree session's
+    /// session branch, or a single session's main checkout's current branch. It goes to the
+    /// branch's upstream remote, else the only remote, else `origin`, and a branch without
+    /// an upstream gets one there. Refused with no remote, or several and none named
+    /// `origin`. Never forces and never fetches: a push the remote rejects fails with git's
+    /// own output. Changes no files.
+    pub async fn push(&self, reference: &str) -> Result<PushedView, ApiError> {
+        let reference: SessionRef = parse(reference)?;
+        push::run(self, &reference).await
     }
 }

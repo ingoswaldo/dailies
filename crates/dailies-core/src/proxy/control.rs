@@ -127,8 +127,9 @@ pub(crate) const SINGLE_SESSIONS: &str = "/v1/single-sessions";
 /// environment or one process, leaving its agent alone; `GET …/logs` reads their logs;
 /// `GET …/environment` shows its environment and `GET …/database-url` its session
 /// database's connection URL; `POST …/end` ends a single session; `GET …/changes` shows its
-/// changes, `POST …/changes/diff` one file's diff, and `POST …/changes/stage`, `…/unstage`,
-/// `…/discard` and `…/commit` act on its uncommitted changes.
+/// changes, `POST …/changes/diff` one file's diff, `POST …/changes/stage`, `…/unstage`,
+/// `…/discard` and `…/commit` act on its uncommitted changes, and `POST …/changes/push`
+/// pushes its branch.
 pub(crate) fn session_path(project: &str, slug: &str) -> String {
     format!("{SESSIONS}/{project}/{slug}")
 }
@@ -254,6 +255,9 @@ pub(crate) struct DiscardRequest {
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct CommitRequest {
     pub(crate) message: String,
+    /// Commit & push: push the branch once the commit went in.
+    #[serde(default)]
+    pub(crate) push: bool,
 }
 
 /// The query of `GET …/logs`: `?process=<name>&after=<number>`, both optional. Process names
@@ -581,8 +585,8 @@ async fn session_action(
     reply(StatusCode::OK, result)
 }
 
-/// `POST /v1/sessions/<project>/<slug>/changes/<action>`: a file's diff, and the actions on
-/// uncommitted changes.
+/// `POST /v1/sessions/<project>/<slug>/changes/<action>`: a file's diff, the actions on
+/// uncommitted changes, and pushing the branch.
 async fn changes_action(
     action: &str,
     reference: &str,
@@ -617,12 +621,17 @@ async fn changes_action(
             Err(failure) => error(&failure),
         },
         "commit" => match read_json::<CommitRequest>(body).await {
+            Ok(commit) if commit.push => reply(
+                StatusCode::OK,
+                core.commit_and_push(reference, &commit.message).await,
+            ),
             Ok(commit) => reply(
                 StatusCode::OK,
                 core.commit(reference, &commit.message).await,
             ),
             Err(failure) => error(&failure),
         },
+        "push" => reply(StatusCode::OK, core.push(reference).await),
         _ => error(&ApiError::not_found(format!(
             "the control endpoint has no POST {SESSIONS}/{reference}/changes/{action}"
         ))),

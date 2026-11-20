@@ -35,8 +35,8 @@ use crate::view_models::{
     ActiveSingleView, AddedProjectView, AgentView, BrowserOpenedView, BrowserView, ChangesKindView,
     ChangesView, CommittedView, ConfigView, CutView, DiffView, EditorOpenedView, EditorView,
     EndedView, EnvironmentView, KeepCheckView, KeepOutcomeView, LogsView, LossesView, OverviewView,
-    ProjectPreviewView, ProjectView, QuitView, RebaseRequestView, SessionPreviewView, SessionView,
-    SettingsView, TrustView,
+    ProjectPreviewView, ProjectView, PushedView, QuitView, RebaseRequestView, SessionPreviewView,
+    SessionView, SettingsView, TrustView,
 };
 
 /// `path` made absolute against this process's current directory, not the host's.
@@ -527,8 +527,15 @@ impl ControlClient {
     pub fn commit(&self, reference: &str, message: &str) -> Result<CommittedView, ClientError> {
         let body = CommitRequest {
             message: message.to_owned(),
+            push: false,
         };
         self.changes_call(reference, "commit", &body)
+    }
+
+    /// Pushes the branch of the session `reference` names (RV-8).
+    pub fn push(&self, reference: &str) -> Result<PushedView, ClientError> {
+        let path = format!("{}/changes/push", session_path(reference)?);
+        self.call(Method::POST, &path, None::<&()>)
     }
 
     /// `POST …/changes/<action>` with `body`.
