@@ -28,6 +28,10 @@ _Avoid_: main URL, project URL, site URL
 What adding a folder as a project would do, shown before anything is stored or written: the folder and name checks, the suggested name and stack preset, what the folder showed (its stack, database, processes and dependencies, each with its evidence), the `.dailies.toml` (the repository's own, or the draft adding would write) and the effective config.
 _Avoid_: dry run, add check
 
+**Remove (project)**:
+Take a project out of Dailies once it has no sessions left. Its main checkout, including any `.dailies.toml`, stays on disk exactly as it is, and Dailies forgets everything it stored about the project, so adding the folder again starts afresh.
+_Avoid_: close, delete, forget
+
 **Shared services**:
 The database, cache and mail servers that the main checkout already runs, and that every session of the project uses (for example the Sail MySQL, Redis and Mailpit containers). Dailies uses them but never runs them.
 _Avoid_: infrastructure, backing services
