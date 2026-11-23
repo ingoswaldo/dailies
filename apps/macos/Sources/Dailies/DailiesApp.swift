@@ -1,5 +1,6 @@
 import AppKit
 import DailiesBindings
+import DailiesDesign
 import DailiesModel
 import DailiesUI
 import SwiftUI
@@ -72,6 +73,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // It keeps its Dock icon while its window is closed, as the way back to it besides
         // the menu-bar item.
         NSApp.setActivationPolicy(.regular)
+        // An .app has its icon from its bundle; the bare executable would show the generic,
+        // terminal-like one in the Dock and ⌘-Tab.
+        if Bundle.main.bundleURL.pathExtension != "app" {
+            NSApp.applicationIconImage = Logo.appIcon
+        }
         NSApp.activate()
         // As Rust programs such as `dailies serve` do: the core writing to a closed pipe gets
         // an error instead of killing the app. The processes it starts get the default back.
