@@ -44,6 +44,17 @@ pub(crate) fn url(project: &str, url: Option<&str>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `dailies project remove <project>`: Dailies forgets it; its folder stays on disk.
+pub(crate) fn remove(project: &str) -> anyhow::Result<()> {
+    let project = super::client()?.remove_project(project)?;
+    output::line(&format!(
+        "Removed the project {}; {} stays on disk",
+        project.name,
+        project.path.display()
+    ))?;
+    Ok(())
+}
+
 /// `dailies project list`: each project with its stack preset, main checkout, the main
 /// checkout's current branch and its URL.
 pub(crate) fn list() -> anyhow::Result<()> {
