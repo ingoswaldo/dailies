@@ -5,7 +5,7 @@
 | Target | Holds | May import |
 |---|---|---|
 | `DailiesBindings` | The UniFFI bindings `scripts/build-apple` generates. Never edited by hand. | `DailiesFFI` |
-| `DailiesDesign` | The design system: `ColorToken` and the shared controls (button, field, box and card styles). Knows nothing of the core. | SwiftUI, AppKit |
+| `DailiesDesign` | The design system: `ColorToken`, the shared controls (button, field, box and card styles) and the logo (its mark and the app icon, which `scripts/make-logo` makes from `design/logo/`). Knows nothing of the core. | SwiftUI, AppKit |
 | `DailiesModel` | `HostModel` and the app state it publishes: the snapshot, the selection, what a dialog is open for. | `DailiesBindings`, Foundation, Observation |
 | `DailiesUI` | The screens, one folder per feature (`Window/`, `Sidebar/`, `Home/`, `Session/`, `NewSession/`, `AddProject/`, `Terminal/`, `MenuBar/`), and `Shared/` for views and helpers two or more features use. | `DailiesModel`, `DailiesDesign`, `DailiesBindings`, SwiftUI, AppKit, SwiftTerm |
 | `Dailies` (executable) | `DailiesApp` and `AppDelegate`: the scenes, the commands, starting and shutting down the host. | everything above |
