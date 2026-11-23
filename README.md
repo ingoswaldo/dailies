@@ -51,7 +51,7 @@ dailies session create shop feat-x
 dailies session list
 ```
 
-`dailies project remove shop` takes the project out of Dailies again, leaving its folder, `.dailies.toml` included, exactly as it is; it refuses while the project has any session, so keep, cut or end them first. In the app, it is Remove Project… in the project's context menu in the sidebar, or File › Remove Project.
+`dailies project remove shop` takes the project out of Dailies again, leaving its folder, `.dailies.toml` included, exactly as it is; it refuses while the project has any session, so keep, cut or end them first. In the app, it is the ✕ that shows in the top right corner of the project's card on Home while the pointer is over it, Remove Project… in the project's context menu in the sidebar, or File › Remove Project.
 
 `session create` and `session list` show the session's status: `creating` while setup runs, `failed` when it failed, `running` once its processes started, `crashing` when one of them crashed and hasn't run for 10 seconds since, or was given up on, `no processes` when its config names none, so the session has nothing to serve, `stopped` when its environment isn't up, because you stopped it or the host hasn't restored it yet, and `broken` when it can't start, because its worktree was deleted by hand or a cut couldn't remove all of it; `session list` shows why under it, and cutting the session removes what is left. For a `crashing` session, it shows each process that crashed, how it ended and the last line it wrote. `session create` and `session start` watch the processes for two seconds before they report, and warn about any that crashed in that time; the session is still created or started.
 

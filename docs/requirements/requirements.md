@@ -92,7 +92,7 @@ Priority: **P0** = MVP (M0–M1, and M1.1 for what the MVP turned out to need), 
 | PR-3 | **Stack detection**: suggest the stack preset and a starter `.dailies.toml` by detecting the framework (`artisan`, `package.json` scripts, `Gemfile`/`bin/rails`, `manage.py`). | P1 |
 | PR-4 | List projects with their sessions, agent states, and session URLs at a glance. | P0 |
 | PR-5 | **Stack presets**: built-in defaults per framework (env keys to rewrite, database connection, dependency pairs, process source, which process receives the URL). `dailies config show` prints the effective config and where each value came from. ([ADR-0008](../adr/0008-stack-presets-instead-of-full-config-files.md)) | P0 Laravel · P1 Rails, Node, Django |
-| PR-6 | **Remove** a project from Dailies (`dailies project remove <project>`; in the app, Remove Project… in the sidebar's context menu and the menu bar). Refused while the project has any session, naming them so the user can keep, cut or end them first; the app confirms before removing. The main checkout, including `.dailies.toml`, is left untouched; Dailies forgets everything it stored about the project, so adding the folder again starts afresh. | P0 |
+| PR-6 | **Remove** a project from Dailies (`dailies project remove <project>`; in the app, the ✕ in the top right corner of the project's card on Home while the pointer is over it, Remove Project… in the sidebar's context menu, and the menu bar). Refused while the project has any session, naming them so the user can keep, cut or end them first; the app confirms before removing. The main checkout, including `.dailies.toml`, is left untouched; Dailies forgets everything it stored about the project, so adding the folder again starts afresh. | P0 |
 
 ### 7.2 Agents
 
