@@ -1,0 +1,54 @@
+import AppKit
+import SwiftUI
+
+/// Dailies' logo, the Branch D: a capital D drawn as a git graph, whose straight side is the
+/// base branch, whose bowl is a session branch leaving it and merging back, and whose large
+/// dot is the merge, Keep. Its masters are in `design/logo/`; `scripts/make-logo` makes the
+/// files this reads from them.
+@MainActor
+public enum Logo {
+    /// The app icon: the mark in dark ink on an amber tile, at every size macOS asks for.
+    /// The app sets it at startup, for the Dock when it runs unbundled (`swift run`).
+    public static let appIcon = resource(named: "AppIcon", extension: "icns")
+
+    /// The mark alone, as a template: its colour is the view's, and its ringed dots are holes
+    /// that show what is behind it.
+    static let mark: NSImage = {
+        let mark = resource(named: "mark", extension: "svg")
+        mark.isTemplate = true
+        return mark
+    }()
+
+    private static func resource(named name: String, extension type: String) -> NSImage {
+        guard let url = Bundle.module.url(forResource: name, withExtension: type),
+              let image = NSImage(contentsOf: url)
+        else { fatalError("DailiesDesign has no \(name).\(type): run scripts/make-logo") }
+        return image
+    }
+}
+
+/// The Branch D mark in `accent.logo`, filling the square it is given. Decorative: whatever
+/// shows it names it.
+public struct LogoMark: View {
+    public init() {}
+
+    public var body: some View {
+        Image(nsImage: Logo.mark)
+            .renderingMode(.template)
+            .resizable()
+            .interpolation(.high)
+            .aspectRatio(1, contentMode: .fit)
+            .foregroundStyle(Color(.accentLogo))
+            .accessibilityHidden(true)
+    }
+}
+
+#Preview("Logo") {
+    HStack(spacing: 24) {
+        LogoMark().frame(width: 22, height: 22)
+        LogoMark().frame(width: 64, height: 64)
+        Image(nsImage: Logo.appIcon).resizable().frame(width: 128, height: 128)
+    }
+    .padding(24)
+    .background(Color(.surfaceSidebar))
+}

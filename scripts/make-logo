@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Makes the macOS app's logo files from the vector masters in design/logo/ (issue #115):
+# the sidebar mark the design system draws, and the app icon set. Run it after changing a
+# master, and check in what it writes. macOS only: it renders with AppKit and `iconutil`.
+#
+#   scripts/make-logo
+#
+# Writes, in apps/macos/Sources/DailiesDesign/Resources/:
+#   mark.svg       design/logo/mark.svg, as is
+#   AppIcon.icns   design/logo/app-icon.svg at every size a macOS icon set has; at 16 and
+#                  32 px without the mask that rings two of its dots, so they are solid
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if [ "$#" -ne 0 ]; then
+  echo "scripts/make-logo: takes no arguments" >&2
+  exit 2
+fi
+
+masters=design/logo
+out=apps/macos/Sources/DailiesDesign/Resources
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# The small variant: the same drawing without its holes.
+sed 's/ mask="url(#holes)"//' "$masters/app-icon.svg" >"$work/app-icon-small.svg"
+if cmp -s "$masters/app-icon.svg" "$work/app-icon-small.svg"; then
+  echo "scripts/make-logo: $masters/app-icon.svg has no mask=\"url(#holes)\" to drop" >&2
+  exit 2
+fi
+
+# `render <svg> <pixels> <png>`, with AppKit, which reads SVG.
+cat >"$work/render.swift" <<'SWIFT'
+import AppKit
+
+let arguments = CommandLine.arguments
+let pixels = Int(arguments[2])!
+guard let image = NSImage(contentsOf: URL(fileURLWithPath: arguments[1])),
+      let bitmap = NSBitmapImageRep(
+          bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8,
+          samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+          bytesPerRow: 0, bitsPerPixel: 0)?.retagging(with: .sRGB)
+else { fatalError("can't read \(arguments[1])") }
+NSGraphicsContext.saveGraphicsState()
+NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+NSGraphicsContext.current?.imageInterpolation = .high
+image.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels))
+NSGraphicsContext.restoreGraphicsState()
+try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: arguments[3]))
+SWIFT
+swiftc -O -o "$work/render" "$work/render.swift"
+
+iconset="$work/AppIcon.iconset"
+mkdir "$iconset"
+# Each entry: the icon set's file name, its size in pixels.
+for entry in 16x16:16 16x16@2x:32 32x32:32 32x32@2x:64 128x128:128 128x128@2x:256 \
+  256x256:256 256x256@2x:512 512x512:512 512x512@2x:1024; do
+  name=${entry%%:*}
+  pixels=${entry##*:}
+  master="$masters/app-icon.svg"
+  if [ "$pixels" -le 32 ]; then master="$work/app-icon-small.svg"; fi
+  "$work/render" "$master" "$pixels" "$iconset/icon_$name.png"
+done
+
+mkdir -p "$out"
+iconutil --convert icns --output "$out/AppIcon.icns" "$iconset"
+cp "$masters/mark.svg" "$out/mark.svg"
+echo "scripts/make-logo: wrote $out/AppIcon.icns and $out/mark.svg" >&2

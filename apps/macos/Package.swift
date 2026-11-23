@@ -16,8 +16,12 @@ let package = Package(
         .binaryTarget(name: "DailiesFFI", path: "Frameworks/DailiesFFI.xcframework"),
         // The generated bindings, kept apart so the app's own code doesn't mix with them.
         .target(name: "DailiesBindings", dependencies: ["DailiesFFI"]),
-        // The design system: colours and controls. Knows nothing of the core.
-        .target(name: "DailiesDesign"),
+        // The design system: colours, controls and the logo. Knows nothing of the core.
+        // Its resources are the logo files scripts/make-logo makes from design/logo/.
+        .target(
+            name: "DailiesDesign",
+            resources: [.copy("Resources/AppIcon.icns"), .copy("Resources/mark.svg")]
+        ),
         // The app state and every call to the core.
         .target(name: "DailiesModel", dependencies: ["DailiesBindings"]),
         // The screens, one folder per feature.
