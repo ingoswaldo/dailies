@@ -184,17 +184,26 @@ private struct SidebarRow: View {
     @State private var isHovered = false
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 6)
         let isHighlighted = isHovered || configuration.isPressed
         configuration.label
             .font(.system(size: 13))
             .frame(maxWidth: .infinity, alignment: .leading)
             .foregroundStyle(Color(isSelected ? .textSelected : isHighlighted ? .textPrimary : .textSoft))
-            .background(
-                isSelected ? Color(.surfaceSelected) : isHighlighted ? Color(.surfaceHover) : .clear, in: shape
-            )
-            .contentShape(shape)
+            .sidebarRowBackground(isSelected: isSelected, isHighlighted: isHighlighted)
             .onHover { isHovered = $0 }
+    }
+}
+
+extension View {
+    /// A sidebar row's background: the selected one, the hovered one while `isHighlighted`, or
+    /// none. Its rounded shape also takes the clicks. `.sidebarRow` buttons have it; a row
+    /// that needs its own hover state, such as one that shows more on hover, uses it directly.
+    public func sidebarRowBackground(isSelected: Bool, isHighlighted: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 6)
+        return background(
+            isSelected ? Color(.surfaceSelected) : isHighlighted ? Color(.surfaceHover) : .clear, in: shape
+        )
+        .contentShape(shape)
     }
 }
 

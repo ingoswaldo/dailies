@@ -81,6 +81,8 @@ public enum ColorToken: String, CaseIterable, Sendable {
     case accentLogoTileBottom = "accent.logo-tile-bottom"
     /// The brand mark on the app icon's amber tile (design/logo/app-icon.svg).
     case accentLogoInk = "accent.logo-ink"
+    /// Translucent amber behind amber text: the sidebar's Home pill.
+    case accentWash = "accent.wash"
     /// The selected choice in a dialog.
     case accentTint = "accent.tint"
     /// The column of a session that needs attention in Compare.
@@ -213,6 +215,7 @@ public enum ColorToken: String, CaseIterable, Sendable {
         case .accentLogoTileTop: Modes(0xF6B34D, 0xF6B34D)
         case .accentLogoTileBottom: Modes(0xE89A22, 0xE89A22)
         case .accentLogoInk: Modes(0x1A1204, 0x1A1204)
+        case .accentWash: Modes(dark: Swatch(0xF2A93B, alpha: 0.16), light: Swatch(0xF2A93B, alpha: 0.16))
         case .accentTint: Modes(0x261D0E, 0xFFF5E3)
         case .accentBorderSoft: Modes(0x3A2C12, 0xEBCB8B)
         case .signalInfo: Modes(0x6AA5FF, 0x2F6FDB)
