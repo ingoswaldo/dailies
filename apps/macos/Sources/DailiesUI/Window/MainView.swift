@@ -61,6 +61,7 @@ public struct MainView: View {
         .foregroundStyle(Color(.textPrimary))
         .background(Color(.surfaceApp))
         .sheet(isPresented: $model.isAddingProject) { AddProjectDialog(model: model) }
+        .removeProjectAlert(model: model)
         .sheet(item: $model.newSession) { request in
             NewSessionDialog(model: model, project: request.project)
         }

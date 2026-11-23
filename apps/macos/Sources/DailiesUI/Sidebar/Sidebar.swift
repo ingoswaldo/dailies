@@ -148,6 +148,9 @@ private struct SidebarProject: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             ProjectHeader(project: project)
+                .contextMenu {
+                    Button("Remove Project…") { model.askToRemoveProject(project.name) }
+                }
             MainCheckoutRow(mainCheckout: project.mainCheckout) {
                 await model.openMainCheckout(project: project.name)
             }

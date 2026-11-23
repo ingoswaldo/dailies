@@ -46,6 +46,44 @@ final class HostModelTests: XCTestCase {
         XCTAssertEqual(model.selection, .home)
     }
 
+    func testRemoveProjectNamesTheSessionsThatKeepItFromBeingRemoved() async throws {
+        let core = FakeCore(
+            sessions: [session("shop", "checkout")], projects: [project("shop", rows: ["shop/checkout"])])
+        let model = HostModel()
+        try await model.run(core)
+
+        model.askToRemoveProject("shop")
+
+        XCTAssertEqual(model.removingProject?.sessions, ["shop/checkout"])
+        XCTAssertEqual(model.removingProject?.path, "/code/shop")
+    }
+
+    func testRemovingAProjectCallsTheCoreAndDropsIt() async throws {
+        let core = FakeCore(sessions: [], projects: [project("shop", rows: [])])
+        let model = HostModel()
+        try await model.run(core)
+        model.askToRemoveProject("shop")
+
+        await model.removeProject("shop")
+
+        XCTAssertEqual(core.calls, ["remove project shop"])
+        XCTAssertNil(model.removingProject)
+        XCTAssertTrue(model.projects.isEmpty)
+        XCTAssertNil(model.removeProblem)
+    }
+
+    func testAProjectTheCoreWontRemoveSaysWhy() async throws {
+        let core = FakeCore(sessions: [], projects: [project("shop", rows: [])])
+        core.failure = CoreError.Api(kind: .conflict, message: "shop still has a session: feat-x")
+        let model = HostModel()
+        try await model.run(core)
+
+        await model.removeProject("shop")
+
+        XCTAssertEqual(model.removeProblem, "shop still has a session: feat-x")
+        XCTAssertEqual(model.projects.map(\.name), ["shop"])
+    }
+
     func testRefreshKeepsASessionNewerThanTheLastRead() async throws {
         // Just created: the core has recorded it, but the model's last read didn't have it.
         let core = FakeCore(sessions: [])
@@ -1110,6 +1148,13 @@ private final class FakeCore: DailiesCoreProtocol, @unchecked Sendable {
     }
 
     func addProject(path: String, choices: ProjectChoices) async throws -> AddedProjectView { unused() }
+    func removeProject(project: String) async throws -> ProjectView {
+        calls.append("remove project \(project)")
+        if let failure { throw failure }
+        guard let index = projects.firstIndex(where: { $0.name == project }) else { unused() }
+        let removed = projects.remove(at: index)
+        return ProjectView(name: removed.name, path: removed.mainCheckout.path, mainCheckoutUrl: nil)
+    }
     func attachTerminal(session: String, kind: TerminalKind, listener: TerminalListener) async throws
         -> TerminalStream
     { unused() }
