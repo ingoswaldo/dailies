@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- The Branch D: a capital D drawn as a git graph. The straight side is the base branch;
+       the bowl is a session branch that leaves it and merges back; the large dot is the
+       merge, Keep. The master of every Dailies mark and app icon (scripts/make-logo).
+       Colour: accent.logo (design/color.tokens.json). The holes in the two ringed commit
+       dots are cut out, so whatever is behind the mark shows through. app-icon.svg draws
+       this mark again: change both, and LogoTests checks they agree. -->
+  <defs>
+    <mask id="holes" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#FFFFFF"/>
+      <circle cx="16" cy="14" r="2.4" fill="#000000"/>
+      <circle cx="46" cy="32" r="2.4" fill="#000000"/>
+    </mask>
+  </defs>
+  <g mask="url(#holes)" fill="#F2A93B">
+    <g fill="none" stroke="#F2A93B" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M16 5 V59"/>
+      <path d="M16 14 H28 A18 18 0 0 1 28 50 H16"/>
+    </g>
+    <circle cx="16" cy="14" r="6"/>
+    <circle cx="46" cy="32" r="6"/>
+    <circle cx="16" cy="50" r="7"/>
+  </g>
+</svg>

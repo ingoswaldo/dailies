@@ -187,6 +187,26 @@
       "$description": "The brand mark.",
       "$extensions": {"dailies.modes": {"light": {"colorSpace": "srgb", "components": [0.8196, 0.5412, 0.0863], "hex": "#D18A16"}}}
     },
+    "logo-tile-top": {
+      "$value": {"colorSpace": "srgb", "components": [0.9647, 0.702, 0.302], "hex": "#F6B34D"},
+      "$description": "The app icon's tile at the top of its gradient (design/logo/app-icon.svg).",
+      "$extensions": {"dailies.modes": {"light": {"colorSpace": "srgb", "components": [0.9647, 0.702, 0.302], "hex": "#F6B34D"}}}
+    },
+    "logo-tile-bottom": {
+      "$value": {"colorSpace": "srgb", "components": [0.9098, 0.6039, 0.1333], "hex": "#E89A22"},
+      "$description": "The app icon's tile at the bottom of its gradient (design/logo/app-icon.svg).",
+      "$extensions": {"dailies.modes": {"light": {"colorSpace": "srgb", "components": [0.9098, 0.6039, 0.1333], "hex": "#E89A22"}}}
+    },
+    "logo-ink": {
+      "$value": {"colorSpace": "srgb", "components": [0.102, 0.0706, 0.0157], "hex": "#1A1204"},
+      "$description": "The brand mark on the app icon's amber tile (design/logo/app-icon.svg).",
+      "$extensions": {"dailies.modes": {"light": {"colorSpace": "srgb", "components": [0.102, 0.0706, 0.0157], "hex": "#1A1204"}}}
+    },
+    "wash": {
+      "$value": {"colorSpace": "srgb", "components": [0.949, 0.6627, 0.2314], "alpha": 0.16, "hex": "#F2A93B"},
+      "$description": "Translucent amber behind amber text: the sidebar's Home pill.",
+      "$extensions": {"dailies.modes": {"light": {"colorSpace": "srgb", "components": [0.949, 0.6627, 0.2314], "alpha": 0.16, "hex": "#F2A93B"}}}
+    },
     "tint": {
       "$value": {"colorSpace": "srgb", "components": [0.149, 0.1137, 0.0549], "hex": "#261D0E"},
       "$description": "The selected choice in a dialog.",

@@ -55,7 +55,8 @@ struct Sidebar: View {
     }
 }
 
-/// "Dailies" with its amber film strip; it shows Home.
+/// "Dailies" with the Branch D mark; it shows Home. It highlights like a session row on hover
+/// and while Home is open, and then shows a Home pill, so it reads as the way Home.
 private struct BrandRow: View {
     let isSelected: Bool
     let select: () -> Void
@@ -63,19 +64,63 @@ private struct BrandRow: View {
     var body: some View {
         Button(action: select) {
             HStack(spacing: 10) {
-                Image(systemName: "film")
-                    .font(.system(size: 17))
-                    .foregroundStyle(Color(.accentLogo))
+                LogoMark().frame(width: 22, height: 22)
                 Text("Dailies").font(.system(size: 16, weight: .bold))
             }
-            .padding(.horizontal, 8)
-            .padding(.top, 4)
-            .padding(.bottom, 16)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BrandRowStyle(isSelected: isSelected))
+        .padding(.bottom, 12)
         .accessibilityLabel("Dailies, Home")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// The brand row's highlight and Home pill, which show on hover and while Home is open.
+private struct BrandRowStyle: ButtonStyle {
+    let isSelected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        BrandRowBody(isSelected: isSelected, configuration: configuration)
+    }
+}
+
+private struct BrandRowBody: View {
+    let isSelected: Bool
+    let configuration: ButtonStyleConfiguration
+    @State private var isHovered = false
+
+    var body: some View {
+        let isHighlighted = isHovered || configuration.isPressed
+        HStack(spacing: 8) {
+            configuration.label
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if isSelected || isHighlighted {
+                HomePill()
+            }
+        }
+        .foregroundStyle(Color(isSelected ? .textSelected : .textPrimary))
+        .padding(.horizontal, 8)
+        .frame(minHeight: 40)
+        .sidebarRowBackground(isSelected: isSelected, isHighlighted: isHighlighted)
+        .onHover { isHovered = $0 }
+    }
+}
+
+/// "⌂ Home" in amber on a translucent amber capsule. Decorative: the row's label says Home.
+private struct HomePill: View {
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "house")
+                .font(.system(size: 9, weight: .semibold))
+            Text("Home")
+                .font(.system(size: 11, weight: .semibold))
+        }
+        .foregroundStyle(Color(.accentText))
+        .padding(.leading, 6)
+        .padding(.trailing, 8)
+        .padding(.vertical, 2)
+        .background(Color(.accentWash), in: Capsule())
+        .accessibilityHidden(true)
     }
 }
 
@@ -258,4 +303,14 @@ private struct SidebarFooterLabelStyle: LabelStyle {
 #Preview("Sidebar") {
     Sidebar(model: PreviewData.model(), overview: PreviewData.overview)
         .frame(width: 260, height: 520)
+}
+
+#Preview("Brand row") {
+    VStack(alignment: .leading, spacing: 0) {
+        BrandRow(isSelected: false) {}
+        BrandRow(isSelected: true) {}
+    }
+    .padding(12)
+    .frame(width: 260)
+    .background(Color(.surfaceSidebar))
 }
