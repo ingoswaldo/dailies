@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- The Dailies app icon: the Branch D (mark.svg) in dark ink on an amber tile, on the
+       macOS icon grid (an 824 px rounded square in a 1024 px canvas). The master of every
+       app icon (scripts/make-logo). Colours: accent.logo-tile-top, accent.logo-tile-bottom
+       and accent.logo-ink (design/color.tokens.json). The mark's shapes and holes are
+       mark.svg's, scaled by 8.75 and centred: change both, and LogoTests checks they agree.
+       At 16 and 32 px, scripts/make-logo drops the mask, so the ringed dots are solid. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F6B34D"/>
+      <stop offset="1" stop-color="#E89A22"/>
+    </linearGradient>
+    <!-- mark.svg's holes, in the canvas's units: AppKit draws a mask at its own units'
+         resolution, so one in the mark's 64 units comes out blocky at 1024 px. -->
+    <mask id="holes" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <rect width="1024" height="1024" fill="#FFFFFF"/>
+      <circle cx="372" cy="354.5" r="21" fill="#000000"/>
+      <circle cx="634.5" cy="512" r="21" fill="#000000"/>
+    </mask>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)"/>
+  <g mask="url(#holes)">
+    <g transform="translate(232 232) scale(8.75)" fill="#1A1204">
+      <g fill="none" stroke="#1A1204" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M16 5 V59"/>
+        <path d="M16 14 H28 A18 18 0 0 1 28 50 H16"/>
+      </g>
+      <circle cx="16" cy="14" r="6"/>
+      <circle cx="46" cy="32" r="6"/>
+      <circle cx="16" cy="50" r="7"/>
+    </g>
+  </g>
+</svg>

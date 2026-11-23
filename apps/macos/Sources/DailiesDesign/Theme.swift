@@ -75,6 +75,12 @@ public enum ColorToken: String, CaseIterable, Sendable {
     case accentIcon = "accent.icon"
     /// The brand mark.
     case accentLogo = "accent.logo"
+    /// The app icon's tile at the top of its gradient (design/logo/app-icon.svg).
+    case accentLogoTileTop = "accent.logo-tile-top"
+    /// The app icon's tile at the bottom of its gradient (design/logo/app-icon.svg).
+    case accentLogoTileBottom = "accent.logo-tile-bottom"
+    /// The brand mark on the app icon's amber tile (design/logo/app-icon.svg).
+    case accentLogoInk = "accent.logo-ink"
     /// The selected choice in a dialog.
     case accentTint = "accent.tint"
     /// The column of a session that needs attention in Compare.
@@ -204,6 +210,9 @@ public enum ColorToken: String, CaseIterable, Sendable {
         case .accentTextHover: Modes(0xFFC56B, 0x7A4A00)
         case .accentIcon: Modes(0xF2A93B, 0xC27C0E)
         case .accentLogo: Modes(0xF2A93B, 0xD18A16)
+        case .accentLogoTileTop: Modes(0xF6B34D, 0xF6B34D)
+        case .accentLogoTileBottom: Modes(0xE89A22, 0xE89A22)
+        case .accentLogoInk: Modes(0x1A1204, 0x1A1204)
         case .accentTint: Modes(0x261D0E, 0xFFF5E3)
         case .accentBorderSoft: Modes(0x3A2C12, 0xEBCB8B)
         case .signalInfo: Modes(0x6AA5FF, 0x2F6FDB)
