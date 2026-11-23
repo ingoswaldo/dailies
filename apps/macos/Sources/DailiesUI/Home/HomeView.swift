@@ -21,7 +21,7 @@ struct HomeView: View {
                     NeedsInputBanner(entry: entry) { model.openTerminal(of: entry.session) }
                 }
                 if overview.projects.isEmpty {
-                    EmptyHome { model.isAddingProject = true }
+                    EmptyHome()
                 } else {
                     LazyVGrid(
                         columns: [GridItem(.adaptive(minimum: 360), spacing: 20, alignment: .top)],
@@ -109,19 +109,15 @@ private struct NeedsInputBanner: View {
     }
 }
 
-/// What Home says with no projects.
+/// What Home says with no projects. Add project is in the header above it, and in the
+/// sidebar.
 private struct EmptyHome: View {
-    let addProject: () -> Void
-
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("No projects yet").font(.system(size: 16, weight: .semibold))
             Text("Add a git repository as a project to start sessions of it.")
                 .font(.system(size: 13))
                 .foregroundStyle(Color(.textMuted))
-            Button("Add project", action: addProject)
-                .buttonStyle(.primary)
-                .padding(.top, 4)
         }
         .padding(.vertical, 16)
         .padding(.horizontal, 18)
