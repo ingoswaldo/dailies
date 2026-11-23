@@ -13,7 +13,7 @@ apps/macos/
 │   │   └── Resources/             # the logo's mark and app icon; made by scripts/make-logo, never edit
 │   ├── DailiesModel/              # HostModel and the app state it holds
 │   ├── DailiesUI/
-│   │   ├── Window/  MenuBar/  Sidebar/  Home/  Session/  Changes/  Environment/  NewSession/  AddProject/  Keep/  Cut/  Terminal/  Settings/
+│   │   ├── Window/  MenuBar/  Sidebar/  Home/  Session/  Changes/  Environment/  NewSession/  AddProject/  RemoveProject/  Keep/  Cut/  Terminal/  Settings/
 │   │   └── Shared/                # views and helpers two or more features use, preview data
 │   ├── Dailies/                   # DailiesApp, AppDelegate: scenes, commands, host start/stop, system integrations
 │   ├── DailiesCleanURLs/          # the clean URLs LaunchAgent's program: hands launchd's sockets to the core

@@ -68,6 +68,26 @@ impl Store {
         Ok(())
     }
 
+    /// The names of `project`'s sessions, single and worktree, by name: a worktree
+    /// session's is its branch.
+    pub(crate) fn session_names_of(&self, project: ProjectId) -> Result<Vec<String>, StoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT COALESCE(name, branch) AS shown FROM sessions WHERE project_id = ?1
+             ORDER BY shown",
+        )?;
+        let names = statement
+            .query_map([project.0], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        Ok(names)
+    }
+
+    /// Deletes `project`, which must have no sessions left.
+    pub(crate) fn delete_project(&mut self, project: ProjectId) -> Result<(), StoreError> {
+        self.connection
+            .execute("DELETE FROM projects WHERE id = ?1", [project.0])?;
+        Ok(())
+    }
+
     pub(crate) fn project_by_name(
         &self,
         name: &ProjectName,

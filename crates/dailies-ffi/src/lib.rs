@@ -426,6 +426,12 @@ impl DailiesCore {
             .into()))
     }
 
+    /// Removes `project` from Dailies, leaving its main checkout untouched. Refused while it
+    /// has any session.
+    pub async fn remove_project(&self, project: String) -> Result<ProjectView, CoreError> {
+        core_call!(self, |core| Ok(core.remove_project(&project).await?.into()))
+    }
+
     /// Creates a worktree session of `project` on `branch`, new or existing, with
     /// `choices`, then starts its agent, if it has one. Returns once setup has ended.
     pub async fn create_session(

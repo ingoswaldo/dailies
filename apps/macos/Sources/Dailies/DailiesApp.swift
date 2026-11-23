@@ -28,6 +28,9 @@ struct DailiesApp: App {
                 Button("New Session…") { delegate.model.openNewSession() }
                     .keyboardShortcut("n")
             }
+            CommandGroup(after: .newItem) {
+                RemoveProjectMenu(model: delegate.model)
+            }
             CommandMenu("Session") {
                 SessionMenu(model: delegate.model)
             }

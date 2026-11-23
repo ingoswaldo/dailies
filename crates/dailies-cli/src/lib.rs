@@ -203,6 +203,12 @@ enum ProjectCommand {
     /// List every project with its stack preset, main checkout, the main checkout's current
     /// branch and its URL.
     List,
+    /// Remove a project from Dailies. Its folder stays on disk exactly as it is. Refused
+    /// while the project has any session: keep, cut or end them first.
+    Remove {
+        /// The project's name.
+        project: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -665,6 +671,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             commands::project::url(&project, url.as_deref())
         }
         Command::Project(ProjectCommand::List) => commands::project::list(),
+        Command::Project(ProjectCommand::Remove { project }) => commands::project::remove(&project),
         Command::Config(ConfigCommand::Show { project }) => commands::config::show(&project),
         Command::Session(SessionCommand::Create(create)) => create_session(create),
         Command::Session(SessionCommand::End { session }) => commands::session::end(&session),

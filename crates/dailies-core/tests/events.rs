@@ -1,5 +1,5 @@
 //! The events a shell keeps its project and session lists current with, without polling:
-//! projects added or given a main checkout URL, and sessions created, changing status and
+//! projects added, given a main checkout URL or removed, and sessions created, changing status and
 //! cut.
 
 mod support;
@@ -45,7 +45,7 @@ fn status_changed(session: &str, status: SessionStatus) -> impl Fn(&EventView) -
 }
 
 #[tokio::test]
-async fn adding_a_project_and_setting_its_main_checkout_url_publish_events() {
+async fn adding_a_project_setting_its_main_checkout_url_and_removing_it_publish_events() {
     let host = TestHost::start().await;
     let mut events = host.core().subscribe();
 
@@ -83,6 +83,15 @@ async fn adding_a_project_and_setting_its_main_checkout_url_publish_events() {
             == EventView::MainCheckoutUrlChanged {
                 project: "shop".to_owned(),
                 url: None,
+            }
+    })
+    .await;
+
+    host.core().remove_project("shop").await.unwrap();
+    expect(&mut events, SOON, |event| {
+        *event
+            == EventView::ProjectRemoved {
+                project: "shop".to_owned(),
             }
     })
     .await;

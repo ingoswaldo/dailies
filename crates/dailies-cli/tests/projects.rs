@@ -200,3 +200,38 @@ fn project_add_with_a_taken_name_fails_with_a_clear_message() {
         stderr(&added)
     );
 }
+
+#[test]
+fn project_remove_forgets_the_project_and_leaves_its_folder() {
+    let sandbox = Sandbox::new();
+    let repo = sandbox.repo("shop");
+    let _serve = sandbox.serve();
+    assert_success(&sandbox.dailies(&["project", "add", repo.to_str().unwrap()]));
+
+    let removed = sandbox.dailies(&["project", "remove", "shop"]);
+
+    assert_success(&removed);
+    assert!(
+        stdout(&removed).contains("Removed the project shop"),
+        "{}",
+        stdout(&removed)
+    );
+    assert!(repo.join(".git").exists());
+    let listed = sandbox.dailies(&["project", "list"]);
+    assert_eq!(stdout(&listed).trim(), "No projects.");
+}
+
+#[test]
+fn project_remove_of_an_unknown_project_fails_with_a_clear_message() {
+    let sandbox = Sandbox::new();
+    let _serve = sandbox.serve();
+
+    let refused = sandbox.dailies(&["project", "remove", "shop"]);
+
+    assert!(!refused.status.success());
+    assert!(
+        stderr(&refused).contains("there is no project shop"),
+        "{}",
+        stderr(&refused)
+    );
+}

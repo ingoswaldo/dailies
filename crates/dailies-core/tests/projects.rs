@@ -1,9 +1,9 @@
-//! Adding projects (PR-1) through the core's API.
+//! Adding (PR-1) and removing (PR-6) projects through the core's API.
 
 mod support;
 
-use dailies_core::api::{ErrorKind, ProjectChoices};
-use support::{TestHost, with_url};
+use dailies_core::api::{BeforeDelete, ErrorKind, ProjectChoices, SessionChoices};
+use support::{TestHost, commit_config, with_url};
 
 #[tokio::test]
 async fn a_project_is_named_after_its_folder() {
@@ -310,4 +310,72 @@ async fn an_existing_dailies_toml_is_never_modified() {
 
     assert_eq!(std::fs::read(repo.join(".dailies.toml")).unwrap(), mine);
     assert_eq!(added.written_file, None);
+}
+
+#[tokio::test]
+async fn removing_a_project_forgets_it_and_leaves_its_folder_untouched() {
+    let host = TestHost::start().await;
+    let repo = host.repo("shop");
+    host.core()
+        .add_project(&repo, choices(None, Some("laravel"), None))
+        .await
+        .unwrap();
+    host.core()
+        .set_main_checkout_url("shop", Some("https://shop.test"))
+        .await
+        .unwrap();
+    let draft = std::fs::read_to_string(repo.join(".dailies.toml")).unwrap();
+
+    let removed = host.core().remove_project("shop").await.unwrap();
+
+    assert_eq!(removed.name, "shop");
+    assert_eq!(host.core().overview().await.unwrap().projects.len(), 0);
+    assert_eq!(
+        std::fs::read_to_string(repo.join(".dailies.toml")).unwrap(),
+        draft
+    );
+    let readded = host
+        .core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap()
+        .project;
+    assert_eq!(readded.name, "shop");
+    assert_eq!(readded.main_checkout_url, None);
+}
+
+#[tokio::test]
+async fn a_project_with_sessions_is_not_removed_and_its_sessions_are_named() {
+    let host = TestHost::start().await;
+    let repo = host.repo("shop");
+    commit_config(&repo, "[processes]\nworker = \"exec sleep 60\"\n");
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
+    host.core()
+        .create_session("shop", "feat-x", &SessionChoices::default())
+        .await
+        .unwrap();
+
+    let error = host.core().remove_project("shop").await.unwrap_err();
+
+    assert_eq!(error.kind, ErrorKind::Conflict);
+    assert!(error.message.contains("feat-x"), "{error}");
+    assert_eq!(host.core().overview().await.unwrap().projects.len(), 1);
+
+    host.core()
+        .cut_session("shop/feat-x", BeforeDelete::Run)
+        .await
+        .unwrap();
+    host.core().remove_project("shop").await.unwrap();
+}
+
+#[tokio::test]
+async fn removing_a_project_that_does_not_exist_is_not_found() {
+    let host = TestHost::start().await;
+
+    let error = host.core().remove_project("shop").await.unwrap_err();
+
+    assert_eq!(error.kind, ErrorKind::NotFound);
 }

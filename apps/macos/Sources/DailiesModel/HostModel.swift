@@ -45,6 +45,15 @@ public enum Selection: Hashable, Sendable {
     case session(String)
 }
 
+/// Remove Project…, while its alert is up: the project, its main checkout, and the names of
+/// the sessions that keep it from being removed (PR-6).
+public struct ProjectRemovalRequest: Identifiable, Sendable {
+    public var id: String { project }
+    public let project: String
+    public let path: String
+    public let sessions: [String]
+}
+
 /// The New session dialog, open for `project` when one was picked to open it from.
 public struct NewSessionRequest: Identifiable, Sendable {
     public let id = UUID()
@@ -131,6 +140,11 @@ public final class HostModel {
     private var changesKinds: [String: ChangesKind] = [:]
     /// The Add project dialog is open.
     public var isAddingProject = false
+    /// Remove Project…'s alert, while it is up.
+    public var removingProject: ProjectRemovalRequest?
+    /// Why removing a project failed, as the core said, until the alert showing it is
+    /// dismissed.
+    public var removeProblem: String?
     /// The New session dialog, while it is open.
     public var newSession: NewSessionRequest?
     /// The Keep dialog, while it is open.
@@ -739,6 +753,26 @@ public final class HostModel {
         if added.writtenFile != nil, let note = added.note { addedNote = note }
     }
 
+    /// Opens Remove Project…'s alert for `project`: it confirms the removal, or names the
+    /// sessions to keep, cut or end first.
+    public func askToRemoveProject(_ project: String) {
+        guard case .running(let snapshot) = state, let found = snapshot.project(project) else { return }
+        removingProject = ProjectRemovalRequest(
+            project: project, path: found.mainCheckout.path, sessions: found.sessions.map(\.name))
+    }
+
+    /// Removes `project` from Dailies; its main checkout stays on disk. The sidebar and Home
+    /// drop it once the core says it was removed.
+    public func removeProject(_ project: String) async {
+        removingProject = nil
+        do {
+            _ = try await runningCore().removeProject(project: project)
+            await refresh()
+        } catch {
+            removeProblem = message(of: error)
+        }
+    }
+
     /// Reads the overview and the sessions again. Calls that come while it reads make it
     /// read once more.
     public func refresh() async {
@@ -806,7 +840,7 @@ extension EventView {
             .setupStepStarted(let session, _, _, _), .setupStepFinished(let session, _, _, _, _),
             .setupStepFailed(let session, _, _, _):
             session
-        case .projectAdded, .mainCheckoutUrlChanged, .sessionCut, .sessionKept, .sessionEnded, .agentStarted,
+        case .projectAdded, .mainCheckoutUrlChanged, .projectRemoved, .sessionCut, .sessionKept, .sessionEnded, .agentStarted,
             .agentExited, .agentStateChanged, .shellStarted, .shellExited, .changesUpdated:
             nil
         }

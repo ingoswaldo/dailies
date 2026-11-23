@@ -751,6 +751,9 @@ pub enum EventView {
         project: String,
         url: Option<String>,
     },
+    ProjectRemoved {
+        project: String,
+    },
     SessionCreated {
         session: String,
     },
@@ -851,6 +854,7 @@ impl From<view_models::EventView> for EventView {
             Core::MainCheckoutUrlChanged { project, url } => {
                 Self::MainCheckoutUrlChanged { project, url }
             }
+            Core::ProjectRemoved { project } => Self::ProjectRemoved { project },
             Core::SessionCreated { session } => Self::SessionCreated { session },
             Core::SessionStatusChanged { session, status } => Self::SessionStatusChanged {
                 session,

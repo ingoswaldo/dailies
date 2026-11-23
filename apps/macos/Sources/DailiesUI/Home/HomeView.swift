@@ -21,7 +21,7 @@ struct HomeView: View {
                     NeedsInputBanner(entry: entry) { model.openTerminal(of: entry.session) }
                 }
                 if overview.projects.isEmpty {
-                    EmptyHome { model.isAddingProject = true }
+                    EmptyHome()
                 } else {
                     LazyVGrid(
                         columns: [GridItem(.adaptive(minimum: 360), spacing: 20, alignment: .top)],
@@ -109,19 +109,15 @@ private struct NeedsInputBanner: View {
     }
 }
 
-/// What Home says with no projects.
+/// What Home says with no projects. Add project is in the header above it, and in the
+/// sidebar.
 private struct EmptyHome: View {
-    let addProject: () -> Void
-
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("No projects yet").font(.system(size: 16, weight: .semibold))
             Text("Add a git repository as a project to start sessions of it.")
                 .font(.system(size: 13))
                 .foregroundStyle(Color(.textMuted))
-            Button("Add project", action: addProject)
-                .buttonStyle(.primary)
-                .padding(.top, 4)
         }
         .padding(.vertical, 16)
         .padding(.horizontal, 18)
@@ -130,11 +126,14 @@ private struct EmptyHome: View {
     }
 }
 
+/// A project's card. While the pointer is over it, Remove Project…'s ✕ shows in its top
+/// right corner.
 private struct ProjectCard: View {
     let model: HostModel
     let project: ProjectOverviewView
     let select: (String) -> Void
     let newSession: () -> Void
+    @State private var isHovering = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -171,8 +170,35 @@ private struct ProjectCard: View {
             .buttonStyle(.accentLink)
         }
         .card()
+        .overlay(alignment: .topTrailing) {
+            RemoveProjectButton(project: project.name, isShown: isHovering) {
+                model.askToRemoveProject(project.name)
+            }
+            .padding(8)
+        }
+        .onHover { isHovering = $0 }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(project.name)
+        .accessibilityAction(named: "Remove Project…") { model.askToRemoveProject(project.name) }
+    }
+}
+
+/// Remove Project…'s ✕ on a project's card. Hidden, it can't be clicked; VoiceOver, which
+/// can't hover, reaches Remove Project… through the card's action instead.
+private struct RemoveProjectButton: View {
+    let project: String
+    let isShown: Bool
+    let remove: () -> Void
+
+    var body: some View {
+        Button(action: remove) {
+            Label("Remove \(project)…", systemImage: "xmark")
+                .font(.system(size: 12, weight: .semibold))
+        }
+        .buttonStyle(.close)
+        .help("Remove \(project) from Dailies; its folder stays on disk")
+        .opacity(isShown ? 1 : 0)
+        .allowsHitTesting(isShown)
     }
 }
 
@@ -194,7 +220,9 @@ private struct ProjectCardHeader: View {
                 .truncationMode(.middle)
         }
         .padding(.top, 16)
-        .padding(.horizontal, 18)
+        .padding(.leading, 18)
+        // Room for Remove Project…'s ✕ over the card's corner: 36pt and its 8pt margin.
+        .padding(.trailing, 44)
         .padding(.bottom, 10)
     }
 }
@@ -327,6 +355,14 @@ private struct SessionCardRow: View {
     HomeView(model: PreviewData.model(), overview: PreviewData.overview)
         .frame(width: 900, height: 600)
         .background(Color(.surfaceApp))
+}
+
+#Preview("Remove project button") {
+    HStack(spacing: 16) {
+        RemoveProjectButton(project: "shop", isShown: true) {}
+    }
+    .padding(24)
+    .background(Color(.surfacePanel))
 }
 
 #Preview("Home, no projects") {
