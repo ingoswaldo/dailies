@@ -117,6 +117,16 @@ impl ControlClient {
         )
     }
 
+    /// Removes `project` from Dailies, leaving its main checkout untouched (PR-6).
+    pub fn remove_project(&self, project: &str) -> Result<ProjectView, ClientError> {
+        let project: ProjectName = project.parse().map_err(invalid_name)?;
+        self.call(
+            Method::DELETE,
+            &control::project_path(project.as_str()),
+            None::<&()>,
+        )
+    }
+
     /// Every project with its main checkout and sessions, and the sessions needing input.
     pub fn overview(&self) -> Result<OverviewView, ClientError> {
         self.call(Method::GET, control::OVERVIEW, None::<&()>)

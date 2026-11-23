@@ -80,6 +80,8 @@ pub enum ProjectChange {
     Added,
     /// Its main checkout URL was set, or cleared.
     MainCheckoutUrlChanged(Option<MainCheckoutUrl>),
+    /// It was removed from Dailies; its main checkout stays on disk.
+    Removed,
 }
 
 /// Something that happened to a session.

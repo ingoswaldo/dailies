@@ -53,6 +53,11 @@ pub(crate) fn single_sessions_path(project: &str) -> String {
     format!("{PROJECTS}/{project}/single-sessions")
 }
 
+/// `DELETE` removes a project from Dailies.
+pub(crate) fn project_path(project: &str) -> String {
+    format!("{PROJECTS}/{project}")
+}
+
 /// `PUT` sets or clears a project's main checkout URL.
 pub(crate) fn main_checkout_url_path(project: &str) -> String {
     format!("{PROJECTS}/{project}/url")
@@ -746,6 +751,7 @@ async fn projects(
             ),
             Err(failure) => error(&failure),
         },
+        (&Method::DELETE, [project]) => reply(StatusCode::OK, core.remove_project(project).await),
         (&Method::POST, [project, "open"]) => {
             reply(StatusCode::OK, core.open_main_checkout(project).await)
         }

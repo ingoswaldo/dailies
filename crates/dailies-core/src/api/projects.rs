@@ -10,6 +10,7 @@ use dailies_domain::naming::ProjectName;
 use dailies_domain::project::MainCheckoutUrl;
 use dailies_domain::session::SessionMode;
 use serde::{Deserialize, Serialize};
+use tracing::info;
 
 use super::{ApiError, Core, parse};
 use crate::view_models::{AddedProjectView, ConfigView, ProjectPreviewView, ProjectView};
@@ -110,6 +111,49 @@ impl Core {
             change: ProjectChange::MainCheckoutUrlChanged(url),
         });
         Ok(ProjectView::from(&project))
+    }
+
+    /// Removes `project` from Dailies (PR-6): forgets everything stored about it, and
+    /// leaves its main checkout untouched. Refused while it has any session, naming them,
+    /// so the user keeps, cuts or ends them first.
+    pub async fn remove_project(&self, project: &str) -> Result<ProjectView, ApiError> {
+        let name: ProjectName = parse(project)?;
+        let _workflow = self.begin_workflow().await?;
+        let lookup = name.clone();
+        let removed = self
+            .store
+            .run(move |store| {
+                let Some(project) = store.project_by_name(&lookup)? else {
+                    return Ok(Err(ApiError::not_found(format!(
+                        "there is no project {lookup}"
+                    ))));
+                };
+                let sessions = store.session_names_of(project.id)?;
+                if !sessions.is_empty() {
+                    return Ok(Err(ApiError::conflict(format!(
+                        "{lookup} still has {}: {}; keep, cut or end {} first",
+                        if sessions.len() == 1 {
+                            "a session".to_owned()
+                        } else {
+                            format!("{} sessions", sessions.len())
+                        },
+                        sessions.join(", "),
+                        if sessions.len() == 1 { "it" } else { "them" },
+                    ))));
+                }
+                store.delete_project(project.id)?;
+                Ok(Ok(project))
+            })
+            .await??;
+        // The folder its worktrees went in, if cutting and keeping left it empty.
+        let worktrees = self.home.project_worktrees(&name);
+        let _ = tokio::fs::remove_dir(&worktrees).await;
+        info!(project = %name, "removed a project");
+        self.events.publish(ProjectEvent {
+            project: name,
+            change: ProjectChange::Removed,
+        });
+        Ok(ProjectView::from(&removed))
     }
 
     /// The effective config of `project`'s main checkout (PR-5): its stack preset, then

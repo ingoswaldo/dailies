@@ -78,10 +78,12 @@ impl DailiesHome {
 
     /// Where a worktree session's worktree goes (SE-11).
     pub(crate) fn worktree(&self, project: &ProjectName, slug: &SessionSlug) -> PathBuf {
-        self.root
-            .join("worktrees")
-            .join(project.as_str())
-            .join(slug.as_str())
+        self.project_worktrees(project).join(slug.as_str())
+    }
+
+    /// The folder holding `project`'s worktrees.
+    pub(crate) fn project_worktrees(&self, project: &ProjectName) -> PathBuf {
+        self.root.join("worktrees").join(project.as_str())
     }
 
     /// The same home with its path resolved: no symbolic links, `.` or `..`. It has to

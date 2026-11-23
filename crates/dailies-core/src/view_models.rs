@@ -774,6 +774,8 @@ pub enum EventView {
         project: String,
         url: Option<String>,
     },
+    /// The project `project` was removed from Dailies.
+    ProjectRemoved { project: String },
     /// The session `session` (`<project>/<slug>`) was created: a worktree session's setup
     /// starts, a single session's agent starts.
     SessionCreated { session: String },
@@ -917,6 +919,7 @@ impl From<Event> for EventView {
                         project,
                         url: url.map(|url| url.to_string()),
                     },
+                    ProjectChange::Removed => Self::ProjectRemoved { project },
                 }
             }
             Event::Session(SessionEvent { session, change }) => {
