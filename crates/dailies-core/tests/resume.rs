@@ -23,16 +23,17 @@ use dailies_core::host::{Host, HostOptions, LoginShell};
 use dailies_core::view_models::{PromptArgumentView, ResumeArgumentView, TerminalRunView};
 use support::TestHost;
 
-/// A stand-in agent that appends a line to `<launches>/<name>`: `token` when it got a hook
-/// token, then its arguments, each in brackets; and its `CLAUDE*` variables to
-/// `<launches>/<name>.env`. Then it runs until it reads `exit`.
+/// A stand-in agent that appends its `CLAUDE*` variables to `<launches>/<name>.env`, then a
+/// line to `<launches>/<name>`: `token` when it got a hook token, then its arguments, each in
+/// brackets. Then it runs until it reads `exit`. The line comes last because `launches`
+/// waits for it: once it is there, so are the variables.
 fn fake_agent(launches: &Path, name: &str) -> String {
     format!(
         r#"#!/bin/sh
 line="${{DAILIES_HOOK_TOKEN:+token}}"
 for arg in "$@"; do line="$line [$arg]"; done
-printf '%s\n' "$line" >> '{launches}'
 env | grep '^CLAUDE' | sort >> '{launches}.env'
+printf '%s\n' "$line" >> '{launches}'
 while IFS= read -r input; do
   [ "$input" = exit ] && exit 0
 done
