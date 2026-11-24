@@ -218,7 +218,7 @@ async fn is_trusted(certificate: &Path) -> Result<bool, TrustError> {
         .stderr(Stdio::null())
         .status()
         .await
-        .map_err(TrustError::Run)?;
+        .map_err(TrustError::RunSecurity)?;
     Ok(status.success())
 }
 
@@ -229,11 +229,12 @@ async fn security(args: &[&OsStr]) -> Result<String, TrustError> {
         .stdin(Stdio::null())
         .output()
         .await
-        .map_err(TrustError::Run)?;
+        .map_err(TrustError::RunSecurity)?;
     if output.status.success() {
         return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
     }
     Err(TrustError::Failed {
+        program: "security",
         command: args.first().map_or_else(String::new, |command| {
             command.to_string_lossy().into_owned()
         }),

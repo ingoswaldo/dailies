@@ -286,7 +286,7 @@ The host's platform is the system it was built for: **macOS** or **Linux**. Ever
 
 **Known apps keep one identity.** Browsers and editors are stored and named by their keys (`chrome`, `vscode`…) on every system, so settings mean the same everywhere. Each platform maps a key to its own way of finding and launching the app, and lists only the known apps that exist on it (Safari only on macOS).
 
-**Rules:** the platform layer is plain functions over the host environment and the programs it starts; it holds no state. Until the Linux milestone, `platform/linux` keeps the behaviour from before it: the steps to trust the certificate authority by hand, known apps asked for as on macOS (so none is found), and `$BROWSER` or `xdg-open`.
+**Rules:** the platform layer is plain functions over the host environment and the programs it starts; it holds no state. Until the Linux milestone, `platform/linux` keeps the behaviour from before it where it isn't done yet: known apps asked for as on macOS (so none is found), and `$BROWSER` or `xdg-open`. Trust is done.
 
 ### 4.11 `dailies-ffi` — UniFFI wrapper
 

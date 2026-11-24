@@ -19,6 +19,7 @@ use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::hash::Hash;
 use std::io;
+use std::path::PathBuf;
 use std::process::ExitStatus;
 
 use dailies_domain::settings::{Browser, BrowserSetting, Editor, EditorSetting};
@@ -62,20 +63,31 @@ impl Platform {
         }
     }
 
-    /// Makes the system trust `authority` as a root, unless it already does, or hands back
-    /// the steps to do by hand where Dailies can't.
-    pub(crate) async fn trust(self, authority: &Authority) -> Result<Trust, TrustError> {
+    /// Makes the user's browsers trust `authority` as a root, unless they already do.
+    pub(crate) async fn trust(
+        self,
+        host_env: &HostEnv,
+        authority: &Authority,
+    ) -> Result<TrustReport, TrustError> {
         match self {
-            Self::MacOs => macos::trust(authority).await,
-            Self::Linux => Ok(linux::trust(authority)),
+            Self::MacOs => macos::trust(authority)
+                .await
+                .map(TrustReport::in_login_keychain),
+            Self::Linux => linux::trust(host_env, authority).await,
         }
     }
 
     /// Undoes [`trust`](Self::trust).
-    pub(crate) async fn untrust(self, authority: &Authority) -> Result<Trust, TrustError> {
+    pub(crate) async fn untrust(
+        self,
+        host_env: &HostEnv,
+        authority: &Authority,
+    ) -> Result<TrustReport, TrustError> {
         match self {
-            Self::MacOs => macos::untrust(authority).await,
-            Self::Linux => Ok(linux::untrust(authority)),
+            Self::MacOs => macos::untrust(authority)
+                .await
+                .map(TrustReport::in_login_keychain),
+            Self::Linux => linux::untrust(host_env, authority).await,
         }
     }
 
@@ -231,8 +243,28 @@ impl From<Editor> for KnownApp {
     }
 }
 
-/// What a trust step did.
+/// What a trust step did, and where.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TrustReport {
+    pub(crate) outcome: Trust,
+    pub(crate) store: TrustStore,
+    /// The command that does the same for the whole system, which takes `sudo`, so Dailies
+    /// leaves it to the user. `None` where the step already covers the system.
+    pub(crate) system_command: Option<String>,
+}
+
+impl TrustReport {
+    fn in_login_keychain(outcome: Trust) -> Self {
+        Self {
+            outcome,
+            store: TrustStore::LoginKeychain,
+            system_command: None,
+        }
+    }
+}
+
+/// What a trust step did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Trust {
     Trusted,
     /// It was trusted already, so nothing changed.
@@ -241,24 +273,46 @@ pub(crate) enum Trust {
     Removed,
     /// It wasn't trusted or where trusting it puts it, so there was nothing to remove.
     NotTrusted,
-    /// Dailies can't do it on this system; these are the steps to do by hand.
-    Manual(Vec<String>),
 }
 
-/// Why a trust step failed. Only macOS's can fail.
+/// Where a trust step trusts the certificate authority.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TrustStore {
+    /// macOS: the user's login keychain.
+    LoginKeychain,
+    /// Linux: the user's NSS databases, each a folder.
+    NssDatabases(Vec<PathBuf>),
+}
+
+/// Why a trust step failed.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum TrustError {
     #[error("could not run macOS's `security` tool")]
-    Run(#[source] io::Error),
-    #[error("`security {command}` failed ({status}): {said}")]
+    RunSecurity(#[source] io::Error),
+    #[error("`{program} {command}` failed ({status}): {said}")]
     Failed {
+        program: &'static str,
         command: String,
         status: ExitStatus,
         /// What it wrote to stderr.
         said: String,
     },
-    #[error("could not find the home directory, so not the login keychain either")]
+    #[error("could not find the home directory")]
     NoHomeDirectory,
+    #[error(
+        "`certutil` isn't installed: it comes with the NSS tools, in the `{package}` package \
+         on Ubuntu and Debian (`sudo apt install {package}`)",
+        package = linux::CERTUTIL_PACKAGE
+    )]
+    NoCertutil,
+    #[error("could not run `certutil`")]
+    RunCertutil(#[source] io::Error),
+    #[error("could not create the NSS database {}", path.display())]
+    CreateDatabase {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
 }
 
 /// Why the browser didn't open.

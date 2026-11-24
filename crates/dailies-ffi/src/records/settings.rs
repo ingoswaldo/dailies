@@ -219,10 +219,6 @@ pub enum TrustOutcome {
     AlreadyTrusted,
     Removed,
     NotTrusted,
-    /// Dailies can't do it on this system; these are the steps to do by hand.
-    Manual {
-        steps: Vec<String>,
-    },
 }
 
 impl From<view_models::TrustView> for TrustOutcome {
@@ -233,7 +229,6 @@ impl From<view_models::TrustView> for TrustOutcome {
             Core::AlreadyTrusted => Self::AlreadyTrusted,
             Core::Removed => Self::Removed,
             Core::NotTrusted => Self::NotTrusted,
-            Core::Manual { steps } => Self::Manual { steps },
         }
     }
 }

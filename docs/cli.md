@@ -21,7 +21,7 @@ The binary is `target/debug/dailies`; put it on your `PATH`, or run it from ther
 dailies serve
 ```
 
-Session URLs are HTTPS, with certificates from a certificate authority Dailies creates the first time the host starts. In another terminal, make your system trust it, once: on macOS this adds it to your login keychain and asks for your password; elsewhere it prints the steps to do by hand. `dailies trust --remove` undoes it.
+Session URLs are HTTPS, with certificates from a certificate authority Dailies creates the first time the host starts. In another terminal, make your browsers trust it, once: on macOS this adds it to your login keychain and asks for your password. On Linux it adds it to your NSS databases, the shared one Chrome and Chromium read and each Firefox profile's, without `sudo`; it needs `certutil` from the NSS tools (`libnss3-tools` on Ubuntu), and prints the command that would trust it system-wide too. `dailies trust --remove` undoes it.
 
 ```bash
 dailies trust

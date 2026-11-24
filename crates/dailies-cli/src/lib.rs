@@ -113,10 +113,12 @@ enum Command {
         setting: Option<SettingsCommand>,
     },
     /// Trust the local certificate authority, so browsers accept session URLs. On macOS it
-    /// becomes a trusted root in your login keychain, which asks for your password; elsewhere
-    /// this prints the steps. Running it again changes nothing.
+    /// becomes a trusted root in your login keychain, which asks for your password. On Linux
+    /// it goes into your NSS databases, which Chrome, Chromium and Firefox read, with
+    /// `certutil` from the NSS tools, and this prints the command that would trust it
+    /// system-wide. Running it again changes nothing.
     Trust {
-        /// Stop trusting it: on macOS, delete it from your login keychain.
+        /// Stop trusting it: delete it from your login keychain or your NSS databases.
         #[arg(long)]
         remove: bool,
     },
