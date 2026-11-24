@@ -11,7 +11,7 @@ impl Core {
     pub async fn trust(&self) -> Result<TrustView, ApiError> {
         let done = self
             .platform
-            .trust(&self.host_env, self.certificates.authority())
+            .trust(self.certificates.authority())
             .await
             .map_err(|error| {
                 ApiError::failed("could not trust the Dailies certificate authority", &error)
@@ -24,7 +24,7 @@ impl Core {
     pub async fn untrust(&self) -> Result<TrustView, ApiError> {
         let done = self
             .platform
-            .untrust(&self.host_env, self.certificates.authority())
+            .untrust(self.certificates.authority())
             .await
             .map_err(|error| {
                 ApiError::failed(
@@ -40,12 +40,11 @@ impl Core {
         let authority = self.certificates.authority();
         let trusted = self
             .platform
-            .is_trusted_root(&self.host_env, authority)
+            .is_trusted_root(authority)
             .await
             .map_err(|error| {
                 ApiError::failed(
-                    "could not check whether the system trusts the Dailies certificate \
-                     authority",
+                    "could not check whether macOS trusts the Dailies certificate authority",
                     &error,
                 )
             })?;

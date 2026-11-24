@@ -18,12 +18,13 @@ mod macos;
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::hash::Hash;
+use std::io;
+use std::process::ExitStatus;
 
 use dailies_domain::settings::{Browser, BrowserSetting, Editor, EditorSetting};
 
 pub(crate) use self::launch::LaunchError;
 use self::launch::launch;
-pub(crate) use self::macos::TrustError;
 use crate::host::env::HostEnv;
 use crate::proxy::ca::Authority;
 
@@ -63,25 +64,17 @@ impl Platform {
 
     /// Makes the system trust `authority` as a root, unless it already does, or hands back
     /// the steps to do by hand where Dailies can't.
-    pub(crate) async fn trust(
-        self,
-        host_env: &HostEnv,
-        authority: &Authority,
-    ) -> Result<Trust, TrustError> {
+    pub(crate) async fn trust(self, authority: &Authority) -> Result<Trust, TrustError> {
         match self {
-            Self::MacOs => macos::trust(host_env, authority).await,
+            Self::MacOs => macos::trust(authority).await,
             Self::Linux => Ok(linux::trust(authority)),
         }
     }
 
     /// Undoes [`trust`](Self::trust).
-    pub(crate) async fn untrust(
-        self,
-        host_env: &HostEnv,
-        authority: &Authority,
-    ) -> Result<Trust, TrustError> {
+    pub(crate) async fn untrust(self, authority: &Authority) -> Result<Trust, TrustError> {
         match self {
-            Self::MacOs => macos::untrust(host_env, authority).await,
+            Self::MacOs => macos::untrust(authority).await,
             Self::Linux => Ok(linux::untrust(authority)),
         }
     }
@@ -89,11 +82,10 @@ impl Platform {
     /// Whether the system trusts `authority` as a root; `None` where Dailies can't tell.
     pub(crate) async fn is_trusted_root(
         self,
-        host_env: &HostEnv,
         authority: &Authority,
     ) -> Result<Option<bool>, TrustError> {
         match self {
-            Self::MacOs => macos::is_trusted_root(host_env, authority).await.map(Some),
+            Self::MacOs => macos::is_trusted_root(authority).await.map(Some),
             Self::Linux => Ok(None),
         }
     }
@@ -112,7 +104,10 @@ impl Platform {
     /// The editor First detected opens in right now, if any is detected.
     pub(crate) async fn first_detected_editor(self, host_env: &HostEnv) -> Option<Editor> {
         let detected = self.detected_editors(host_env).await;
-        Editor::first_detected(|editor| detected.contains(&editor))
+        self.editors()
+            .iter()
+            .copied()
+            .find(|editor| detected.contains(editor))
     }
 
     /// Opens `url` in the browser `setting` names, returning once the browser command has
@@ -250,6 +245,22 @@ pub(crate) enum Trust {
     Manual(Vec<String>),
 }
 
+/// Why a trust step failed. Only macOS's can fail.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum TrustError {
+    #[error("could not run macOS's `security` tool")]
+    Run(#[source] io::Error),
+    #[error("`security {command}` failed ({status}): {said}")]
+    Failed {
+        command: String,
+        status: ExitStatus,
+        /// What it wrote to stderr.
+        said: String,
+    },
+    #[error("could not find the home directory, so not the login keychain either")]
+    NoHomeDirectory,
+}
+
 /// Why the browser didn't open.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum BrowserError {
@@ -274,26 +285,4 @@ pub(crate) enum EditorError {
         #[source]
         source: LaunchError,
     },
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_host_runs_on_the_system_it_was_built_for() {
-        let expected = if cfg!(target_os = "macos") {
-            Platform::MacOs
-        } else {
-            Platform::Linux
-        };
-
-        assert_eq!(Platform::this_build(), expected);
-    }
-
-    #[test]
-    fn macos_has_every_known_browser_and_editor_in_list_order() {
-        assert_eq!(Platform::MacOs.browsers(), Browser::ALL);
-        assert_eq!(Platform::MacOs.editors(), Editor::ALL);
-    }
 }

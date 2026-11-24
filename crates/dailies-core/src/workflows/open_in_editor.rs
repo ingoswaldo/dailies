@@ -16,7 +16,7 @@ use tracing::info;
 
 use crate::api::{ApiError, ErrorKind};
 use crate::app::Core;
-use crate::platform::EditorError;
+use crate::platform::{EditorError, Platform};
 use crate::store::SessionEntry;
 use crate::view_models::{EditorOpenedView, KnownAppView};
 
@@ -64,7 +64,7 @@ pub(crate) async fn run(
         .platform
         .open_in_editor(&core.host_env, setting, &arguments)
         .await
-        .map_err(|error| editor_error(core, &opened, error))?;
+        .map_err(|error| editor_error(core.platform, &opened, error))?;
     info!(opened = %opened.display(), editor = editor.key(), "opened in the editor");
     Ok(EditorOpenedView {
         editor: KnownAppView::from(editor),
@@ -164,7 +164,7 @@ async fn inside(checkout: &Path, path: &CheckoutPath) -> Result<PathBuf, ApiErro
 }
 
 /// What the user is told when the editor didn't open `opened`.
-fn editor_error(core: &Core, opened: &Path, error: EditorError) -> ApiError {
+fn editor_error(platform: Platform, opened: &Path, error: EditorError) -> ApiError {
     match error {
         EditorError::NotInstalled(editor) => ApiError::new(
             ErrorKind::Failed,
@@ -174,8 +174,7 @@ fn editor_error(core: &Core, opened: &Path, error: EditorError) -> ApiError {
             ),
         ),
         EditorError::NoneDetected => {
-            let editors: Vec<&str> = core
-                .platform
+            let editors: Vec<&str> = platform
                 .editors()
                 .iter()
                 .map(|editor| editor.name())
