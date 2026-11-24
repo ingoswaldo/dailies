@@ -108,6 +108,11 @@ impl Authority {
         &self.fingerprint
     }
 
+    /// Whether `certificate` (DER) is this CA's certificate.
+    pub(crate) fn matches(&self, certificate: &[u8]) -> bool {
+        fingerprint(certificate) == self.fingerprint
+    }
+
     /// A new certificate and key for `host`, signed by this CA.
     pub(crate) fn issue(&self, host: &str) -> Result<Leaf, CaError> {
         let key = KeyPair::generate()?;
