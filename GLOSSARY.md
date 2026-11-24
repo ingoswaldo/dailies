@@ -7,7 +7,7 @@ Dailies turns every coding-agent session into a running copy of a full-stack web
 ### The host
 
 **Host**:
-The one process that runs Dailies: the macOS app, or `dailies serve` in a terminal. It runs every session's environment, and every other `dailies` command talks to it. Quitting it stops every environment, and fails any setup still running; the app asks first, except when the system logs out, restarts or shuts down. The next host starts the environments again.
+The one process that runs Dailies: the Dailies app (macOS or Linux), or `dailies serve` in a terminal. It runs every session's environment, and every other `dailies` command talks to it. Quitting it stops every environment, and fails any setup still running; the app asks first, except when the system logs out, restarts or shuts down. On Linux, closing the app's window quits it. The next host starts the environments again.
 _Avoid_: server, daemon, backend
 
 ### Projects
@@ -91,7 +91,7 @@ The HTTPS address a worktree session's app is served at, of the form `<session>.
 _Avoid_: preview URL, site URL
 
 **Clean URLs**:
-Session URLs without a port (`https://<session>.<project>.localhost`), which macOS itself resolves, after a one-time admin setup in Settings › Domains & HTTPS.
+Session URLs without a port (`https://<session>.<project>.localhost`), which the system itself resolves, after a one-time setup in Settings › Domains & HTTPS. macOS only for now; on Linux, session URLs keep the proxy's port.
 _Avoid_: pretty URLs, short URLs
 
 **Owned resource**:
@@ -163,7 +163,7 @@ The data that tells Dailies how to launch an agent: name, command, arguments, ho
 _Avoid_: agent config, agent profile
 
 **Detected**:
-An agent whose command is found on the host's `PATH`; or a known browser or editor that macOS has an app installed for, by its bundle identifier.
+An agent whose command is found on the host's `PATH`; or a known browser or editor that the user's system has an app installed for: by its bundle identifier on macOS, by its desktop-file ID on Linux.
 _Avoid_: installed, available
 
 **Conversation**:
@@ -189,7 +189,7 @@ _Avoid_: session token, agent token
 ### Settings
 
 **Settings**:
-Choices that apply to all of the user's projects, such as the browser and the editor, kept by Dailies on this Mac. Changed in the app's Settings window or with `dailies settings`.
+Choices that apply to all of the user's projects, such as the browser and the editor, kept by Dailies on this computer. Changed in the app's Settings window or with `dailies settings`.
 _Avoid_: preferences, global config (config is the per-repo `.dailies.toml`)
 
 **System default**:

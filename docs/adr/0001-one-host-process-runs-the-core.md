@@ -6,3 +6,7 @@ The Rust core runs inside exactly one **host** process at a time: `dailies serve
 
 - **Background daemon (LaunchAgent) with the app and CLI as clients.** Agents would survive app restarts and reattach would be trivial. Rejected for now: UniFFI would become an RPC client, terminal bytes would cross IPC, and there would be one more process to install and update. Because every non-host caller already goes through the control endpoint, moving the host into a daemon later changes no client.
 - **Every process embeds its own core.** Rejected: the CLI and the app would fight over the proxy port, port allocations and the store.
+
+## Later changes
+
+- [ADR-0016](0016-on-linux-the-gtk-app-is-the-host.md) makes the Linux app the host on Linux. It has no menu bar to stay alive in, so closing its window quits the host, after the same confirmation.
