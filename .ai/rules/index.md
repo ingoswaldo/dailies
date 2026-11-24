@@ -16,3 +16,4 @@ Each line below is a trigger and what you must use when it fires. Project skills
 - **Reading or writing a GitHub issue**: `.ai/rules/issue-tracker.md` (the `gh` commands for `ingoswaldo/dailies`). Triage labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix` (`.ai/rules/triage-labels.md`).
 - **Domain terms and ADRs**: before naming a domain concept or changing an area an ADR covers, `.ai/rules/domain.md` (single context: `GLOSSARY.md` and `docs/adr/` at the root).
 - **Adding, moving or splitting files, targets or dependencies in `apps/macos`**: `.ai/rules/macos-structure.md`
+- **Adding, moving or splitting files, crates or dependencies in `apps/linux`**: `.ai/rules/linux-structure.md`
