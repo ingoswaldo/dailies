@@ -12,6 +12,7 @@ Each line below is a trigger and what you must use when it fires. Project skills
 - **Writing a PR body**: `mattpocock-skills:pr` skill
 - **Writing, reviewing or refactoring Rust**: `rust-skills` skill (`.ai/skills/rust-skills/SKILL.md`)
 - **Writing, reviewing or refactoring Swift or SwiftUI** (`apps/macos`): `swiftui-skills` skill (`.ai/skills/swiftui-skills/SKILL.md`)
+- **Writing, reviewing or refactoring the Linux app** (`apps/linux`, gtk-rs, Blueprint): `gtk-rs-skills` skill (`.ai/skills/gtk-rs-skills/SKILL.md`)
 - **Reviewing a branch or PR**: `mattpocock-skills:code-review` skill
 - **Reading or writing a GitHub issue**: `.ai/rules/issue-tracker.md` (the `gh` commands for `ingoswaldo/dailies`). Triage labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix` (`.ai/rules/triage-labels.md`).
 - **Domain terms and ADRs**: before naming a domain concept or changing an area an ADR covers, `.ai/rules/domain.md` (single context: `GLOSSARY.md` and `docs/adr/` at the root).
