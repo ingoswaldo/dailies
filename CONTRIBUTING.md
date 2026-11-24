@@ -45,6 +45,8 @@ swift test --package-path apps/macos
 scripts/smoke-macos-app                      # runs the app as the host on a temporary DAILIES_HOME
 ```
 
+CI runs only the jobs a change can affect: Rust changes run the checks above, app changes run the app jobs, and docs-only changes run nothing ([ADR-0015](docs/adr/0015-ci-runs-only-the-jobs-a-change-can-affect.md)).
+
 Coding standards are in [CODING_STANDARDS.md](CODING_STANDARDS.md).
 
 ## Branches and pull requests

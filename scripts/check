@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The checks CI runs on every pull request; .github/workflows/ci.yml calls this script.
+# The checks CI runs on pull requests that change Rust code; .github/workflows/ci.yml
+# calls this script.
 #
 #   scripts/check               run every check
 #   scripts/check clippy test   run only the named checks: fmt, clippy, test
