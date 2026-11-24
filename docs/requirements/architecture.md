@@ -1,6 +1,6 @@
 # Dailies — Architecture Specification
 
-> **Status:** Draft v0.3 — 2026-11-24 (the Linux app and the platform layer)
+> **Status:** Draft v0.4 — 2026-11-24 (the Linux app's two crates)
 > **Companion to:** `requirements.md` (Draft v0.4), `GLOSSARY.md`, `docs/adr/`
 > **Scope:** How the Rust core is split into crates and modules, how they depend on each other, how long-running work is supervised at runtime, and how the native apps sit on top.
 
@@ -312,28 +312,34 @@ Built first (M0). Exercises the core headlessly for testing, scripting, and use 
 
 ### 4.13 `apps/linux` — the Linux app (M1.2)
 
-A GTK4 and libadwaita app with VTE terminals, through gtk-rs, and the host on Linux ([ADR-0016](../adr/0016-on-linux-the-gtk-app-is-the-host.md)). Being Rust, it calls `dailies-core`'s public API directly, without UniFFI, and only receives view models. It is a member of the Cargo workspace, so it shares `Cargo.lock` with the core; `scripts/check` leaves it out on macOS, and the Ubuntu CI job builds, lints and tests it.
+A GTK4 and libadwaita app with VTE terminals, through gtk-rs, and the host on Linux ([ADR-0016](../adr/0016-on-linux-the-gtk-app-is-the-host.md)). Being Rust, it calls `dailies-core`'s public API directly, without UniFFI, and only receives view models. Its two crates are members of the Cargo workspace, so they share `Cargo.lock` with the core; `scripts/check` leaves them out on macOS, and the Ubuntu CI job builds, lints and tests them.
 
-Its code mirrors the macOS app's layers ([ADR-0012](../adr/0012-macos-app-as-one-package-with-layered-modules.md)):
+It mirrors the macOS app's layers ([ADR-0012](../adr/0012-macos-app-as-one-package-with-layered-modules.md)) as two crates, and writes the GTK side the way GNOME Rust apps do ([ADR-0017](../adr/0017-linux-app-as-a-model-crate-and-a-gtk-crate.md)). Where code goes: `.ai/rules/linux-structure.md`.
 
 ```
-apps/linux/src/
-├── model/                  # no GTK: the core's view models and events → what the app shows
-│                           # (the snapshot, the selection, which dialog is open, the quit confirmation)
-├── ui/                     # renders the model; the only layer that imports GTK
-│   ├── window  sidebar  home  session  new_session  add_project
-│   └── keep  cut  changes  environment  terminal  settings
-└── main                    # thin entry point: starts the host and the window
+apps/linux/
+├── model/                  # dailies-linux-model: no GTK (glib and gio only)
+│                           # the app state as GObjects with properties: the snapshot, the selection,
+│                           # which dialog is open, the quit confirmation; the core behind a trait
+└── app/                    # dailies-linux: the binary, the only crate that imports GTK
+    ├── build.rs            # Blueprint → .ui, colour tokens → CSS, GResource bundle
+    └── src/
+        ├── main  application   # thin entry point; the adw::Application
+        └── ui/             # one widget subclass + .blp per screen part, a folder per feature
+            ├── window  sidebar  home  session  new_session  add_project
+            └── keep  cut  changes  environment  terminal  settings  style  shared
 ```
 
 **Rules:**
 
-- The core runs on its own tokio runtime. Its events reach the GTK main loop through a glib channel, and actions are spawned onto the runtime; the UI never blocks on the core.
-- Agent terminals and session shells are VTE widgets fed by the core's terminal API (attach, write, resize), the way the macOS app feeds SwiftTerm.
+- The core runs on its own tokio runtime. Its events reach the GTK main loop over an `async_channel` read in a `glib::spawn_future_local` loop (glib 0.20 removed `glib::MainContext::channel`), and actions are spawned onto the runtime and awaited the same way; the UI never blocks on the core.
+- Each screen part is a GObject subclass with a Blueprint template; widgets bind to the model's properties and trigger behaviour through actions. No Meson, Flatpak or GSettings: Cargo and `build.rs` build it, and settings stay in the core.
+- The floor is Ubuntu 24.04: GTK 4.14, libadwaita 1.5, VTE 0.76, blueprint-compiler 0.12.
+- Agent terminals and session shells are VTE widgets fed by the core's terminal API (attach, write, resize), the way the macOS app feeds SwiftTerm. The widget never starts a process: the core owns the PTY.
 - Look: libadwaita's structure and controls (header bar, split view with a sidebar, dialogs, toasts) with Dailies' colour tokens (`design/color.tokens.json`); light and dark follow the system. The screens hold the same information and actions as the macOS ones, not their styling.
 - One main window, in a single-instance GTK application: starting the app again presents the existing window, and the host lock still guarantees one host. Closing the window asks first, with the core's account of what quitting stops, then stops the host.
 - Started from the desktop rather than a terminal, the host reads the login shell's variables, as the macOS app does when opened from Finder.
-- An install script builds the release binaries and installs the app and the `dailies` CLI in the user's local `bin` directory, a `.desktop` entry and the icon in the user's hicolor theme, without `sudo`.
+- An install script (`scripts/install-linux`) builds the release binaries and installs the app and the `dailies` CLI in the user's local `bin` directory, a `.desktop` entry and the icon in the user's hicolor theme, without `sudo`.
 
 ---
 
@@ -355,7 +361,8 @@ apps/linux/src/
 | `dailies-domain` | No Dailies crates |
 | Feature crates (`git`, `agents`, `env`, `db`, `procs`, `proxy`, `herd`, `store`) | `dailies-domain` only |
 | `dailies-core` | `dailies-domain` + all feature crates |
-| `dailies-ffi`, `dailies-cli`, Linux shell | `dailies-core` only |
+| `dailies-ffi`, `dailies-cli`, `dailies-linux-model` | `dailies-core` only |
+| `dailies-linux` | `dailies-linux-model`, and `dailies-core` only to start the host |
 
 A feature crate that needs something from another feature crate is a sign the logic belongs in a `dailies-core` workflow.
 
