@@ -1,8 +1,8 @@
 # Dailies — Architecture Specification
 
-> **Status:** Draft v0.2 — 2026-11-02 (design review applied)
-> **Companion to:** `requirements.md` (Draft v0.3), `GLOSSARY.md`, `docs/adr/`
-> **Scope:** How the Rust core is split into crates and modules, how they depend on each other, and how long-running work is supervised at runtime.
+> **Status:** Draft v0.3 — 2026-11-24 (the Linux app and the platform layer)
+> **Companion to:** `requirements.md` (Draft v0.4), `GLOSSARY.md`, `docs/adr/`
+> **Scope:** How the Rust core is split into crates and modules, how they depend on each other, how long-running work is supervised at runtime, and how the native apps sit on top.
 
 ---
 
@@ -15,7 +15,7 @@
 5. **Events flow out, actions flow in.** Shells call the core's API to act; the core pushes state changes to shells through an event bus. Shells never poll.
 6. **No repository pattern.** Each feature crate owns both its logic and its I/O. Where a feature has an entry point worth naming (e.g. database create / clone / drop), it is a small service scoped to that crate.
 7. **Modules first, crates later.** A feature starts as a module inside `dailies-core` and is promoted to its own crate once it stabilizes or slows compilation. Module and crate share the same internal shape, so promotion is cheap.
-8. **One host.** Exactly one process hosts the core at a time: `dailies serve` (M0) or the app (M1+). Every other caller, including CLI commands and agent hooks, is a client of the host's control endpoint. ([ADR-0001](../adr/0001-one-host-process-runs-the-core.md))
+8. **One host.** Exactly one process hosts the core at a time: `dailies serve` (M0) or the app (macOS from M1, Linux from M1.2). Every other caller, including CLI commands and agent hooks, is a client of the host's control endpoint. ([ADR-0001](../adr/0001-one-host-process-runs-the-core.md))
 9. **Hands off the main checkout.** Dailies never runs, serves or rewrites the main checkout; single sessions use whatever already runs it. ([ADR-0004](../adr/0004-dailies-never-runs-the-main-checkout.md))
 10. **Record before you continue.** Every step that creates something (branch, worktree, session database, route) records it as an owned resource in the store before the next step runs, so a failed setup can always be cut cleanly.
 
@@ -58,7 +58,7 @@ dailies/
 │
 ├── apps/
 │   ├── macos/                          # SwiftUI + SwiftTerm → dailies-ffi; clean-URL LaunchAgent  M1
-│   ├── linux/                          # gtk-rs + VTE → dailies-core directly       M4
+│   ├── linux/                          # GTK4 + libadwaita + VTE (gtk-rs) → dailies-core directly  M1.2
 │   └── windows/                        # WinUI 3 / C# → dailies-ffi                 M5
 │
 └── crates/
@@ -248,6 +248,9 @@ dailies-core/src/
 │   ├── review_comments     # diff comments → follow-up prompt           RV-4
 │   ├── open_in_browser     # a session or main checkout URL → browser   EN-7
 │   └── open_in_editor      # a checkout, or a file in it, in the editor  RV-3
+├── platform/       ƒ       # what differs between the systems the user works on  EN-6 EN-7 RV-3 ADR-0016
+│   ├── macos               # security, LaunchServices (osascript), open -b
+│   └── linux               # certutil (NSS), XDG applications directories, $BROWSER / xdg-open
 ├── api/                    # public surface, one module per UI area
 │   ├── projects                                                         PR-*
 │   ├── agents                                                           AG-*
@@ -268,6 +271,22 @@ dailies-core/src/
 - `workflows/` is the only place that calls more than one feature crate.
 - `view_models/` are the only types returned to shells; domain types never cross the API boundary.
 - The control endpoint exposes the same `api/` operations to clients; it adds no logic of its own.
+- `platform/` is the only place that knows which system the host runs on.
+
+#### The platform layer
+
+The host's platform is the system it was built for: **macOS** or **Linux**. Everything that differs between them goes through four operations, and nowhere else:
+
+| Operation | macOS | Linux |
+|---|---|---|
+| **Trust** the certificate authority, and remove it | A trusted root in the login keychain through `security` (a password prompt) | Added to the user's NSS databases (the shared one Chrome and Chromium use, and each Firefox profile's) with `certutil`, without `sudo`; prints the command for the system store, and names the package when `certutil` is missing |
+| **Detect** which known browsers and editors are installed | LaunchServices, by bundle identifier | The XDG applications directories, by desktop-file ID |
+| **Open a URL** in the browser setting | The chosen app (`open -b`), or `$BROWSER`, or `open` | The chosen app, or `$BROWSER`, or `xdg-open` |
+| **Open in the editor** a checkout or a file | The chosen or first detected app (`open -b`) | The chosen or first detected app |
+
+**Known apps keep one identity.** Browsers and editors are stored and named by their keys (`chrome`, `vscode`…) on every system, so settings mean the same everywhere. Each platform maps a key to its own way of finding and launching the app, and lists only the known apps that exist on it (Safari only on macOS).
+
+**Rules:** the platform layer is plain functions over the host environment and the programs it starts; it holds no state. Today the macOS operations live in `apps`, `browser` and `proxy/ca/trust`; the Linux milestone gathers them under `platform/`.
 
 ### 4.11 `dailies-ffi` — UniFFI wrapper
 
@@ -290,6 +309,31 @@ dailies-cli/src/
 ```
 
 Built first (M0). Exercises the core headlessly for testing, scripting, and use by agents.
+
+### 4.13 `apps/linux` — the Linux app (M1.2)
+
+A GTK4 and libadwaita app with VTE terminals, through gtk-rs, and the host on Linux ([ADR-0016](../adr/0016-on-linux-the-gtk-app-is-the-host.md)). Being Rust, it calls `dailies-core`'s public API directly, without UniFFI, and only receives view models. It is a member of the Cargo workspace, so it shares `Cargo.lock` with the core; `scripts/check` leaves it out on macOS, and the Ubuntu CI job builds, lints and tests it.
+
+Its code mirrors the macOS app's layers ([ADR-0012](../adr/0012-macos-app-as-one-package-with-layered-modules.md)):
+
+```
+apps/linux/src/
+├── model/                  # no GTK: the core's view models and events → what the app shows
+│                           # (the snapshot, the selection, which dialog is open, the quit confirmation)
+├── ui/                     # renders the model; the only layer that imports GTK
+│   ├── window  sidebar  home  session  new_session  add_project
+│   └── keep  cut  changes  environment  terminal  settings
+└── main                    # thin entry point: starts the host and the window
+```
+
+**Rules:**
+
+- The core runs on its own tokio runtime. Its events reach the GTK main loop through a glib channel, and actions are spawned onto the runtime; the UI never blocks on the core.
+- Agent terminals and session shells are VTE widgets fed by the core's terminal API (attach, write, resize), the way the macOS app feeds SwiftTerm.
+- Look: libadwaita's structure and controls (header bar, split view with a sidebar, dialogs, toasts) with Dailies' colour tokens (`design/color.tokens.json`); light and dark follow the system. The screens hold the same information and actions as the macOS ones, not their styling.
+- One main window, in a single-instance GTK application: starting the app again presents the existing window, and the host lock still guarantees one host. Closing the window asks first, with the core's account of what quitting stops, then stops the host.
+- Started from the desktop rather than a terminal, the host reads the login shell's variables, as the macOS app does when opened from Finder.
+- An install script builds the release binaries and installs the app and the `dailies` CLI in the user's local `bin` directory, a `.desktop` entry and the icon in the user's hicolor theme, without `sudo`.
 
 ---
 
@@ -398,9 +442,9 @@ Not needed for M0: `agents`, `herd`, `ffi`.
 | Milestone | Architecture work |
 |-----------|-------------------|
 | **M1 — macOS MVP** | Add `dailies-agents` (PTY, hooks, heuristics), `dailies-ffi`, `apps/macos` (the app becomes the host), the clean-URL LaunchAgent and `proxy/resolver`. Promote stable modules to feature crates. |
+| **M1.2 — Linux** | `apps/linux` on `dailies-core` directly (§4.13); the core's `platform/` layer for macOS and Linux; the Ubuntu CI job builds and tests the app. Packaged releases follow parity separately. |
 | **M2 — Any stack** | Rails / Node / Django presets, `env/stack_detect`, `procs/source/procfile`, Postgres + MariaDB + Redis in `dailies-db`, `idle_watcher`. |
 | **M3 — Agents & compare** | ACP in `dailies-agents`, `context_file`, `compare` workflow, side-by-side launch, overlap detection, review comments. |
-| **M4 — Linux** | `apps/linux` on `dailies-core` directly; CI releases. |
 | **M5 — Windows** | `apps/windows` via `dailies-ffi` (C# bindings); ConPTY + path handling. |
 | **Later (P2)** | `dailies-herd`, a `dailies-compose` feature crate (EN-13), `move_to_worktree`, `git/github`. |
 
@@ -436,8 +480,8 @@ Not needed for M0: `agents`, `herd`, `ffi`.
 | EN-3 | `db/service`, `domain/database`, `db/mysql`, `db/sqlite`, `db/postgres` |
 | EN-4 | `env/dotenv`, `domain/env_file`, `domain/environment`, `domain/config/placeholders` |
 | EN-5 | `procs/source`, `procs/process`, `procs/ports`, `store/ports` |
-| EN-6 | `proxy/server`, `proxy/redirect`, `proxy/routes`, `proxy/ca`, `proxy/resolver`, `domain/session_url`, `core/api/trust` |
-| EN-7, EN-14 | `core/api/launch`, `core/api/settings`, `core/workflows/open_in_browser`, `core/apps`, `domain/settings`, `store/settings` |
+| EN-6 | `proxy/server`, `proxy/redirect`, `proxy/routes`, `proxy/ca`, `proxy/resolver`, `domain/session_url`, `core/api/trust`, `core/platform` (until M1.2: `proxy/ca/trust`) |
+| EN-7, EN-14 | `core/api/launch`, `core/api/settings`, `core/workflows/open_in_browser`, `core/platform` (until M1.2: `core/apps`, `core/browser`), `domain/settings`, `store/settings` |
 | EN-8 | `core/workflows/hooks` (M0; `env/hooks` once promoted) |
 | EN-9 | `procs/group`, `procs/logs`, `core/api/environments` |
 | EN-10 | `db/redis` |
@@ -448,7 +492,7 @@ Not needed for M0: `agents`, `herd`, `ffi`.
 | EN-16 | `db/service` |
 | RV-1 | `git/diff` |
 | RV-2 | `git/stage`, `git/commit` |
-| RV-3 | `core/api/launch`, `core/api/settings`, `core/workflows/open_in_editor`, `core/apps`, `domain/settings`, `store/settings` |
+| RV-3 | `core/api/launch`, `core/api/settings`, `core/workflows/open_in_editor`, `core/platform` (until M1.2: `core/apps`), `domain/settings`, `store/settings` |
 | RV-4 | `core/workflows/review_comments` |
 | RV-5 | `git/github` |
 | RV-6 | `core/workflows/keep`, `git/merge`, `domain/policies/keep` |
