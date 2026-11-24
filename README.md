@@ -41,9 +41,10 @@ Everything Dailies writes lives in `~/.dailies`. The same core runs from the [`d
 
 ## What's next
 
+- **M1.2, Linux**: a GTK app with the macOS app's features.
 - **M2, any stack**: Rails, Node and Django presets, PostgreSQL and MariaDB, idle auto-stop.
 - **M3, agents and compare**: the same prompt to several agents, side-by-side compare, review comments sent back to the agent.
-- **M4 and M5**: Linux and Windows apps.
+- **M5, Windows**: a Windows app.
 
 The full scope is in the [requirements](docs/requirements/requirements.md#11-milestones).
 

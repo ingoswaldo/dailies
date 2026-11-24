@@ -2,7 +2,7 @@
 
 > **Name:** Dailies (in film, "dailies" are the raw footage reviewed each day to decide what makes the cut)
 > **Tagline:** Watch every agent's work run before it makes the cut.
-> **Status:** Draft v0.3 — 2026-11-02 (design review applied; decisions in `docs/adr/`, vocabulary in `GLOSSARY.md`)
+> **Status:** Draft v0.4 — 2026-11-24 (Linux milestone after M1.1; decisions in `docs/adr/`, vocabulary in `GLOSSARY.md`)
 > **Owner:** Personal project, to be published as open source on GitHub
 
 Terms in **bold** throughout (project, main checkout, session, environment, keep, cut…) are defined in [`GLOSSARY.md`](../../GLOSSARY.md).
@@ -59,7 +59,7 @@ Dailies does not try to be the best agent orchestrator (Maestro and Orca are). I
 | G4 | **Stack-agnostic through stack presets**: Laravel first, then Node (Next, Nuxt, Remix, Express), Rails, Django, and anything that serves HTTP. |
 | G5 | **Agent-agnostic**, using the user's own installed and logged-in agent CLIs. |
 | G6 | **Plays well with existing tools**: works next to Sail, Valet and Herd, using the services the main checkout already runs, and never takes over the main checkout. |
-| G7 | Native macOS app first; Linux and Windows on the same Rust core. |
+| G7 | Native macOS app first, then Linux, then Windows, all on the same Rust core. |
 | G8 | Free, open source (MIT), no telemetry, no account, no backend. |
 
 ## 5. Non-Goals (v1)
@@ -76,7 +76,7 @@ Dailies does not try to be the best agent orchestrator (Maestro and Orca are). I
 
 ## 6. Target Users
 
-1. **Primary:** a full-stack web developer (the author: Laravel 11–13 on Sail and Valet, PHP and Node on the host, Chrome; daily changes; tests the full stack in the browser) running one or more coding agents.
+1. **Primary:** a full-stack web developer (the author: Laravel 11–13 on Sail and Valet, PHP and Node on the host, Chrome; daily changes; tests the full stack in the browser) running one or more coding agents, on macOS, Linux or Windows.
 2. **Secondary:** Node, Rails, and Django developers with the same workflow, who have no Herd equivalent.
 
 ## 7. Functional Requirements
@@ -141,7 +141,7 @@ Each worktree session gets an **environment**. The main checkout has none in Dai
 | EN-3 | **Session database** per worktree session, modes `shared` / `clone` / `empty`, plus an `after` command (e.g. migrate). The mode defaults to `[database] mode` and can be chosen per session, when the config gives sessions a database. Engines: SQLite, MySQL (P0); PostgreSQL, MariaDB (P1). Created on the project's shared services ([ADR-0007](../adr/0007-session-databases-use-an-admin-login-and-server-side-cloning.md)): the connection is read from the env file through the preset; Sail container host names become `127.0.0.1` and the published port; an admin login creates the database and grants the app user access; MySQL is cloned on the server with SQL, so no client tools are needed. If the shared services are down, setup stops with a clear message. | P0 (SQLite, MySQL) |
 | EN-4 | **Env rewriting**: the worktree's env file (default `.env`) is the source of truth and is rewritten with the session's values (`APP_URL`, `DB_DATABASE`/`DATABASE_URL`, `SESSION_DOMAIN`, `SANCTUM_STATEFUL_DOMAINS`, CORS origins, any key in config) using placeholders like `{{url}}`, `{{domain}}`, `{{session}}`, `{{branch}}`, `{{database}}`, `{{ports.<process>}}`. `DAILIES_*` variables are also injected into every process. ([ADR-0005](../adr/0005-session-env-file-is-the-source-of-truth.md)) | P0 |
 | EN-5 | **Multiple processes per environment** (web server, queue workers, scheduler, Vite, websockets), each supervised separately with its own allocated port (`{{ports.<name>}}`, `SERVER_PORT`/`PORT`) and injected env. The list comes from a **process source**: Laravel's `php artisan dev:list --json` (Laravel with `artisan dev`; older versions fall back to preset defaults), Rails' `Procfile.dev` (P1), or the `[processes]` table, whose entries add to or override the imported ones. The process named `server` or `web` (configurable) receives the session URL. ([ADR-0006](../adr/0006-laravel-processes-come-from-artisan-dev.md)) | P0 |
-| EN-6 | **Session URLs** via a built-in reverse proxy and local certificate authority: `https://<slug>.<project>.localhost:7443` (port configurable), served on loopback with no admin rights. Cookies are **isolated per session** by rewriting `SESSION_DOMAIN`. Opt-in **clean URLs** give port 443 (no port in the URL) and make the system resolve `*.localhost`, so Safari and server-side calls work. They need an admin prompt only on macOS 14 and 15. ([ADR-0003](../adr/0003-localhost-urls-on-a-high-port.md), [ADR-0014](../adr/0014-clean-urls-from-a-launchd-socket-and-the-system-resolver.md)) | P0 (clean URLs in M1) |
+| EN-6 | **Session URLs** via a built-in reverse proxy and local certificate authority: `https://<slug>.<project>.localhost:7443` (port configurable), served on loopback with no admin rights. Cookies are **isolated per session** by rewriting `SESSION_DOMAIN`. Opt-in **clean URLs** give port 443 (no port in the URL) and make the system resolve `*.localhost`, so Safari and server-side calls work. They need an admin prompt only on macOS 14 and 15, and are macOS only for now. ([ADR-0003](../adr/0003-localhost-urls-on-a-high-port.md), [ADR-0014](../adr/0014-clean-urls-from-a-launchd-socket-and-the-system-resolver.md)) | P0 (clean URLs in M1) |
 | EN-7 | **Open in real browser**: one click opens the session's URL in the user's default (or chosen) browser. | P0 |
 | EN-8 | **Lifecycle hooks**: `after_create`, `before_start`, `before_delete` commands (e.g. `php artisan storage:link`, `bin/rails db:prepare`, `npx prisma migrate deploy`). | P0 |
 | EN-9 | Start / stop / restart an environment and each of its processes; stream each process's logs. A crashed process starts again on its own, unless its command wasn't found; the session shows as `crashing`, with the process and its last output, until it runs again. | P0 |
@@ -294,9 +294,9 @@ Shared Rust core with thin native UI shells. Details in [`architecture.md`](arch
 ```
 ┌──────────────────┐ ┌──────────────────┐ ┌──────────────────┐ ┌──────────────────┐
 │ macOS shell      │ │ Linux shell      │ │ Windows shell    │ │ dailies CLI      │
-│ SwiftUI          │ │ GTK (gtk-rs)     │ │ WinUI / C#       │ │ serve = host     │
-│ SwiftTerm        │ │ VTE              │ │ ConPTY terminal  │ │ other = client   │
-│  (M1, host)      │ │  (M4, host)      │ │  (M5, host)      │ │  (M0)            │
+│ SwiftUI          │ │ GTK4 (gtk-rs)    │ │ WinUI / C#       │ │ serve = host     │
+│ SwiftTerm        │ │ libadwaita, VTE  │ │ ConPTY terminal  │ │ other = client   │
+│  (M1, host)      │ │  (M1.2, host)    │ │  (M5, host)      │ │  (M0)            │
 └────────┬─────────┘ └────────┬─────────┘ └────────┬─────────┘ └────────┬─────────┘
          │ UniFFI             │ direct Rust        │ UniFFI (C#)        │ direct / control endpoint
 ┌────────┴────────────────────┴────────────────────┴────────────────────┴─────────┐
@@ -305,10 +305,21 @@ Shared Rust core with thin native UI shells. Details in [`architecture.md`](arch
 │  environments: copy · deps · session database · env rewrite · hooks              │
 │  process sources · process manager · ports · HTTPS proxy + local CA              │
 │  stack presets · config · events · store (owned resources) · control endpoint    │
+│  platform: macOS · Linux (trust, detect, open URL, open editor)                  │
 └──────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 **Rules:** all logic lives in the core; shells only render state and forward actions. One host process runs the core at a time; the `dailies` CLI either is the host (`dailies serve`) or a client of the running host.
+
+### Platforms
+
+| System | App | Since |
+|--------|-----|-------|
+| **macOS** 14 and later | The SwiftUI app | M1 |
+| **Linux** (verified on Ubuntu 24.04 with GNOME) | The GTK app ([ADR-0016](../adr/0016-on-linux-the-gtk-app-is-the-host.md)) | M1.2 |
+| **Windows** | A WinUI app | M5 |
+
+What differs between the systems (trusting the certificate authority, detecting browsers and editors, opening a URL, opening the editor) lives in the core's platform layer ([`architecture.md`](architecture.md) §4.10). Other Linux distributions and desktops should work but aren't verified. Running the Linux app under WSL isn't supported.
 
 ## 11. Milestones
 
@@ -317,9 +328,9 @@ Shared Rust core with thin native UI shells. Details in [`architecture.md`](arch
 | **M0 — Core (CLI)** | Worktree sessions for Laravel projects from the CLI: `dailies serve` (host), `project add`, `session create / stop / start / cut`, `config show`, `trust`, `open`, `logs`. Copy and link files, reuse or install dependencies, SQLite and MySQL session databases on shared services, env rewrite, `artisan dev` processes, Vite and HTTPS working under `https://<slug>.<project>.localhost:7443` in Chrome. Store with owned resources from day one; sessions restored when the host restarts. Accepted on **vensure** (MySQL on Sail) and **techdepcrm** (SQLite). |
 | **M1 — macOS MVP** | SwiftUI app as the host: projects, single and worktree sessions, agent terminal with basic agent state, environment status and logs, changes with live diffs, staging and commit, Keep / Cut / Stop / End, session shell, open in browser and editor, opt-in clean URLs, signed and notarized releases. All P0. |
 | **M1.1 — Push, resume, pull requests** | Push and Commit & push (RV-8), resume the agent's conversation (AG-7, SE-7), the `pull-request` landing mode with pull requests through `gh` or `glab` and Keep after the merge (RV-5, RV-9). |
+| **M1.2 — Linux** | A GTK4 and libadwaita app as the host on Linux ([ADR-0016](../adr/0016-on-linux-the-gtk-app-is-the-host.md)), with the macOS MVP's features and M1.1's (push, resume, the `pull-request` landing mode): the same screens, VTE agent terminals and session shells, Keep / Cut / Stop / End, Settings. The core's platform layer trusts the certificate authority, detects browsers and editors, and opens URLs and the editor on Linux. Closing the window quits Dailies, after confirming. Installed from source with one script, which adds Dailies to the desktop's application menu. Built and tested by CI on Ubuntu. **Out of scope:** clean URLs (session URLs keep the proxy's port), packaged releases (`.deb`, AppImage; they follow parity in their own issue; no Flatpak or Snap), running under WSL, the Windows app (M5). From parity on, every new feature ships in the macOS and Linux apps together; until then macOS gets only fixes. |
 | **M2 — Any stack** | Rails, Node and Django presets, stack detection, PostgreSQL and MariaDB, `Procfile.dev`, Redis isolation, idle auto-stop, session database re-clone and reset. |
 | **M3 — Agents & compare** | ACP structured view, agent environment context (AG-6), notifications, same prompt to many agents, side-by-side browser compare, overlap warning, review comments to the agent. |
-| **M4 — Linux** | GTK shell; GitHub Actions releases. |
 | **M5 — Windows** | WinUI shell; ConPTY and path handling verified. |
 | **Later (P2)** | Herd delegation, per-session Docker Compose, move a single session into a worktree. |
 
@@ -328,6 +339,7 @@ Shared Rust core with thin native UI shells. Details in [`architecture.md`](arch
 The pre-build validation spike (trying Herd Workspaces and isola + Orca first) was dropped: the requirements are clear enough. Instead:
 
 - **Manual acceptance** runs on the author's real projects: **vensure** (Laravel 13, MySQL on Sail, `artisan dev` with several queue listeners, Valet for main) and **techdepcrm** (Laravel 13, SQLite, Vite, database queue).
+- **Linux acceptance (M1.2)** runs on an Ubuntu 24.04 GNOME desktop (a virtual machine will do), on vensure and techdepcrm, through the same checklist as the macOS acceptance: install, start, add a project, create a worktree session, open its URL in Firefox and Chrome with a trusted certificate, use the agent terminal, Keep and Cut.
 - **Automated tests** run against small generated fixture repositories in `tests/fixtures/`.
 
 ## 13. Risks
@@ -342,7 +354,7 @@ The pre-build validation spike (trying Herd Workspaces and isola + Orca first) w
 | `laravel-vite-plugin` derives Vite's host from `APP_URL` including its port, and Node can't resolve `*.localhost` on macOS, so its TLS env vars don't work with session URLs. | Vite stays on plain HTTP at `127.0.0.1` on its own port, which Chrome treats as secure; verified with hot reload in the M0 spike ([ADR-0010](../adr/0010-laravel-and-vite-under-the-https-session-url.md)). Safari waits for clean URLs. |
 | `php artisan dev` only exists in recent Laravel 13 releases. | The preset falls back to `queue:listen` when `dev:list` is unavailable; its own `server` and `vite` run either way. |
 | Sail's app user can't create databases. | Admin login (Sail default: `root` with `DB_PASSWORD`), overridable locally. |
-| Three UI shells are a lot for one person. | Strict "logic in core" rule; Linux/Windows after the macOS MVP. |
+| Three UI shells are a lot for one person. | Strict "logic in core" rule; Linux and Windows after the macOS MVP, Linux first, as its app calls the core directly in Rust. |
 | Crowded market, fast-moving competitors. | Stay focused on the environment niche; interoperate rather than compete on orchestration. |
 | Signing and notarization cost money and need an Apple account. | Apple Developer Program from M1; M0 is a CLI built from source. |
 
