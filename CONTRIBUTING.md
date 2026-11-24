@@ -1,0 +1,66 @@
+# Contributing to Dailies
+
+Thanks for helping. Dailies is maintained by one person, so small, focused changes that start from an issue are the easiest to review and merge. By taking part you agree to the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Before you start
+
+- **Bugs and ideas**: open an [issue](https://github.com/ingoswaldo/dailies/issues) first, so we can agree on the change before you write it. New issues get the `needs-triage` label; `ready-for-human` and `ready-for-agent` mark issues that are specified and ready to work on.
+- **Vulnerabilities**: never in a public issue. Follow the [security policy](SECURITY.md).
+- **Scope and design**: read the [requirements](docs/requirements/requirements.md) and the [architecture](docs/requirements/architecture.md). Use the terms in the [glossary](GLOSSARY.md), and check the [decision records](docs/adr/) before changing an area one covers.
+
+## Build from source
+
+You need Rust 1.96 or later ([rustup](https://rustup.rs)). The macOS app also needs macOS 14 or later and Xcode with its command-line tools.
+
+```bash
+git clone https://github.com/ingoswaldo/dailies.git
+cd dailies
+cargo build                                  # the core and the dailies CLI
+scripts/build-apple --debug                  # the core as an XCFramework, for the app
+swift build --package-path apps/macos        # the macOS app
+```
+
+All logic lives in the Rust core (`crates/`); the app (`apps/macos`) only renders what the core returns and forwards actions. Where Swift code goes: [`.ai/rules/macos-structure.md`](.ai/rules/macos-structure.md).
+
+## Run the checks
+
+Before every commit and pull request, run the checks CI runs: formatting, clippy with warnings as errors, and the tests.
+
+```bash
+scripts/check
+```
+
+`scripts/check clippy test` runs only the checks you name. CI also builds on Rust 1.96; that check runs only in CI. Some tests serve a page with PHP's built-in server, so they need `php` on your `PATH`. The MySQL session database tests run only when `DAILIES_TEST_MYSQL_URL` names an admin login on a MySQL server, as CI's MySQL 8.4 container does:
+
+```bash
+docker run --detach --name dailies-mysql --env MYSQL_ROOT_PASSWORD=password \
+  --publish 127.0.0.1:33306:3306 mysql:8.4
+DAILIES_TEST_MYSQL_URL=mysql://root:password@127.0.0.1:33306 scripts/check test
+```
+
+For the app, CI also runs:
+
+```bash
+swift test --package-path apps/macos
+scripts/smoke-macos-app                      # runs the app as the host on a temporary DAILIES_HOME
+```
+
+Coding standards are in [CODING_STANDARDS.md](CODING_STANDARDS.md).
+
+## Branches and pull requests
+
+Dailies uses Git Flow ([ADR-0009](docs/adr/0009-git-flow-with-merge-commits.md)). `develop` is the default branch; `main` holds released versions only.
+
+1. Branch from `develop` as `feature/<issue>-<slug>` for a change, or `bugfix/<issue>-<slug>` for a fix to something already on `develop`.
+2. Commit in small, atomic commits with [Conventional Commits](https://www.conventionalcommits.org) messages, such as `feat(macos): show a remove button on a project's card`.
+3. Open the pull request against `develop`. Its title is one conventional-commit line for the whole branch; its body says what changed and why, with `Closes #<issue>`.
+
+Pull requests merge as merge commits, so each commit stays in the history. The maintainer merges them.
+
+## Working with coding agents
+
+Agents are welcome here. Claude Code, Codex and Gemini CLI read their instructions from [`CLAUDE.md`](CLAUDE.md), [`AGENTS.md`](AGENTS.md) and [`GEMINI.md`](GEMINI.md), which all point to [`.ai/rules`](.ai/rules/index.md): the branching, commit, verification and review rules, and the project skills in `.ai/skills`. You are responsible for every line you submit, whoever wrote it.
+
+## License
+
+Dailies is licensed under the [MIT License](LICENSE). By contributing, you agree that your contributions are licensed under it too.
