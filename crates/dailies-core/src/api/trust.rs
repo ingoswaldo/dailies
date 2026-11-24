@@ -1,7 +1,7 @@
 //! Trusting the local certificate authority (EN-6), so browsers accept session URLs.
 
 use super::{ApiError, Core};
-use crate::proxy::ca::trust::{self, Trust};
+use crate::platform::Trust;
 use crate::view_models::{CertificateAuthorityView, TrustOutcome, TrustView};
 
 impl Core {
@@ -9,7 +9,9 @@ impl Core {
     /// macOS in the login keychain, which asks for the user's password; elsewhere it returns
     /// the steps to do by hand.
     pub async fn trust(&self) -> Result<TrustView, ApiError> {
-        let done = trust::trust(self.certificates.authority())
+        let done = self
+            .platform
+            .trust(&self.host_env, self.certificates.authority())
             .await
             .map_err(|error| {
                 ApiError::failed("could not trust the Dailies certificate authority", &error)
@@ -20,7 +22,9 @@ impl Core {
     /// Undoes [`trust`](Self::trust): on macOS, deletes the certificate authority and its
     /// trust from the login keychain, if it is trusted; elsewhere it returns the steps.
     pub async fn untrust(&self) -> Result<TrustView, ApiError> {
-        let done = trust::untrust(self.certificates.authority())
+        let done = self
+            .platform
+            .untrust(&self.host_env, self.certificates.authority())
             .await
             .map_err(|error| {
                 ApiError::failed(
@@ -34,12 +38,17 @@ impl Core {
     /// The certificate authority, and whether the OS trusts it.
     pub async fn certificate_authority(&self) -> Result<CertificateAuthorityView, ApiError> {
         let authority = self.certificates.authority();
-        let trusted = trust::is_trusted_root(authority).await.map_err(|error| {
-            ApiError::failed(
-                "could not check whether macOS trusts the Dailies certificate authority",
-                &error,
-            )
-        })?;
+        let trusted = self
+            .platform
+            .is_trusted_root(&self.host_env, authority)
+            .await
+            .map_err(|error| {
+                ApiError::failed(
+                    "could not check whether the system trusts the Dailies certificate \
+                     authority",
+                    &error,
+                )
+            })?;
         Ok(CertificateAuthorityView {
             certificate: authority.certificate_file().to_owned(),
             trusted,

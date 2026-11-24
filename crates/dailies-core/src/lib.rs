@@ -8,8 +8,6 @@
 mod agent_states;
 pub mod api;
 mod app;
-mod apps;
-mod browser;
 pub mod clean_urls;
 pub mod client;
 mod code_host;
@@ -20,6 +18,7 @@ mod events;
 mod git;
 mod home;
 pub mod host;
+mod platform;
 mod procs;
 mod proxy;
 pub mod relay;

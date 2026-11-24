@@ -11,12 +11,12 @@ use std::str::FromStr;
 use dailies_domain::checkout_path::CheckoutPath;
 use dailies_domain::naming::{NameError, ProjectName, SessionRef};
 use dailies_domain::session::SetupState;
-use dailies_domain::settings::{Editor, EditorSetting, one_of};
+use dailies_domain::settings::one_of;
 use tracing::info;
 
 use crate::api::{ApiError, ErrorKind};
 use crate::app::Core;
-use crate::apps;
+use crate::platform::EditorError;
 use crate::store::SessionEntry;
 use crate::view_models::{EditorOpenedView, KnownAppView};
 
@@ -53,21 +53,18 @@ pub(crate) async fn run(
         None => checkout.clone(),
         Some(path) => inside(&checkout, path).await?,
     };
-    let editor = editor(core).await?;
+    let setting = core.stored_settings().await?.editor;
     // The checkout first, so editors that take a folder and a file show the file in the
     // checkout's window.
     let mut arguments: Vec<&OsStr> = vec![checkout.as_os_str()];
     if opened != checkout {
         arguments.push(opened.as_os_str());
     }
-    apps::open_in(&core.host_env, editor.bundle_id(), &arguments)
+    let editor = core
+        .platform
+        .open_in_editor(&core.host_env, setting, &arguments)
         .await
-        .map_err(|error| {
-            ApiError::failed(
-                format!("could not open {} in {editor}", opened.display()),
-                &error,
-            )
-        })?;
+        .map_err(|error| editor_error(core, &opened, error))?;
     info!(opened = %opened.display(), editor = editor.key(), "opened in the editor");
     Ok(EditorOpenedView {
         editor: KnownAppView::from(editor),
@@ -166,31 +163,34 @@ async fn inside(checkout: &Path, path: &CheckoutPath) -> Result<PathBuf, ApiErro
     Ok(joined)
 }
 
-/// The editor to open in: the chosen one, if installed, or else the first detected one.
-/// Never falls back from a chosen editor to another.
-async fn editor(core: &Core) -> Result<Editor, ApiError> {
-    match core.stored_settings().await?.editor {
-        EditorSetting::Chosen(editor) => {
-            if apps::may_be_installed(&core.host_env, editor.bundle_id()).await {
-                Ok(editor)
-            } else {
-                Err(ApiError::new(
-                    ErrorKind::Failed,
-                    format!(
-                        "{editor} isn't installed: install it, or choose another editor with \
-                         `dailies settings editor`"
-                    ),
-                ))
-            }
-        }
-        EditorSetting::FirstDetected => core.first_detected_editor().await.ok_or_else(|| {
+/// What the user is told when the editor didn't open `opened`.
+fn editor_error(core: &Core, opened: &Path, error: EditorError) -> ApiError {
+    match error {
+        EditorError::NotInstalled(editor) => ApiError::new(
+            ErrorKind::Failed,
+            format!(
+                "{editor} isn't installed: install it, or choose another editor with \
+                 `dailies settings editor`"
+            ),
+        ),
+        EditorError::NoneDetected => {
+            let editors: Vec<&str> = core
+                .platform
+                .editors()
+                .iter()
+                .map(|editor| editor.name())
+                .collect();
             ApiError::new(
                 ErrorKind::Failed,
                 format!(
                     "no editor found: install {}, or choose one with `dailies settings editor`",
-                    one_of(&Editor::ALL.map(Editor::name))
+                    one_of(&editors)
                 ),
             )
-        }),
+        }
+        EditorError::Launch { editor, source } => ApiError::failed(
+            format!("could not open {} in {editor}", opened.display()),
+            &source,
+        ),
     }
 }
