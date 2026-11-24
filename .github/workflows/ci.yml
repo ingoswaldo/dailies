@@ -1,10 +1,13 @@
 name: CI
 
+# Each job runs only when the change touches what it checks (ADR-0015). A pull request run
+# already tests the branch merged into its base, so pushes to develop don't run CI again.
+# Run it by hand (workflow_dispatch) to run every job.
 on:
   pull_request:
   push:
-    # develop: Git Flow merges land there (ADR-0009), so check the merged result too.
-    branches: [main, develop]
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,8 +21,46 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      rust: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.rust == 'true' }}
+      app: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.app == 'true' }}
+    steps:
+      # Pushes compare commits with git, so they need the repository; pull requests ask the API.
+      - uses: actions/checkout@v7
+        if: github.event_name == 'push'
+      - uses: dorny/paths-filter@v4
+        id: filter
+        if: github.event_name != 'workflow_dispatch'
+        with:
+          filters: |
+            rust:
+              - 'crates/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'clippy.toml'
+              - 'scripts/check'
+              - '.github/workflows/ci.yml'
+            # The app links dailies-ffi, which pulls in every crate except dailies-cli.
+            app:
+              - 'crates/!(dailies-cli)/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'apps/macos/**'
+              - 'scripts/build-apple'
+              - 'scripts/smoke-macos-app'
+              - '.github/workflows/ci.yml'
+
   check:
     name: Check (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -59,7 +100,9 @@ jobs:
           done
           echo "DAILIES_TEST_MYSQL_URL=mysql://root:password@127.0.0.1:33306" >> "$GITHUB_ENV"
       # scripts/check holds the commands, so CI and local runs can't drift apart.
+      # Formatting is the same on every OS, so only the cheaper Linux runner checks it.
       - name: Format
+        if: runner.os == 'Linux'
         run: scripts/check fmt
       - name: Clippy
         run: scripts/check clippy
@@ -68,6 +111,8 @@ jobs:
 
   macos-app:
     name: macOS app
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -89,6 +134,8 @@ jobs:
 
   msrv:
     name: MSRV
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
