@@ -286,7 +286,7 @@ The host's platform is the system it was built for: **macOS** or **Linux**. Ever
 
 **Known apps keep one identity.** Browsers and editors are stored and named by their keys (`chrome`, `vscode`…) on every system, so settings mean the same everywhere. Each platform maps a key to its own way of finding and launching the app, and lists only the known apps that exist on it (Safari only on macOS).
 
-**Rules:** the platform layer is plain functions over the host environment and the programs it starts; it holds no state. Today the macOS operations live in `apps`, `browser` and `proxy/ca/trust`; the Linux milestone gathers them under `platform/`.
+**Rules:** the platform layer is plain functions over the host environment and the programs it starts; it holds no state. Until the Linux milestone, `platform/linux` keeps the behaviour from before it: the steps to trust the certificate authority by hand, known apps asked for as on macOS (so none is found), and `$BROWSER` or `xdg-open`.
 
 ### 4.11 `dailies-ffi` — UniFFI wrapper
 
@@ -487,8 +487,8 @@ Not needed for M0: `agents`, `herd`, `ffi`.
 | EN-3 | `db/service`, `domain/database`, `db/mysql`, `db/sqlite`, `db/postgres` |
 | EN-4 | `env/dotenv`, `domain/env_file`, `domain/environment`, `domain/config/placeholders` |
 | EN-5 | `procs/source`, `procs/process`, `procs/ports`, `store/ports` |
-| EN-6 | `proxy/server`, `proxy/redirect`, `proxy/routes`, `proxy/ca`, `proxy/resolver`, `domain/session_url`, `core/api/trust`, `core/platform` (until M1.2: `proxy/ca/trust`) |
-| EN-7, EN-14 | `core/api/launch`, `core/api/settings`, `core/workflows/open_in_browser`, `core/platform` (until M1.2: `core/apps`, `core/browser`), `domain/settings`, `store/settings` |
+| EN-6 | `proxy/server`, `proxy/redirect`, `proxy/routes`, `proxy/ca`, `proxy/resolver`, `domain/session_url`, `core/api/trust`, `core/platform` |
+| EN-7, EN-14 | `core/api/launch`, `core/api/settings`, `core/workflows/open_in_browser`, `core/platform`, `domain/settings`, `store/settings` |
 | EN-8 | `core/workflows/hooks` (M0; `env/hooks` once promoted) |
 | EN-9 | `procs/group`, `procs/logs`, `core/api/environments` |
 | EN-10 | `db/redis` |
@@ -499,7 +499,7 @@ Not needed for M0: `agents`, `herd`, `ffi`.
 | EN-16 | `db/service` |
 | RV-1 | `git/diff` |
 | RV-2 | `git/stage`, `git/commit` |
-| RV-3 | `core/api/launch`, `core/api/settings`, `core/workflows/open_in_editor`, `core/platform` (until M1.2: `core/apps`), `domain/settings`, `store/settings` |
+| RV-3 | `core/api/launch`, `core/api/settings`, `core/workflows/open_in_editor`, `core/platform`, `domain/settings`, `store/settings` |
 | RV-4 | `core/workflows/review_comments` |
 | RV-5 | `git/github` |
 | RV-6 | `core/workflows/keep`, `git/merge`, `domain/policies/keep` |

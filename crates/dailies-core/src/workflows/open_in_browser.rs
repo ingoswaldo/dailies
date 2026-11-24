@@ -11,7 +11,7 @@ use dailies_domain::session_url::SessionHost;
 
 use crate::api::{ApiError, ErrorKind};
 use crate::app::Core;
-use crate::browser::{self, BrowserError};
+use crate::platform::BrowserError;
 use crate::store::{ProjectRow, SessionEntry, SessionRecord};
 use crate::view_models::BrowserOpenedView;
 
@@ -95,7 +95,8 @@ fn main_checkout_url(project: &ProjectRow) -> Result<String, String> {
 /// Opens `url` in the browser the browser setting names.
 async fn open(core: &Core, url: String) -> Result<BrowserOpenedView, ApiError> {
     let browser = core.stored_settings().await?.browser;
-    browser::open(&core.host_env, browser, &url)
+    core.platform
+        .open_url(&core.host_env, browser, &url)
         .await
         .map_err(|error| match error {
             BrowserError::NotInstalled(browser) => ApiError::new(

@@ -1,4 +1,4 @@
-//! Settings: choices that apply to all of the user's projects, kept by Dailies on this Mac:
+//! Settings: choices that apply to all of the user's projects, kept by Dailies on this computer:
 //! the browser session URLs open in (EN-7), the editor checkouts and files open in (RV-3),
 //! each one of the known apps below or its default, and the session URL port and clean URLs
 //! (EN-6).
@@ -7,7 +7,8 @@ use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
-/// A browser Dailies knows, opened by its macOS bundle identifier.
+/// A browser Dailies knows, by its key on every system. Each platform finds and opens it its
+/// own way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Browser {
     Chrome,
@@ -52,24 +53,14 @@ impl Browser {
         }
     }
 
-    pub fn bundle_id(self) -> &'static str {
-        match self {
-            Self::Chrome => "com.google.Chrome",
-            Self::Firefox => "org.mozilla.firefox",
-            Self::Safari => "com.apple.Safari",
-            Self::Arc => "company.thebrowser.Browser",
-            Self::Brave => "com.brave.Browser",
-            Self::Edge => "com.microsoft.edgemac",
-        }
-    }
-
     /// Safari doesn't resolve `*.localhost` until the clean URLs setup (EN-6) is done.
     pub fn needs_clean_urls(self) -> bool {
         self == Self::Safari
     }
 }
 
-/// An editor Dailies knows, opened by its macOS bundle identifier.
+/// An editor Dailies knows, by its key on every system. Each platform finds and opens it its
+/// own way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Editor {
     VsCode,
@@ -107,16 +98,6 @@ impl Editor {
             Self::PhpStorm => "PhpStorm",
             Self::Zed => "Zed",
             Self::Sublime => "Sublime Text",
-        }
-    }
-
-    pub fn bundle_id(self) -> &'static str {
-        match self {
-            Self::VsCode => "com.microsoft.VSCode",
-            Self::Cursor => "com.todesktop.230313mzl4w4u92",
-            Self::PhpStorm => "com.jetbrains.PhpStorm",
-            Self::Zed => "dev.zed.Zed",
-            Self::Sublime => "com.sublimetext.4",
         }
     }
 

@@ -20,7 +20,7 @@ use super::{CaError, create_private_dir, write_private, write_whole};
 
 /// The CA's name. Each certificate it signs names it as the issuer, rebuilt from here
 /// rather than read back from `ca.crt`, so changing it would orphan every existing CA.
-pub(super) const COMMON_NAME: &str = "Dailies Development CA";
+pub(crate) const COMMON_NAME: &str = "Dailies Development CA";
 const ORGANIZATION: &str = "Dailies";
 
 /// How long a new CA stays valid.

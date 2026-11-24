@@ -17,6 +17,7 @@ use crate::api::{ApiError, ErrorKind};
 use crate::clean_urls::CleanUrls;
 use crate::events::EventBus;
 use crate::host::env::HostEnv;
+use crate::platform::Platform;
 use crate::procs::ProcessGroup;
 use crate::proxy::Routes;
 use crate::proxy::ca::Certificates;
@@ -40,6 +41,9 @@ pub struct Core {
     pub(crate) control_addr: SocketAddr,
     /// The variables every program the core starts runs with.
     pub(crate) host_env: HostEnv,
+    /// The system the host runs on, picked as the host starts: it trusts the certificate
+    /// authority, detects and opens apps.
+    pub(crate) platform: Platform,
     /// Where actors publish what happens, for [`subscribe`](Self::subscribe).
     pub(crate) events: EventBus,
     /// Held by every operation that creates or removes things, one at a time, so two of
@@ -93,6 +97,7 @@ impl Core {
             clean_urls,
             control_addr,
             host_env,
+            platform: Platform::this_build(),
             agent_states: AgentStates::new(events.clone()),
             events,
             workflows: tokio::sync::Mutex::new(()),
