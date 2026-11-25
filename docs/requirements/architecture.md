@@ -312,7 +312,7 @@ Built first (M0). Exercises the core headlessly for testing, scripting, and use 
 
 ### 4.13 `apps/linux` — the Linux app (M1.2)
 
-A GTK4 and libadwaita app with VTE terminals, through gtk-rs, and the host on Linux ([ADR-0016](../adr/0016-on-linux-the-gtk-app-is-the-host.md)). Being Rust, it calls `dailies-core`'s public API directly, without UniFFI, and only receives view models. Its two crates are members of the Cargo workspace, so they share `Cargo.lock` with the core; `scripts/check` leaves them out on macOS, and the Ubuntu CI job builds, lints and tests them.
+A GTK4 and libadwaita app with VTE terminals, through gtk-rs, and the host on Linux ([ADR-0016](../adr/0016-on-linux-the-gtk-app-is-the-host.md)). Being Rust, it calls `dailies-core`'s public API directly, without UniFFI, and only receives view models. Its two crates are members of the Cargo workspace, so they share `Cargo.lock` with the core; a plain `cargo build` and `scripts/check`'s workspace checks leave them out, so a Mac needs no GTK, and `scripts/check linux` and the Ubuntu CI job build, lint and test them.
 
 It mirrors the macOS app's layers ([ADR-0012](../adr/0012-macos-app-as-one-package-with-layered-modules.md)) as two crates, and writes the GTK side the way GNOME Rust apps do ([ADR-0017](../adr/0017-linux-app-as-a-model-crate-and-a-gtk-crate.md)). Where code goes: `.ai/rules/linux-structure.md`.
 
@@ -337,7 +337,7 @@ apps/linux/
 - The floor is Ubuntu 24.04: GTK 4.14, libadwaita 1.5, VTE 0.76, blueprint-compiler 0.12.
 - Agent terminals and session shells are VTE widgets fed by the core's terminal API (attach, write, resize), the way the macOS app feeds SwiftTerm. The widget never starts a process: the core owns the PTY.
 - Look: libadwaita's structure and controls (header bar, split view with a sidebar, dialogs, toasts) with Dailies' colour tokens (`design/color.tokens.json`); light and dark follow the system. The screens hold the same information and actions as the macOS ones, not their styling.
-- One main window, in a single-instance GTK application: starting the app again presents the existing window, and the host lock still guarantees one host. Closing the window asks first, with the core's account of what quitting stops, then stops the host.
+- One main window, in a single-instance GTK application: starting the app again presents the existing window, and only the first instance becomes the host, as it starts up. Without a D-Bus session bus GLib can't make the app single-instance, so a second instance opens a window of its own, finds the host lock held and shows that another host is running: the host lock still guarantees one host. Closing the window (or Ctrl+Q) asks first, with the core's account of what quitting stops, then stops the host; SIGTERM and SIGINT quit without asking, as on macOS.
 - Started from the desktop rather than a terminal, the host reads the login shell's variables, as the macOS app does when opened from Finder.
 - An install script (`scripts/install-linux`) builds the release binaries and installs the app and the `dailies` CLI in the user's local `bin` directory, a `.desktop` entry and the icon in the user's hicolor theme, without `sudo`.
 
