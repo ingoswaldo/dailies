@@ -250,7 +250,7 @@ dailies-core/src/
 │   └── open_in_editor      # a checkout, or a file in it, in the editor  RV-3
 ├── platform/       ƒ       # what differs between the systems the user works on  EN-6 EN-7 RV-3 ADR-0016
 │   ├── macos               # security, LaunchServices (osascript), open -b
-│   └── linux               # certutil (NSS), XDG applications directories, $BROWSER / xdg-open
+│   └── linux               # certutil (NSS), XDG applications directories, gio launch, $BROWSER / xdg-open
 ├── api/                    # public surface, one module per UI area
 │   ├── projects                                                         PR-*
 │   ├── agents                                                           AG-*
@@ -280,13 +280,13 @@ The host's platform is the system it was built for: **macOS** or **Linux**. Ever
 | Operation | macOS | Linux |
 |---|---|---|
 | **Trust** the certificate authority, and remove it | A trusted root in the login keychain through `security` (a password prompt) | Added to the user's NSS databases (the shared one Chrome and Chromium use, and each Firefox profile's) with `certutil`, without `sudo`; prints the command for the system store, and names the package when `certutil` is missing |
-| **Detect** which known browsers and editors are installed | LaunchServices, by bundle identifier | The XDG applications directories, by desktop-file ID |
-| **Open a URL** in the browser setting | The chosen app (`open -b`), or `$BROWSER`, or `open` | The chosen app, or `$BROWSER`, or `xdg-open` |
-| **Open in the editor** a checkout or a file | The chosen or first detected app (`open -b`) | The chosen or first detected app |
+| **Detect** which known browsers and editors are installed | LaunchServices, by bundle identifier | The XDG applications directories (the user's data directory, then each in `XDG_DATA_DIRS`), by desktop-file ID; a `Hidden=true` desktop file takes the app away |
+| **Open a URL** in the browser setting | The chosen app (`open -b`), or `$BROWSER`, or `open` | The chosen app's desktop file (`gio launch`), or `$BROWSER`, or `xdg-open` |
+| **Open in the editor** a checkout or a file | The chosen or first detected app (`open -b`) | The chosen or first detected app's desktop file (`gio launch`) |
 
 **Known apps keep one identity.** Browsers and editors are stored and named by their keys (`chrome`, `vscode`…) on every system, so settings mean the same everywhere. Each platform maps a key to its own way of finding and launching the app, and lists only the known apps that exist on it (Safari only on macOS).
 
-**Rules:** the platform layer is plain functions over the host environment and the programs it starts; it holds no state. Until the Linux milestone, `platform/linux` keeps the behaviour from before it where it isn't done yet: known apps asked for as on macOS (so none is found), and `$BROWSER` or `xdg-open`. Trust is done.
+**Rules:** the platform layer is plain functions over the host environment and the programs it starts; it holds no state. Detection is asked every time, never cached, so an app installed or removed since shows up. A chosen app that isn't detected is an error, never a fall back to another app.
 
 ### 4.11 `dailies-ffi` — UniFFI wrapper
 
