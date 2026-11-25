@@ -19,6 +19,15 @@ public enum Logo {
         return mark
     }()
 
+    /// The mark for the menu bar: a template at menu-bar size, so macOS colours it for the
+    /// bar's appearance like any other menu-bar item.
+    public static let menuBarIcon: NSImage = {
+        let icon = mark.copy() as! NSImage
+        icon.size = NSSize(width: 18, height: 18)
+        icon.isTemplate = true
+        return icon
+    }()
+
     private static func resource(named name: String, extension type: String) -> NSImage {
         guard let url = Bundle.module.url(forResource: name, withExtension: type),
               let image = NSImage(contentsOf: url)
