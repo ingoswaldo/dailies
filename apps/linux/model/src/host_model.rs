@@ -1,0 +1,469 @@
+//! [`HostModel`]: the host this app runs, and what the window shows of it. Widgets bind to
+//! its properties; the core's events reach it on the main loop.
+
+use std::future::Future;
+use std::rc::Rc;
+use std::time::Duration;
+
+use dailies_core::view_models::{EventView, OverviewView, SessionRowView, SessionView};
+use gio::prelude::*;
+use glib::subclass::prelude::*;
+use tracing::{debug, info, warn};
+
+use crate::core::{CoreApi, CoreError, HostStart, StartError};
+use crate::quit::QuitConfirmation;
+use crate::sidebar;
+
+/// How long a refresh waits for more events, so a burst of them (a restore, a crash loop)
+/// reads the core once.
+const COALESCING: Duration = Duration::from_millis(150);
+
+/// Where the host is.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, glib::Enum)]
+#[enum_type(name = "DailiesHostState")]
+pub enum HostState {
+    /// Until the host has started and the core was read once.
+    #[default]
+    Starting,
+    Running,
+    /// Another host holds the host lock, such as `dailies serve`; the model's problem says
+    /// so.
+    AnotherHostRunning,
+    /// The host couldn't start, or the core couldn't be read; the model's problem says why.
+    Failed,
+}
+
+/// Where quitting is: closing the window asks first (ADR-0016), then stops the host.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, glib::Enum)]
+#[enum_type(name = "DailiesQuitState")]
+pub enum QuitState {
+    #[default]
+    NotAsked,
+    /// The quit confirmation is up, so another quit doesn't ask a second time.
+    Asking,
+    /// The host is stopping its sessions' processes and agents.
+    Stopping,
+    /// The host has stopped: the app can quit.
+    Stopped,
+}
+
+/// What a quit did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuitOutcome {
+    /// The host stopped: the app can quit.
+    Stopped,
+    /// The user chose to keep Dailies running.
+    Cancelled,
+    /// Another quit is asking or stopping, or the host is still starting and the quit
+    /// waits for it ([`HostModel::take_quit_while_starting`]).
+    Pending,
+}
+
+/// A quit that came while the host was starting, to make once it has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuitWhileStarting {
+    Ask,
+    WithoutAsking,
+}
+
+/// What the window shows: the sidebar and Home from the overview, a session's screen from
+/// its session.
+#[derive(Debug, Clone, PartialEq, Eq, glib::Boxed)]
+#[boxed_type(name = "DailiesSnapshot", nullable)]
+pub struct Snapshot {
+    pub overview: OverviewView,
+    pub sessions: Vec<SessionView>,
+}
+
+impl Snapshot {
+    /// The session `reference` (`<project>/<slug>`) names, if it exists.
+    pub fn session(&self, reference: &str) -> Option<&SessionView> {
+        self.sessions
+            .iter()
+            .find(|session| session.reference() == reference)
+    }
+
+    /// The overview's row of the session `reference` names: its name and row state, as the
+    /// core words them.
+    pub fn row(&self, reference: &str) -> Option<&SessionRowView> {
+        self.overview
+            .projects
+            .iter()
+            .flat_map(|project| &project.sessions)
+            .find(|row| row.session == reference)
+    }
+}
+
+/// What the window shows: Home, or one session's screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Selection {
+    Home,
+    /// The session `<project>/<slug>` names.
+    Session(String),
+}
+
+mod imp {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    use glib::prelude::*;
+    use glib::subclass::prelude::*;
+
+    use super::{HostState, QuitState, QuitWhileStarting, Snapshot};
+    use crate::core::CoreApi;
+    use crate::sidebar::SidebarItem;
+
+    #[derive(glib::Properties)]
+    #[properties(wrapper_type = super::HostModel)]
+    pub struct HostModel {
+        #[property(get, builder(HostState::default()))]
+        pub(super) state: Cell<HostState>,
+        /// Why the host isn't running, while its state is another host running or failed.
+        #[property(get, nullable)]
+        pub(super) problem: RefCell<Option<String>>,
+        /// The session the window shows, as `<project>/<slug>`; `None` for Home. Stays on
+        /// its session through refreshes, and goes back to Home once the session is gone.
+        #[property(get, set, nullable)]
+        pub(super) selected_session: RefCell<Option<String>>,
+        /// The sidebar's rows, of [`SidebarItem`]s.
+        #[property(get)]
+        pub(super) sidebar: gio::ListStore,
+        /// What the core said last; `None` until it was read.
+        #[property(get, nullable)]
+        pub(super) snapshot: RefCell<Option<Snapshot>>,
+        #[property(get, builder(QuitState::default()))]
+        pub(super) quit_state: Cell<QuitState>,
+        pub(super) quit_while_starting: Cell<Option<QuitWhileStarting>>,
+        pub(super) core: RefCell<Option<Rc<dyn CoreApi>>>,
+        /// The loop reading the core's events.
+        pub(super) events: RefCell<Option<glib::JoinHandle<()>>>,
+        pub(super) is_refreshing: Cell<bool>,
+        /// Asked to refresh while it was: read the core once more.
+        pub(super) refresh_again: Cell<bool>,
+        /// A refresh is waiting out the coalescing time.
+        pub(super) refresh_scheduled: Cell<bool>,
+    }
+
+    impl std::fmt::Debug for HostModel {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("HostModel")
+                .field("state", &self.state.get())
+                .field("problem", &self.problem.borrow())
+                .field("selected_session", &self.selected_session.borrow())
+                .field("snapshot", &self.snapshot.borrow())
+                .field("quit_state", &self.quit_state.get())
+                .field("has_core", &self.core.borrow().is_some())
+                .finish_non_exhaustive()
+        }
+    }
+
+    impl Default for HostModel {
+        fn default() -> Self {
+            Self {
+                state: Cell::default(),
+                problem: RefCell::default(),
+                selected_session: RefCell::default(),
+                sidebar: gio::ListStore::new::<SidebarItem>(),
+                snapshot: RefCell::default(),
+                quit_state: Cell::default(),
+                quit_while_starting: Cell::default(),
+                core: RefCell::default(),
+                events: RefCell::default(),
+                is_refreshing: Cell::default(),
+                refresh_again: Cell::default(),
+                refresh_scheduled: Cell::default(),
+            }
+        }
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for HostModel {
+        const NAME: &'static str = "DailiesHostModel";
+        type Type = super::HostModel;
+    }
+
+    #[glib::derived_properties]
+    impl ObjectImpl for HostModel {
+        fn dispose(&self) {
+            if let Some(events) = self.events.take() {
+                events.abort();
+            }
+        }
+    }
+}
+
+glib::wrapper! {
+    /// The host this app runs, and the projects and sessions it reports.
+    pub struct HostModel(ObjectSubclass<imp::HostModel>);
+}
+
+impl Default for HostModel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl HostModel {
+    pub fn new() -> Self {
+        glib::Object::new()
+    }
+
+    /// Becomes the host. The core restores the sessions that were running in the
+    /// background; their statuses change as it does, and as the host's events come in.
+    pub async fn start(&self, start: HostStart) {
+        match start.run().await {
+            Ok(core) => {
+                if let Err(error) = self.run(Rc::new(core)).await {
+                    self.stop_with(HostState::Failed, error.to_string());
+                }
+            }
+            Err(StartError::AnotherHostRunning(problem)) => {
+                self.stop_with(HostState::AnotherHostRunning, problem);
+            }
+            Err(StartError::Failed(problem)) => self.stop_with(HostState::Failed, problem),
+        }
+    }
+
+    /// Listens to `core`'s events, reads it and shows what it has. Tests call it with a
+    /// fake core, as [`start`](Self::start) does with the host's.
+    pub async fn run(&self, core: Rc<dyn CoreApi>) -> Result<(), CoreError> {
+        let events = core.subscribe();
+        self.imp().core.replace(Some(Rc::clone(&core)));
+        self.listen(events);
+        let snapshot = read(core.as_ref()).await?;
+        info!(
+            sessions = snapshot.sessions.len(),
+            "the host lists its sessions"
+        );
+        self.show(snapshot);
+        self.set_state(HostState::Running);
+        Ok(())
+    }
+
+    /// Until [`start`](Self::start) has started the host or failed to.
+    pub fn is_starting(&self) -> bool {
+        self.state() == HostState::Starting
+    }
+
+    /// What the window shows.
+    pub fn selection(&self) -> Selection {
+        self.selected_session()
+            .map_or(Selection::Home, Selection::Session)
+    }
+
+    /// Shows `selection`, as selecting a sidebar row does.
+    pub fn select(&self, selection: &Selection) {
+        let session = match selection {
+            Selection::Home => None,
+            Selection::Session(reference) => Some(reference.as_str()),
+        };
+        if self.selected_session().as_deref() != session {
+            self.set_selected_session(session);
+        }
+    }
+
+    /// Reads the core again after an event, once a burst of them is over. A changes event
+    /// changes only a session's Changes tab, not what the sidebar shows.
+    pub fn handle(&self, event: &EventView) {
+        debug!(?event, "a host event");
+        if matches!(event, EventView::ChangesUpdated { .. }) {
+            return;
+        }
+        self.schedule_refresh();
+    }
+
+    /// Refreshes once the coalescing time has passed without another call starting one.
+    pub fn schedule_refresh(&self) {
+        if self.imp().refresh_scheduled.replace(true) {
+            return;
+        }
+        let model = self.downgrade();
+        glib::spawn_future_local(async move {
+            glib::timeout_future(COALESCING).await;
+            let Some(model) = model.upgrade() else { return };
+            model.imp().refresh_scheduled.set(false);
+            model.refresh().await;
+        });
+    }
+
+    /// Reads the core and shows what it has, while the host runs. Asked again while it
+    /// reads, it reads once more when done.
+    pub async fn refresh(&self) {
+        let imp = self.imp();
+        let core = imp.core.borrow().clone();
+        let Some(core) = core else { return };
+        if self.state() != HostState::Running {
+            return;
+        }
+        if imp.is_refreshing.replace(true) {
+            imp.refresh_again.set(true);
+            return;
+        }
+        loop {
+            imp.refresh_again.set(false);
+            match read(core.as_ref()).await {
+                Ok(snapshot) if self.state() == HostState::Running => self.show(snapshot),
+                Ok(_) => break,
+                Err(error) => warn!(%error, "could not read the overview"),
+            }
+            if !imp.refresh_again.get() {
+                break;
+            }
+        }
+        imp.is_refreshing.set(false);
+    }
+
+    /// What closing the window asks before it stops the host; `None` when nothing runs,
+    /// or there is no host to stop, so it needn't ask.
+    pub async fn quit_confirmation(&self) -> Option<QuitConfirmation> {
+        let core = self.imp().core.borrow().clone()?;
+        match core.quit_stops().await {
+            Ok(stops) => QuitConfirmation::of(&stops),
+            Err(error) => {
+                warn!(%error, "could not read what quitting stops");
+                Some(QuitConfirmation::unknown(&error))
+            }
+        }
+    }
+
+    /// Quits as closing the window does: asks with `ask` whether to stop what the core says
+    /// quitting stops, then stops the host. Doesn't ask when nothing runs, nor a second
+    /// time while the confirmation is up; while the host starts, the quit waits for it.
+    pub async fn quit<F, Answer>(&self, ask: F) -> QuitOutcome
+    where
+        F: FnOnce(QuitConfirmation) -> Answer,
+        Answer: Future<Output = bool>,
+    {
+        match self.quit_state() {
+            QuitState::NotAsked => {}
+            QuitState::Asking | QuitState::Stopping => return QuitOutcome::Pending,
+            QuitState::Stopped => return QuitOutcome::Stopped,
+        }
+        let imp = self.imp();
+        if self.is_starting() {
+            if imp.quit_while_starting.get().is_none() {
+                imp.quit_while_starting.set(Some(QuitWhileStarting::Ask));
+            }
+            return QuitOutcome::Pending;
+        }
+        self.set_quit_state(QuitState::Asking);
+        if let Some(confirmation) = self.quit_confirmation().await {
+            let is_confirmed = ask(confirmation).await;
+            // A quit without asking may have started meanwhile.
+            if self.quit_state() != QuitState::Asking {
+                return QuitOutcome::Pending;
+            }
+            if !is_confirmed {
+                self.set_quit_state(QuitState::NotAsked);
+                return QuitOutcome::Cancelled;
+            }
+        }
+        self.stop().await
+    }
+
+    /// Stops the host without asking, as a signal does, even while the confirmation is up;
+    /// while the host starts, the quit waits for it.
+    pub async fn quit_without_asking(&self) -> QuitOutcome {
+        if self.is_starting() {
+            self.imp()
+                .quit_while_starting
+                .set(Some(QuitWhileStarting::WithoutAsking));
+            return QuitOutcome::Pending;
+        }
+        match self.quit_state() {
+            QuitState::NotAsked | QuitState::Asking => self.stop().await,
+            QuitState::Stopping => QuitOutcome::Pending,
+            QuitState::Stopped => QuitOutcome::Stopped,
+        }
+    }
+
+    /// The quit that came while the host was starting, once: for the app to make now.
+    pub fn take_quit_while_starting(&self) -> Option<QuitWhileStarting> {
+        self.imp().quit_while_starting.take()
+    }
+
+    async fn stop(&self) -> QuitOutcome {
+        self.set_quit_state(QuitState::Stopping);
+        self.shutdown().await;
+        self.set_quit_state(QuitState::Stopped);
+        QuitOutcome::Stopped
+    }
+
+    fn set_quit_state(&self, state: QuitState) {
+        if self.imp().quit_state.replace(state) != state {
+            self.notify_quit_state();
+        }
+    }
+
+    /// Stops listening, then stops every session's processes and agents and the host,
+    /// which releases the host lock. Calling it again does nothing.
+    pub async fn shutdown(&self) {
+        let imp = self.imp();
+        if let Some(events) = imp.events.take() {
+            events.abort();
+        }
+        let core = imp.core.take();
+        if let Some(core) = core {
+            core.shutdown().await;
+        }
+    }
+
+    /// Reads `events` on the main loop for as long as the host sends them.
+    fn listen(&self, events: async_channel::Receiver<EventView>) {
+        let model = self.downgrade();
+        let task = glib::spawn_future_local(async move {
+            while let Ok(event) = events.recv().await {
+                let Some(model) = model.upgrade() else { break };
+                model.handle(&event);
+            }
+        });
+        if let Some(previous) = self.imp().events.replace(Some(task)) {
+            previous.abort();
+        }
+    }
+
+    /// Shows `snapshot`: the sidebar lists it, and a selected session it no longer has goes
+    /// back to Home.
+    fn show(&self, snapshot: Snapshot) {
+        let imp = self.imp();
+        let items = sidebar::items(&snapshot.overview);
+        // Only a session that is gone: one just created may be newer than this read.
+        let is_gone = |reference: &str, previous: Option<&Snapshot>| {
+            snapshot.session(reference).is_none()
+                && previous.is_some_and(|previous| previous.session(reference).is_some())
+        };
+        let selection_is_gone = match self.selection() {
+            Selection::Home => false,
+            Selection::Session(reference) => is_gone(&reference, imp.snapshot.borrow().as_ref()),
+        };
+        imp.snapshot.replace(Some(snapshot));
+        if selection_is_gone {
+            self.select(&Selection::Home);
+        }
+        imp.sidebar.splice(0, imp.sidebar.n_items(), &items);
+        self.notify_snapshot();
+    }
+
+    fn set_state(&self, state: HostState) {
+        if self.imp().state.replace(state) != state {
+            self.notify_state();
+        }
+    }
+
+    fn stop_with(&self, state: HostState, problem: String) {
+        warn!(%problem, "the Dailies host isn't running");
+        self.imp().problem.replace(Some(problem));
+        self.notify_problem();
+        self.set_state(state);
+    }
+}
+
+/// Reads what the window shows from `core`, both calls at once.
+async fn read(core: &dyn CoreApi) -> Result<Snapshot, CoreError> {
+    let overview = core.overview();
+    let sessions = core.sessions();
+    Ok(Snapshot {
+        overview: overview.await?,
+        sessions: sessions.await?,
+    })
+}

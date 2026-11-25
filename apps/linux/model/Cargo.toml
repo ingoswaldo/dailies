@@ -1,0 +1,20 @@
+[package]
+name = "dailies-linux-model"
+description = "The Linux app's state without GTK: the snapshot, the selection, the quit confirmation (ADR-0017)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-channel.workspace = true
+dailies-core.workspace = true
+gio.workspace = true
+glib.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true
