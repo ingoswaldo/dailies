@@ -1,0 +1,29 @@
+using Gtk 4.0;
+
+// One row of the sidebar: a project's header, its main checkout, a session, or Home.
+template $DailiesSidebarRow: Gtk.ListBoxRow {
+  child: Gtk.Box {
+    orientation: vertical;
+    spacing: 2;
+    margin-top: 6;
+    margin-bottom: 6;
+    margin-start: 6;
+    margin-end: 6;
+
+    Gtk.Label title {
+      xalign: 0;
+      ellipsize: end;
+    }
+
+    Gtk.Label subtitle {
+      xalign: 0;
+      ellipsize: end;
+      visible: false;
+
+      styles [
+        "caption",
+        "dim-label",
+      ]
+    }
+  };
+}

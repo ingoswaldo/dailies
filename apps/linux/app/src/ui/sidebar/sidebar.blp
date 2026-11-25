@@ -1,0 +1,88 @@
+using Gtk 4.0;
+
+// The sidebar: Home, then each project with its main checkout and sessions, and Add
+// project and Settings at the bottom.
+template $DailiesSidebar: Gtk.Box {
+  orientation: vertical;
+
+  Gtk.ScrolledWindow {
+    vexpand: true;
+    hscrollbar-policy: never;
+
+    child: Gtk.ListBox rows {
+      selection-mode: single;
+
+      accessibility {
+        label: "Projects and sessions";
+      }
+
+      styles [
+        "navigation-sidebar",
+      ]
+    };
+  }
+
+  Gtk.Separator {}
+
+  Gtk.ListBox footer {
+    selection-mode: none;
+
+    accessibility {
+      label: "Add project and Settings";
+    }
+
+    styles [
+      "navigation-sidebar",
+    ]
+
+    Gtk.ListBoxRow {
+      action-name: "win.add-project";
+
+      accessibility {
+        label: "Add project";
+      }
+
+      child: Gtk.Box {
+        spacing: 12;
+        margin-top: 6;
+        margin-bottom: 6;
+        margin-start: 6;
+        margin-end: 6;
+
+        Gtk.Image {
+          icon-name: "list-add-symbolic";
+        }
+
+        Gtk.Label {
+          label: "Add project";
+          xalign: 0;
+        }
+      };
+    }
+
+    Gtk.ListBoxRow {
+      action-name: "win.settings";
+
+      accessibility {
+        label: "Settings";
+      }
+
+      child: Gtk.Box {
+        spacing: 12;
+        margin-top: 6;
+        margin-bottom: 6;
+        margin-start: 6;
+        margin-end: 6;
+
+        Gtk.Image {
+          icon-name: "emblem-system-symbolic";
+        }
+
+        Gtk.Label {
+          label: "Settings";
+          xalign: 0;
+        }
+      };
+    }
+  }
+}

@@ -10,7 +10,7 @@ Thanks for helping. Dailies is maintained by one person, so small, focused chang
 
 ## Build from source
 
-You need Rust 1.96 or later ([rustup](https://rustup.rs)). The macOS app also needs macOS 14 or later and Xcode with its command-line tools.
+You need Rust 1.96 or later ([rustup](https://rustup.rs)). The macOS app also needs macOS 14 or later and Xcode with its command-line tools. The Linux app needs GTK 4.14, libadwaita 1.5 and blueprint-compiler 0.12 or later; on Ubuntu 24.04, `sudo apt install libgtk-4-dev libadwaita-1-dev libvte-2.91-gtk4-dev blueprint-compiler`.
 
 ```bash
 git clone https://github.com/ingoswaldo/dailies.git
@@ -18,9 +18,10 @@ cd dailies
 cargo build                                  # the core and the dailies CLI
 scripts/build-apple --debug                  # the core as an XCFramework, for the app
 swift build --package-path apps/macos        # the macOS app
+cargo run -p dailies-linux                   # the Linux app, on Linux
 ```
 
-All logic lives in the Rust core (`crates/`); the app (`apps/macos`) only renders what the core returns and forwards actions. Where Swift code goes: [`.ai/rules/macos-structure.md`](.ai/rules/macos-structure.md).
+All logic lives in the Rust core (`crates/`); the apps (`apps/macos`, `apps/linux`) only render what the core returns and forward actions. Where Swift code goes: [`.ai/rules/macos-structure.md`](.ai/rules/macos-structure.md); where the Linux app's code goes: [`.ai/rules/linux-structure.md`](.ai/rules/linux-structure.md).
 
 ## Run the checks
 
@@ -30,7 +31,7 @@ Before every commit and pull request, run the checks CI runs: formatting, clippy
 scripts/check
 ```
 
-`scripts/check clippy test` runs only the checks you name. CI also builds on Rust 1.96; that check runs only in CI. Some tests serve a page with PHP's built-in server, so they need `php` on your `PATH`. The MySQL session database tests run only when `DAILIES_TEST_MYSQL_URL` names an admin login on a MySQL server, as CI's MySQL 8.4 container does:
+`scripts/check clippy test` runs only the checks you name. The Linux app's crates need GTK, so `clippy` and `test` leave them out and `scripts/check linux` lints and tests them; on Linux, `scripts/check` runs it too. CI also builds on Rust 1.96; that check runs only in CI. Some tests serve a page with PHP's built-in server, so they need `php` on your `PATH`. The MySQL session database tests run only when `DAILIES_TEST_MYSQL_URL` names an admin login on a MySQL server, as CI's MySQL 8.4 container does:
 
 ```bash
 docker run --detach --name dailies-mysql --env MYSQL_ROOT_PASSWORD=password \
@@ -38,11 +39,12 @@ docker run --detach --name dailies-mysql --env MYSQL_ROOT_PASSWORD=password \
 DAILIES_TEST_MYSQL_URL=mysql://root:password@127.0.0.1:33306 scripts/check test
 ```
 
-For the app, CI also runs:
+For the apps, CI also runs:
 
 ```bash
 swift test --package-path apps/macos
 scripts/smoke-macos-app                      # runs the app as the host on a temporary DAILIES_HOME
+dbus-run-session -- xvfb-run -a scripts/smoke-linux-app   # the same for the Linux app, on Ubuntu
 ```
 
 CI runs only the jobs a change can affect: Rust changes run the checks above, app changes run the app jobs, and docs-only changes run nothing ([ADR-0015](docs/adr/0015-ci-runs-only-the-jobs-a-change-can-affect.md)).

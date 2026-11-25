@@ -59,4 +59,4 @@ Each widget is one `.rs` (its `mod imp`, its wrapper, its methods) with its `.bl
 - Every model object that widgets show is a GObject with `#[derive(glib::Properties)]`; widgets bind to its properties.
 - New model behaviour gets a test in `model/tests/` with the fake core, with no display. Widget tests use `#[gtk::test]` and stay few.
 - Both crates opt into the workspace lints (`[lints] workspace = true`).
-- Verify as the Ubuntu CI job does: `cargo fmt --check`, `cargo clippy -p dailies-linux-model -p dailies-linux --all-targets -- -D warnings`, `cargo test -p dailies-linux-model -p dailies-linux`.
+- Verify as the Ubuntu CI job does: `scripts/check fmt linux` (clippy with warnings as errors and the tests of both crates), then `dbus-run-session -- xvfb-run -a scripts/smoke-linux-app`, which runs the app as the host.
