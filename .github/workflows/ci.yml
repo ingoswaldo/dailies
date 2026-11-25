@@ -31,6 +31,7 @@ jobs:
     outputs:
       rust: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.rust == 'true' }}
       app: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.app == 'true' }}
+      linux: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.linux == 'true' }}
     steps:
       # Pushes compare commits with git, so they need the repository; pull requests ask the API.
       - uses: actions/checkout@v7
@@ -55,6 +56,17 @@ jobs:
               - 'apps/macos/**'
               - 'scripts/build-apple'
               - 'scripts/smoke-macos-app'
+              - '.github/workflows/ci.yml'
+            # The Linux app links dailies-core; its launch test also builds dailies-cli.
+            linux:
+              - 'apps/linux/**'
+              - 'crates/!(dailies-ffi)/**'
+              - 'design/color.tokens.json'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'clippy.toml'
+              - 'scripts/check'
+              - 'scripts/smoke-linux-app'
               - '.github/workflows/ci.yml'
 
   check:
@@ -132,6 +144,32 @@ jobs:
       - name: Run the app as the host
         run: scripts/smoke-macos-app
 
+  linux-app:
+    name: Linux app
+    needs: changes
+    if: needs.changes.outputs.linux == 'true'
+    # The app's floor (ADR-0017): GTK 4.14, libadwaita 1.5, VTE 0.76, blueprint-compiler 0.12.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install GTK, libadwaita, VTE and Blueprint
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libgtk-4-dev libadwaita-1-dev \
+            libvte-2.91-gtk4-dev blueprint-compiler dbus xvfb xauth xdotool
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: scripts/check fmt
+      - name: Lint and test the app
+        run: scripts/check linux
+      # A display for GTK, a session bus for its single instance, xdotool for its keys.
+      - name: Run the app as the host
+        run: dbus-run-session -- xvfb-run --auto-servernum scripts/smoke-linux-app
+
   msrv:
     name: MSRV
     needs: changes
@@ -153,5 +191,8 @@ jobs:
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
       - uses: Swatinem/rust-cache@v2
+      # Without the Linux app's crates, which need GTK's development packages (ADR-0017).
       - name: Check
-        run: cargo check --workspace --all-targets --all-features --locked
+        run: |
+          cargo check --workspace --exclude dailies-linux-model --exclude dailies-linux \
+            --all-targets --all-features --locked
