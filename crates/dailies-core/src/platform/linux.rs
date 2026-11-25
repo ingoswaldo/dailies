@@ -1,12 +1,13 @@
 //! Linux. Trust: the certificate authority goes into the user's NSS databases through the
 //! NSS tools' `certutil`, found on the host's `PATH`, without `sudo`: the shared database
 //! Chrome and Chromium read, and each Firefox profile's. The system's store takes `sudo`, so
-//! Dailies hands back the command for it. The system's default browser is `xdg-open`'s.
+//! Dailies hands back the command for it.
 //!
-//! Known apps: Linux has no way of its own to find and launch them yet, so it asks as macOS
-//! does, by bundle identifier through `osascript` and `open` on the host's `PATH`. Linux has
-//! neither, so no app is detected and a chosen one doesn't open; the CLI tests put fakes of
-//! both on the host's `PATH`, so they run on Linux too.
+//! Known apps are found by their desktop-file IDs in the desktop's installed applications:
+//! the `applications` folder of the user's data directory and of each system one, as the
+//! XDG specifications define them. An app is launched through its desktop file with
+//! `gio launch`, which runs it as the desktop's launcher would. The system's default browser
+//! is `xdg-open`'s. Both programs are found on the host's `PATH`.
 
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
@@ -20,33 +21,167 @@ use rustls::pki_types::pem::PemObject;
 use tokio::process::Command;
 use tracing::{info, warn};
 
-use super::launch::LaunchError;
-use super::{KnownApp, Trust, TrustError, TrustReport, TrustStore, macos};
+use super::launch::{LaunchError, launch};
+use super::{KnownApp, Trust, TrustError, TrustReport, TrustStore};
 use crate::host::env::HostEnv;
 use crate::proxy::ca::{Authority, COMMON_NAME};
 
-/// The known browsers Linux lists: every one, as Linux asks as macOS does.
-pub(super) const BROWSERS: &[Browser] = macos::BROWSERS;
+/// The known browsers that have a Linux app: not Safari or Arc.
+pub(super) const BROWSERS: &[Browser] = &[
+    Browser::Chrome,
+    Browser::Firefox,
+    Browser::Brave,
+    Browser::Edge,
+];
 
-/// The known editors Linux lists: every one, as Linux asks as macOS does.
-pub(super) const EDITORS: &[Editor] = macos::EDITORS;
+/// Every known editor has a Linux app.
+pub(super) const EDITORS: &[Editor] = &Editor::ALL;
 
-// Known apps.
+/// The desktop-file IDs `app`'s Linux app has, its own package's first, then Ubuntu's snap's
+/// and Flathub's where those differ.
+fn desktop_ids(app: KnownApp) -> &'static [&'static str] {
+    match app {
+        KnownApp::Browser(browser) => match browser {
+            Browser::Chrome => &["google-chrome.desktop", "com.google.Chrome.desktop"],
+            Browser::Firefox => &[
+                "firefox.desktop",
+                "firefox-esr.desktop",
+                "firefox_firefox.desktop",
+                "org.mozilla.firefox.desktop",
+            ],
+            Browser::Brave => &[
+                "brave-browser.desktop",
+                "brave_brave.desktop",
+                "com.brave.Browser.desktop",
+            ],
+            Browser::Edge => &["microsoft-edge.desktop", "com.microsoft.Edge.desktop"],
+            Browser::Safari | Browser::Arc => &[],
+        },
+        KnownApp::Editor(editor) => match editor {
+            Editor::VsCode => &[
+                "code.desktop",
+                "code_code.desktop",
+                "com.visualstudio.code.desktop",
+            ],
+            Editor::Cursor => &["cursor.desktop", "cursor_cursor.desktop"],
+            Editor::PhpStorm => &[
+                "jetbrains-phpstorm.desktop",
+                "phpstorm_phpstorm.desktop",
+                "com.jetbrains.PhpStorm.desktop",
+            ],
+            Editor::Zed => &["dev.zed.Zed.desktop", "zed.desktop"],
+            Editor::Sublime => &[
+                "sublime_text.desktop",
+                "sublime-text_subl.desktop",
+                "com.sublimetext.three.desktop",
+            ],
+        },
+    }
+}
 
+/// Which of `apps` have a desktop file.
 pub(super) async fn detected(host_env: &HostEnv, apps: &[KnownApp]) -> HashSet<KnownApp> {
-    macos::detected(host_env, apps).await
+    let folders = applications_folders(host_env);
+    let mut found = HashSet::new();
+    for app in apps {
+        if desktop_file(&folders, *app).await.is_some() {
+            found.insert(*app);
+        }
+    }
+    found
 }
 
+/// Whether `app` may be opened: it has a desktop file. Reading the folders can't fail the
+/// way asking `LaunchServices` can, so this is detection itself.
 pub(super) async fn may_be_installed(host_env: &HostEnv, app: KnownApp) -> bool {
-    macos::may_be_installed(host_env, app).await
+    desktop_file(&applications_folders(host_env), app)
+        .await
+        .is_some()
 }
 
+/// Opens `arguments` (URLs, files or folders) in `app`, with `gio launch` and its desktop
+/// file.
 pub(super) async fn open_in(
     host_env: &HostEnv,
     app: KnownApp,
     arguments: &[&OsStr],
 ) -> Result<(), LaunchError> {
-    macos::open_in(host_env, app, arguments).await
+    let file = desktop_file(&applications_folders(host_env), app)
+        .await
+        .ok_or(LaunchError::NoDesktopFile)?;
+    let mut command = host_env.command("gio");
+    command.arg("launch").arg(file).args(arguments);
+    launch(command).await
+}
+
+/// The folders the desktop's installed applications are in, the first one winning: the
+/// user's data directory's, then each system data directory's, as the XDG Base Directory
+/// specification defines them. A variable that isn't set, or holds a relative path, counts
+/// as unset.
+fn applications_folders(host_env: &HostEnv) -> Vec<PathBuf> {
+    let absolute = |path: PathBuf| path.is_absolute().then_some(path);
+    let user = host_env
+        .var("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .and_then(absolute)
+        .or_else(|| home_dir(host_env).map(|home| home.join(".local/share")));
+    let system: Vec<PathBuf> = host_env
+        .var("XDG_DATA_DIRS")
+        .map(|dirs| std::env::split_paths(&dirs).filter_map(absolute).collect())
+        .unwrap_or_default();
+    let system = if system.is_empty() {
+        vec![
+            PathBuf::from("/usr/local/share"),
+            PathBuf::from("/usr/share"),
+        ]
+    } else {
+        system
+    };
+    user.into_iter()
+        .chain(system)
+        .map(|dir| dir.join("applications"))
+        .collect()
+}
+
+/// The desktop file `app` is installed with: for the first of its desktop-file IDs that
+/// names one, the file in the first of `folders` that has it. One with `Hidden=true` means
+/// the app was taken away under that ID, as the Desktop Entry specification says, even when
+/// a later folder has it.
+async fn desktop_file(folders: &[PathBuf], app: KnownApp) -> Option<PathBuf> {
+    for id in desktop_ids(app) {
+        for folder in folders {
+            let file = folder.join(id);
+            let entry = match tokio::fs::read_to_string(&file).await {
+                Ok(entry) => entry,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    warn!(file = %file.display(), %error, "could not read a desktop file");
+                    continue;
+                }
+            };
+            if is_hidden(&entry) {
+                break;
+            }
+            return Some(file);
+        }
+    }
+    None
+}
+
+/// Whether a desktop file's `[Desktop Entry]` group says `Hidden=true`.
+fn is_hidden(entry: &str) -> bool {
+    let mut in_entry = false;
+    for line in entry.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_entry = line == "[Desktop Entry]";
+        } else if in_entry
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim() == "Hidden"
+        {
+            return value.trim() == "true";
+        }
+    }
+    false
 }
 
 /// The command that opens `url` in the system's default browser.
@@ -159,12 +294,16 @@ pub(super) async fn untrust(
 
 /// The home directory the host's programs run with.
 fn home(host_env: &HostEnv) -> Result<PathBuf, TrustError> {
+    home_dir(host_env).ok_or(TrustError::NoHomeDirectory)
+}
+
+/// The home directory the host's programs run with, if it has one.
+fn home_dir(host_env: &HostEnv) -> Option<PathBuf> {
     host_env
         .var("HOME")
         .filter(|home| !home.is_empty())
         .map(PathBuf::from)
         .or_else(std::env::home_dir)
-        .ok_or(TrustError::NoHomeDirectory)
 }
 
 /// The NSS databases in `home` that exist: the shared one, other browsers' own, then each
@@ -356,6 +495,27 @@ fn quoted(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_known_app_linux_lists_has_desktop_file_ids_of_its_own() {
+        let apps: Vec<KnownApp> = BROWSERS
+            .iter()
+            .map(|browser| KnownApp::from(*browser))
+            .chain(EDITORS.iter().map(|editor| KnownApp::from(*editor)))
+            .collect();
+
+        let ids: Vec<&str> = apps
+            .iter()
+            .flat_map(|app| desktop_ids(*app))
+            .copied()
+            .collect();
+
+        assert!(apps.iter().all(|app| !desktop_ids(*app).is_empty()));
+        assert_eq!(ids.iter().collect::<HashSet<_>>().len(), ids.len());
+        let none: &[&str] = &[];
+        assert_eq!(desktop_ids(Browser::Safari.into()), none);
+        assert_eq!(desktop_ids(Browser::Arc.into()), none);
+    }
 
     #[test]
     fn a_path_is_one_shell_word() {

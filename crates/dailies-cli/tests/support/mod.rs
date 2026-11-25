@@ -320,9 +320,10 @@ pub fn recording_browser(sandbox: &Sandbox) -> (PathBuf, PathBuf) {
 }
 
 /// Stand-ins for macOS's `osascript` and `open`, put first on the host's `PATH` with
-/// [`FakeApps::serve`], so no test opens a real app or depends on which are installed, and
-/// tests run on Linux too. `osascript` reports as installed the bundle identifiers in a
-/// file the test writes; `open` records its arguments, one per line.
+/// [`FakeApps::serve`], so no test opens a real app or depends on which are installed. Only
+/// the macOS host asks them; Linux's are [`FakeDesktop`]. `osascript` reports as installed
+/// the bundle identifiers in a file the test writes; `open` records its arguments, one per
+/// line.
 pub struct FakeApps {
     bin: PathBuf,
     installed: PathBuf,
@@ -386,10 +387,111 @@ impl FakeApps {
 
     /// The arguments `open` was last called with; `None` when it never was.
     pub fn opened(&self) -> Option<Vec<String>> {
-        fs::read_to_string(&self.opened)
-            .ok()
-            .map(|text| text.lines().map(str::to_owned).collect())
+        read_lines(&self.opened)
     }
+}
+
+/// A stand-in for the Linux desktop's installed applications, used with
+/// [`FakeDesktop::serve`] so no test opens a real app or depends on which are installed.
+/// The host's XDG data directories are the sandbox's own: one for the user, two for the
+/// system, each with an `applications` folder the test puts desktop files in. `gio`, which
+/// launches a desktop file, and `xdg-open`, the system's default browser, are first on the
+/// host's `PATH` and record their arguments, one per line.
+pub struct FakeDesktop {
+    bin: PathBuf,
+    user: PathBuf,
+    usr_local_share: PathBuf,
+    usr_share: PathBuf,
+    launched: PathBuf,
+    xdg_opened: PathBuf,
+}
+
+impl FakeDesktop {
+    pub fn new(sandbox: &Sandbox) -> Self {
+        let dir = sandbox.path().join("fake-desktop");
+        let bin = dir.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let fake = Self {
+            user: dir.join("user/share"),
+            usr_local_share: dir.join("usr/local/share"),
+            usr_share: dir.join("usr/share"),
+            launched: dir.join("launched.txt"),
+            xdg_opened: dir.join("xdg-opened.txt"),
+            bin,
+        };
+        for (name, record) in [("gio", &fake.launched), ("xdg-open", &fake.xdg_opened)] {
+            let path = fake.bin.join(name);
+            fs::write(
+                &path,
+                format!(
+                    "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n",
+                    record.display()
+                ),
+            )
+            .unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        fake
+    }
+
+    /// Installs the app `id` names for the whole system, in `/usr/share`'s stand-in, and
+    /// returns its desktop file.
+    pub fn install(&self, id: &str) -> PathBuf {
+        write_desktop_file(&self.usr_share, id, "")
+    }
+
+    /// Writes the desktop file `id` in the user's data directory, with `extra` lines in its
+    /// `[Desktop Entry]` group, and returns it.
+    pub fn install_for_user(&self, id: &str, extra: &str) -> PathBuf {
+        write_desktop_file(&self.user, id, extra)
+    }
+
+    /// `dailies serve` with this desktop's data directories and programs, and `configure`
+    /// adding to it.
+    pub fn serve(&self, sandbox: &Sandbox, configure: impl FnOnce(&mut Command)) -> Serve {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let mut paths = vec![self.bin.clone()];
+        paths.extend(std::env::split_paths(&path));
+        let path = std::env::join_paths(paths).unwrap();
+        let data_dirs = std::env::join_paths([&self.usr_local_share, &self.usr_share]).unwrap();
+        sandbox.serve_with(|command| {
+            command
+                .env("PATH", path)
+                .env("XDG_DATA_HOME", &self.user)
+                .env("XDG_DATA_DIRS", data_dirs)
+                .env_remove("BROWSER");
+            configure(command);
+        })
+    }
+
+    /// The arguments `gio` was last called with; `None` when it never was.
+    pub fn launched(&self) -> Option<Vec<String>> {
+        read_lines(&self.launched)
+    }
+
+    /// The arguments `xdg-open` was last called with; `None` when it never was.
+    pub fn xdg_opened(&self) -> Option<Vec<String>> {
+        read_lines(&self.xdg_opened)
+    }
+}
+
+/// Writes the desktop file `id` in `data_dir`'s `applications` folder.
+fn write_desktop_file(data_dir: &Path, id: &str, extra: &str) -> PathBuf {
+    let applications = data_dir.join("applications");
+    fs::create_dir_all(&applications).unwrap();
+    let path = applications.join(id);
+    fs::write(
+        &path,
+        format!("[Desktop Entry]\nType=Application\nName={id}\nExec=true %U\n{extra}"),
+    )
+    .unwrap();
+    path
+}
+
+fn read_lines(path: &Path) -> Option<Vec<String>> {
+    fs::read_to_string(path)
+        .ok()
+        .map(|text| text.lines().map(str::to_owned).collect())
 }
 
 /// Waits up to ten seconds for `path` to exist with some content, and returns it.
