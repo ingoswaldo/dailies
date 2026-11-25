@@ -22,6 +22,8 @@ mod imp {
         #[template_child]
         pub(super) chips: TemplateChild<gtk::Label>,
         #[template_child]
+        pub(super) new_session: TemplateChild<gtk::Button>,
+        #[template_child]
         pub(super) rows: TemplateChild<gtk::ListBox>,
         #[template_child]
         pub(super) main_checkout: TemplateChild<adw::ActionRow>,
@@ -63,6 +65,12 @@ impl ProjectCard {
         imp.name.set_label(&project.name);
         imp.path.set_label(&project.path);
         imp.path.set_tooltip_text(Some(&project.path));
+        let new_session = format!("New session in {}", project.name);
+        imp.new_session
+            .set_action_target_value(Some(&project.name.to_variant()));
+        imp.new_session.set_tooltip_text(Some(&new_session));
+        imp.new_session
+            .update_property(&[accessible::Property::Label(&new_session)]);
         if !project.chips.is_empty() {
             imp.chips.set_label(&project.chips.join(" \u{b7} "));
             imp.chips.set_visible(true);

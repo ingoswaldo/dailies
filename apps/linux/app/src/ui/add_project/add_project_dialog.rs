@@ -11,6 +11,7 @@ use glib::subclass::Signal;
 use gtk::glib;
 
 use super::choose_folder;
+use crate::ui::shared::text::{describe, show};
 
 /// The stack presets, in the order the stack row lists them: Laravel, then none.
 const STACKS: [Option<&str>; 2] = [Some("laravel"), None];
@@ -276,8 +277,8 @@ impl AddProjectDialog {
         let name_problem = preview.as_ref().and_then(|p| p.name_problem.clone());
         show(&imp.folder_problem, folder_problem.as_deref());
         show(&imp.name_problem, name_problem.as_deref());
-        describe(imp.folder_row.upcast_ref(), folder_problem.as_deref());
-        describe(imp.name_row.upcast_ref(), name_problem.as_deref());
+        describe(&*imp.folder_row, folder_problem.as_deref());
+        describe(&*imp.name_row, name_problem.as_deref());
         if name_problem.is_some() {
             imp.name_row.add_css_class("error");
         } else {
@@ -316,22 +317,5 @@ impl AddProjectDialog {
                 }
             }
         ));
-    }
-}
-
-/// Shows `text` in `label`, or hides it.
-fn show(label: &gtk::Label, text: Option<&str>) {
-    label.set_label(text.unwrap_or_default());
-    label.set_visible(text.is_some());
-}
-
-/// Gives `widget` `problem` as its accessible description, so a screen reader reads why
-/// the core refused what it shows.
-fn describe(widget: &gtk::Widget, problem: Option<&str>) {
-    match problem {
-        Some(problem) => {
-            widget.update_property(&[gtk::accessible::Property::Description(problem)]);
-        }
-        None => widget.reset_property(gtk::AccessibleProperty::Description),
     }
 }

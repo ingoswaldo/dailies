@@ -1,0 +1,174 @@
+using Gtk 4.0;
+using Adw 1;
+
+// A session's screen: its name, its row state and agent, its setup progress while setup
+// runs, why it is failing, and Stop, Start or End, as the session offers them.
+template $DailiesSessionScreen: Adw.Bin {
+  child: Gtk.ScrolledWindow {
+    hscrollbar-policy: never;
+
+    child: Adw.Clamp {
+      maximum-size: 960;
+      tightening-threshold: 600;
+
+      child: Gtk.Box {
+        orientation: vertical;
+        spacing: 18;
+        margin-top: 28;
+        margin-bottom: 40;
+        margin-start: 24;
+        margin-end: 24;
+
+        Gtk.Box {
+          spacing: 16;
+
+          Gtk.Box {
+            orientation: vertical;
+            spacing: 6;
+            hexpand: true;
+
+            Gtk.Label name {
+              xalign: 0;
+              wrap: true;
+              selectable: true;
+              accessible-role: heading;
+
+              styles [
+                "title-1",
+              ]
+            }
+
+            Gtk.Box state_line {
+              spacing: 8;
+
+              Gtk.Box dot {
+                valign: center;
+                accessible-role: presentation;
+
+                styles [
+                  "state-dot",
+                ]
+              }
+
+              Gtk.Label state {
+                xalign: 0;
+
+                styles [
+                  "state-text",
+                ]
+              }
+
+              Gtk.Label detail {
+                xalign: 0;
+                ellipsize: end;
+
+                styles [
+                  "dim-label",
+                ]
+              }
+            }
+          }
+
+          // Only the outcomes the session offers show; their actions say whether they can
+          // be chosen now.
+          Gtk.Box outcomes {
+            spacing: 8;
+            valign: center;
+
+            accessibility {
+              label: "Session actions";
+            }
+
+            Gtk.Button stop_button {
+              action-name: "win.stop-session";
+              visible: false;
+
+              styles [
+                "pill",
+              ]
+            }
+
+            Gtk.Button start_button {
+              action-name: "win.start-session";
+              visible: false;
+
+              styles [
+                "pill",
+                "suggested-action",
+              ]
+            }
+
+            Gtk.Button end_button {
+              action-name: "win.end-session";
+              visible: false;
+
+              styles [
+                "pill",
+                "destructive-action",
+              ]
+            }
+          }
+        }
+
+        // While setup runs: the setup step the core last reported.
+        Gtk.Box setup {
+          spacing: 10;
+          visible: false;
+
+          styles [
+            "card",
+            "session-setup",
+          ]
+
+          Gtk.Spinner setup_spinner {
+            valign: center;
+
+            accessibility {
+              label: "Setting up";
+            }
+          }
+
+          Gtk.Label setup_text {
+            xalign: 0;
+            wrap: true;
+            hexpand: true;
+          }
+        }
+
+        // Why setup failed, why it is broken, or which of its processes crashed.
+        Gtk.Label problem {
+          visible: false;
+          xalign: 0;
+          wrap: true;
+          selectable: true;
+
+          styles [
+            "error",
+          ]
+        }
+
+        // Why the core refused the outcome last chosen.
+        Gtk.Label outcome_problem {
+          visible: false;
+          xalign: 0;
+          wrap: true;
+          selectable: true;
+
+          styles [
+            "error",
+          ]
+        }
+
+        Gtk.Label {
+          label: "The Agent, Changes and Environment tabs come to the Linux app later.";
+          xalign: 0;
+          wrap: true;
+
+          styles [
+            "dim-label",
+          ]
+        }
+      };
+    };
+  };
+}

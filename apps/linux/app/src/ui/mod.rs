@@ -3,6 +3,8 @@
 
 pub mod add_project;
 pub mod home;
+pub mod new_session;
+pub mod session;
 pub mod shared;
 pub mod sidebar;
 pub mod window;

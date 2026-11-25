@@ -71,3 +71,24 @@ dailies-logo-mark {
 .main-checkout-problem {
   color: @dailies_signal_danger;
 }
+
+/* New session's warning while another single session works in the main checkout. */
+.single-warning {
+  background-color: @dailies_box_warning_background;
+  border: 1px solid @dailies_box_warning_border;
+  border-radius: 12px;
+  padding: 12px 16px;
+  color: @dailies_box_warning_text;
+}
+
+/* What happens once New session creates the session: a dashed strip under the form. */
+.session-flow {
+  border: 1px dashed @dailies_line_stronger;
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+
+/* A session's setup progress on its screen. */
+.session-setup {
+  padding: 12px 16px;
+}

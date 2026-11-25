@@ -74,8 +74,7 @@ template $DailiesWindow: Adw.ApplicationWindow {
 
             Gtk.StackPage {
               name: "session";
-
-              child: Adw.StatusPage session_page {};
+              child: $DailiesSessionScreen session_screen {};
             }
           };
         };

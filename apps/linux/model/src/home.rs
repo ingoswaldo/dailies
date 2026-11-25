@@ -155,6 +155,16 @@ impl HomeSession {
     }
 }
 
+/// Its first letter capitalised: `laravel` → `Laravel`, `still being set up` → `Still
+/// being set up`.
+pub(crate) fn capitalised(text: &str) -> String {
+    let mut letters = text.chars();
+    letters
+        .next()
+        .map(|first| first.to_uppercase().chain(letters).collect())
+        .unwrap_or_default()
+}
+
 /// `path`, with `~` for `home` when it is in it.
 pub(crate) fn tilde(path: &Path, home: &Path) -> String {
     match path.strip_prefix(home) {

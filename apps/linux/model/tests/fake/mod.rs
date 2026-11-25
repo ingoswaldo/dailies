@@ -8,17 +8,25 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::rc::Rc;
 
-use dailies_core::api::{ApiError, ErrorKind, ProjectChoices};
+use dailies_core::api::{ApiError, ErrorKind, ProjectChoices, SessionChoices};
 use dailies_core::view_models::{
-    AddedProjectView, ColourFamily, ConfigFileView, EventView, FindingView, MainCheckoutView,
-    NeedsInputView, OverviewView, ProcessStateView, ProcessView, ProjectOverviewView,
-    ProjectPreviewView, ProjectView, QuitView, RowStateView, SessionAgentView, SessionModeView,
-    SessionRowView, SessionStatus, SessionView, TerminalRunView,
+    ActiveSingleView, AddedProjectView, AgentView, BaseBranchView, BranchCheckView,
+    BranchOutcomeView, ColourFamily, ConfigFileView, DatabasePreviewView, EndedView, EventView,
+    FindingView, MainCheckoutView, NeedsInputView, OfferedOutcomeView, OverviewView,
+    ProcessStateView, ProcessView, ProjectOverviewView, ProjectPreviewView, ProjectView,
+    PromptArgumentView, QuitView, ResumeArgumentView, RowStateView, SessionAgentView,
+    SessionModeView, SessionOutcomeView, SessionPreviewView, SessionRowView, SessionStatus,
+    SessionView, TerminalRunView,
 };
 use dailies_linux_model::{CoreApi, CoreCall, CoreError};
 
 /// Answers a preview of a folder with the choices it was asked with.
 pub type Previewer = Box<dyn Fn(&Path, &ProjectChoices) -> Result<ProjectPreviewView, CoreError>>;
+
+/// Answers a session preview of a project with the mode, branch and choices it was asked
+/// with.
+pub type SessionPreviewer =
+    Box<dyn Fn(&str, Option<&str>, &str, &SessionChoices) -> Result<SessionPreviewView, CoreError>>;
 
 pub struct FakeCore {
     pub overview: RefCell<OverviewView>,
@@ -31,8 +39,16 @@ pub struct FakeCore {
     pub add_refusal: RefCell<Option<CoreError>>,
     /// Adding writes the draft `.dailies.toml`, which isn't committed then.
     pub writes_file: Cell<bool>,
-    /// The previews and adds the model asked for, as `preview <path> <choices>` and
-    /// `add <path> <choices>`.
+    /// The session preview of a project with what it was asked with.
+    pub session_preview: RefCell<SessionPreviewer>,
+    /// Why creating a session fails; `None` creates it, and the overview lists it.
+    pub create_refusal: RefCell<Option<CoreError>>,
+    /// Why stopping, starting or ending a session fails; `None` does it.
+    pub outcome_refusal: RefCell<Option<CoreError>>,
+    /// What the model asked for: `preview <path> <choices>`, `add <path> <choices>`,
+    /// `preview-session <project> <mode> <branch> <choices>`, `create <project> <branch>
+    /// <choices>`, `create-single <project> <agent> <prompt>`, `stop <session>`, `start
+    /// <session>` and `end <session>`.
     pub calls: RefCell<Vec<String>>,
     events: (
         async_channel::Sender<EventView>,
@@ -56,6 +72,11 @@ impl FakeCore {
             preview: RefCell::new(Box::new(|path, _| Ok(preview_of(path)))),
             add_refusal: RefCell::default(),
             writes_file: Cell::new(false),
+            session_preview: RefCell::new(Box::new(|project, mode, branch, choices| {
+                Ok(session_preview_of(project, mode, branch, choices))
+            })),
+            create_refusal: RefCell::default(),
+            outcome_refusal: RefCell::default(),
             calls: RefCell::default(),
             events: async_channel::unbounded(),
         });
@@ -90,6 +111,67 @@ impl FakeCore {
     pub fn send(&self, event: EventView) {
         self.events.0.try_send(event).expect("the model listens");
     }
+
+    /// From now on the core has `session` too, its row in its project.
+    pub fn add_session(&self, session: SessionView) {
+        let row = row_of(&session);
+        self.overview
+            .borrow_mut()
+            .projects
+            .iter_mut()
+            .find(|project| project.name == session.project)
+            .expect("the session's project exists")
+            .sessions
+            .push(row);
+        self.sessions.borrow_mut().push(session);
+    }
+
+    /// From now on the session `reference` is in `status`, and offers what it then does.
+    pub fn set_status(&self, reference: &str, status: SessionStatus) {
+        let mut sessions = self.sessions.borrow_mut();
+        let session = sessions
+            .iter_mut()
+            .find(|session| session.reference() == reference)
+            .expect("the core has the session");
+        session.status = Some(status);
+        session.outcomes = offered(status);
+        let row = row_of(session);
+        drop(sessions);
+        for project in &mut self.overview.borrow_mut().projects {
+            for shown in &mut project.sessions {
+                if shown.session == reference {
+                    shown.clone_from(&row);
+                }
+            }
+        }
+    }
+
+    /// The session `reference` names, as the core has it now.
+    pub fn session(&self, reference: &str) -> Option<SessionView> {
+        self.sessions
+            .borrow()
+            .iter()
+            .find(|session| session.reference() == reference)
+            .cloned()
+    }
+
+    fn remove_session(&self, reference: &str) {
+        self.sessions
+            .borrow_mut()
+            .retain(|session| session.reference() != reference);
+        for project in &mut self.overview.borrow_mut().projects {
+            project.sessions.retain(|row| row.session != reference);
+        }
+    }
+
+    /// Records `call`, then answers with the outcome refusal, if any, or with `then`.
+    fn outcome<T: 'static>(&self, call: String, then: impl FnOnce() -> T) -> CoreCall<T> {
+        self.calls.borrow_mut().push(call);
+        if let Some(refusal) = self.outcome_refusal.borrow().clone() {
+            return answer(Err(refusal));
+        }
+        answer(Ok(then()))
+    }
 }
 
 impl std::fmt::Debug for FakeCore {
@@ -108,6 +190,22 @@ fn asked(path: &Path, choices: &ProjectChoices) -> String {
         ("stack", &choices.stack),
         ("mode", &choices.default_mode),
         ("url", &choices.url),
+    ] {
+        if let Some(value) = value {
+            let _ = write!(asked, " {key}={value}");
+        }
+    }
+    asked
+}
+
+/// ` agent=<key> prompt=<prompt> base=<branch> database=<mode>`, each choice only when made.
+fn session_asked(choices: &SessionChoices) -> String {
+    let mut asked = String::new();
+    for (key, value) in [
+        ("agent", &choices.agent),
+        ("prompt", &choices.first_prompt),
+        ("base", &choices.base_branch),
+        ("database", &choices.database),
     ] {
         if let Some(value) = value {
             let _ = write!(asked, " {key}={value}");
@@ -167,6 +265,95 @@ impl CoreApi for FakeCore {
                 .get()
                 .then(|| ".dailies.toml isn't committed".to_owned()),
         }))
+    }
+
+    fn preview_session(
+        &self,
+        project: &str,
+        mode: Option<&str>,
+        branch: &str,
+        choices: SessionChoices,
+    ) -> CoreCall<SessionPreviewView> {
+        self.calls.borrow_mut().push(format!(
+            "preview-session {project} {} {branch}{}",
+            mode.unwrap_or("default"),
+            session_asked(&choices)
+        ));
+        answer((self.session_preview.borrow())(
+            project, mode, branch, &choices,
+        ))
+    }
+
+    fn create_session(
+        &self,
+        project: &str,
+        branch: &str,
+        choices: SessionChoices,
+    ) -> CoreCall<SessionView> {
+        self.calls.borrow_mut().push(format!(
+            "create {project} {branch}{}",
+            session_asked(&choices)
+        ));
+        if let Some(refusal) = self.create_refusal.borrow().clone() {
+            return answer(Err(refusal));
+        }
+        let mut session = worktree_session(project, branch, SessionStatus::Creating);
+        if let Some(agent) = &choices.agent {
+            session = with_agent(session, &agent_name(agent));
+            if let Some(agent_view) = &mut session.agent {
+                agent_view.run = TerminalRunView::NotStarted;
+            }
+        }
+        self.add_session(session.clone());
+        answer(Ok(session))
+    }
+
+    fn create_single_session(
+        &self,
+        project: &str,
+        agent: &str,
+        first_prompt: Option<&str>,
+        acknowledge_active: bool,
+    ) -> CoreCall<SessionView> {
+        let mut call = format!("create-single {project} {agent}");
+        if let Some(prompt) = first_prompt {
+            let _ = write!(call, " prompt={prompt}");
+        }
+        if acknowledge_active {
+            call.push_str(" acknowledged");
+        }
+        self.calls.borrow_mut().push(call);
+        if let Some(refusal) = self.create_refusal.borrow().clone() {
+            return answer(Err(refusal));
+        }
+        let session = single_session(project, &agent_name(agent));
+        self.add_session(session.clone());
+        answer(Ok(session))
+    }
+
+    fn stop_session(&self, reference: &str) -> CoreCall<SessionView> {
+        self.outcome(format!("stop {reference}"), || {
+            self.set_status(reference, SessionStatus::Stopped);
+            self.session(reference).expect("the core has the session")
+        })
+    }
+
+    fn start_session(&self, reference: &str) -> CoreCall<SessionView> {
+        self.outcome(format!("start {reference}"), || {
+            self.set_status(reference, SessionStatus::Running);
+            self.session(reference).expect("the core has the session")
+        })
+    }
+
+    fn end_session(&self, reference: &str) -> CoreCall<EndedView> {
+        self.outcome(format!("end {reference}"), || {
+            let session = self.session(reference).expect("the core has the session");
+            self.remove_session(reference);
+            EndedView {
+                session: reference.to_owned(),
+                name: session.name,
+            }
+        })
     }
 
     fn subscribe(&self) -> async_channel::Receiver<EventView> {
@@ -240,9 +427,201 @@ pub fn worktree_session(project: &str, slug: &str, status: SessionStatus) -> Ses
         agent: None,
         shell: TerminalRunView::NotStarted,
         is_merged: false,
-        outcomes: Vec::new(),
+        outcomes: offered(status),
         pull_request: None,
     }
+}
+
+/// The single session `<agent> on main` of `project`, whose agent `agent` runs in its main
+/// checkout.
+pub fn single_session(project: &str, agent: &str) -> SessionView {
+    let name = format!("{agent} on main");
+    let session = SessionView {
+        project: project.to_owned(),
+        slug: name.to_lowercase().replace(' ', "-"),
+        name,
+        mode: SessionModeView::Single,
+        branch: "main".to_owned(),
+        base_branch: None,
+        worktree: None,
+        main_checkout: Some(PathBuf::from(format!("/code/{project}"))),
+        status: None,
+        problem: None,
+        url: None,
+        processes: Vec::new(),
+        owned: Vec::new(),
+        agent: None,
+        shell: TerminalRunView::NotStarted,
+        is_merged: false,
+        outcomes: vec![OfferedOutcomeView {
+            outcome: SessionOutcomeView::End,
+            disabled: None,
+        }],
+        pull_request: None,
+    };
+    with_agent(session, agent)
+}
+
+/// What a worktree session in `status` offers, as the core's policy says.
+fn offered(status: SessionStatus) -> Vec<OfferedOutcomeView> {
+    use SessionOutcomeView::{Cut, Keep, Start, Stop};
+    let enabled = |outcome| OfferedOutcomeView {
+        outcome,
+        disabled: None,
+    };
+    let setting_up = |outcome| OfferedOutcomeView {
+        outcome,
+        disabled: Some("still being set up".to_owned()),
+    };
+    match status {
+        SessionStatus::Creating => vec![setting_up(Keep), setting_up(Cut)],
+        SessionStatus::Running | SessionStatus::Crashing | SessionStatus::NoProcesses => {
+            vec![enabled(Keep), enabled(Stop), enabled(Cut)]
+        }
+        SessionStatus::Stopped => vec![enabled(Keep), enabled(Start), enabled(Cut)],
+        SessionStatus::Failed | SessionStatus::Broken => vec![enabled(Cut)],
+    }
+}
+
+/// The sidebar row of `session`: its state as the core words its session status.
+fn row_of(session: &SessionView) -> SessionRowView {
+    let (label, colour) = match session.status {
+        Some(SessionStatus::Creating) => ("Setting up", ColourFamily::Grey),
+        Some(SessionStatus::Stopped) => ("Stopped", ColourFamily::Grey),
+        Some(SessionStatus::Failed) => ("Setup failed", ColourFamily::Red),
+        _ => ("Running", ColourFamily::Green),
+    };
+    let agent = session
+        .agent
+        .as_ref()
+        .map_or_else(|| "No agent".to_owned(), |agent| agent.name.clone());
+    SessionRowView {
+        session: session.reference(),
+        name: session.name.clone(),
+        mode: session.mode.as_str().to_owned(),
+        agent: agent.clone(),
+        detail: agent,
+        url: session.url.clone(),
+        state: RowStateView {
+            label: label.to_owned(),
+            colour,
+            guess: false,
+        },
+        is_pull_request_merged: false,
+    }
+}
+
+/// The name of the agent `key`, as the fake's agents are named.
+fn agent_name(key: &str) -> String {
+    agents()
+        .into_iter()
+        .find(|agent| agent.key == key)
+        .map_or_else(|| key.to_owned(), |agent| agent.name)
+}
+
+/// The fake's agents: Claude Code and Gemini CLI are detected, Codex isn't.
+pub fn agents() -> Vec<AgentView> {
+    [
+        ("claude", "Claude Code", true),
+        ("codex", "Codex", false),
+        ("gemini", "Gemini CLI", true),
+    ]
+    .into_iter()
+    .map(|(key, name, is_found)| AgentView {
+        key: key.to_owned(),
+        name: name.to_owned(),
+        command: key.to_owned(),
+        arguments: Vec::new(),
+        prompt: PromptArgumentView::Positional,
+        resume: ResumeArgumentView::None,
+        built_in: true,
+        found: is_found.then(|| PathBuf::from(format!("/usr/bin/{key}"))),
+    })
+    .collect()
+}
+
+/// The session preview of `project` (a Laravel project at `/code/<project>` on `main`, with
+/// the branches `main` and `develop` and a cloned session database) for `mode`, `branch` and
+/// `choices`: a worktree session by default, which a new branch can be created for.
+pub fn session_preview_of(
+    project: &str,
+    mode: Option<&str>,
+    branch: &str,
+    choices: &SessionChoices,
+) -> SessionPreviewView {
+    let is_single = mode == Some("single");
+    let base = choices
+        .base_branch
+        .clone()
+        .unwrap_or_else(|| "main".to_owned());
+    let agents = agents();
+    let agent_problem = match &choices.agent {
+        Some(key) => agents
+            .iter()
+            .find(|agent| &agent.key == key)
+            .filter(|agent| agent.found.is_none())
+            .map(|agent| format!("{} isn't detected on this computer", agent.name)),
+        None if is_single => Some("a single session needs an agent".to_owned()),
+        None => None,
+    };
+    let database = choices
+        .database
+        .clone()
+        .unwrap_or_else(|| "clone".to_owned());
+    let check = (!branch.is_empty()).then(|| BranchCheckView {
+        outcome: BranchOutcomeView::New,
+        remote: None,
+        message: format!("A new branch {branch} from {base}"),
+        session_url: Some(format!("https://{branch}.{project}.localhost:7443")),
+        is_slug_suffixed: false,
+    });
+    SessionPreviewView {
+        project: project.to_owned(),
+        default_mode: SessionModeView::Worktree,
+        mode: if is_single {
+            SessionModeView::Single
+        } else {
+            SessionModeView::Worktree
+        },
+        base_branches: ["develop", "main"]
+            .into_iter()
+            .map(|name| BaseBranchView {
+                name: name.to_owned(),
+                is_default: name == "main",
+            })
+            .collect(),
+        base_branch: Some(base),
+        base_branch_problem: None,
+        branch: check,
+        database: Some(DatabasePreviewView {
+            default_mode: "clone".to_owned(),
+            default_origin: "stack preset".to_owned(),
+            mode: database.clone(),
+            description: format!("{database} the main checkout's database"),
+        }),
+        database_problem: None,
+        can_create: agent_problem.is_none() && (is_single || !branch.is_empty()),
+        agents,
+        agent_problem,
+        main_checkout: PathBuf::from(format!("/code/{project}")),
+        main_checkout_branch: "main".to_owned(),
+        active_single_sessions: Vec::new(),
+        single_warning: None,
+        config_problem: None,
+    }
+}
+
+/// `preview` while the single session `Claude Code on main` of its project is active.
+pub fn with_active_single_session(mut preview: SessionPreviewView) -> SessionPreviewView {
+    preview.active_single_sessions = vec![ActiveSingleView {
+        session: format!("{}/claude-code-on-main", preview.project),
+        name: "Claude Code on main".to_owned(),
+        agent: "Claude Code".to_owned(),
+        is_agent_running: true,
+    }];
+    preview.single_warning =
+        Some("Claude Code on main is already working in the main checkout.".to_owned());
+    preview
 }
 
 /// `session` with the agent `name` running.
