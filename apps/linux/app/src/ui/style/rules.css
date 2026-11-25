@@ -1,0 +1,55 @@
+/* The app's own rules, which build.rs appends to style.css after the colour tokens
+   (ADR-0011): every colour here is a token's named colour, so style-dark.css, which names
+   them again with their dark values, turns them dark. */
+
+/* The Branch D mark, in the logo's amber. */
+dailies-logo-mark {
+  color: @dailies_accent_logo;
+}
+
+/* The brand row: the mark and "Dailies", and the Home pill, which shows while the pointer
+   or the keyboard focus is on the row, and while Home is open. */
+.brand-row .brand-name {
+  font-weight: 800;
+  font-size: 1.15em;
+}
+
+.home-pill {
+  color: @dailies_accent_text;
+  background-color: @dailies_accent_wash;
+  border-radius: 999px;
+  padding: 2px 8px 2px 6px;
+  font-size: 0.85em;
+  font-weight: bold;
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+
+.brand-row:hover .home-pill,
+.brand-row:focus-visible .home-pill,
+.brand-row:selected .home-pill {
+  opacity: 1;
+}
+
+/* A session's row state: its dot and its words, in the colour the core picked. */
+.state-dot {
+  min-width: 8px;
+  min-height: 8px;
+  border-radius: 999px;
+}
+
+.state-dot.red { background-color: @dailies_state_red_dot; }
+.state-dot.amber { background-color: @dailies_state_amber_dot; }
+.state-dot.green { background-color: @dailies_state_green_dot; }
+.state-dot.blue { background-color: @dailies_state_blue_dot; }
+.state-dot.grey { background-color: @dailies_state_grey_dot; }
+
+.state-text.red { color: @dailies_state_red_text; }
+.state-text.amber { color: @dailies_state_amber_text; }
+.state-text.green { color: @dailies_state_green_text; }
+.state-text.blue { color: @dailies_state_blue_text; }
+.state-text.grey { color: @dailies_state_grey_text; }
+
+.pull-request-merged {
+  color: @dailies_state_blue_dot;
+}
