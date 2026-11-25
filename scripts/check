@@ -15,8 +15,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-linux_app=(-p dailies-linux-model)
-without_linux_app=(--workspace --exclude dailies-linux-model)
+linux_app=(-p dailies-linux-model -p dailies-linux)
+without_linux_app=(--workspace --exclude dailies-linux-model --exclude dailies-linux)
 
 run_check() {
   case "$1" in
