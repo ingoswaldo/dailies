@@ -2,24 +2,38 @@
 //! model asked of it, and sends the events the test sends.
 
 use std::cell::{Cell, RefCell};
+use std::fmt::Write as _;
 use std::future::{Future, ready};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::rc::Rc;
 
+use dailies_core::api::{ApiError, ErrorKind, ProjectChoices};
 use dailies_core::view_models::{
-    ColourFamily, EventView, MainCheckoutView, NeedsInputView, OverviewView, ProcessStateView,
-    ProcessView, ProjectOverviewView, QuitView, RowStateView, SessionAgentView, SessionModeView,
+    AddedProjectView, ColourFamily, ConfigFileView, EventView, FindingView, MainCheckoutView,
+    NeedsInputView, OverviewView, ProcessStateView, ProcessView, ProjectOverviewView,
+    ProjectPreviewView, ProjectView, QuitView, RowStateView, SessionAgentView, SessionModeView,
     SessionRowView, SessionStatus, SessionView, TerminalRunView,
 };
 use dailies_linux_model::{CoreApi, CoreCall, CoreError};
 
-#[derive(Debug)]
+/// Answers a preview of a folder with the choices it was asked with.
+pub type Previewer = Box<dyn Fn(&Path, &ProjectChoices) -> Result<ProjectPreviewView, CoreError>>;
+
 pub struct FakeCore {
     pub overview: RefCell<OverviewView>,
     pub sessions: RefCell<Vec<SessionView>>,
     pub quit_stops: RefCell<Result<QuitView, CoreError>>,
     pub shutdowns: Cell<u32>,
+    /// The project preview of a folder with the choices it was asked with.
+    pub preview: RefCell<Previewer>,
+    /// Why adding a project fails; `None` adds it, and the overview lists it.
+    pub add_refusal: RefCell<Option<CoreError>>,
+    /// Adding writes the draft `.dailies.toml`, which isn't committed then.
+    pub writes_file: Cell<bool>,
+    /// The previews and adds the model asked for, as `preview <path> <choices>` and
+    /// `add <path> <choices>`.
+    pub calls: RefCell<Vec<String>>,
     events: (
         async_channel::Sender<EventView>,
         async_channel::Receiver<EventView>,
@@ -39,6 +53,10 @@ impl FakeCore {
                 sessions: Vec::new(),
             })),
             shutdowns: Cell::new(0),
+            preview: RefCell::new(Box::new(|path, _| Ok(preview_of(path)))),
+            add_refusal: RefCell::default(),
+            writes_file: Cell::new(false),
+            calls: RefCell::default(),
             events: async_channel::unbounded(),
         });
         core.set_projects(projects);
@@ -74,6 +92,30 @@ impl FakeCore {
     }
 }
 
+impl std::fmt::Debug for FakeCore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FakeCore")
+            .field("calls", &self.calls.borrow())
+            .finish_non_exhaustive()
+    }
+}
+
+/// `<path> name=<name> stack=<stack> mode=<mode> url=<url>`, each choice only when made.
+fn asked(path: &Path, choices: &ProjectChoices) -> String {
+    let mut asked = path.display().to_string();
+    for (key, value) in [
+        ("name", &choices.name),
+        ("stack", &choices.stack),
+        ("mode", &choices.default_mode),
+        ("url", &choices.url),
+    ] {
+        if let Some(value) = value {
+            let _ = write!(asked, " {key}={value}");
+        }
+    }
+    asked
+}
+
 fn answer<T: 'static>(value: Result<T, CoreError>) -> CoreCall<T> {
     Box::pin(ready(value))
 }
@@ -89,6 +131,42 @@ impl CoreApi for FakeCore {
 
     fn quit_stops(&self) -> CoreCall<QuitView> {
         answer(self.quit_stops.borrow().clone())
+    }
+
+    fn preview_project(
+        &self,
+        path: &Path,
+        choices: ProjectChoices,
+    ) -> CoreCall<ProjectPreviewView> {
+        self.calls
+            .borrow_mut()
+            .push(format!("preview {}", asked(path, &choices)));
+        answer((self.preview.borrow())(path, &choices))
+    }
+
+    fn add_project(&self, path: &Path, choices: ProjectChoices) -> CoreCall<AddedProjectView> {
+        self.calls
+            .borrow_mut()
+            .push(format!("add {}", asked(path, &choices)));
+        if let Some(refusal) = self.add_refusal.borrow().clone() {
+            return answer(Err(refusal));
+        }
+        let name = choices.name.clone().unwrap_or_else(|| folder_name(path));
+        let mut added = project(&name, "main", &[]);
+        path.clone_into(&mut added.main_checkout.path);
+        self.overview.borrow_mut().projects.push(added);
+        answer(Ok(AddedProjectView {
+            project: ProjectView {
+                name,
+                path: path.to_owned(),
+                main_checkout_url: choices.url,
+            },
+            written_file: self.writes_file.get().then(|| path.join(".dailies.toml")),
+            note: self
+                .writes_file
+                .get()
+                .then(|| ".dailies.toml isn't committed".to_owned()),
+        }))
     }
 
     fn subscribe(&self) -> async_channel::Receiver<EventView> {
@@ -210,4 +288,56 @@ pub fn needing_input(project: &str, slug: &str, agent: &str) -> NeedsInputView {
         guess: false,
         message: format!("{project} / {slug} \u{2014} {agent} needs your input"),
     }
+}
+
+fn folder_name(path: &Path) -> String {
+    path.file_name()
+        .expect("a folder has a name")
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// The project preview of a Laravel repository at `path` without a `.dailies.toml`, whose
+/// draft names the preset.
+pub fn preview_of(path: &Path) -> ProjectPreviewView {
+    ProjectPreviewView {
+        path: path.to_owned(),
+        folder_problem: None,
+        suggested_name: Some(folder_name(path)),
+        name_problem: None,
+        suggested_stack: Some("laravel".to_owned()),
+        config_file: Some(ConfigFileView {
+            text: "stack = \"laravel\"\n".to_owned(),
+            is_existing: false,
+        }),
+        effective_config: Some("[app]\nport = 8000  # laravel preset\n".to_owned()),
+        config_problem: None,
+        findings: vec![
+            FindingView {
+                label: "Laravel 13".to_owned(),
+                evidence: "composer.json laravel/framework ^13.0".to_owned(),
+            },
+            FindingView {
+                label: "SQLite".to_owned(),
+                evidence: ".env DB_CONNECTION=sqlite".to_owned(),
+            },
+        ],
+    }
+}
+
+/// The project preview of the folder at `path`, which the core refuses with `problem`.
+pub fn refused_folder(path: &Path, problem: &str) -> ProjectPreviewView {
+    ProjectPreviewView {
+        path: path.to_owned(),
+        folder_problem: Some(problem.to_owned()),
+        ..ProjectPreviewView::default()
+    }
+}
+
+/// The core's refusal of a request, as an invalid one.
+pub fn invalid(message: &str) -> CoreError {
+    CoreError::Api(ApiError {
+        kind: ErrorKind::Invalid,
+        message: message.to_owned(),
+    })
 }

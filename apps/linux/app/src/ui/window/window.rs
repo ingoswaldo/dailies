@@ -1,27 +1,28 @@
 //! The main window: the sidebar beside the screen of what it selects, or why the host
-//! isn't running. The application asks before closing it quits (ADR-0016).
+//! isn't running, and the model's open dialog over them. The application asks before
+//! closing it quits (ADR-0016).
 
 use adw::prelude::*;
 use adw::subclass::prelude::*;
-use dailies_linux_model::{HostModel, HostState, Selection};
+use dailies_linux_model::{Dialog, HostModel, HostState, ProjectAdded, Selection};
 use gtk::{gio, glib};
+use tracing::info;
 
-/// What Add project says until its screen comes to the Linux app.
-const ADD_PROJECT_LATER: &str =
-    "Adding a project from the app comes later. For now, run dailies project add <folder>.";
+use crate::ui::add_project::{AddProjectDialog, choose_folder};
 
 /// What Settings says until its screen comes to the Linux app.
 const SETTINGS_LATER: &str = "Settings come to the Linux app later.";
 
 mod imp {
-    use std::cell::{OnceCell, RefCell};
+    use std::cell::{Cell, OnceCell, RefCell};
 
     use adw::subclass::prelude::*;
     use dailies_linux_model::{HostModel, Selection};
     use gtk::glib;
     use gtk::prelude::*;
 
-    use super::{ADD_PROJECT_LATER, SETTINGS_LATER};
+    use super::SETTINGS_LATER;
+    use crate::ui::add_project::AddProjectDialog;
     use crate::ui::home::Home;
     use crate::ui::sidebar::Sidebar;
 
@@ -45,6 +46,10 @@ mod imp {
         #[template_child]
         pub(super) session_page: TemplateChild<adw::StatusPage>,
         pub(super) model: OnceCell<HostModel>,
+        /// Add project, while the model has it open.
+        pub(super) add_project: RefCell<Option<AddProjectDialog>>,
+        /// Add project's folder chooser is up.
+        pub(super) is_choosing_folder: Cell<bool>,
         /// Connected to the model, which outlives the window's widgets.
         pub(super) handlers: RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>,
     }
@@ -72,8 +77,9 @@ mod imp {
                     }
                 },
             );
+            // The sidebar's and Home's Add project: a folder chooser, then the dialog.
             klass.install_action("win.add-project", None, |window, _, _| {
-                window.toast(ADD_PROJECT_LATER);
+                window.add_project();
             });
             klass.install_action("win.settings", None, |window, _, _| {
                 window.toast(SETTINGS_LATER);
@@ -139,10 +145,16 @@ impl DailiesWindow {
             window,
             move |_| window.show_screen()
         ));
-        imp.handlers
-            .borrow_mut()
-            .extend([state, selected, read].map(|handler| (model.clone().upcast(), handler)));
+        let dialog = model.connect_add_project_notify(glib::clone!(
+            #[weak]
+            window,
+            move |_| window.show_add_project()
+        ));
+        imp.handlers.borrow_mut().extend(
+            [state, selected, read, dialog].map(|handler| (model.clone().upcast(), handler)),
+        );
         window.show_screen();
+        window.show_add_project();
         // So the arrow keys move through the sidebar's rows from the start.
         GtkWindowExt::set_focus(&window, Some(&*imp.sidebar));
         window
@@ -153,10 +165,71 @@ impl DailiesWindow {
         self.imp().toasts.add_toast(adw::Toast::new(text));
     }
 
+    /// Asks for a git repository, then opens Add project on it; choosing none opens
+    /// nothing.
+    fn add_project(&self) {
+        let Some(model) = self.imp().model.get().cloned() else {
+            return;
+        };
+        let imp = self.imp();
+        if model.dialog() != Dialog::None || imp.is_choosing_folder.replace(true) {
+            return;
+        }
+        glib::spawn_future_local(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            async move {
+                let folder = choose_folder(&window).await;
+                window.imp().is_choosing_folder.set(false);
+                let Some(folder) = folder else { return };
+                info!(folder = %folder.display(), "previewing a folder to add as a project");
+                model.open_add_project(&folder).await;
+            }
+        ));
+    }
+
+    /// Presents Add project while the model has it open, and closes it once the model
+    /// closed it.
+    fn show_add_project(&self) {
+        let imp = self.imp();
+        let Some(model) = imp.model.get() else { return };
+        let Some(add_project) = model.add_project() else {
+            // Taken first: closing it tells the model, which has closed it already.
+            let shown = imp.add_project.take();
+            if let Some(shown) = shown {
+                shown.dismiss();
+            }
+            return;
+        };
+        if imp.add_project.borrow().is_some() {
+            return;
+        }
+        let dialog = AddProjectDialog::new(model, &add_project);
+        dialog.connect_added(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_, added| window.say_added(added)
+        ));
+        imp.add_project.replace(Some(dialog.clone()));
+        dialog.present(Some(self));
+    }
+
+    /// Says the project was added, and once that new worktree sessions won't read the
+    /// `.dailies.toml` Dailies wrote until it is committed.
+    fn say_added(&self, added: &ProjectAdded) {
+        self.toast(&added.message);
+        if let Some(note) = &added.note {
+            let alert = adw::AlertDialog::new(Some("Commit .dailies.toml"), Some(note));
+            alert.add_response("ok", "OK");
+            alert.present(Some(self));
+        }
+    }
+
     /// Shows the screen of the model's state and selection.
     fn show_screen(&self) {
         let imp = self.imp();
         let Some(model) = imp.model.get() else { return };
+        self.action_set_enabled("win.add-project", model.state() == HostState::Running);
         let problem = model.problem().unwrap_or_default();
         let (screen, title) = match model.state() {
             HostState::Starting => ("starting", "Dailies".to_owned()),

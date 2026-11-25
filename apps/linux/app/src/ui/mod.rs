@@ -1,6 +1,7 @@
 //! The widgets, one folder per feature, as in the macOS app (ADR-0017). Only this crate
 //! imports GTK; the model it renders doesn't.
 
+pub mod add_project;
 pub mod home;
 pub mod shared;
 pub mod sidebar;

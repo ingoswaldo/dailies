@@ -1,0 +1,194 @@
+using Gtk 4.0;
+using Adw 1;
+
+// Add project: the chosen git repository, its name, the stack preset and default session
+// mode of the .dailies.toml draft and the main checkout URL, then the core's project
+// preview of them. Escape or Cancel closes it without writing anything; Enter adds.
+template $DailiesAddProjectDialog: Adw.Dialog {
+  title: "Add project";
+  content-width: 720;
+  content-height: 760;
+  default-widget: add_button;
+  focus-widget: name_row;
+
+  child: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {
+      show-start-title-buttons: false;
+      show-end-title-buttons: false;
+
+      [start]
+      Gtk.Button cancel_button {
+        label: "Cancel";
+        clicked => $cancel() swapped;
+      }
+
+      [end]
+      Gtk.Button add_button {
+        label: "Add project";
+        sensitive: false;
+        clicked => $add() swapped;
+
+        styles [
+          "suggested-action",
+        ]
+      }
+
+      [end]
+      Gtk.Spinner previewing {
+        tooltip-text: "Previewing the folder";
+        visible: false;
+
+        accessibility {
+          label: "Previewing the folder";
+        }
+      }
+    }
+
+    content: Gtk.ScrolledWindow {
+      hscrollbar-policy: never;
+      propagate-natural-height: true;
+
+      child: Adw.Clamp {
+        maximum-size: 680;
+
+        child: Gtk.Box {
+          orientation: vertical;
+          spacing: 18;
+          margin-top: 12;
+          margin-bottom: 24;
+          margin-start: 18;
+          margin-end: 18;
+
+          Gtk.Label {
+            label: "Dailies stores and writes nothing until you add the project. Pick a stack preset, and Dailies drafts a short .dailies.toml with only what differs.";
+            xalign: 0;
+            wrap: true;
+
+            styles [
+              "dim-label",
+            ]
+          }
+
+          // Why the core refused to add the project, or couldn't preview it.
+          Gtk.Label problem {
+            visible: false;
+            xalign: 0;
+            wrap: true;
+            selectable: true;
+
+            styles [
+              "error",
+            ]
+          }
+
+          Gtk.Box {
+            orientation: vertical;
+            spacing: 6;
+
+            Gtk.ListBox fields {
+              selection-mode: none;
+
+              accessibility {
+                label: "Project";
+              }
+
+              styles [
+                "boxed-list",
+              ]
+
+              Adw.ActionRow folder_row {
+                title: "Repository folder";
+                use-markup: false;
+                subtitle-selectable: true;
+
+                [suffix]
+                Gtk.Button choose_button {
+                  label: "Choose…";
+                  valign: center;
+                  tooltip-text: "Choose another repository folder";
+                  clicked => $choose_folder() swapped;
+
+                  accessibility {
+                    label: "Choose another repository folder";
+                  }
+                }
+              }
+
+              Adw.EntryRow name_row {
+                title: "Project name";
+                activates-default: true;
+              }
+
+              Adw.ComboRow stack_row {
+                title: "Stack preset";
+
+                model: Gtk.StringList {
+                  strings [
+                    "Laravel",
+                    "None",
+                  ]
+                };
+              }
+
+              Adw.ComboRow mode_row {
+                title: "Default session mode";
+
+                model: Gtk.StringList {
+                  strings [
+                    "Worktree",
+                    "Single",
+                  ]
+                };
+              }
+
+              Adw.EntryRow url_row {
+                title: "Main checkout URL (optional)";
+                input-purpose: url;
+                activates-default: true;
+              }
+            }
+
+            Gtk.Label folder_problem {
+              visible: false;
+              xalign: 0;
+              wrap: true;
+              selectable: true;
+
+              styles [
+                "error",
+              ]
+            }
+
+            Gtk.Label name_problem {
+              visible: false;
+              xalign: 0;
+              wrap: true;
+              selectable: true;
+
+              styles [
+                "error",
+              ]
+            }
+
+            Gtk.Label existing_file {
+              label: "This repository has its own .dailies.toml, so its values apply; the preset and mode aren't used.";
+              visible: false;
+              xalign: 0;
+              wrap: true;
+
+              styles [
+                "caption",
+                "dim-label",
+              ]
+            }
+          }
+
+          $DailiesProjectPreview preview {
+            visible: false;
+          }
+        };
+      };
+    };
+  };
+}
