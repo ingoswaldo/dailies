@@ -2,6 +2,7 @@
 //! its properties; the core's events reach it on the main loop.
 
 use std::future::Future;
+use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -10,6 +11,7 @@ use gio::prelude::*;
 use glib::subclass::prelude::*;
 use tracing::{debug, info, warn};
 
+use crate::add_project::{AddProject, ProjectAdded};
 use crate::core::{CoreApi, CoreError, HostStart, StartError};
 use crate::home::Home;
 use crate::quit::QuitConfirmation;
@@ -46,6 +48,16 @@ pub enum QuitState {
     Stopping,
     /// The host has stopped: the app can quit.
     Stopped,
+}
+
+/// Which dialog covers the window.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, glib::Enum)]
+#[enum_type(name = "DailiesDialog")]
+pub enum Dialog {
+    #[default]
+    None,
+    /// Add project, whose state is the model's `add-project`.
+    AddProject,
 }
 
 /// What a quit did.
@@ -110,7 +122,8 @@ mod imp {
     use glib::prelude::*;
     use glib::subclass::prelude::*;
 
-    use super::{HostState, QuitState, QuitWhileStarting, Snapshot};
+    use super::{Dialog, HostState, QuitState, QuitWhileStarting, Snapshot};
+    use crate::add_project::AddProject;
     use crate::core::CoreApi;
     use crate::home::Home;
     use crate::sidebar::{Row, SidebarItem};
@@ -139,6 +152,12 @@ mod imp {
         /// so Home stays as it is while the core reports what it doesn't show.
         #[property(get, nullable)]
         pub(super) home: RefCell<Option<Home>>,
+        /// The dialog that covers the window.
+        #[property(get, builder(Dialog::default()))]
+        pub(super) dialog: Cell<Dialog>,
+        /// Add project, while it is open.
+        #[property(get, nullable)]
+        pub(super) add_project: RefCell<Option<AddProject>>,
         #[property(get, builder(QuitState::default()))]
         pub(super) quit_state: Cell<QuitState>,
         pub(super) quit_while_starting: Cell<Option<QuitWhileStarting>>,
@@ -159,6 +178,7 @@ mod imp {
                 .field("problem", &self.problem.borrow())
                 .field("selected_session", &self.selected_session.borrow())
                 .field("snapshot", &self.snapshot.borrow())
+                .field("dialog", &self.dialog.get())
                 .field("quit_state", &self.quit_state.get())
                 .field("has_core", &self.core.borrow().is_some())
                 .finish_non_exhaustive()
@@ -175,6 +195,8 @@ mod imp {
                 sidebar_rows: RefCell::default(),
                 snapshot: RefCell::default(),
                 home: RefCell::default(),
+                dialog: Cell::default(),
+                add_project: RefCell::default(),
                 quit_state: Cell::default(),
                 quit_while_starting: Cell::default(),
                 core: RefCell::default(),
@@ -321,6 +343,64 @@ impl HostModel {
             }
         }
         imp.is_refreshing.set(false);
+    }
+
+    /// Opens Add project on the git repository at `folder`, as the user chose it, and
+    /// previews it through the core. Nothing is stored or written until the user adds it.
+    /// Only while the host runs and no other dialog is open.
+    pub async fn open_add_project(&self, folder: &Path) {
+        let core = self.imp().core.borrow().clone();
+        let Some(core) = core else { return };
+        if self.state() != HostState::Running || self.dialog() != Dialog::None {
+            return;
+        }
+        let dialog = AddProject::new(core, folder);
+        self.imp().add_project.replace(Some(dialog.clone()));
+        self.notify_add_project();
+        self.set_dialog(Dialog::AddProject);
+        dialog.refresh_preview().await;
+    }
+
+    /// Adds the project Add project shows, once its preview is of what it shows and the
+    /// core refuses none of it. Added, the dialog closes and the sidebar and Home list the
+    /// project; refused, the dialog stays open with the core's refusal.
+    pub async fn confirm_add_project(&self) -> Option<ProjectAdded> {
+        let dialog = self.add_project()?;
+        let core = self.imp().core.borrow().clone()?;
+        if !dialog.can_add() {
+            return None;
+        }
+        let (path, choices) = dialog.start_adding();
+        match core.add_project(&path, choices).await {
+            Ok(added) => {
+                info!(project = %added.project.name, "added a project");
+                dialog.finish_adding(None);
+                if self.add_project().as_ref() == Some(&dialog) {
+                    self.close_dialog();
+                }
+                self.refresh().await;
+                Some(ProjectAdded::of(&added))
+            }
+            Err(error) => {
+                info!(%error, "the core refused to add the project");
+                dialog.finish_adding(Some(error.to_string()));
+                None
+            }
+        }
+    }
+
+    /// Closes the open dialog without doing what it asks.
+    pub fn close_dialog(&self) {
+        if self.imp().add_project.take().is_some() {
+            self.notify_add_project();
+        }
+        self.set_dialog(Dialog::None);
+    }
+
+    fn set_dialog(&self, dialog: Dialog) {
+        if self.imp().dialog.replace(dialog) != dialog {
+            self.notify_dialog();
+        }
     }
 
     /// What closing the window asks before it stops the host; `None` when nothing runs,

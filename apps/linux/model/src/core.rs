@@ -3,12 +3,15 @@
 //! model awaits them on the GTK main loop without blocking it.
 
 use std::future::Future;
+use std::path::Path;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use dailies_core::api::{ApiError, Chain};
+use dailies_core::api::{ApiError, Chain, ProjectChoices};
 use dailies_core::host::{Host, HostError, HostOptions};
-use dailies_core::view_models::{EventView, OverviewView, QuitView, SessionView};
+use dailies_core::view_models::{
+    AddedProjectView, EventView, OverviewView, ProjectPreviewView, QuitView, SessionView,
+};
 use tokio::runtime::Handle;
 use tokio::sync::RwLock;
 use tokio::task::AbortHandle;
@@ -31,6 +34,15 @@ pub trait CoreApi {
 
     /// What quitting the host stops, for the user to confirm.
     fn quit_stops(&self) -> CoreCall<QuitView>;
+
+    /// The project preview of the folder at `path` with `choices`. Stores and writes
+    /// nothing.
+    fn preview_project(&self, path: &Path, choices: ProjectChoices)
+    -> CoreCall<ProjectPreviewView>;
+
+    /// Adds the folder at `path` as a project with `choices`, or refuses it and writes
+    /// nothing.
+    fn add_project(&self, path: &Path, choices: ProjectChoices) -> CoreCall<AddedProjectView>;
 
     /// The host's events from now on. The channel closes once the host stops.
     fn subscribe(&self) -> async_channel::Receiver<EventView>;
@@ -151,6 +163,20 @@ impl CoreApi for HostedCore {
 
     fn quit_stops(&self) -> CoreCall<QuitView> {
         on_core!(self, |core| core.quit_stops())
+    }
+
+    fn preview_project(
+        &self,
+        path: &Path,
+        choices: ProjectChoices,
+    ) -> CoreCall<ProjectPreviewView> {
+        let path = path.to_owned();
+        on_core!(self, |core| core.preview_project(&path, &choices))
+    }
+
+    fn add_project(&self, path: &Path, choices: ProjectChoices) -> CoreCall<AddedProjectView> {
+        let path = path.to_owned();
+        on_core!(self, |core| core.add_project(&path, choices))
     }
 
     fn subscribe(&self) -> async_channel::Receiver<EventView> {

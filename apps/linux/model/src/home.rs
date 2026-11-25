@@ -156,7 +156,7 @@ impl HomeSession {
 }
 
 /// `path`, with `~` for `home` when it is in it.
-fn tilde(path: &Path, home: &Path) -> String {
+pub(crate) fn tilde(path: &Path, home: &Path) -> String {
     match path.strip_prefix(home) {
         Ok(rest) if !home.as_os_str().is_empty() && home != Path::new("/") => {
             if rest.as_os_str().is_empty() {
