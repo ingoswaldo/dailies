@@ -31,6 +31,17 @@ template $DailiesProjectCard: Gtk.Box {
         "dim-label",
       ]
     }
+
+    // A session of this project: its action target is the project's name.
+    Gtk.Button new_session {
+      label: "New session";
+      action-name: "win.new-session-in";
+      valign: center;
+
+      styles [
+        "flat",
+      ]
+    }
   }
 
   // Its preset, its database and where its processes come from.

@@ -49,14 +49,33 @@ template $DailiesHome: Adw.Bin {
             }
           }
 
-          Gtk.Button {
-            label: "Add project";
-            action-name: "win.add-project";
+          Gtk.Box {
+            spacing: 8;
             valign: end;
 
-            styles [
-              "pill",
-            ]
+            Gtk.Button {
+              label: "Add project";
+              action-name: "win.add-project";
+
+              styles [
+                "pill",
+              ]
+            }
+
+            Gtk.Button {
+              label: "New session";
+              action-name: "win.new-session";
+              tooltip-text: "New session (Ctrl+N)";
+
+              accessibility {
+                key-shortcuts: "Control+N";
+              }
+
+              styles [
+                "pill",
+                "suggested-action",
+              ]
+            }
           }
         }
 

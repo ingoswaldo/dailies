@@ -21,6 +21,8 @@ const BLUEPRINTS: &[&str] = &[
     "home/home_session_row.blp",
     "home/needs_input_notice.blp",
     "home/project_card.blp",
+    "new_session/new_session_dialog.blp",
+    "session/session_screen.blp",
     "sidebar/sidebar.blp",
     "sidebar/sidebar_row.blp",
     "window/window.blp",

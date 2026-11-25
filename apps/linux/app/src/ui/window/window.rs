@@ -1,14 +1,21 @@
 //! The main window: the sidebar beside the screen of what it selects, or why the host
-//! isn't running, and the model's open dialog over them. The application asks before
-//! closing it quits (ADR-0016).
+//! isn't running, and the model's open dialog over them. New session (Ctrl+N) and the
+//! selected session's Stop, Start and End (Ctrl+Alt+S, R and E) are its actions, so their
+//! buttons and shortcuts share them. The application asks before closing it quits
+//! (ADR-0016).
 
 use adw::prelude::*;
 use adw::subclass::prelude::*;
-use dailies_linux_model::{Dialog, HostModel, HostState, ProjectAdded, Selection};
-use gtk::{gio, glib};
+use dailies_linux_model::{
+    Dialog, HostModel, HostState, OutcomeConfirmation, ProjectAdded, Selection, SessionCreated,
+    SessionOutcome,
+};
+use gtk::{gdk, gio, glib};
 use tracing::info;
 
 use crate::ui::add_project::{AddProjectDialog, choose_folder};
+use crate::ui::new_session::NewSessionDialog;
+use crate::ui::session::OUTCOME_SHORTCUTS;
 
 /// What Settings says until its screen comes to the Linux app.
 const SETTINGS_LATER: &str = "Settings come to the Linux app later.";
@@ -21,9 +28,11 @@ mod imp {
     use gtk::glib;
     use gtk::prelude::*;
 
-    use super::SETTINGS_LATER;
+    use super::{OUTCOME_SHORTCUTS, SETTINGS_LATER, gdk};
     use crate::ui::add_project::AddProjectDialog;
     use crate::ui::home::Home;
+    use crate::ui::new_session::NewSessionDialog;
+    use crate::ui::session::SessionScreen;
     use crate::ui::sidebar::Sidebar;
 
     #[derive(Debug, Default, gtk::CompositeTemplate)]
@@ -44,10 +53,12 @@ mod imp {
         #[template_child]
         pub(super) home: TemplateChild<Home>,
         #[template_child]
-        pub(super) session_page: TemplateChild<adw::StatusPage>,
+        pub(super) session_screen: TemplateChild<SessionScreen>,
         pub(super) model: OnceCell<HostModel>,
         /// Add project, while the model has it open.
         pub(super) add_project: RefCell<Option<AddProjectDialog>>,
+        /// New session, while the model has it open.
+        pub(super) new_session: RefCell<Option<NewSessionDialog>>,
         /// Add project's folder chooser is up.
         pub(super) is_choosing_folder: Cell<bool>,
         /// Connected to the model, which outlives the window's widgets.
@@ -63,6 +74,7 @@ mod imp {
         fn class_init(klass: &mut Self::Class) {
             Sidebar::ensure_type();
             Home::ensure_type();
+            SessionScreen::ensure_type();
             klass.bind_template();
             // Home's rows and notices show their session.
             klass.install_action(
@@ -84,6 +96,35 @@ mod imp {
             klass.install_action("win.settings", None, |window, _, _| {
                 window.toast(SETTINGS_LATER);
             });
+            // Home's New session, and Ctrl+N: on the first project.
+            klass.install_action("win.new-session", None, |window, _, _| {
+                window.new_session(None);
+            });
+            klass.add_binding_action(
+                gdk::Key::n,
+                gdk::ModifierType::CONTROL_MASK,
+                "win.new-session",
+            );
+            // A project card's New session: on its project.
+            klass.install_action(
+                "win.new-session-in",
+                Some(glib::VariantTy::STRING),
+                |window, _, project| {
+                    let project = project.and_then(glib::Variant::get::<String>);
+                    window.new_session(project);
+                },
+            );
+            // The selected session's outcomes, from its screen's buttons or their shortcuts.
+            for (outcome, action, key, _) in OUTCOME_SHORTCUTS {
+                klass.install_action(action, None, move |window, _, _| {
+                    window.choose(outcome);
+                });
+                klass.add_binding_action(
+                    key,
+                    gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK,
+                    action,
+                );
+            }
         }
 
         fn instance_init(obj: &glib::subclass::InitializingObject<Self>) {
@@ -124,6 +165,7 @@ impl DailiesWindow {
             .expect("the window shows one model");
         imp.sidebar.set_model(model);
         imp.home.set_model(model);
+        imp.session_screen.set_model(model);
 
         let state = model.connect_state_notify(glib::clone!(
             #[weak]
@@ -150,11 +192,28 @@ impl DailiesWindow {
             window,
             move |_| window.show_add_project()
         ));
+        let new_session = model.connect_new_session_notify(glib::clone!(
+            #[weak]
+            window,
+            move |_| window.show_new_session()
+        ));
+        let header = model.connect_session_header_notify(glib::clone!(
+            #[weak]
+            window,
+            move |_| {
+                window.enable_outcomes();
+                // Its title is the session's name.
+                window.show_screen();
+            }
+        ));
         imp.handlers.borrow_mut().extend(
-            [state, selected, read, dialog].map(|handler| (model.clone().upcast(), handler)),
+            [state, selected, read, dialog, new_session, header]
+                .map(|handler| (model.clone().upcast(), handler)),
         );
         window.show_screen();
         window.show_add_project();
+        window.show_new_session();
+        window.enable_outcomes();
         // So the arrow keys move through the sidebar's rows from the start.
         GtkWindowExt::set_focus(&window, Some(&*imp.sidebar));
         window
@@ -225,11 +284,88 @@ impl DailiesWindow {
         }
     }
 
+    /// Opens New session on `project`, or on the first project.
+    fn new_session(&self, project: Option<String>) {
+        let Some(model) = self.imp().model.get().cloned() else {
+            return;
+        };
+        glib::spawn_future_local(async move {
+            model.open_new_session(project.as_deref()).await;
+        });
+    }
+
+    /// Presents New session while the model has it open, and closes it once the model
+    /// closed it.
+    fn show_new_session(&self) {
+        let imp = self.imp();
+        let Some(model) = imp.model.get() else { return };
+        let Some(new_session) = model.new_session() else {
+            // Taken first: closing it tells the model, which has closed it already.
+            let shown = imp.new_session.take();
+            if let Some(shown) = shown {
+                shown.dismiss();
+            }
+            return;
+        };
+        if imp.new_session.borrow().is_some() {
+            return;
+        }
+        let dialog = NewSessionDialog::new(model, &new_session);
+        dialog.connect_created(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_, created| window.say_created(created)
+        ));
+        imp.new_session.replace(Some(dialog.clone()));
+        dialog.present(Some(self));
+    }
+
+    /// Says the session was created; the model shows it already.
+    fn say_created(&self, created: &SessionCreated) {
+        self.toast(&created.message);
+    }
+
+    /// Enables the outcome actions the selected session's header can choose now.
+    fn enable_outcomes(&self) {
+        let header = self.imp().model.get().and_then(HostModel::session_header);
+        for (outcome, action, ..) in OUTCOME_SHORTCUTS {
+            let can_choose = header
+                .as_ref()
+                .is_some_and(|header| header.can_choose(outcome));
+            self.action_set_enabled(action, can_choose);
+        }
+    }
+
+    /// Chooses `outcome` for the selected session, asking first when it asks; says so once
+    /// it is done. The session's screen shows why the core refused it.
+    fn choose(&self, outcome: SessionOutcome) {
+        let Some(model) = self.imp().model.get().cloned() else {
+            return;
+        };
+        glib::spawn_future_local(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            async move {
+                let asking = window.clone();
+                let done = model
+                    .choose(outcome, move |confirmation| ask(asking, confirmation))
+                    .await;
+                if let Some(done) = done {
+                    window.toast(&done);
+                }
+            }
+        ));
+    }
+
     /// Shows the screen of the model's state and selection.
     fn show_screen(&self) {
         let imp = self.imp();
         let Some(model) = imp.model.get() else { return };
-        self.action_set_enabled("win.add-project", model.state() == HostState::Running);
+        let is_running = model.state() == HostState::Running;
+        self.action_set_enabled("win.add-project", is_running);
+        for action in ["win.new-session", "win.new-session-in"] {
+            self.action_set_enabled(action, model.has_projects());
+        }
         let problem = model.problem().unwrap_or_default();
         let (screen, title) = match model.state() {
             HostState::Starting => ("starting", "Dailies".to_owned()),
@@ -247,15 +383,9 @@ impl DailiesWindow {
             HostState::Running => match model.selection() {
                 Selection::Home => ("home", "Home".to_owned()),
                 Selection::Session(reference) => {
-                    let snapshot = model.snapshot();
-                    let row = snapshot
-                        .as_ref()
-                        .and_then(|snapshot| snapshot.row(&reference));
-                    let name = row.map_or_else(|| reference.clone(), |row| row.name.clone());
-                    let description =
-                        row.map(|row| format!("{} · {}", row.detail, row.state.label));
-                    imp.session_page.set_title(&name);
-                    imp.session_page.set_description(description.as_deref());
+                    let name = model
+                        .session_header()
+                        .map_or(reference, |header| header.name);
                     ("session", name)
                 }
             },
@@ -263,4 +393,31 @@ impl DailiesWindow {
         imp.screens.set_visible_child_name(screen);
         imp.content_page.set_title(&title);
     }
+}
+
+/// Shows `confirmation` over `window`; whether the user confirmed it.
+async fn ask(window: DailiesWindow, confirmation: OutcomeConfirmation) -> bool {
+    let mut body = confirmation.body;
+    for line in &confirmation.lines {
+        if !body.is_empty() {
+            body.push('\n');
+        }
+        body.push_str("\u{2022} ");
+        body.push_str(line);
+    }
+    if let Some(note) = &confirmation.note {
+        body.push_str("\n\n");
+        body.push_str(note);
+    }
+    let dialog = adw::AlertDialog::new(Some(&confirmation.heading), Some(&body));
+    dialog.add_responses(&[("cancel", "Cancel"), ("confirm", &confirmation.confirm)]);
+    let appearance = if confirmation.is_destructive {
+        adw::ResponseAppearance::Destructive
+    } else {
+        adw::ResponseAppearance::Suggested
+    };
+    dialog.set_response_appearance("confirm", appearance);
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("cancel");
+    dialog.choose_future(Some(&window)).await == "confirm"
 }

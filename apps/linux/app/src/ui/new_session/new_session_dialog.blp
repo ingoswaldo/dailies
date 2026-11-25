@@ -1,0 +1,368 @@
+using Gtk 4.0;
+using Adw 1;
+
+// New session: the project, the mode, a worktree session's branch, base branch and
+// database, or where a single session's agent works, then the agent and its first prompt,
+// and what happens once the session is created. Escape or Cancel closes it without creating
+// anything; Enter creates.
+template $DailiesNewSessionDialog: Adw.Dialog {
+  title: "New session";
+  content-width: 680;
+  content-height: 760;
+  default-widget: create_button;
+  focus-widget: branch_row;
+
+  child: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {
+      show-start-title-buttons: false;
+      show-end-title-buttons: false;
+
+      [start]
+      Gtk.Button cancel_button {
+        label: "Cancel";
+        clicked => $cancel() swapped;
+      }
+
+      [end]
+      Gtk.Button create_button {
+        label: "Create session";
+        sensitive: false;
+        clicked => $create() swapped;
+
+        styles [
+          "suggested-action",
+        ]
+      }
+
+      [end]
+      Gtk.Spinner previewing {
+        tooltip-text: "Previewing the session";
+        visible: false;
+
+        accessibility {
+          label: "Previewing the session";
+        }
+      }
+    }
+
+    content: Gtk.ScrolledWindow {
+      hscrollbar-policy: never;
+      propagate-natural-height: true;
+
+      child: Adw.Clamp {
+        maximum-size: 640;
+
+        child: Gtk.Box {
+          orientation: vertical;
+          spacing: 18;
+          margin-top: 12;
+          margin-bottom: 24;
+          margin-start: 18;
+          margin-end: 18;
+
+          // Why the core refused to create the session, or couldn't preview it.
+          Gtk.Label problem {
+            visible: false;
+            xalign: 0;
+            wrap: true;
+            selectable: true;
+
+            styles [
+              "error",
+            ]
+          }
+
+          Gtk.ListBox {
+            selection-mode: none;
+
+            accessibility {
+              label: "Project and mode";
+            }
+
+            styles [
+              "boxed-list",
+            ]
+
+            Adw.ComboRow project_row {
+              title: "Project";
+              use-subtitle: true;
+            }
+
+            Adw.ActionRow worktree_row {
+              title: "Worktree session";
+              subtitle: "Own branch, folder, database and URL. Runs in parallel. Agent optional.";
+              activatable-widget: worktree_check;
+
+              [prefix]
+              Gtk.CheckButton worktree_check {
+                valign: center;
+
+                accessibility {
+                  labelled-by: worktree_row;
+                }
+              }
+            }
+
+            Adw.ActionRow single_row {
+              title: "Single session";
+              subtitle: "An agent in the main checkout, on its current branch. No setup.";
+              activatable-widget: single_check;
+
+              [prefix]
+              Gtk.CheckButton single_check {
+                valign: center;
+                group: worktree_check;
+
+                accessibility {
+                  labelled-by: single_row;
+                }
+              }
+            }
+          }
+
+          // A worktree session's branch, base branch and database.
+          Gtk.Box worktree_fields {
+            orientation: vertical;
+            spacing: 6;
+
+            Gtk.ListBox {
+              selection-mode: none;
+
+              accessibility {
+                label: "Branch and database";
+              }
+
+              styles [
+                "boxed-list",
+              ]
+
+              Adw.EntryRow branch_row {
+                title: "Branch · new, or a teammate's";
+                activates-default: true;
+                input-hints: no_spellcheck;
+              }
+
+              Adw.ComboRow base_branch_row {
+                title: "Base branch";
+              }
+
+              Adw.ComboRow database_row {
+                title: "Database";
+
+                model: Gtk.StringList {
+                  strings [
+                    "Shared with main",
+                    "Clone from main",
+                    "Empty",
+                  ]
+                };
+              }
+            }
+
+            Gtk.Label branch_check {
+              visible: false;
+              xalign: 0;
+              wrap: true;
+              selectable: true;
+
+              styles [
+                "caption",
+                "dim-label",
+              ]
+            }
+
+            Gtk.Label base_branch_problem {
+              visible: false;
+              xalign: 0;
+              wrap: true;
+              selectable: true;
+
+              styles [
+                "error",
+              ]
+            }
+
+            Gtk.Label database_description {
+              visible: false;
+              xalign: 0;
+              wrap: true;
+
+              styles [
+                "caption",
+                "dim-label",
+              ]
+            }
+
+            Gtk.Label database_problem {
+              visible: false;
+              xalign: 0;
+              wrap: true;
+              selectable: true;
+
+              styles [
+                "error",
+              ]
+            }
+
+            Gtk.Label config_problem {
+              visible: false;
+              xalign: 0;
+              wrap: true;
+              selectable: true;
+
+              styles [
+                "error",
+              ]
+            }
+          }
+
+          // Where a single session's agent works, and the warning while another is active.
+          Gtk.Box single_fields {
+            orientation: vertical;
+            spacing: 12;
+            visible: false;
+
+            Gtk.Label works_in {
+              xalign: 0;
+              wrap: true;
+
+              styles [
+                "dim-label",
+              ]
+            }
+
+            Gtk.Box single_warning {
+              orientation: vertical;
+              spacing: 8;
+              visible: false;
+
+              styles [
+                "single-warning",
+              ]
+
+              Gtk.Label single_warning_text {
+                xalign: 0;
+                wrap: true;
+              }
+
+              Gtk.CheckButton acknowledge {
+                label: "Start anyway";
+              }
+            }
+          }
+
+          Gtk.Box {
+            orientation: vertical;
+            spacing: 6;
+
+            Gtk.ListBox {
+              selection-mode: none;
+
+              accessibility {
+                label: "Agent";
+              }
+
+              styles [
+                "boxed-list",
+              ]
+
+              Adw.ComboRow agent_row {
+                title: "Agent";
+              }
+            }
+
+            Gtk.Label agent_hint {
+              xalign: 0;
+              wrap: true;
+
+              styles [
+                "caption",
+                "dim-label",
+              ]
+            }
+
+            Gtk.Label agent_problem {
+              visible: false;
+              xalign: 0;
+              wrap: true;
+              selectable: true;
+
+              styles [
+                "error",
+              ]
+            }
+          }
+
+          // No agent, no prompt: hidden rather than dimmed.
+          Gtk.Box prompt_section {
+            orientation: vertical;
+            spacing: 6;
+
+            Gtk.Label prompt_heading {
+              label: "First prompt (optional)";
+              xalign: 0;
+              accessible-role: heading;
+
+              styles [
+                "heading",
+              ]
+            }
+
+            Gtk.ScrolledWindow {
+              hscrollbar-policy: never;
+              min-content-height: 72;
+              max-content-height: 140;
+              propagate-natural-height: true;
+
+              styles [
+                "card",
+              ]
+
+              child: Gtk.TextView prompt {
+                wrap-mode: word_char;
+                accepts-tab: false;
+                top-margin: 10;
+                bottom-margin: 10;
+                left-margin: 12;
+                right-margin: 12;
+
+                accessibility {
+                  labelled-by: prompt_heading;
+                }
+              };
+            }
+          }
+
+          // What happens once the session is created, and its session URL.
+          Gtk.Box flow_section {
+            orientation: vertical;
+            spacing: 6;
+            visible: false;
+
+            styles [
+              "session-flow",
+            ]
+
+            Gtk.Label flow {
+              xalign: 0;
+              wrap: true;
+            }
+
+            Gtk.Label session_url {
+              visible: false;
+              xalign: 0;
+              wrap: true;
+              selectable: true;
+
+              styles [
+                "caption",
+                "dim-label",
+              ]
+            }
+          }
+        };
+      };
+    };
+  };
+}
