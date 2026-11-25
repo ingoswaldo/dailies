@@ -6,7 +6,9 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
-use dailies_core::view_models::{EventView, OverviewView, SessionRowView, SessionView};
+use dailies_core::view_models::{
+    EventView, OverviewView, SessionRowView, SessionStatus, SessionView,
+};
 use gio::prelude::*;
 use glib::subclass::prelude::*;
 use tracing::{debug, info, warn};
@@ -14,7 +16,9 @@ use tracing::{debug, info, warn};
 use crate::add_project::{AddProject, ProjectAdded};
 use crate::core::{CoreApi, CoreError, HostStart, StartError};
 use crate::home::Home;
+use crate::new_session::{Creation, NewSession, SessionCreated};
 use crate::quit::QuitConfirmation;
+use crate::session::{OutcomeConfirmation, SessionHeader, SessionOutcome};
 use crate::sidebar;
 
 /// How long a refresh waits for more events, so a burst of them (a restore, a crash loop)
@@ -58,6 +62,8 @@ pub enum Dialog {
     None,
     /// Add project, whose state is the model's `add-project`.
     AddProject,
+    /// New session, whose state is the model's `new-session`.
+    NewSession,
 }
 
 /// What a quit did.
@@ -117,6 +123,7 @@ pub enum Selection {
 
 mod imp {
     use std::cell::{Cell, RefCell};
+    use std::collections::HashMap;
     use std::rc::Rc;
 
     use glib::prelude::*;
@@ -126,6 +133,8 @@ mod imp {
     use crate::add_project::AddProject;
     use crate::core::CoreApi;
     use crate::home::Home;
+    use crate::new_session::NewSession;
+    use crate::session::{SessionHeader, SessionOutcome};
     use crate::sidebar::{Row, SidebarItem};
 
     #[derive(glib::Properties)]
@@ -152,12 +161,27 @@ mod imp {
         /// so Home stays as it is while the core reports what it doesn't show.
         #[property(get, nullable)]
         pub(super) home: RefCell<Option<Home>>,
+        /// The header of the selected session; `None` on Home. Notified only when it
+        /// changes.
+        #[property(get, nullable)]
+        pub(super) session_header: RefCell<Option<SessionHeader>>,
+        /// The setup step each session being set up is on, by `<project>/<slug>`, as the
+        /// core's events report them.
+        pub(super) setup_steps: RefCell<HashMap<String, String>>,
+        /// The outcome running for each session, by `<project>/<slug>`, so none of its
+        /// outcomes can be chosen meanwhile.
+        pub(super) running_outcomes: RefCell<HashMap<String, SessionOutcome>>,
+        /// Why the core refused the outcome last chosen for each session.
+        pub(super) outcome_problems: RefCell<HashMap<String, String>>,
         /// The dialog that covers the window.
         #[property(get, builder(Dialog::default()))]
         pub(super) dialog: Cell<Dialog>,
         /// Add project, while it is open.
         #[property(get, nullable)]
         pub(super) add_project: RefCell<Option<AddProject>>,
+        /// New session, while it is open.
+        #[property(get, nullable)]
+        pub(super) new_session: RefCell<Option<NewSession>>,
         #[property(get, builder(QuitState::default()))]
         pub(super) quit_state: Cell<QuitState>,
         pub(super) quit_while_starting: Cell<Option<QuitWhileStarting>>,
@@ -178,6 +202,7 @@ mod imp {
                 .field("problem", &self.problem.borrow())
                 .field("selected_session", &self.selected_session.borrow())
                 .field("snapshot", &self.snapshot.borrow())
+                .field("session_header", &self.session_header.borrow())
                 .field("dialog", &self.dialog.get())
                 .field("quit_state", &self.quit_state.get())
                 .field("has_core", &self.core.borrow().is_some())
@@ -195,8 +220,13 @@ mod imp {
                 sidebar_rows: RefCell::default(),
                 snapshot: RefCell::default(),
                 home: RefCell::default(),
+                session_header: RefCell::default(),
+                setup_steps: RefCell::default(),
+                running_outcomes: RefCell::default(),
+                outcome_problems: RefCell::default(),
                 dialog: Cell::default(),
                 add_project: RefCell::default(),
+                new_session: RefCell::default(),
                 quit_state: Cell::default(),
                 quit_while_starting: Cell::default(),
                 core: RefCell::default(),
@@ -216,6 +246,13 @@ mod imp {
 
     #[glib::derived_properties]
     impl ObjectImpl for HostModel {
+        fn constructed(&self) {
+            self.parent_constructed();
+            // However it is selected, the header follows.
+            self.obj()
+                .connect_selected_session_notify(super::HostModel::update_header);
+        }
+
         fn dispose(&self) {
             if let Some(events) = self.events.take() {
                 events.abort();
@@ -295,11 +332,31 @@ impl HostModel {
     }
 
     /// Reads the core again after an event, once a burst of them is over. A changes event
-    /// changes only a session's Changes tab, not what the sidebar shows.
+    /// changes only a session's Changes tab, not what the sidebar shows. A setup step's
+    /// event shows on its session's header at once.
     pub fn handle(&self, event: &EventView) {
         debug!(?event, "a host event");
-        if matches!(event, EventView::ChangesUpdated { .. }) {
-            return;
+        match event {
+            EventView::ChangesUpdated { .. } => return,
+            EventView::SetupStepStarted { session, label, .. } => {
+                self.imp()
+                    .setup_steps
+                    .borrow_mut()
+                    .insert(session.clone(), label.clone());
+                self.update_header();
+            }
+            EventView::SetupStepFailed { session, .. }
+            | EventView::SessionCut { session }
+            | EventView::SessionKept { session }
+            | EventView::SessionEnded { session } => {
+                self.imp().setup_steps.borrow_mut().remove(session);
+            }
+            EventView::SessionStatusChanged { session, status }
+                if *status != SessionStatus::Creating =>
+            {
+                self.imp().setup_steps.borrow_mut().remove(session);
+            }
+            _ => {}
         }
         self.schedule_refresh();
     }
@@ -389,10 +446,172 @@ impl HostModel {
         }
     }
 
+    /// Whether the host runs and has a project, so a session can be created.
+    pub fn has_projects(&self) -> bool {
+        self.state() == HostState::Running
+            && self
+                .imp()
+                .snapshot
+                .borrow()
+                .as_ref()
+                .is_some_and(|snapshot| !snapshot.overview.projects.is_empty())
+    }
+
+    /// Opens New session on `project`, or on the first project, and previews a session of
+    /// it through the core. Nothing is created until the user creates it. Only while the
+    /// host runs, it has a project, and no other dialog is open.
+    pub async fn open_new_session(&self, project: Option<&str>) {
+        let core = self.imp().core.borrow().clone();
+        let Some(core) = core else { return };
+        if self.state() != HostState::Running || self.dialog() != Dialog::None {
+            return;
+        }
+        let Some(snapshot) = self.snapshot() else {
+            return;
+        };
+        let projects = &snapshot.overview.projects;
+        let chosen = project
+            .and_then(|name| projects.iter().find(|known| known.name == name))
+            .or_else(|| projects.first());
+        let Some(chosen) = chosen else { return };
+        let dialog = NewSession::new(core, projects, &chosen.name);
+        self.imp().new_session.replace(Some(dialog.clone()));
+        self.notify_new_session();
+        self.set_dialog(Dialog::NewSession);
+        dialog.refresh_preview().await;
+    }
+
+    /// Creates the session New session shows, once its preview is of what it shows and
+    /// the core refuses none of it. Created, the dialog closes, and the window shows the
+    /// session, a worktree session while its setup goes on in the core; refused, the dialog
+    /// stays open with the core's refusal.
+    pub async fn confirm_new_session(&self) -> Option<SessionCreated> {
+        let dialog = self.new_session()?;
+        let core = self.imp().core.borrow().clone()?;
+        let creation = dialog.start_creating()?;
+        let created = match creation {
+            Creation::Worktree {
+                project,
+                branch,
+                choices,
+            } => core.create_session(&project, &branch, choices).await,
+            Creation::Single {
+                project,
+                agent,
+                first_prompt,
+                acknowledge_active,
+            } => {
+                core.create_single_session(
+                    &project,
+                    &agent,
+                    first_prompt.as_deref(),
+                    acknowledge_active,
+                )
+                .await
+            }
+        };
+        match created {
+            Ok(session) => {
+                info!(session = %session.reference(), "created a session");
+                dialog.finish_creating(None);
+                if self.new_session().as_ref() == Some(&dialog) {
+                    self.close_dialog();
+                }
+                self.refresh().await;
+                let created = SessionCreated::of(&session);
+                self.select(&Selection::Session(created.session.clone()));
+                Some(created)
+            }
+            Err(error) => {
+                info!(%error, "the core refused to create the session");
+                dialog.finish_creating(Some(error.to_string()));
+                None
+            }
+        }
+    }
+
+    /// Chooses `outcome` for the selected session, as its header's button does: asks with
+    /// `ask` first when the outcome asks (Stop, End), then has the core do it and reads the
+    /// core again. What to tell the user once it is done; `None` when the session doesn't
+    /// offer it now, the user cancelled, or the core refused it, whose refusal the header
+    /// then shows.
+    pub async fn choose<F, Answer>(&self, outcome: SessionOutcome, ask: F) -> Option<String>
+    where
+        F: FnOnce(OutcomeConfirmation) -> Answer,
+        Answer: Future<Output = bool>,
+    {
+        let imp = self.imp();
+        let header = self.session_header()?;
+        if !header.can_choose(outcome) {
+            return None;
+        }
+        let reference = header.session.clone();
+        let session = self.snapshot()?.session(&reference)?.clone();
+        if let Some(confirmation) = OutcomeConfirmation::of(outcome, &session)
+            && !ask(confirmation).await
+        {
+            return None;
+        }
+        let core = imp.core.borrow().clone()?;
+        // Another outcome may have started while the user was asked.
+        if imp.running_outcomes.borrow().contains_key(&reference) {
+            return None;
+        }
+        imp.running_outcomes
+            .borrow_mut()
+            .insert(reference.clone(), outcome);
+        imp.outcome_problems.borrow_mut().remove(&reference);
+        self.update_header();
+        info!(session = %reference, ?outcome, "choosing a session outcome");
+        let result = match outcome {
+            SessionOutcome::Stop => core.stop_session(&reference).await.map(drop),
+            SessionOutcome::Start => core.start_session(&reference).await.map(drop),
+            SessionOutcome::End => core.end_session(&reference).await.map(drop),
+            // Not offered: they come with their dialogs.
+            SessionOutcome::Keep | SessionOutcome::Cut => Ok(()),
+        };
+        imp.running_outcomes.borrow_mut().remove(&reference);
+        if let Err(error) = &result {
+            info!(%error, session = %reference, "the core refused the session outcome");
+            imp.outcome_problems
+                .borrow_mut()
+                .insert(reference.clone(), error.to_string());
+        }
+        self.refresh().await;
+        self.update_header();
+        result.ok().map(|()| header.done(outcome))
+    }
+
+    /// Shows the selected session's header as the snapshot, its setup and its outcomes now
+    /// say; notifies only when it changed.
+    fn update_header(&self) {
+        let imp = self.imp();
+        let header = self.selected_session().and_then(|reference| {
+            let snapshot = imp.snapshot.borrow();
+            SessionHeader::of(
+                snapshot.as_ref()?,
+                &reference,
+                imp.setup_steps.borrow().get(&reference).map(String::as_str),
+                imp.running_outcomes.borrow().get(&reference).copied(),
+                imp.outcome_problems
+                    .borrow()
+                    .get(&reference)
+                    .map(String::as_str),
+            )
+        });
+        if *imp.session_header.borrow() != header {
+            imp.session_header.replace(header);
+            self.notify_session_header();
+        }
+    }
+
     /// Closes the open dialog without doing what it asks.
     pub fn close_dialog(&self) {
         if self.imp().add_project.take().is_some() {
             self.notify_add_project();
+        }
+        if self.imp().new_session.take().is_some() {
+            self.notify_new_session();
         }
         self.set_dialog(Dialog::None);
     }
@@ -538,6 +757,7 @@ impl HostModel {
             imp.sidebar.splice(0, imp.sidebar.n_items(), &items);
         }
         self.notify_snapshot();
+        self.update_header();
         if imp.home.borrow().as_ref() != Some(&home) {
             imp.home.replace(Some(home));
             self.notify_home();

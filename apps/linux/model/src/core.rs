@@ -7,10 +7,11 @@ use std::path::Path;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use dailies_core::api::{ApiError, Chain, ProjectChoices};
+use dailies_core::api::{ApiError, Chain, ProjectChoices, SessionChoices};
 use dailies_core::host::{Host, HostError, HostOptions};
 use dailies_core::view_models::{
-    AddedProjectView, EventView, OverviewView, ProjectPreviewView, QuitView, SessionView,
+    AddedProjectView, EndedView, EventView, OverviewView, ProjectPreviewView, QuitView,
+    SessionPreviewView, SessionView,
 };
 use tokio::runtime::Handle;
 use tokio::sync::RwLock;
@@ -43,6 +44,47 @@ pub trait CoreApi {
     /// Adds the folder at `path` as a project with `choices`, or refuses it and writes
     /// nothing.
     fn add_project(&self, path: &Path, choices: ProjectChoices) -> CoreCall<AddedProjectView>;
+
+    /// The session preview of `project` for `mode` (`worktree` or `single`, the project's
+    /// default mode when `None`), `branch` and `choices`. Creates, stores and writes
+    /// nothing.
+    fn preview_session(
+        &self,
+        project: &str,
+        mode: Option<&str>,
+        branch: &str,
+        choices: SessionChoices,
+    ) -> CoreCall<SessionPreviewView>;
+
+    /// Creates a worktree session of `project` on `branch` with `choices`, and returns as
+    /// soon as it is recorded, `creating`, while its setup goes on in the core.
+    fn create_session(
+        &self,
+        project: &str,
+        branch: &str,
+        choices: SessionChoices,
+    ) -> CoreCall<SessionView>;
+
+    /// Creates a single session of `project`, whose agent `agent` starts in the main
+    /// checkout with `first_prompt`. `acknowledge_active` says the user knows another single
+    /// session of the project is active.
+    fn create_single_session(
+        &self,
+        project: &str,
+        agent: &str,
+        first_prompt: Option<&str>,
+        acknowledge_active: bool,
+    ) -> CoreCall<SessionView>;
+
+    /// Stops the worktree session `reference` (`<project>/<slug>`) names: its agent, its
+    /// session shell, its processes and its session URL.
+    fn stop_session(&self, reference: &str) -> CoreCall<SessionView>;
+
+    /// Starts the stopped worktree session `reference` names again, but not its agent.
+    fn start_session(&self, reference: &str) -> CoreCall<SessionView>;
+
+    /// Ends the single session `reference` names: its agent stops and it leaves Dailies.
+    fn end_session(&self, reference: &str) -> CoreCall<EndedView>;
 
     /// The host's events from now on. The channel closes once the host stops.
     fn subscribe(&self) -> async_channel::Receiver<EventView>;
@@ -177,6 +219,69 @@ impl CoreApi for HostedCore {
     fn add_project(&self, path: &Path, choices: ProjectChoices) -> CoreCall<AddedProjectView> {
         let path = path.to_owned();
         on_core!(self, |core| core.add_project(&path, choices))
+    }
+
+    fn preview_session(
+        &self,
+        project: &str,
+        mode: Option<&str>,
+        branch: &str,
+        choices: SessionChoices,
+    ) -> CoreCall<SessionPreviewView> {
+        let (project, mode, branch) = (
+            project.to_owned(),
+            mode.map(str::to_owned),
+            branch.to_owned(),
+        );
+        on_core!(self, |core| core.preview_session(
+            &project,
+            mode.as_deref(),
+            &branch,
+            &choices
+        ))
+    }
+
+    fn create_session(
+        &self,
+        project: &str,
+        branch: &str,
+        choices: SessionChoices,
+    ) -> CoreCall<SessionView> {
+        let (project, branch) = (project.to_owned(), branch.to_owned());
+        on_core!(self, |core| core
+            .create_session_without_waiting(&project, &branch, &choices))
+    }
+
+    fn create_single_session(
+        &self,
+        project: &str,
+        agent: &str,
+        first_prompt: Option<&str>,
+        acknowledge_active: bool,
+    ) -> CoreCall<SessionView> {
+        let (project, agent) = (project.to_owned(), agent.to_owned());
+        let first_prompt = first_prompt.map(str::to_owned);
+        on_core!(self, |core| core.create_single_session(
+            &project,
+            &agent,
+            first_prompt.as_deref(),
+            acknowledge_active
+        ))
+    }
+
+    fn stop_session(&self, reference: &str) -> CoreCall<SessionView> {
+        let reference = reference.to_owned();
+        on_core!(self, |core| core.stop_session(&reference))
+    }
+
+    fn start_session(&self, reference: &str) -> CoreCall<SessionView> {
+        let reference = reference.to_owned();
+        on_core!(self, |core| core.start_session(&reference))
+    }
+
+    fn end_session(&self, reference: &str) -> CoreCall<EndedView> {
+        let reference = reference.to_owned();
+        on_core!(self, |core| core.end_session(&reference))
     }
 
     fn subscribe(&self) -> async_channel::Receiver<EventView> {
