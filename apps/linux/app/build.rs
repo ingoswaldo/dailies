@@ -15,6 +15,10 @@ use serde_json::Value;
 /// Every Blueprint template, relative to `src/ui`. A new `.blp` goes here and into
 /// `data/resources.gresource.xml`.
 const BLUEPRINTS: &[&str] = &[
+    "home/home.blp",
+    "home/home_session_row.blp",
+    "home/needs_input_notice.blp",
+    "home/project_card.blp",
     "sidebar/sidebar.blp",
     "sidebar/sidebar_row.blp",
     "window/window.blp",

@@ -1,0 +1,56 @@
+using Gtk 4.0;
+using Adw 1;
+
+// A session's row on its project's card. Activating it shows the session.
+template $DailiesHomeSessionRow: Adw.ActionRow {
+  activatable: true;
+  use-markup: false;
+  action-name: "win.show-session";
+
+  [prefix]
+  Gtk.Box dot {
+    valign: center;
+
+    styles [
+      "state-dot",
+    ]
+  }
+
+  [suffix]
+  Gtk.Image merged {
+    icon-name: "emblem-ok-symbolic";
+    tooltip-text: "Its pull request is merged: ready to Keep";
+    visible: false;
+    valign: center;
+
+    styles [
+      "pull-request-merged",
+    ]
+  }
+
+  [suffix]
+  Gtk.Label state {
+    valign: center;
+
+    styles [
+      "caption",
+      "state-text",
+    ]
+  }
+
+  [suffix]
+  Gtk.Label mode {
+    valign: center;
+
+    styles [
+      "caption",
+      "dim-label",
+    ]
+  }
+
+  [suffix]
+  Gtk.Image {
+    icon-name: "go-next-symbolic";
+    accessible-role: presentation;
+  }
+}

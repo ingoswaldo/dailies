@@ -69,11 +69,7 @@ template $DailiesWindow: Adw.ApplicationWindow {
 
             Gtk.StackPage {
               name: "home";
-
-              child: Adw.StatusPage {
-                title: "Home";
-                description: "Select a session in the sidebar.";
-              };
+              child: $DailiesHome home {};
             }
 
             Gtk.StackPage {

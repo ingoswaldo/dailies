@@ -53,3 +53,21 @@ dailies-logo-mark {
 .pull-request-merged {
   color: @dailies_state_blue_dot;
 }
+
+/* Home's notice of a session whose agent needs input. */
+.needs-input-notice {
+  background-color: @dailies_box_warning_background;
+  border: 1px solid @dailies_box_warning_border;
+  border-radius: 12px;
+  padding: 12px 16px;
+  color: @dailies_box_warning_text;
+}
+
+.needs-input-notice .notice-message {
+  color: @dailies_text_primary;
+  font-weight: bold;
+}
+
+.main-checkout-problem {
+  color: @dailies_signal_danger;
+}
