@@ -56,4 +56,7 @@ pub(crate) enum LaunchError {
     },
     #[error("`{program}` failed ({status})")]
     Failed { program: String, status: ExitStatus },
+    /// Linux: the app's desktop file went away after it was detected.
+    #[error("its desktop file is gone")]
+    NoDesktopFile,
 }

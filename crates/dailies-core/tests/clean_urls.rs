@@ -363,6 +363,8 @@ async fn clean_urls_stay_on_when_the_host_starts_again_and_restored_sessions_fol
     assert_eq!(last_dailies_url(&created, 2).await, clean);
 }
 
+/// Safari is listed only on macOS.
+#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn while_clean_urls_are_on_safari_no_longer_needs_them() {
     let (host, _options) = host_with_agent().await;

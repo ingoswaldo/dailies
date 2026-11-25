@@ -889,36 +889,45 @@ async fn the_browser_and_editor_list_set_and_read_back_through_the_exports() {
 
     let browsers = core.browsers().await.unwrap();
     let editors = core.editors().await.unwrap();
-    let browser = core.set_browser(Some("safari".to_owned())).await.unwrap();
+    let browser = core.set_browser(Some("firefox".to_owned())).await.unwrap();
     let editor = core.set_editor(Some("zed".to_owned())).await.unwrap();
     let unknown = core.set_browser(Some("netscape".to_owned())).await;
 
     let keys = |keys: Vec<&str>| keys.into_iter().map(str::to_owned).collect::<Vec<_>>();
+    // Each platform lists the known browsers it has: Safari and Arc only on macOS.
+    let known_browsers = if cfg!(target_os = "macos") {
+        vec!["chrome", "firefox", "safari", "arc", "brave", "edge"]
+    } else {
+        vec!["chrome", "firefox", "brave", "edge"]
+    };
     assert_eq!(
         browsers.iter().map(|b| b.key.clone()).collect::<Vec<_>>(),
-        keys(vec!["chrome", "firefox", "safari", "arc", "brave", "edge"])
+        keys(known_browsers)
     );
     assert!(browsers.iter().all(|browser| !browser.chosen));
-    let safari = browsers.iter().find(|b| b.key == "safari").unwrap();
-    assert!(safari.needs_clean_urls, "{safari:?}");
+    #[cfg(target_os = "macos")]
+    {
+        let safari = browsers.iter().find(|b| b.key == "safari").unwrap();
+        assert!(safari.needs_clean_urls, "{safari:?}");
+    }
     assert_eq!(
         editors.iter().map(|e| e.key.clone()).collect::<Vec<_>>(),
         keys(vec!["vscode", "cursor", "phpstorm", "zed", "sublime"])
     );
     assert_eq!(
         browser.browser.map(|app| app.name),
-        Some("Safari".to_owned())
+        Some("Firefox".to_owned())
     );
     assert_eq!(editor.editor.map(|app| app.name), Some("Zed".to_owned()));
     let read = core.settings().await.unwrap();
-    assert_eq!(read.browser.map(|app| app.key), Some("safari".to_owned()));
+    assert_eq!(read.browser.map(|app| app.key), Some("firefox".to_owned()));
     assert_eq!(read.editor.map(|app| app.key), Some("zed".to_owned()));
     assert!(
         core.browsers()
             .await
             .unwrap()
             .iter()
-            .any(|browser| browser.key == "safari" && browser.chosen)
+            .any(|browser| browser.key == "firefox" && browser.chosen)
     );
     assert!(
         matches!(&unknown, Err(dailies_ffi::CoreError::Api { kind: ErrorKind::Invalid, message }) if message.contains("netscape")),
