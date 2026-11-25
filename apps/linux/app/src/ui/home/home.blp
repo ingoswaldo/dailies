@@ -1,0 +1,115 @@
+using Gtk 4.0;
+using Adw 1;
+
+// Home: the sessions whose agent needs input, then one card per project with its main
+// checkout and its sessions.
+template $DailiesHome: Adw.Bin {
+  child: Gtk.ScrolledWindow {
+    hscrollbar-policy: never;
+
+    child: Adw.Clamp {
+      maximum-size: 960;
+      tightening-threshold: 600;
+
+      child: Gtk.Box {
+        orientation: vertical;
+        spacing: 24;
+        margin-top: 28;
+        margin-bottom: 40;
+        margin-start: 24;
+        margin-end: 24;
+
+        Gtk.Box {
+          spacing: 16;
+
+          Gtk.Box {
+            orientation: vertical;
+            spacing: 6;
+            hexpand: true;
+
+            Gtk.Label {
+              label: "Today's dailies";
+              xalign: 0;
+              wrap: true;
+              accessible-role: heading;
+
+              styles [
+                "title-1",
+              ]
+            }
+
+            Gtk.Label {
+              label: "Every worktree session is a running copy of your app. Open it in your browser, judge it, keep it or cut it.";
+              xalign: 0;
+              wrap: true;
+
+              styles [
+                "dim-label",
+              ]
+            }
+          }
+
+          Gtk.Button {
+            label: "Add project";
+            action-name: "win.add-project";
+            valign: end;
+
+            styles [
+              "pill",
+            ]
+          }
+        }
+
+        Gtk.Box notices {
+          orientation: vertical;
+          spacing: 12;
+          visible: false;
+
+          accessibility {
+            label: "Needs your attention";
+          }
+        }
+
+        Gtk.Box empty {
+          orientation: vertical;
+          spacing: 6;
+          visible: false;
+
+          styles [
+            "card",
+          ]
+
+          Gtk.Label {
+            label: "No projects yet";
+            xalign: 0;
+            margin-top: 16;
+            margin-start: 18;
+            margin-end: 18;
+
+            styles [
+              "heading",
+            ]
+          }
+
+          Gtk.Label {
+            label: "Add a git repository as a project to start sessions of it.";
+            xalign: 0;
+            wrap: true;
+            margin-bottom: 16;
+            margin-start: 18;
+            margin-end: 18;
+
+            styles [
+              "dim-label",
+            ]
+          }
+        }
+
+        Gtk.Box projects {
+          orientation: vertical;
+          spacing: 32;
+        }
+      };
+    };
+  };
+}

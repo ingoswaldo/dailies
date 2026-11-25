@@ -17,11 +17,12 @@ mod imp {
     use std::cell::{OnceCell, RefCell};
 
     use adw::subclass::prelude::*;
-    use dailies_linux_model::HostModel;
+    use dailies_linux_model::{HostModel, Selection};
     use gtk::glib;
     use gtk::prelude::*;
 
     use super::{ADD_PROJECT_LATER, SETTINGS_LATER};
+    use crate::ui::home::Home;
     use crate::ui::sidebar::Sidebar;
 
     #[derive(Debug, Default, gtk::CompositeTemplate)]
@@ -40,6 +41,8 @@ mod imp {
         #[template_child]
         pub(super) problem_page: TemplateChild<adw::StatusPage>,
         #[template_child]
+        pub(super) home: TemplateChild<Home>,
+        #[template_child]
         pub(super) session_page: TemplateChild<adw::StatusPage>,
         pub(super) model: OnceCell<HostModel>,
         /// Connected to the model, which outlives the window's widgets.
@@ -54,7 +57,21 @@ mod imp {
 
         fn class_init(klass: &mut Self::Class) {
             Sidebar::ensure_type();
+            Home::ensure_type();
             klass.bind_template();
+            // Home's rows and notices show their session.
+            klass.install_action(
+                "win.show-session",
+                Some(glib::VariantTy::STRING),
+                |window, _, session| {
+                    let Some(session) = session.and_then(glib::Variant::get::<String>) else {
+                        return;
+                    };
+                    if let Some(model) = window.imp().model.get() {
+                        model.select(&Selection::Session(session));
+                    }
+                },
+            );
             klass.install_action("win.add-project", None, |window, _, _| {
                 window.toast(ADD_PROJECT_LATER);
             });
@@ -100,6 +117,7 @@ impl DailiesWindow {
             .set(model.clone())
             .expect("the window shows one model");
         imp.sidebar.set_model(model);
+        imp.home.set_model(model);
 
         let state = model.connect_state_notify(glib::clone!(
             #[weak]

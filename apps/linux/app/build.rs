@@ -1,5 +1,6 @@
 //! Compiles the Blueprint templates to `.ui` files, makes `style.css` and `style-dark.css`
-//! from the colour tokens (ADR-0011), and bundles them into the app's `GResource` (ADR-0017).
+//! from the colour tokens (ADR-0011), with the app's own rules (`src/ui/style/rules.css`)
+//! after the light ones, and bundles them into the app's `GResource` (ADR-0017).
 //! libadwaita loads both stylesheets from the resource base path by itself, the dark one
 //! on top while the system is dark.
 
@@ -14,12 +15,19 @@ use serde_json::Value;
 /// Every Blueprint template, relative to `src/ui`. A new `.blp` goes here and into
 /// `data/resources.gresource.xml`.
 const BLUEPRINTS: &[&str] = &[
+    "home/home.blp",
+    "home/home_session_row.blp",
+    "home/needs_input_notice.blp",
+    "home/project_card.blp",
     "sidebar/sidebar.blp",
     "sidebar/sidebar_row.blp",
     "window/window.blp",
 ];
 
 const TOKENS: &str = "../../../design/color.tokens.json";
+
+/// The app's own rules, in the tokens' named colours, so the dark ones turn them dark.
+const RULES: &str = "src/ui/style/rules.css";
 
 fn main() {
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
@@ -61,13 +69,16 @@ fn compile_blueprints(out: &Path) {
 /// token a named colour (`@dailies_accent_fill`) and the accent set from them.
 fn write_styles(out: &Path) {
     println!("cargo:rerun-if-changed={TOKENS}");
+    println!("cargo:rerun-if-changed={RULES}");
     let text = fs::read_to_string(TOKENS).expect("design/color.tokens.json can be read");
     let tokens: Value = serde_json::from_str(&text).expect("the colour tokens are JSON");
+    let rules = fs::read_to_string(RULES).expect("src/ui/style/rules.css can be read");
     let mut flat = BTreeMap::new();
     flatten(&tokens, "", &mut flat);
-    for (file, mode) in [("style.css", Mode::Light), ("style-dark.css", Mode::Dark)] {
-        fs::write(out.join(file), stylesheet(&flat, mode)).expect("the stylesheet can be written");
-    }
+    let light = stylesheet(&flat, Mode::Light) + "\n" + &rules;
+    fs::write(out.join("style.css"), light).expect("the stylesheet can be written");
+    fs::write(out.join("style-dark.css"), stylesheet(&flat, Mode::Dark))
+        .expect("the stylesheet can be written");
 }
 
 #[derive(Debug, Clone, Copy)]

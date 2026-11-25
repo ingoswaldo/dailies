@@ -1,10 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Bundled by build.rs. ui/ holds the .ui files compiled from src/ui's Blueprint templates;
-     style.css and style-dark.css are made from design/color.tokens.json. -->
+     style.css and style-dark.css are made from design/color.tokens.json, and style.css
+     ends with src/ui/style/rules.css. -->
 <gresources>
   <gresource prefix="/dev/dailies/Dailies">
     <file>style.css</file>
     <file>style-dark.css</file>
+    <file>ui/home/home.ui</file>
+    <file>ui/home/home_session_row.ui</file>
+    <file>ui/home/needs_input_notice.ui</file>
+    <file>ui/home/project_card.ui</file>
     <file>ui/sidebar/sidebar.ui</file>
     <file>ui/sidebar/sidebar_row.ui</file>
     <file>ui/window/window.ui</file>

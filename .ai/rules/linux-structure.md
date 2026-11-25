@@ -25,11 +25,11 @@ apps/linux/
         └── ui/
             ├── window/  sidebar/  home/  session/  new_session/  add_project/
             ├── keep/  cut/  changes/  environment/  terminal/  settings/
-            ├── style/             # loads style.css and style-dark.css; colour helpers
+            ├── style/             # rules.css: the app's own CSS rules, in the tokens' named colours
             └── shared/            # widgets two or more features use
 ```
 
-Each widget is one `.rs` (its `mod imp`, its wrapper, its methods) with its `.blp` beside it, both named after the widget in snake_case (`session_header.rs`, `session_header.blp`). A feature folder's `mod.rs` re-exports its public widgets.
+Each widget is one `.rs` (its `mod imp`, its wrapper, its methods) with its `.blp` beside it, both named after the widget in snake_case (`session_header.rs`, `session_header.blp`). A widget that only draws itself in `snapshot`, with no children, has no `.blp` (`sidebar/logo_mark.rs`). A feature folder's `mod.rs` re-exports its public widgets.
 
 ## Where a change goes
 
@@ -39,6 +39,7 @@ Each widget is one `.rs` (its `mod imp`, its wrapper, its methods) with its `.bl
 | A new feature area | A new folder in `app/src/ui/`, matching the macOS feature folder's name |
 | A widget a second feature now needs | Move it to `app/src/ui/shared/` |
 | A colour | `design/color.tokens.json` first (ADR-0011); `build.rs` turns it into CSS |
+| A CSS rule | `app/src/ui/style/rules.css`, using the tokens' named colours (`@dailies_state_red_dot`); `build.rs` appends it to `style.css`, and `style-dark.css` turns it dark |
 | App state, a call to the core, refresh or selection logic | `model/`, as a property or method on a model object, with a test against the fake core |
 | How a core record reads on screen (a label, a notice, a colour family) | A function in the feature's folder, or `ui/shared/` when two features use it |
 | State only widgets need, such as the open terminals | The widget that owns it (`ui/terminal/`), not the model |
