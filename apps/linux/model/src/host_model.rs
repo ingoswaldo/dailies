@@ -11,6 +11,7 @@ use glib::subclass::prelude::*;
 use tracing::{debug, info, warn};
 
 use crate::core::{CoreApi, CoreError, HostStart, StartError};
+use crate::home::Home;
 use crate::quit::QuitConfirmation;
 use crate::sidebar;
 
@@ -111,7 +112,8 @@ mod imp {
 
     use super::{HostState, QuitState, QuitWhileStarting, Snapshot};
     use crate::core::CoreApi;
-    use crate::sidebar::SidebarItem;
+    use crate::home::Home;
+    use crate::sidebar::{Row, SidebarItem};
 
     #[derive(glib::Properties)]
     #[properties(wrapper_type = super::HostModel)]
@@ -128,9 +130,15 @@ mod imp {
         /// The sidebar's rows, of [`SidebarItem`]s.
         #[property(get)]
         pub(super) sidebar: gio::ListStore,
+        /// What the sidebar's rows show, so a refresh that changes nothing keeps them.
+        pub(super) sidebar_rows: RefCell<Vec<Row>>,
         /// What the core said last; `None` until it was read.
         #[property(get, nullable)]
         pub(super) snapshot: RefCell<Option<Snapshot>>,
+        /// What Home lists; `None` until the core was read. Notified only when it changes,
+        /// so Home stays as it is while the core reports what it doesn't show.
+        #[property(get, nullable)]
+        pub(super) home: RefCell<Option<Home>>,
         #[property(get, builder(QuitState::default()))]
         pub(super) quit_state: Cell<QuitState>,
         pub(super) quit_while_starting: Cell<Option<QuitWhileStarting>>,
@@ -164,7 +172,9 @@ mod imp {
                 problem: RefCell::default(),
                 selected_session: RefCell::default(),
                 sidebar: gio::ListStore::new::<SidebarItem>(),
+                sidebar_rows: RefCell::default(),
                 snapshot: RefCell::default(),
+                home: RefCell::default(),
                 quit_state: Cell::default(),
                 quit_while_starting: Cell::default(),
                 core: RefCell::default(),
@@ -422,11 +432,13 @@ impl HostModel {
         }
     }
 
-    /// Shows `snapshot`: the sidebar lists it, and a selected session it no longer has goes
-    /// back to Home.
+    /// Shows `snapshot`: the sidebar and Home list it, and a selected session it no longer
+    /// has goes back to Home. The sidebar's rows and Home stay when they show the same, so
+    /// the row under the pointer or with the focus stays too.
     fn show(&self, snapshot: Snapshot) {
         let imp = self.imp();
-        let items = sidebar::items(&snapshot.overview);
+        let rows = sidebar::rows(&snapshot.overview);
+        let home = Home::of(&snapshot.overview);
         // Only a session that is gone: one just created may be newer than this read.
         let is_gone = |reference: &str, previous: Option<&Snapshot>| {
             snapshot.session(reference).is_none()
@@ -440,8 +452,16 @@ impl HostModel {
         if selection_is_gone {
             self.select(&Selection::Home);
         }
-        imp.sidebar.splice(0, imp.sidebar.n_items(), &items);
+        if *imp.sidebar_rows.borrow() != rows {
+            let items: Vec<_> = rows.iter().map(sidebar::Row::item).collect();
+            imp.sidebar_rows.replace(rows);
+            imp.sidebar.splice(0, imp.sidebar.n_items(), &items);
+        }
         self.notify_snapshot();
+        if imp.home.borrow().as_ref() != Some(&home) {
+            imp.home.replace(Some(home));
+            self.notify_home();
+        }
     }
 
     fn set_state(&self, state: HostState) {

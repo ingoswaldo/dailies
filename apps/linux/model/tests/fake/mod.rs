@@ -8,9 +8,9 @@ use std::pin::Pin;
 use std::rc::Rc;
 
 use dailies_core::view_models::{
-    ColourFamily, EventView, MainCheckoutView, OverviewView, ProcessStateView, ProcessView,
-    ProjectOverviewView, QuitView, RowStateView, SessionAgentView, SessionModeView, SessionRowView,
-    SessionStatus, SessionView, TerminalRunView,
+    ColourFamily, EventView, MainCheckoutView, NeedsInputView, OverviewView, ProcessStateView,
+    ProcessView, ProjectOverviewView, QuitView, RowStateView, SessionAgentView, SessionModeView,
+    SessionRowView, SessionStatus, SessionView, TerminalRunView,
 };
 use dailies_linux_model::{CoreApi, CoreCall, CoreError};
 
@@ -61,6 +61,11 @@ impl FakeCore {
             .collect();
         *self.sessions.borrow_mut() = sessions;
         self.overview.borrow_mut().projects = projects;
+    }
+
+    /// From now on the core says `needing_input` wait for the user.
+    pub fn set_needing_input(&self, needing_input: Vec<NeedsInputView>) {
+        self.overview.borrow_mut().needing_input = needing_input;
     }
 
     /// Sends `event` as the host would.
@@ -173,4 +178,36 @@ pub fn with_agent(mut session: SessionView, name: &str) -> SessionView {
         can_start_new_conversation: false,
     });
     session
+}
+
+/// `project` with the row of its session `slug` saying `label` in `colour`.
+pub fn with_row_state(
+    mut project: ProjectOverviewView,
+    slug: &str,
+    label: &str,
+    colour: ColourFamily,
+) -> ProjectOverviewView {
+    let row = project
+        .sessions
+        .iter_mut()
+        .find(|row| row.name == slug)
+        .expect("the project has the session");
+    row.state = RowStateView {
+        label: label.to_owned(),
+        colour,
+        guess: label.ends_with("(guess)"),
+    };
+    project
+}
+
+/// The session `<project>/<slug>`, whose agent `agent` waits for the user.
+pub fn needing_input(project: &str, slug: &str, agent: &str) -> NeedsInputView {
+    NeedsInputView {
+        session: format!("{project}/{slug}"),
+        project: project.to_owned(),
+        name: slug.to_owned(),
+        agent: agent.to_owned(),
+        guess: false,
+        message: format!("{project} / {slug} \u{2014} {agent} needs your input"),
+    }
 }

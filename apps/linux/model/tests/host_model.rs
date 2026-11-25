@@ -1,19 +1,26 @@
 //! `HostModel` against a fake core, with view models and events built by hand: what the
 //! sidebar lists, where the selection goes, and what the quit confirmation says.
 
+#[allow(
+    dead_code,
+    reason = "the fake is shared with tests/home.rs, which uses what this file doesn't"
+)]
 mod fake;
 
 use std::cell::Cell;
 use std::rc::Rc;
 
-use dailies_core::view_models::{QuitView, SessionStatus};
+use dailies_core::view_models::{
+    AgentStateView, ColourFamily, EventView, QuitView, SessionStatus, SourcedStateView,
+    StateSourceView,
+};
 use dailies_linux_model::{
     CoreError, HostModel, HostState, QuitOutcome, QuitState, QuitWhileStarting, Selection,
-    SidebarItem, SidebarItemKind,
+    SidebarItem, SidebarItemKind, StateColour,
 };
 use gio::prelude::*;
 
-use crate::fake::{FakeCore, project, with_agent, worktree_session};
+use crate::fake::{FakeCore, project, with_agent, with_row_state, worktree_session};
 
 /// The sidebar's rows, as `<kind> <title> | <subtitle>`.
 fn sidebar(model: &HostModel) -> Vec<String> {
@@ -88,7 +95,7 @@ async fn the_sidebar_follows_the_core_once_an_event_comes_in() {
     model.run(Rc::clone(&core) as _).await.unwrap();
 
     core.set_projects(vec![project("shop", "main", &["checkout"])]);
-    core.send(dailies_core::view_models::EventView::SessionCreated {
+    core.send(EventView::SessionCreated {
         session: "shop/checkout".to_owned(),
     });
     // The event loop hands it over, then the refresh waits out the coalescing time.
@@ -98,6 +105,196 @@ async fn the_sidebar_follows_the_core_once_an_event_comes_in() {
         sidebar(&model).last().unwrap(),
         "session checkout | Claude Code"
     );
+}
+
+/// Each session row's state, as `<title>: <state> (<colour>), <mode>`, and `merged` once
+/// its pull request is.
+fn session_states(model: &HostModel) -> Vec<String> {
+    model
+        .sidebar()
+        .iter::<SidebarItem>()
+        .map(|item| item.expect("the sidebar lists sidebar items"))
+        .filter(|item| item.kind() == SidebarItemKind::Session)
+        .map(|item| {
+            let colour = match item.state_colour() {
+                StateColour::Red => "red",
+                StateColour::Amber => "amber",
+                StateColour::Green => "green",
+                StateColour::Blue => "blue",
+                StateColour::Grey => "grey",
+            };
+            let merged = if item.is_pull_request_merged() {
+                ", merged"
+            } else {
+                ""
+            };
+            format!(
+                "{}: {} ({colour}), {}{merged}",
+                item.title(),
+                item.state().unwrap_or_default(),
+                item.mode().unwrap_or_default()
+            )
+        })
+        .collect()
+}
+
+/// The agent of `session` is now in `state`, as the host says.
+fn agent_state_changed(session: &str, state: AgentStateView) -> EventView {
+    EventView::AgentStateChanged {
+        session: session.to_owned(),
+        state: Some(SourcedStateView {
+            state,
+            source: StateSourceView::Hooks,
+        }),
+    }
+}
+
+#[glib::async_test]
+async fn each_session_row_shows_the_state_the_core_gives_it() {
+    let shop = project("shop", "main", &["checkout", "cart", "search", "login"]);
+    let shop = with_row_state(shop, "cart", "Setting up", ColourFamily::Grey);
+    let shop = with_row_state(shop, "search", "Crashing", ColourFamily::Red);
+    let mut shop = with_row_state(shop, "login", "Needs input (guess)", ColourFamily::Amber);
+    shop.sessions[0].is_pull_request_merged = true;
+    let model = HostModel::new();
+
+    model.run(FakeCore::new(vec![shop])).await.unwrap();
+
+    assert_eq!(
+        session_states(&model),
+        [
+            "checkout: Running (green), worktree, merged",
+            "cart: Setting up (grey), worktree",
+            "search: Crashing (red), worktree",
+            "login: Needs input (guess) (amber), worktree",
+        ]
+    );
+}
+
+#[glib::async_test]
+async fn a_session_row_follows_its_agent_state_once_the_event_comes_in() {
+    let core = FakeCore::new(vec![project("shop", "main", &["checkout", "cart"])]);
+    let model = HostModel::new();
+    model.run(Rc::clone(&core) as _).await.unwrap();
+
+    let working = with_row_state(
+        project("shop", "main", &["checkout", "cart"]),
+        "checkout",
+        "Working",
+        ColourFamily::Blue,
+    );
+    core.set_projects(vec![working]);
+    core.send(agent_state_changed(
+        "shop/checkout",
+        AgentStateView::Working,
+    ));
+    glib::timeout_future(std::time::Duration::from_millis(400)).await;
+    assert_eq!(
+        session_states(&model),
+        [
+            "checkout: Working (blue), worktree",
+            "cart: Running (green), worktree"
+        ]
+    );
+
+    let needs_input = with_row_state(
+        project("shop", "main", &["checkout", "cart"]),
+        "checkout",
+        "Needs input",
+        ColourFamily::Amber,
+    );
+    core.set_projects(vec![needs_input]);
+    core.send(agent_state_changed(
+        "shop/checkout",
+        AgentStateView::NeedsInput,
+    ));
+    glib::timeout_future(std::time::Duration::from_millis(400)).await;
+    assert_eq!(
+        session_states(&model),
+        [
+            "checkout: Needs input (amber), worktree",
+            "cart: Running (green), worktree"
+        ]
+    );
+}
+
+#[glib::async_test]
+async fn a_session_row_follows_its_session_status_once_the_event_comes_in() {
+    let core = FakeCore::new(vec![project("shop", "main", &["checkout"])]);
+    let model = HostModel::new();
+    model.run(Rc::clone(&core) as _).await.unwrap();
+
+    core.set_projects(vec![with_row_state(
+        project("shop", "main", &["checkout"]),
+        "checkout",
+        "Crashing",
+        ColourFamily::Red,
+    )]);
+    core.send(EventView::SessionStatusChanged {
+        session: "shop/checkout".to_owned(),
+        status: SessionStatus::Crashing,
+    });
+    glib::timeout_future(std::time::Duration::from_millis(400)).await;
+
+    assert_eq!(
+        session_states(&model),
+        ["checkout: Crashing (red), worktree"]
+    );
+}
+
+#[glib::async_test]
+async fn a_screen_reader_reads_each_rows_name_and_a_sessions_state() {
+    let shop = with_row_state(
+        project("shop", "main", &["checkout", "cart"]),
+        "checkout",
+        "Needs input",
+        ColourFamily::Amber,
+    );
+    let mut shop = with_row_state(shop, "cart", "Crashing", ColourFamily::Red);
+    shop.sessions[1].is_pull_request_merged = true;
+    let model = HostModel::new();
+
+    model.run(FakeCore::new(vec![shop])).await.unwrap();
+
+    let labels: Vec<String> = model
+        .sidebar()
+        .iter::<SidebarItem>()
+        .map(|item| item.unwrap().accessible_label())
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "Dailies, Home",
+            "Project shop, laravel",
+            "Main checkout main",
+            "checkout, Needs input, Claude Code, worktree",
+            "cart, Crashing, Claude Code, worktree, pull request merged, ready to Keep",
+        ]
+    );
+}
+
+#[glib::async_test]
+async fn a_refresh_that_changes_nothing_keeps_the_sidebar_rows() {
+    let core = FakeCore::new(vec![project("shop", "main", &["checkout"])]);
+    let model = HostModel::new();
+    model.run(Rc::clone(&core) as _).await.unwrap();
+    let changes = Rc::new(Cell::new(0));
+    let counting = Rc::clone(&changes);
+    model
+        .sidebar()
+        .connect_items_changed(move |_, _, _, _| counting.set(counting.get() + 1));
+
+    model.refresh().await;
+    assert_eq!(changes.get(), 0);
+
+    core.set_projects(vec![with_row_state(
+        project("shop", "main", &["checkout"]),
+        "checkout",
+        "Stopped",
+        ColourFamily::Grey,
+    )]);
+    model.refresh().await;
+    assert_eq!(changes.get(), 1);
 }
 
 #[glib::async_test]
