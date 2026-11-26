@@ -27,8 +27,16 @@ returns a `Terminal`; dropping it detaches.
 
 ## Wiring
 
-- The terminal widget lives in `dailies-linux` (`ui/terminal/`). The model only says which agent or shell a
-  terminal is attached to; it never holds a `vte4::Terminal`, just as `HostModel` never holds a SwiftTerm view.
+- The terminal widget lives in `dailies-linux` (`ui/terminal/session_terminal.rs`). The model only says which
+  agent or shell a terminal is attached to (`TerminalId`) and hands it a `TerminalStream`; it never holds a
+  `vte4::Terminal`, just as `HostModel` never holds a SwiftTerm view.
+- Hold a plain `vte4::Terminal`; never subclass it. `vte4` 0.10's subclass `commit` trampoline wraps the text VTE
+  lends it in an owned `GString`, which frees it, and the app aborts with a double free on the first key typed.
+- Connect the `commit` signal; don't override the class's `commit`. VTE emits `commit` only while a handler is
+  connected, so an override alone never runs.
+- Read the grid in a `size_allocate` the widget runs itself: a `gtk::Widget` subclass with no layout manager that
+  allocates its child, then reads `column_count()` and `row_count()`. `adw::Bin` allocates through a layout
+  manager and never calls `size_allocate`, and `gtk::ScrolledWindow` can't be subclassed.
 - Attach: call `attach_terminal` on the core's runtime, move the `Terminal` into a tokio task that forwards each
   `next()` over an `async_channel`, and read that channel in one `glib::spawn_future_local` loop that feeds the
   widget. Keep both handles and abort them in `dispose` or on detach; aborting the tokio task drops the
