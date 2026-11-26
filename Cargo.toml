@@ -78,6 +78,8 @@ syn = { version = "3.0.9", default-features = false, features = ["full", "parsin
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+# The Linux app's agent terminals and session shells, at the Ubuntu 24.04 floor (VTE 0.76).
+vte4 = { version = "0.10.0", features = ["v0_76"] }
 # Certificate validity dates, the type rcgen takes them in.
 time = { version = "0.3.55", default-features = false, features = ["std"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
