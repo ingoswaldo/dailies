@@ -157,6 +157,11 @@ dailies-logo-mark {
   min-height: 40px;
 }
 
+/* Why a process is down on its own, as the macOS app's danger text. */
+.process-note {
+  color: @dailies_signal_danger_text;
+}
+
 .processes-empty {
   padding: 16px;
 }

@@ -1,8 +1,8 @@
 //! The main window: the sidebar beside the screen of what it selects, or why the host
 //! isn't running, and the model's open dialog over them. New session (Ctrl+N), the
 //! selected session's Stop, Start and End (Ctrl+Alt+S, R and E) and its tabs (Alt+1,
-//! Alt+2) are its actions, so their buttons and shortcuts share them. The application asks before closing it quits
-//! (ADR-0016).
+//! Alt+2) are its actions, so their buttons and shortcuts share them. The application
+//! asks before closing it quits (ADR-0016).
 
 use adw::prelude::*;
 use adw::subclass::prelude::*;
