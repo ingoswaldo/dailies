@@ -167,7 +167,7 @@ An agent whose command is found on the host's `PATH`; or a known browser or edit
 _Avoid_: installed, available
 
 **Conversation**:
-An agent's own record of one chat with it, kept by the agent in its own storage. A session's agent has at most one current conversation, the one Dailies resumes.
+An agent's own record of one chat with it, kept by the agent in its own storage; Dailies never copies it. A session's agent has at most one current conversation: the one Dailies last launched it in, or the one it last reported, for an agent that reports its conversation. Dailies resumes it.
 _Avoid_: agent session, chat, thread, history
 
 **Resume**:
