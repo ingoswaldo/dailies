@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use dailies_core::view_models::{
-    EventView, OverviewView, SessionRowView, SessionStatus, SessionView,
+    EventView, OverviewView, SessionModeView, SessionRowView, SessionStatus, SessionView,
 };
 use gio::prelude::*;
 use glib::subclass::prelude::*;
@@ -16,7 +16,11 @@ use tracing::{debug, info, warn};
 use crate::add_project::{AddProject, ProjectAdded};
 use crate::agent_tab::{AgentAction, AgentTab, TabMemory};
 use crate::core::{CoreApi, CoreError, HostStart, StartError};
+use crate::environment_tab::{
+    EnvironmentMemory, EnvironmentTab, ProcessAction, changed_environment,
+};
 use crate::home::Home;
+use crate::logs::{LogStream, LogsId};
 use crate::new_session::{Creation, NewSession, SessionCreated};
 use crate::quit::QuitConfirmation;
 use crate::session::{OutcomeConfirmation, SessionHeader, SessionOutcome};
@@ -135,6 +139,7 @@ mod imp {
     use crate::add_project::AddProject;
     use crate::agent_tab::{AgentTab, TabMemory};
     use crate::core::CoreApi;
+    use crate::environment_tab::{EnvironmentMemory, EnvironmentTab};
     use crate::home::Home;
     use crate::new_session::NewSession;
     use crate::session::{SessionHeader, SessionOutcome};
@@ -172,6 +177,19 @@ mod imp {
         /// changes.
         #[property(get, nullable)]
         pub(super) agent_tab: RefCell<Option<AgentTab>>,
+        /// The selected worktree session's Environment tab; `None` on Home, for a single
+        /// session, and until the core was read. Notified only when it changes.
+        #[property(get, nullable)]
+        pub(super) environment_tab: RefCell<Option<EnvironmentTab>>,
+        /// What the model keeps of each worktree session's Environment tab, by
+        /// `<project>/<slug>`.
+        pub(super) environments: RefCell<HashMap<String, EnvironmentMemory>>,
+        /// The environment of the selected session is being read.
+        pub(super) is_reading_environment: Cell<bool>,
+        /// Asked to read it while it was: read it once more.
+        pub(super) read_environment_again: Cell<bool>,
+        /// An event changed the selected session's environment: the next refresh reads it.
+        pub(super) environment_stale: Cell<bool>,
         /// The setup step each session being set up is on, by `<project>/<slug>`, as the
         /// core's events report them.
         pub(super) setup_steps: RefCell<HashMap<String, String>>,
@@ -231,6 +249,11 @@ mod imp {
                 home: RefCell::default(),
                 session_header: RefCell::default(),
                 agent_tab: RefCell::default(),
+                environment_tab: RefCell::default(),
+                environments: RefCell::default(),
+                is_reading_environment: Cell::default(),
+                read_environment_again: Cell::default(),
+                environment_stale: Cell::default(),
                 setup_steps: RefCell::default(),
                 running_outcomes: RefCell::default(),
                 outcome_problems: RefCell::default(),
@@ -259,10 +282,13 @@ mod imp {
     impl ObjectImpl for HostModel {
         fn constructed(&self) {
             self.parent_constructed();
-            // However it is selected, the header and the Agent tab follow.
+            // However it is selected, the header and the tabs follow.
             self.obj().connect_selected_session_notify(|model| {
                 model.update_header();
                 model.update_agent_tab();
+                model.update_environment_tab();
+                let model = model.clone();
+                glib::spawn_future_local(async move { model.read_environment().await });
             });
         }
 
@@ -346,9 +372,15 @@ impl HostModel {
 
     /// Reads the core again after an event, once a burst of them is over. A changes event
     /// changes only a session's Changes tab, not what the sidebar shows. A setup step's
-    /// event shows on its session's header at once.
+    /// event shows on its session's header at once. An event that changed the selected
+    /// session's environment has the refresh read it too.
     pub fn handle(&self, event: &EventView) {
         debug!(?event, "a host event");
+        if let Some(session) = changed_environment(event)
+            && self.selected_session().as_deref() == Some(session)
+        {
+            self.imp().environment_stale.set(true);
+        }
         match event {
             EventView::ChangesUpdated { .. } => return,
             EventView::SetupStepStarted { session, label, .. } => {
@@ -374,6 +406,10 @@ impl HostModel {
                 if *status != SessionStatus::Creating =>
             {
                 self.imp().setup_steps.borrow_mut().remove(session);
+                // Its logs ended: once it runs again, the tab follows new ones.
+                if *status == SessionStatus::Stopped {
+                    self.remember_environment(session, |memory| memory.stops += 1);
+                }
             }
             _ => {}
         }
@@ -413,6 +449,9 @@ impl HostModel {
                 Ok(snapshot) if self.state() == HostState::Running => self.show(snapshot),
                 Ok(_) => break,
                 Err(error) => warn!(%error, "could not read the overview"),
+            }
+            if imp.environment_stale.take() {
+                self.read_environment().await;
             }
             if !imp.refresh_again.get() {
                 break;
@@ -777,6 +816,139 @@ impl HostModel {
         if *imp.agent_tab.borrow() != tab {
             imp.agent_tab.replace(tab);
             self.notify_agent_tab();
+        }
+    }
+
+    /// Reads the environment of the selected worktree session, then shows its Environment
+    /// tab. Asked again while it reads, it reads once more when done.
+    pub async fn read_environment(&self) {
+        let imp = self.imp();
+        if imp.is_reading_environment.replace(true) {
+            imp.read_environment_again.set(true);
+            return;
+        }
+        loop {
+            imp.read_environment_again.set(false);
+            let core = imp.core.borrow().clone();
+            let Some(core) = core else { break };
+            let Some(reference) = self.selected_worktree_session() else {
+                break;
+            };
+            match core.environment(&reference).await {
+                Ok(view) => self.remember_environment(&reference, |memory| {
+                    memory.view = Some(view);
+                }),
+                Err(error) => {
+                    warn!(%error, session = %reference, "could not read the environment");
+                }
+            }
+            self.update_environment_tab();
+            if !imp.read_environment_again.get() {
+                break;
+            }
+        }
+        imp.is_reading_environment.set(false);
+    }
+
+    /// Changes what the model keeps of the Environment tab of the session `reference`
+    /// names.
+    fn remember_environment<T>(
+        &self,
+        reference: &str,
+        change: impl FnOnce(&mut EnvironmentMemory) -> T,
+    ) -> T {
+        change(
+            self.imp()
+                .environments
+                .borrow_mut()
+                .entry(reference.to_owned())
+                .or_default(),
+        )
+    }
+
+    /// Shows the logs of `process` of the selected worktree session, as choosing its row
+    /// does, from now on while the app runs.
+    pub fn show_logs_of(&self, process: &str) {
+        let Some(tab) = self.environment_tab() else {
+            return;
+        };
+        if tab.process(process).is_none() {
+            return;
+        }
+        self.remember_environment(&tab.session, |memory| {
+            memory.chosen_process = Some(process.to_owned());
+        });
+        self.update_environment_tab();
+    }
+
+    /// A new viewer of `logs`, which the Environment tab's log console reads. Refused while
+    /// its environment isn't running, or once the host has stopped.
+    pub async fn attach_logs(&self, logs: &LogsId) -> Result<LogStream, CoreError> {
+        let core = self.imp().core.borrow().clone().ok_or(CoreError::Stopped)?;
+        core.attach_logs(&logs.session, &logs.process).await
+    }
+
+    /// Chooses `action` for `process` of the selected worktree session, as its row's
+    /// button does: its row shows where it is going until the core has done it, then the
+    /// model reads the core again. Does nothing when the row doesn't offer it now; a
+    /// refusal shows on the tab until the next action.
+    pub async fn act_on_process(&self, process: &str, action: ProcessAction) {
+        let Some(tab) = self.environment_tab() else {
+            return;
+        };
+        let Some(row) = tab.process(process) else {
+            return;
+        };
+        if !row.can_act || !row.actions.contains(&action) {
+            return;
+        }
+        let Some(core) = self.imp().core.borrow().clone() else {
+            return;
+        };
+        let reference = tab.session;
+        self.remember_environment(&reference, |memory| {
+            memory.problem = None;
+            memory.running.insert(process.to_owned(), action);
+        });
+        self.update_environment_tab();
+        info!(session = %reference, process, ?action, "choosing a process action");
+        let result = match action {
+            ProcessAction::Restart => core.restart_process(&reference, process).await,
+            ProcessAction::Stop => core.stop_process(&reference, process).await,
+            ProcessAction::Start => core.start_process(&reference, process).await,
+        };
+        if let Err(error) = &result {
+            info!(%error, session = %reference, process, "the core refused the process action");
+        }
+        self.remember_environment(&reference, |memory| {
+            memory.running.remove(process);
+            memory.problem = result.err().map(|error| error.to_string());
+        });
+        // The session's status may have changed too, as from crashing to running.
+        self.imp().environment_stale.set(true);
+        self.refresh().await;
+        self.update_environment_tab();
+    }
+
+    /// The selected session, when it is a worktree session the core has.
+    fn selected_worktree_session(&self) -> Option<String> {
+        let reference = self.selected_session()?;
+        let snapshot = self.imp().snapshot.borrow();
+        let session = snapshot.as_ref()?.session(&reference)?;
+        (session.mode == SessionModeView::Worktree).then_some(reference)
+    }
+
+    /// Shows the selected worktree session's Environment tab as the model last read it;
+    /// notifies only when it changed.
+    fn update_environment_tab(&self) {
+        let imp = self.imp();
+        let tab = self.selected_worktree_session().and_then(|reference| {
+            let environments = imp.environments.borrow();
+            EnvironmentTab::of(&reference, environments.get(&reference)?)
+        });
+        if *imp.environment_tab.borrow() != tab {
+            imp.environment_tab.replace(tab);
+            self.notify_environment_tab();
         }
     }
 

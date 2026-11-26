@@ -10,22 +10,24 @@ use std::sync::{Arc, Mutex, PoisonError};
 use dailies_core::api::{self, ApiError, Chain, ProjectChoices, SessionChoices};
 use dailies_core::host::{Host, HostError, HostOptions};
 use dailies_core::view_models::{
-    AddedProjectView, EndedView, EventView, OverviewView, ProjectPreviewView, QuitView,
-    SessionPreviewView, SessionView, TerminalOutputView,
+    AddedProjectView, EndedView, EnvironmentView, EventView, OverviewView, ProjectPreviewView,
+    QuitView, SessionPreviewView, SessionView, TerminalOutputView,
 };
 use tokio::runtime::Handle;
 use tokio::sync::RwLock;
 use tokio::task::AbortHandle;
 use tracing::{debug, warn};
 
+use crate::logs::{LogLine, LogStream};
 use crate::terminal::{TerminalInput, TerminalKind, TerminalStream};
 
 /// How many events wait for the main loop before the host's forwarder waits too. A burst
 /// longer than that makes the core's own buffer drop the oldest, which a refresh covers.
 const EVENT_BUFFER: usize = 256;
 
-/// How many chunks of a terminal's output wait for the main loop before its viewer waits
-/// too; the core sends a viewer that fell far behind its kept output again.
+/// How many chunks of a terminal's output, or batches of log lines, wait for the main loop
+/// before their viewer waits too; the core sends a terminal viewer that fell far behind
+/// its kept output again, and holds up no process for a log viewer.
 const OUTPUT_BUFFER: usize = 64;
 
 /// How many keystrokes, pastes and resizes wait for a terminal's program to read them; the
@@ -119,6 +121,26 @@ pub trait CoreApi {
     /// Ends the session shell of the session `reference` names, if it runs, and starts a
     /// fresh one.
     fn new_shell(&self, reference: &str) -> CoreCall<SessionView>;
+
+    /// What the Environment tab shows of the worktree session `reference` names: its
+    /// processes and their process states, whether its environment is up, and the process
+    /// its session URL routes to.
+    fn environment(&self, reference: &str) -> CoreCall<EnvironmentView>;
+
+    /// Restarts `process` of the session `reference` names on the same port, even one
+    /// stopped by hand, and returns once it has started again.
+    fn restart_process(&self, reference: &str, process: &str) -> CoreCall<SessionView>;
+
+    /// Stops `process` of the session `reference` names; it stays down until it is
+    /// started, restarted, or its environment starts again.
+    fn stop_process(&self, reference: &str, process: &str) -> CoreCall<SessionView>;
+
+    /// Starts `process` of the session `reference` names on its own port, when it is down.
+    fn start_process(&self, reference: &str, process: &str) -> CoreCall<SessionView>;
+
+    /// A viewer of the logs of `process` of the session `reference` names. Refused while
+    /// its environment isn't running.
+    fn attach_logs(&self, reference: &str, process: &str) -> CoreCall<LogStream>;
 
     /// The host's events from now on. The channel closes once the host stops.
     fn subscribe(&self) -> async_channel::Receiver<EventView>;
@@ -351,6 +373,36 @@ impl CoreApi for HostedCore {
         on_core!(self, |core| core.new_shell(&reference))
     }
 
+    fn environment(&self, reference: &str) -> CoreCall<EnvironmentView> {
+        let reference = reference.to_owned();
+        on_core!(self, |core| core.environment(&reference))
+    }
+
+    fn restart_process(&self, reference: &str, process: &str) -> CoreCall<SessionView> {
+        let (reference, process) = (reference.to_owned(), process.to_owned());
+        on_core!(self, |core| core.restart(&reference, Some(&process)))
+    }
+
+    fn stop_process(&self, reference: &str, process: &str) -> CoreCall<SessionView> {
+        let (reference, process) = (reference.to_owned(), process.to_owned());
+        on_core!(self, |core| core
+            .stop_environment(&reference, Some(&process)))
+    }
+
+    fn start_process(&self, reference: &str, process: &str) -> CoreCall<SessionView> {
+        let (reference, process) = (reference.to_owned(), process.to_owned());
+        on_core!(self, |core| core
+            .start_environment(&reference, Some(&process)))
+    }
+
+    fn attach_logs(&self, reference: &str, process: &str) -> CoreCall<LogStream> {
+        let (reference, process) = (reference.to_owned(), process.to_owned());
+        let runtime = self.runtime.clone();
+        let attached: CoreCall<api::LogStream> =
+            on_core!(self, |core| core.attach_logs(&reference, Some(&process)));
+        Box::pin(async move { Ok(log_stream_of(&runtime, attached.await?)) })
+    }
+
     fn subscribe(&self) -> async_channel::Receiver<EventView> {
         let (sender, receiver) = async_channel::bounded(EVENT_BUFFER);
         let shared = Arc::clone(&self.shared);
@@ -399,6 +451,23 @@ impl CoreApi for HostedCore {
             }
         })
     }
+}
+
+/// The viewer `logs` as the main loop reads it: one task on the core's runtime forwards its
+/// lines. Dropping the stream stops it, which drops `logs` and detaches.
+fn log_stream_of(runtime: &Handle, mut logs: api::LogStream) -> LogStream {
+    let (sender, lines) = async_channel::bounded(OUTPUT_BUFFER);
+    let reader = runtime.spawn(async move {
+        // The environment stopping ends it.
+        while let Some(batch) = logs.next().await {
+            let batch: Vec<LogLine> = batch.into_iter().map(LogLine::from).collect();
+            if sender.send(batch).await.is_err() {
+                return;
+            }
+        }
+    });
+    let reader = reader.abort_handle();
+    LogStream::new(lines, move || reader.abort())
 }
 
 /// The viewer `terminal` as the main loop reads it: one task on the core's runtime forwards
