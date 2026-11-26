@@ -2,7 +2,8 @@
 //! from the colour tokens (ADR-0011), with the app's own rules (`src/ui/style/rules.css`)
 //! after the light ones, and bundles them into the app's `GResource` (ADR-0017).
 //! libadwaita loads both stylesheets from the resource base path by itself, the dark one
-//! on top while the system is dark.
+//! on top while the system is dark. The terminals' colours, which VTE takes from code
+//! rather than CSS, go to `terminal_colours.rs`.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -22,6 +23,7 @@ const BLUEPRINTS: &[&str] = &[
     "home/needs_input_notice.blp",
     "home/project_card.blp",
     "new_session/new_session_dialog.blp",
+    "session/agent_tab.blp",
     "session/session_screen.blp",
     "sidebar/sidebar.blp",
     "sidebar/sidebar_row.blp",
@@ -32,6 +34,15 @@ const TOKENS: &str = "../../../design/color.tokens.json";
 
 /// The app's own rules, in the tokens' named colours, so the dark ones turn them dark.
 const RULES: &str = "src/ui/style/rules.css";
+
+/// The tokens a session terminal is drawn in, as the macOS app's: its background, its
+/// text and cursor, and selected text.
+const TERMINAL_TOKENS: [(&str, &str); 4] = [
+    ("background", "surface.terminal"),
+    ("foreground", "text.soft"),
+    ("highlight", "surface.selected"),
+    ("highlight_text", "text.selected"),
+];
 
 fn main() {
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
@@ -83,6 +94,25 @@ fn write_styles(out: &Path) {
     fs::write(out.join("style.css"), light).expect("the stylesheet can be written");
     fs::write(out.join("style-dark.css"), stylesheet(&flat, Mode::Dark))
         .expect("the stylesheet can be written");
+    fs::write(out.join("terminal_colours.rs"), terminal_colours(&flat))
+        .expect("the terminal colours can be written");
+}
+
+/// `LIGHT` and `DARK`, each a `TerminalColours` of CSS colours, for `ui/terminal`.
+fn terminal_colours(tokens: &BTreeMap<String, Token>) -> String {
+    let mut code =
+        String::from("// Made by build.rs from design/color.tokens.json (ADR-0011); don't edit.\n");
+    for (name, mode) in [("LIGHT", Mode::Light), ("DARK", Mode::Dark)] {
+        let _ = writeln!(
+            code,
+            "pub const {name}: TerminalColours = TerminalColours {{"
+        );
+        for (field, token) in TERMINAL_TOKENS {
+            let _ = writeln!(code, "    {field}: {:?},", resolve(tokens, token, mode));
+        }
+        code.push_str("};\n");
+    }
+    code
 }
 
 #[derive(Debug, Clone, Copy)]

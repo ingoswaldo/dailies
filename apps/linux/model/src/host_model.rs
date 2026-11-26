@@ -14,12 +14,14 @@ use glib::subclass::prelude::*;
 use tracing::{debug, info, warn};
 
 use crate::add_project::{AddProject, ProjectAdded};
+use crate::agent_tab::{AgentAction, AgentTab, TabMemory};
 use crate::core::{CoreApi, CoreError, HostStart, StartError};
 use crate::home::Home;
 use crate::new_session::{Creation, NewSession, SessionCreated};
 use crate::quit::QuitConfirmation;
 use crate::session::{OutcomeConfirmation, SessionHeader, SessionOutcome};
 use crate::sidebar;
+use crate::terminal::{TerminalId, TerminalKind, TerminalStream};
 
 /// How long a refresh waits for more events, so a burst of them (a restore, a crash loop)
 /// reads the core once.
@@ -131,6 +133,7 @@ mod imp {
 
     use super::{Dialog, HostState, QuitState, QuitWhileStarting, Snapshot};
     use crate::add_project::AddProject;
+    use crate::agent_tab::{AgentTab, TabMemory};
     use crate::core::CoreApi;
     use crate::home::Home;
     use crate::new_session::NewSession;
@@ -165,6 +168,10 @@ mod imp {
         /// changes.
         #[property(get, nullable)]
         pub(super) session_header: RefCell<Option<SessionHeader>>,
+        /// The selected session's Agent tab; `None` on Home. Notified only when it
+        /// changes.
+        #[property(get, nullable)]
+        pub(super) agent_tab: RefCell<Option<AgentTab>>,
         /// The setup step each session being set up is on, by `<project>/<slug>`, as the
         /// core's events report them.
         pub(super) setup_steps: RefCell<HashMap<String, String>>,
@@ -173,6 +180,8 @@ mod imp {
         pub(super) running_outcomes: RefCell<HashMap<String, SessionOutcome>>,
         /// Why the core refused the outcome last chosen for each session.
         pub(super) outcome_problems: RefCell<HashMap<String, String>>,
+        /// What the model keeps of each session's Agent tab, by `<project>/<slug>`.
+        pub(super) tabs: RefCell<HashMap<String, TabMemory>>,
         /// The dialog that covers the window.
         #[property(get, builder(Dialog::default()))]
         pub(super) dialog: Cell<Dialog>,
@@ -221,9 +230,11 @@ mod imp {
                 snapshot: RefCell::default(),
                 home: RefCell::default(),
                 session_header: RefCell::default(),
+                agent_tab: RefCell::default(),
                 setup_steps: RefCell::default(),
                 running_outcomes: RefCell::default(),
                 outcome_problems: RefCell::default(),
+                tabs: RefCell::default(),
                 dialog: Cell::default(),
                 add_project: RefCell::default(),
                 new_session: RefCell::default(),
@@ -248,9 +259,11 @@ mod imp {
     impl ObjectImpl for HostModel {
         fn constructed(&self) {
             self.parent_constructed();
-            // However it is selected, the header follows.
-            self.obj()
-                .connect_selected_session_notify(super::HostModel::update_header);
+            // However it is selected, the header and the Agent tab follow.
+            self.obj().connect_selected_session_notify(|model| {
+                model.update_header();
+                model.update_agent_tab();
+            });
         }
 
         fn dispose(&self) {
@@ -344,6 +357,12 @@ impl HostModel {
                     .borrow_mut()
                     .insert(session.clone(), label.clone());
                 self.update_header();
+            }
+            EventView::AgentStarted { session, .. } => {
+                self.launched(session, TerminalKind::Agent);
+            }
+            EventView::ShellStarted { session, .. } => {
+                self.launched(session, TerminalKind::Shell);
             }
             EventView::SetupStepFailed { session, .. }
             | EventView::SessionCut { session }
@@ -605,6 +624,162 @@ impl HostModel {
         }
     }
 
+    /// Changes what the model keeps of the Agent tab of the session `reference` names.
+    fn remember<T>(&self, reference: &str, change: impl FnOnce(&mut TabMemory) -> T) -> T {
+        change(
+            self.imp()
+                .tabs
+                .borrow_mut()
+                .entry(reference.to_owned())
+                .or_default(),
+        )
+    }
+
+    /// The core started the agent or the shell of `session` again: a widget showing its
+    /// terminal attaches to the new one.
+    fn launched(&self, session: &str, kind: TerminalKind) {
+        self.remember(session, |tab| tab.launched(kind));
+        self.update_agent_tab();
+    }
+
+    /// A new viewer of `terminal`, which a terminal widget reads and types into. Refused
+    /// when its program hasn't started in this host run, or the host has stopped.
+    pub async fn attach_terminal(
+        &self,
+        terminal: &TerminalId,
+    ) -> Result<TerminalStream, CoreError> {
+        let core = self.imp().core.borrow().clone().ok_or(CoreError::Stopped)?;
+        core.attach_terminal(&terminal.session, terminal.kind).await
+    }
+
+    /// Chooses `action` for the selected session's agent, as its Agent tab's button does,
+    /// then reads the core again. Does nothing when the tab doesn't offer it now; a refusal
+    /// shows on the tab until the next action.
+    pub async fn act_on_agent(&self, action: AgentAction) {
+        let imp = self.imp();
+        let Some(tab) = self.agent_tab() else { return };
+        let Some(card) = &tab.agent else { return };
+        if card.is_busy || !card.actions.contains(&action) {
+            return;
+        }
+        let Some(core) = imp.core.borrow().clone() else {
+            return;
+        };
+        let reference = tab.session;
+        self.remember(&reference, |tab| {
+            tab.agent_problem = None;
+            tab.is_agent_busy = true;
+        });
+        self.update_agent_tab();
+        info!(session = %reference, ?action, "choosing an agent action");
+        let result = match action {
+            AgentAction::Stop => core.stop_agent(&reference).await,
+            AgentAction::Start | AgentAction::Resume => core.start_agent(&reference).await,
+            AgentAction::StartNewConversation => core.start_new_conversation(&reference).await,
+        };
+        if let Err(error) = &result {
+            info!(%error, session = %reference, "the core refused the agent action");
+        }
+        self.remember(&reference, |tab| {
+            tab.is_agent_busy = false;
+            tab.agent_problem = result.err().map(|error| error.to_string());
+        });
+        self.refresh().await;
+        self.update_agent_tab();
+    }
+
+    /// Starts the selected session's shell, as opening its panel does: the first time in
+    /// this host run, so a shell that exited stays exited until New shell. A refusal shows
+    /// on the tab; opening the panel again tries again.
+    pub async fn open_shell(&self) {
+        self.open_shell_unless(false).await;
+    }
+
+    /// Tries again to start the selected session's shell the core refused, once the
+    /// session's status changed, as when it is set up: what the open panel does each time
+    /// the core reports a change.
+    pub async fn retry_shell(&self) {
+        self.open_shell_unless(true).await;
+    }
+
+    /// Starts the selected session's shell unless it started in this host run, is
+    /// starting, or, when `is_retry`, was refused in the session's status now.
+    async fn open_shell_unless(&self, is_retry: bool) {
+        let Some(tab) = self.agent_tab() else { return };
+        let reference = tab.session;
+        let status = self.status_of(&reference);
+        if self.remember(&reference, |tab| tab.should_start_shell(status, is_retry)) {
+            self.start_shell(reference, status, false).await;
+        }
+    }
+
+    /// Ends the selected session's shell, if it runs, and starts a fresh one.
+    pub async fn new_shell(&self) {
+        let Some(tab) = self.agent_tab() else { return };
+        if self.remember(&tab.session, |tab| tab.is_shell_starting) {
+            return;
+        }
+        let status = self.status_of(&tab.session);
+        self.start_shell(tab.session, status, true).await;
+    }
+
+    /// Starts the shell of the session `reference` names, in `status`: a fresh one when
+    /// `is_new`.
+    async fn start_shell(&self, reference: String, status: Option<SessionStatus>, is_new: bool) {
+        let Some(core) = self.imp().core.borrow().clone() else {
+            return;
+        };
+        self.remember(&reference, |tab| tab.is_shell_starting = true);
+        info!(session = %reference, is_new, "starting a session shell");
+        let started = if is_new {
+            core.new_shell(&reference).await
+        } else {
+            core.start_shell(&reference).await
+        };
+        if let Err(error) = &started {
+            info!(%error, session = %reference, "the core refused to start the shell");
+        }
+        self.remember(&reference, |tab| {
+            tab.is_shell_starting = false;
+            match started {
+                Ok(_) => {
+                    tab.shell_refusal = None;
+                    tab.is_shell_started = true;
+                }
+                Err(error) => tab.shell_refusal = Some((status, error.to_string())),
+            }
+        });
+        self.refresh().await;
+        self.update_agent_tab();
+    }
+
+    /// The session status of the session `reference` names, as the core said last.
+    fn status_of(&self, reference: &str) -> Option<SessionStatus> {
+        self.imp()
+            .snapshot
+            .borrow()
+            .as_ref()
+            .and_then(|snapshot| snapshot.session(reference))
+            .and_then(|session| session.status)
+    }
+
+    /// Shows the selected session's Agent tab as the snapshot now says; notifies only when
+    /// it changed.
+    fn update_agent_tab(&self) {
+        let imp = self.imp();
+        let tab = self.selected_session().and_then(|reference| {
+            let snapshot = imp.snapshot.borrow();
+            let session = snapshot.as_ref()?.session(&reference)?;
+            let tabs = imp.tabs.borrow();
+            let memory = tabs.get(&reference).cloned().unwrap_or_default();
+            Some(AgentTab::of(session, &memory))
+        });
+        if *imp.agent_tab.borrow() != tab {
+            imp.agent_tab.replace(tab);
+            self.notify_agent_tab();
+        }
+    }
+
     /// Closes the open dialog without doing what it asks.
     pub fn close_dialog(&self) {
         if self.imp().add_project.take().is_some() {
@@ -758,6 +933,7 @@ impl HostModel {
         }
         self.notify_snapshot();
         self.update_header();
+        self.update_agent_tab();
         if imp.home.borrow().as_ref() != Some(&home) {
             imp.home.replace(Some(home));
             self.notify_home();

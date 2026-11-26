@@ -1,6 +1,6 @@
 //! A session's screen: the model's [`SessionHeader`] of the selected session, shown again
-//! each time it changes. Its outcome buttons activate the window's actions, which the
-//! window enables as the header allows.
+//! each time it changes, over its Agent tab. Its outcome buttons activate the window's
+//! actions, which the window enables as the header allows.
 
 use adw::subclass::prelude::*;
 use dailies_linux_model::{HostModel, SessionHeader, SessionOutcome};
@@ -41,6 +41,8 @@ mod imp {
     use gtk::glib;
     use gtk::prelude::*;
 
+    use crate::ui::session::AgentTab;
+
     #[derive(Debug, Default, gtk::CompositeTemplate)]
     #[template(resource = "/dev/dailies/Dailies/ui/session/session_screen.ui")]
     pub struct SessionScreen {
@@ -68,6 +70,8 @@ mod imp {
         pub(super) problem: TemplateChild<gtk::Label>,
         #[template_child]
         pub(super) outcome_problem: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub(super) agent_tab: TemplateChild<AgentTab>,
         pub(super) model: OnceCell<HostModel>,
         /// Connected to the model, which outlives the screen's widgets.
         pub(super) handlers: RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>,
@@ -80,6 +84,7 @@ mod imp {
         type ParentType = adw::Bin;
 
         fn class_init(klass: &mut Self::Class) {
+            AgentTab::ensure_type();
             klass.bind_template();
         }
 
@@ -113,6 +118,7 @@ impl SessionScreen {
         imp.model
             .set(model.clone())
             .expect("the screen shows one model");
+        imp.agent_tab.set_model(model);
         let changed = model.connect_session_header_notify(glib::clone!(
             #[weak(rename_to = screen)]
             self,

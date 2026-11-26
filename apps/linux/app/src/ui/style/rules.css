@@ -92,3 +92,39 @@ dailies-logo-mark {
 .session-setup {
   padding: 12px 16px;
 }
+
+/* The Agent tab's cards, the agent's terminal and the session shell, in the terminal's
+   colours (the prototype's .term). VTE draws its own background, in the same token. */
+.terminal-card {
+  background-color: @dailies_surface_terminal;
+  border: 1px solid @dailies_line_default;
+  border-radius: 10px;
+}
+
+.terminal-head {
+  padding: 6px 8px 6px 14px;
+  border-bottom: 1px solid @dailies_line_terminal;
+  color: @dailies_text_muted;
+  font-size: 0.9em;
+}
+
+.terminal-problem {
+  padding: 8px 14px;
+  border-bottom: 1px solid @dailies_line_terminal;
+}
+
+.session-terminal {
+  padding: 12px 16px;
+}
+
+/* The collapsed shell: one line, whose state is green while the shell runs. */
+.shell-bar {
+  padding: 8px 14px;
+  color: @dailies_text_muted;
+  font-size: 0.9em;
+  font-weight: normal;
+}
+
+.shell-bar .running {
+  color: @dailies_signal_success;
+}

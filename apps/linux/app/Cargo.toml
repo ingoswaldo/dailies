@@ -18,6 +18,7 @@ nix.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+vte4.workspace = true
 
 [build-dependencies]
 glib-build-tools.workspace = true

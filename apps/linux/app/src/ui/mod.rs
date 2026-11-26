@@ -7,4 +7,5 @@ pub mod new_session;
 pub mod session;
 pub mod shared;
 pub mod sidebar;
+pub mod terminal;
 pub mod window;
