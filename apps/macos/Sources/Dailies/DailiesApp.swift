@@ -40,8 +40,11 @@ struct DailiesApp: App {
             SettingsView(model: delegate.model)
                 .tint(Color(.accentText))
         }
-        MenuBarExtra("Dailies", systemImage: "square.stack.3d.up") {
+        MenuBarExtra {
             MenuBarMenu(model: delegate.model)
+        } label: {
+            Image(nsImage: Logo.menuBarIcon)
+                .accessibilityLabel("Dailies")
         }
     }
 }
