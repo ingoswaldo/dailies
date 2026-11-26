@@ -7,20 +7,30 @@ use std::path::Path;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use dailies_core::api::{ApiError, Chain, ProjectChoices, SessionChoices};
+use dailies_core::api::{self, ApiError, Chain, ProjectChoices, SessionChoices};
 use dailies_core::host::{Host, HostError, HostOptions};
 use dailies_core::view_models::{
     AddedProjectView, EndedView, EventView, OverviewView, ProjectPreviewView, QuitView,
-    SessionPreviewView, SessionView,
+    SessionPreviewView, SessionView, TerminalOutputView,
 };
 use tokio::runtime::Handle;
 use tokio::sync::RwLock;
 use tokio::task::AbortHandle;
-use tracing::warn;
+use tracing::{debug, warn};
+
+use crate::terminal::{TerminalInput, TerminalKind, TerminalStream};
 
 /// How many events wait for the main loop before the host's forwarder waits too. A burst
 /// longer than that makes the core's own buffer drop the oldest, which a refresh covers.
 const EVENT_BUFFER: usize = 256;
+
+/// How many chunks of a terminal's output wait for the main loop before its viewer waits
+/// too; the core sends a viewer that fell far behind its kept output again.
+const OUTPUT_BUFFER: usize = 64;
+
+/// How many keystrokes, pastes and resizes wait for a terminal's program to read them; the
+/// widget drops what comes once its program stops reading.
+const INPUT_BUFFER: usize = 1024;
 
 /// A call to the core, awaited on the main loop.
 pub type CoreCall<T> = Pin<Box<dyn Future<Output = Result<T, CoreError>>>>;
@@ -85,6 +95,30 @@ pub trait CoreApi {
 
     /// Ends the single session `reference` names: its agent stops and it leaves Dailies.
     fn end_session(&self, reference: &str) -> CoreCall<EndedView>;
+
+    /// Starts the agent of the session `reference` names: its first launch with the
+    /// session's first prompt, later ones in its current conversation (AG-7).
+    fn start_agent(&self, reference: &str) -> CoreCall<SessionView>;
+
+    /// Starts the agent of the session `reference` names in a new conversation, which
+    /// becomes its current one.
+    fn start_new_conversation(&self, reference: &str) -> CoreCall<SessionView>;
+
+    /// Stops the agent of the session `reference` names; its environment keeps running and
+    /// its terminal keeps its output.
+    fn stop_agent(&self, reference: &str) -> CoreCall<SessionView>;
+
+    /// A new viewer of the terminal `kind` of the session `reference` names. Refused when
+    /// its program hasn't started in this host run.
+    fn attach_terminal(&self, reference: &str, kind: TerminalKind) -> CoreCall<TerminalStream>;
+
+    /// Starts the session shell of the session `reference` names in its checkout, unless
+    /// it runs; one that exited is replaced by a fresh one.
+    fn start_shell(&self, reference: &str) -> CoreCall<SessionView>;
+
+    /// Ends the session shell of the session `reference` names, if it runs, and starts a
+    /// fresh one.
+    fn new_shell(&self, reference: &str) -> CoreCall<SessionView>;
 
     /// The host's events from now on. The channel closes once the host stops.
     fn subscribe(&self) -> async_channel::Receiver<EventView>;
@@ -284,6 +318,39 @@ impl CoreApi for HostedCore {
         on_core!(self, |core| core.end_session(&reference))
     }
 
+    fn start_agent(&self, reference: &str) -> CoreCall<SessionView> {
+        let reference = reference.to_owned();
+        on_core!(self, |core| core.start_agent(&reference))
+    }
+
+    fn start_new_conversation(&self, reference: &str) -> CoreCall<SessionView> {
+        let reference = reference.to_owned();
+        on_core!(self, |core| core.start_new_conversation(&reference))
+    }
+
+    fn stop_agent(&self, reference: &str) -> CoreCall<SessionView> {
+        let reference = reference.to_owned();
+        on_core!(self, |core| core.stop_agent(&reference))
+    }
+
+    fn attach_terminal(&self, reference: &str, kind: TerminalKind) -> CoreCall<TerminalStream> {
+        let reference = reference.to_owned();
+        let runtime = self.runtime.clone();
+        let attached: CoreCall<api::Terminal> =
+            on_core!(self, |core| core.attach_terminal(&reference, kind.into()));
+        Box::pin(async move { Ok(stream_of(&runtime, attached.await?)) })
+    }
+
+    fn start_shell(&self, reference: &str) -> CoreCall<SessionView> {
+        let reference = reference.to_owned();
+        on_core!(self, |core| core.start_shell(&reference))
+    }
+
+    fn new_shell(&self, reference: &str) -> CoreCall<SessionView> {
+        let reference = reference.to_owned();
+        on_core!(self, |core| core.new_shell(&reference))
+    }
+
     fn subscribe(&self) -> async_channel::Receiver<EventView> {
         let (sender, receiver) = async_channel::bounded(EVENT_BUFFER);
         let shared = Arc::clone(&self.shared);
@@ -332,4 +399,38 @@ impl CoreApi for HostedCore {
             }
         })
     }
+}
+
+/// The viewer `terminal` as the main loop reads it: one task on the core's runtime forwards
+/// its output, another writes what is typed and resizes it, in order. Dropping the stream
+/// stops both, which drops `terminal` and detaches.
+fn stream_of(runtime: &Handle, mut terminal: api::Terminal) -> TerminalStream {
+    let (output, read) = async_channel::bounded(OUTPUT_BUFFER);
+    let (typed, typing) = async_channel::bounded::<TerminalInput>(INPUT_BUFFER);
+    let input = terminal.input();
+    let reader = runtime.spawn(async move {
+        // The exit ends it; the session's view says how the program exited.
+        while let Some(TerminalOutputView::Bytes(bytes)) = terminal.next().await {
+            if output.send(bytes).await.is_err() {
+                return;
+            }
+        }
+    });
+    let writer = runtime.spawn(async move {
+        while let Ok(next) = typing.recv().await {
+            let written = match next {
+                TerminalInput::Typed(bytes) => input.write(&bytes).await,
+                TerminalInput::Resize { cols, rows } => input.resize(cols, rows),
+            };
+            // Once the program has exited, what is typed goes nowhere.
+            if let Err(error) = written {
+                debug!(%error, "could not write to a terminal");
+            }
+        }
+    });
+    let (reader, writer) = (reader.abort_handle(), writer.abort_handle());
+    TerminalStream::new(read, typed, move || {
+        reader.abort();
+        writer.abort();
+    })
 }

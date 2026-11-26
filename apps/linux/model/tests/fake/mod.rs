@@ -18,7 +18,9 @@ use dailies_core::view_models::{
     SessionModeView, SessionOutcomeView, SessionPreviewView, SessionRowView, SessionStatus,
     SessionView, TerminalRunView,
 };
-use dailies_linux_model::{CoreApi, CoreCall, CoreError};
+use dailies_linux_model::{
+    CoreApi, CoreCall, CoreError, TerminalInput, TerminalKind, TerminalStream,
+};
 
 /// Answers a preview of a folder with the choices it was asked with.
 pub type Previewer = Box<dyn Fn(&Path, &ProjectChoices) -> Result<ProjectPreviewView, CoreError>>;
@@ -27,6 +29,15 @@ pub type Previewer = Box<dyn Fn(&Path, &ProjectChoices) -> Result<ProjectPreview
 /// with.
 pub type SessionPreviewer =
     Box<dyn Fn(&str, Option<&str>, &str, &SessionChoices) -> Result<SessionPreviewView, CoreError>>;
+
+/// A terminal the model attached to: what the test writes as its output, what the model
+/// sent it, and whether the model detached.
+#[derive(Debug, Clone)]
+pub struct FakeTerminal {
+    pub output: async_channel::Sender<Vec<u8>>,
+    pub input: async_channel::Receiver<TerminalInput>,
+    pub is_detached: Rc<Cell<bool>>,
+}
 
 pub struct FakeCore {
     pub overview: RefCell<OverviewView>,
@@ -45,10 +56,18 @@ pub struct FakeCore {
     pub create_refusal: RefCell<Option<CoreError>>,
     /// Why stopping, starting or ending a session fails; `None` does it.
     pub outcome_refusal: RefCell<Option<CoreError>>,
+    /// Why starting or stopping an agent fails; `None` does it.
+    pub agent_refusal: RefCell<Option<CoreError>>,
+    /// Why starting a session shell fails; `None` starts it.
+    pub shell_refusal: RefCell<Option<CoreError>>,
+    /// The terminals the model attached to, in order.
+    pub terminals: RefCell<Vec<FakeTerminal>>,
     /// What the model asked for: `preview <path> <choices>`, `add <path> <choices>`,
     /// `preview-session <project> <mode> <branch> <choices>`, `create <project> <branch>
     /// <choices>`, `create-single <project> <agent> <prompt>`, `stop <session>`, `start
-    /// <session>` and `end <session>`.
+    /// <session>`, `end <session>`, `start-agent <session>`, `new-conversation <session>`,
+    /// `stop-agent <session>`, `attach <session> <agent|shell>`, `start-shell <session>` and
+    /// `new-shell <session>`.
     pub calls: RefCell<Vec<String>>,
     events: (
         async_channel::Sender<EventView>,
@@ -77,6 +96,9 @@ impl FakeCore {
             })),
             create_refusal: RefCell::default(),
             outcome_refusal: RefCell::default(),
+            agent_refusal: RefCell::default(),
+            shell_refusal: RefCell::default(),
+            terminals: RefCell::default(),
             calls: RefCell::default(),
             events: async_channel::unbounded(),
         });
@@ -153,6 +175,50 @@ impl FakeCore {
             .iter()
             .find(|session| session.reference() == reference)
             .cloned()
+    }
+
+    /// Records `call`, then answers with the agent refusal, if any, or runs the agent of
+    /// the session `reference` names as `run`.
+    fn agent_call(
+        &self,
+        call: &str,
+        reference: &str,
+        run: TerminalRunView,
+    ) -> CoreCall<SessionView> {
+        self.calls.borrow_mut().push(format!("{call} {reference}"));
+        if let Some(refusal) = self.agent_refusal.borrow().clone() {
+            return answer(Err(refusal));
+        }
+        let mut sessions = self.sessions.borrow_mut();
+        let session = sessions
+            .iter_mut()
+            .find(|session| session.reference() == reference)
+            .expect("the core has the session");
+        let agent = session.agent.as_mut().expect("the session has an agent");
+        agent.run = run;
+        agent.state = None;
+        answer(Ok(session.clone()))
+    }
+
+    /// The `index`th terminal the model attached to.
+    pub fn terminal(&self, index: usize) -> FakeTerminal {
+        self.terminals.borrow()[index].clone()
+    }
+
+    /// Records `call`, then answers with the shell refusal, if any, or runs the shell of
+    /// the session `reference` names.
+    fn shell_call(&self, call: &str, reference: &str) -> CoreCall<SessionView> {
+        self.calls.borrow_mut().push(format!("{call} {reference}"));
+        if let Some(refusal) = self.shell_refusal.borrow().clone() {
+            return answer(Err(refusal));
+        }
+        let mut sessions = self.sessions.borrow_mut();
+        let session = sessions
+            .iter_mut()
+            .find(|session| session.reference() == reference)
+            .expect("the core has the session");
+        session.shell = TerminalRunView::Running { pid: 4400 };
+        answer(Ok(session.clone()))
     }
 
     fn remove_session(&self, reference: &str) {
@@ -354,6 +420,62 @@ impl CoreApi for FakeCore {
                 name: session.name,
             }
         })
+    }
+
+    fn start_agent(&self, reference: &str) -> CoreCall<SessionView> {
+        self.agent_call(
+            "start-agent",
+            reference,
+            TerminalRunView::Running { pid: 4344 },
+        )
+    }
+
+    fn start_new_conversation(&self, reference: &str) -> CoreCall<SessionView> {
+        self.agent_call(
+            "new-conversation",
+            reference,
+            TerminalRunView::Running { pid: 4344 },
+        )
+    }
+
+    fn stop_agent(&self, reference: &str) -> CoreCall<SessionView> {
+        self.agent_call(
+            "stop-agent",
+            reference,
+            TerminalRunView::Exited {
+                code: None,
+                status: "signal 1 (SIGHUP)".to_owned(),
+            },
+        )
+    }
+
+    fn attach_terminal(&self, reference: &str, kind: TerminalKind) -> CoreCall<TerminalStream> {
+        let kind_name = match kind {
+            TerminalKind::Agent => "agent",
+            TerminalKind::Shell => "shell",
+        };
+        self.calls
+            .borrow_mut()
+            .push(format!("attach {reference} {kind_name}"));
+        let (output, read) = async_channel::unbounded();
+        let (typed, input) = async_channel::unbounded();
+        let is_detached = Rc::new(Cell::new(false));
+        self.terminals.borrow_mut().push(FakeTerminal {
+            output,
+            input,
+            is_detached: Rc::clone(&is_detached),
+        });
+        answer(Ok(TerminalStream::new(read, typed, move || {
+            is_detached.set(true);
+        })))
+    }
+
+    fn start_shell(&self, reference: &str) -> CoreCall<SessionView> {
+        self.shell_call("start-shell", reference)
+    }
+
+    fn new_shell(&self, reference: &str) -> CoreCall<SessionView> {
+        self.shell_call("new-shell", reference)
     }
 
     fn subscribe(&self) -> async_channel::Receiver<EventView> {
