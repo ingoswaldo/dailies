@@ -11,15 +11,15 @@ use std::rc::Rc;
 use dailies_core::api::{ApiError, ErrorKind, ProjectChoices, SessionChoices};
 use dailies_core::view_models::{
     ActiveSingleView, AddedProjectView, AgentView, BaseBranchView, BranchCheckView,
-    BranchOutcomeView, ColourFamily, ConfigFileView, DatabasePreviewView, EndedView, EventView,
-    FindingView, MainCheckoutView, NeedsInputView, OfferedOutcomeView, OverviewView,
-    ProcessStateView, ProcessView, ProjectOverviewView, ProjectPreviewView, ProjectView,
-    PromptArgumentView, QuitView, ResumeArgumentView, RowStateView, SessionAgentView,
+    BranchOutcomeView, ColourFamily, ConfigFileView, DatabasePreviewView, EndedView,
+    EnvironmentView, EventView, FindingView, MainCheckoutView, NeedsInputView, OfferedOutcomeView,
+    OverviewView, ProcessStateView, ProcessView, ProjectOverviewView, ProjectPreviewView,
+    ProjectView, PromptArgumentView, QuitView, ResumeArgumentView, RowStateView, SessionAgentView,
     SessionModeView, SessionOutcomeView, SessionPreviewView, SessionRowView, SessionStatus,
     SessionView, TerminalRunView,
 };
 use dailies_linux_model::{
-    CoreApi, CoreCall, CoreError, TerminalInput, TerminalKind, TerminalStream,
+    CoreApi, CoreCall, CoreError, LogLine, LogStream, TerminalInput, TerminalKind, TerminalStream,
 };
 
 /// Answers a preview of a folder with the choices it was asked with.
@@ -36,6 +36,14 @@ pub type SessionPreviewer =
 pub struct FakeTerminal {
     pub output: async_channel::Sender<Vec<u8>>,
     pub input: async_channel::Receiver<TerminalInput>,
+    pub is_detached: Rc<Cell<bool>>,
+}
+
+/// Logs the model attached to: what the test writes as their lines, and whether the model
+/// detached.
+#[derive(Debug, Clone)]
+pub struct FakeLogs {
+    pub lines: async_channel::Sender<Vec<LogLine>>,
     pub is_detached: Rc<Cell<bool>>,
 }
 
@@ -62,12 +70,25 @@ pub struct FakeCore {
     pub shell_refusal: RefCell<Option<CoreError>>,
     /// The terminals the model attached to, in order.
     pub terminals: RefCell<Vec<FakeTerminal>>,
+    /// Why restarting, stopping or starting a process fails; `None` does it.
+    pub process_refusal: RefCell<Option<CoreError>>,
+    /// While set, a process call answers only once the test sends on its sender.
+    process_gate: RefCell<Option<async_channel::Receiver<()>>>,
+    /// The logs the model attached to, in order.
+    pub logs: RefCell<Vec<FakeLogs>>,
+    /// How many times the model read a session's environment; reads only, so not in
+    /// `calls`.
+    environment_reads: Cell<usize>,
+    /// While set, a read of an environment answers only once the test sends on its
+    /// sender, with the environment as it was when it was asked for.
+    environment_gate: RefCell<Option<async_channel::Receiver<()>>>,
     /// What the model asked for: `preview <path> <choices>`, `add <path> <choices>`,
     /// `preview-session <project> <mode> <branch> <choices>`, `create <project> <branch>
     /// <choices>`, `create-single <project> <agent> <prompt>`, `stop <session>`, `start
     /// <session>`, `end <session>`, `start-agent <session>`, `new-conversation <session>`,
-    /// `stop-agent <session>`, `attach <session> <agent|shell>`, `start-shell <session>` and
-    /// `new-shell <session>`.
+    /// `stop-agent <session>`, `attach <session> <agent|shell>`, `start-shell <session>`,
+    /// `new-shell <session>`, `restart <session> <process>`, `stop-process <session>
+    /// <process>`, `start-process <session> <process>` and `logs <session> <process>`.
     pub calls: RefCell<Vec<String>>,
     events: (
         async_channel::Sender<EventView>,
@@ -99,6 +120,11 @@ impl FakeCore {
             agent_refusal: RefCell::default(),
             shell_refusal: RefCell::default(),
             terminals: RefCell::default(),
+            process_refusal: RefCell::default(),
+            process_gate: RefCell::default(),
+            logs: RefCell::default(),
+            environment_reads: Cell::new(0),
+            environment_gate: RefCell::default(),
             calls: RefCell::default(),
             events: async_channel::unbounded(),
         });
@@ -166,6 +192,75 @@ impl FakeCore {
                 }
             }
         }
+    }
+
+    /// From now on the process `name` of the session `reference` is in `state`.
+    pub fn set_process(&self, reference: &str, name: &str, state: ProcessStateView) {
+        let mut sessions = self.sessions.borrow_mut();
+        let process = sessions
+            .iter_mut()
+            .find(|session| session.reference() == reference)
+            .expect("the core has the session")
+            .processes
+            .iter_mut()
+            .find(|process| process.name == name)
+            .expect("the session has the process");
+        process.pid = (state == ProcessStateView::Running).then_some(4243);
+        process.state = state;
+    }
+
+    /// How many times the model read a session's environment.
+    pub fn environment_reads(&self) -> usize {
+        self.environment_reads.get()
+    }
+
+    /// Holds the process calls from now on: each answers once the test sends on the
+    /// sender returned.
+    pub fn hold_process_calls(&self) -> async_channel::Sender<()> {
+        let (release, gate) = async_channel::unbounded();
+        self.process_gate.replace(Some(gate));
+        release
+    }
+
+    /// Holds the reads of environments from now on: each answers once the test sends on
+    /// the sender returned.
+    pub fn hold_environment_reads(&self) -> async_channel::Sender<()> {
+        let (release, gate) = async_channel::unbounded();
+        self.environment_gate.replace(Some(gate));
+        release
+    }
+
+    /// The `index`th logs the model attached to.
+    pub fn logs(&self, index: usize) -> FakeLogs {
+        self.logs.borrow()[index].clone()
+    }
+
+    /// Records `call` of `process` of the session `reference` names, then, once the gate
+    /// opens, answers with the process refusal, if any, or with the process in `state`.
+    fn process_call(
+        &self,
+        call: &str,
+        reference: &str,
+        process: &str,
+        state: ProcessStateView,
+    ) -> CoreCall<SessionView> {
+        self.calls
+            .borrow_mut()
+            .push(format!("{call} {reference} {process}"));
+        let refusal = self.process_refusal.borrow().clone();
+        let result = if let Some(refusal) = refusal {
+            Err(refusal)
+        } else {
+            self.set_process(reference, process, state);
+            Ok(self.session(reference).expect("the core has the session"))
+        };
+        let gate = self.process_gate.borrow().clone();
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                let _ = gate.recv().await;
+            }
+            result
+        })
     }
 
     /// The session `reference` names, as the core has it now.
@@ -478,6 +573,54 @@ impl CoreApi for FakeCore {
         self.shell_call("new-shell", reference)
     }
 
+    fn environment(&self, reference: &str) -> CoreCall<EnvironmentView> {
+        self.environment_reads.set(self.environment_reads.get() + 1);
+        let session = self.session(reference).expect("the core has the session");
+        let environment = environment_of(&session);
+        let gate = self.environment_gate.borrow().clone();
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                let _ = gate.recv().await;
+            }
+            Ok(environment)
+        })
+    }
+
+    fn restart_process(&self, reference: &str, process: &str) -> CoreCall<SessionView> {
+        self.process_call("restart", reference, process, ProcessStateView::Running)
+    }
+
+    fn stop_process(&self, reference: &str, process: &str) -> CoreCall<SessionView> {
+        self.process_call(
+            "stop-process",
+            reference,
+            process,
+            ProcessStateView::Stopped,
+        )
+    }
+
+    fn start_process(&self, reference: &str, process: &str) -> CoreCall<SessionView> {
+        self.process_call(
+            "start-process",
+            reference,
+            process,
+            ProcessStateView::Running,
+        )
+    }
+
+    fn attach_logs(&self, reference: &str, process: &str) -> CoreCall<LogStream> {
+        self.calls
+            .borrow_mut()
+            .push(format!("logs {reference} {process}"));
+        let (lines, read) = async_channel::unbounded();
+        let is_detached = Rc::new(Cell::new(false));
+        self.logs.borrow_mut().push(FakeLogs {
+            lines,
+            is_detached: Rc::clone(&is_detached),
+        });
+        answer(Ok(LogStream::new(read, move || is_detached.set(true))))
+    }
+
     fn subscribe(&self) -> async_channel::Receiver<EventView> {
         self.events.1.clone()
     }
@@ -485,6 +628,40 @@ impl CoreApi for FakeCore {
     fn shutdown(&self) -> Pin<Box<dyn Future<Output = ()>>> {
         self.shutdowns.set(self.shutdowns.get() + 1);
         Box::pin(ready(()))
+    }
+}
+
+/// The environment view of the worktree session `session`: its processes, up while it
+/// runs, its session URL routed to `web`.
+pub fn environment_of(session: &SessionView) -> EnvironmentView {
+    let status = session.status.expect("a worktree session has a status");
+    let running = session
+        .processes
+        .iter()
+        .filter(|process| process.is_running());
+    EnvironmentView {
+        session: session.reference(),
+        status,
+        problem: session.problem.clone(),
+        preset: Some("laravel".to_owned()),
+        config_files: Vec::new(),
+        process_source: None,
+        ready_in_ms: None,
+        processes: session.processes.clone(),
+        running_processes: u32::try_from(running.count()).expect("a few processes"),
+        can_stop: matches!(
+            status,
+            SessionStatus::Running | SessionStatus::Crashing | SessionStatus::NoProcesses
+        ),
+        can_start: status == SessionStatus::Stopped,
+        routed_process: session
+            .processes
+            .iter()
+            .any(|process| process.name == "web")
+            .then(|| "web".to_owned()),
+        database: None,
+        env: None,
+        setup_steps: Vec::new(),
     }
 }
 

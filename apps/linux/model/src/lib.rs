@@ -1,14 +1,16 @@
 //! The Linux app's state, without GTK (ADR-0017): the snapshot the core reported, the
-//! selection, the sidebar's rows, Home, the selected session's header and Agent tab, the
-//! open dialog (Add project, New session) and the quit confirmation, as `GObject`s widgets
-//! bind to. It reaches the core only through [`CoreApi`], so its tests
-//! use a fake core and no display.
+//! selection, the sidebar's rows, Home, the selected session's header, Agent tab and
+//! Environment tab, the open dialog (Add project, New session) and the quit confirmation,
+//! as `GObject`s widgets bind to. It reaches the core only through [`CoreApi`], so its
+//! tests use a fake core and no display.
 
 mod add_project;
 mod agent_tab;
 mod core;
+mod environment_tab;
 mod home;
 mod host_model;
+mod logs;
 mod new_session;
 mod quit;
 mod session;
@@ -21,10 +23,12 @@ pub use crate::add_project::{
 };
 pub use crate::agent_tab::{AgentAction, AgentCard, AgentTab, ShellCard};
 pub use crate::core::{CoreApi, CoreCall, CoreError, HostStart, HostedCore, StartError};
+pub use crate::environment_tab::{EnvironmentTab, ProcessAction, ProcessRow};
 pub use crate::home::{Home, HomeMainCheckout, HomeNotice, HomeProject, HomeSession};
 pub use crate::host_model::{
     Dialog, HostModel, HostState, QuitOutcome, QuitState, QuitWhileStarting, Selection, Snapshot,
 };
+pub use crate::logs::{LogLine, LogStream, LogsId};
 pub use crate::new_session::{
     AgentChoice, BaseBranch, BranchCheck, DatabaseChoice, NewSession, ProjectChoice,
     SessionCreated, SessionPreview,

@@ -3,7 +3,8 @@
 //! and End ask first with an [`OutcomeConfirmation`]; Start doesn't.
 
 use dailies_core::view_models::{
-    OfferedOutcomeView, SessionOutcomeView, SessionStatus, SessionView, TerminalRunView,
+    OfferedOutcomeView, SessionModeView, SessionOutcomeView, SessionStatus, SessionView,
+    TerminalRunView,
 };
 
 use crate::home::{capitalised, tilde};
@@ -127,6 +128,9 @@ pub struct SessionHeader {
     pub outcomes: Vec<OfferedOutcome>,
     /// Why the core refused the outcome last chosen, until another is.
     pub outcome_problem: Option<String>,
+    /// It is a worktree session, with an environment of its own and so an Environment
+    /// tab; a single session has neither.
+    pub has_environment: bool,
 }
 
 impl SessionHeader {
@@ -169,6 +173,7 @@ impl SessionHeader {
                 .map(|offered| OfferedOutcome::of(offered, running.is_some()))
                 .collect(),
             outcome_problem: outcome_problem.map(str::to_owned),
+            has_environment: session.mode == SessionModeView::Worktree,
         })
     }
 

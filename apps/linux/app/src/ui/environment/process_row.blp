@@ -1,0 +1,111 @@
+using Gtk 4.0;
+
+// One process of the Environment tab: its state dot, its name, its command (cut in the
+// middle, all of it in its tooltip) over what its state says while it is down, its state,
+// its port, and Restart and Stop or Start. Choosing the row shows its logs.
+template $DailiesProcessRow: Gtk.ListBoxRow {
+  child: Gtk.Box {
+    spacing: 10;
+
+    styles [
+      "process-row",
+    ]
+
+    Gtk.Box dot {
+      valign: center;
+      accessible-role: presentation;
+
+      styles [
+        "state-dot",
+      ]
+    }
+
+    Gtk.Label name {
+      xalign: 0;
+      width-chars: 8;
+      max-width-chars: 16;
+      ellipsize: end;
+
+      styles [
+        "heading",
+      ]
+    }
+
+    Gtk.Box {
+      orientation: vertical;
+      spacing: 2;
+      hexpand: true;
+      valign: center;
+
+      Gtk.Label command {
+        xalign: 0;
+        ellipsize: middle;
+
+        styles [
+          "monospace",
+          "dim-label",
+          "caption",
+        ]
+      }
+
+      Gtk.Label note {
+        visible: false;
+        xalign: 0;
+        ellipsize: end;
+
+        styles [
+          "process-note",
+          "caption",
+        ]
+      }
+    }
+
+    Gtk.Label state {
+      valign: center;
+
+      styles [
+        "state-text",
+      ]
+    }
+
+    Gtk.Label port {
+      valign: center;
+
+      styles [
+        "monospace",
+        "dim-label",
+      ]
+    }
+
+    Gtk.Box {
+      spacing: 2;
+      valign: center;
+
+      Gtk.Button restart_button {
+        action-name: "process.restart";
+
+        styles [
+          "flat",
+        ]
+      }
+
+      Gtk.Button stop_button {
+        action-name: "process.stop";
+        visible: false;
+
+        styles [
+          "flat",
+        ]
+      }
+
+      Gtk.Button start_button {
+        action-name: "process.start";
+        visible: false;
+
+        styles [
+          "flat",
+        ]
+      }
+    }
+  };
+}

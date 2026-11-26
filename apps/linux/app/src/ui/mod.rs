@@ -2,6 +2,7 @@
 //! imports GTK; the model it renders doesn't.
 
 pub mod add_project;
+pub mod environment;
 pub mod home;
 pub mod new_session;
 pub mod session;

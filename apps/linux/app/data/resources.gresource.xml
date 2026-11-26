@@ -8,6 +8,8 @@
     <file>style-dark.css</file>
     <file>ui/add_project/add_project_dialog.ui</file>
     <file>ui/add_project/project_preview.ui</file>
+    <file>ui/environment/environment_tab.ui</file>
+    <file>ui/environment/process_row.ui</file>
     <file>ui/home/home.ui</file>
     <file>ui/home/home_session_row.ui</file>
     <file>ui/home/needs_input_notice.ui</file>
