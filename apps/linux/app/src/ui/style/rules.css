@@ -128,3 +128,55 @@ dailies-logo-mark {
 .shell-bar .running {
   color: @dailies_signal_success;
 }
+
+/* The Environment tab's processes: a head, then one row per process, its state dot and
+   words in its process state's colour (.state-dot and .state-text above). */
+.processes-head {
+  padding: 12px 16px;
+  border-bottom: 1px solid @dailies_line_default;
+}
+
+.process-list {
+  background-color: transparent;
+}
+
+.process-list > row {
+  border-bottom: 1px solid @dailies_line_row;
+}
+
+.process-list > row:last-child {
+  border-bottom: none;
+}
+
+.process-list > row:selected {
+  background-color: @dailies_surface_raised;
+}
+
+.process-row {
+  padding: 6px 8px 6px 16px;
+  min-height: 40px;
+}
+
+.processes-empty {
+  padding: 16px;
+}
+
+/* The logs of the process chosen, in the terminal's colours, under a .terminal-head. */
+log-console .log-text,
+log-console .log-text text {
+  background-color: @dailies_surface_terminal;
+  color: @dailies_text_code;
+}
+
+log-console .log-text {
+  padding: 10px 14px;
+}
+
+log-console .log-text text selection {
+  background-color: @dailies_surface_selected;
+  color: @dailies_text_selected;
+}
+
+.logs-notice {
+  padding: 14px;
+}

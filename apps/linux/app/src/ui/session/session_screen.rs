@@ -33,6 +33,14 @@ pub const OUTCOME_SHORTCUTS: [(SessionOutcome, &str, gdk::Key, &str); 3] = [
     ),
 ];
 
+/// Each tab's name in the stack, its key with Alt, and how a screen reader names the
+/// shortcut, as GNOME's tabbed apps switch tabs. The window's `win.session-tab` action
+/// shows it.
+pub const TAB_SHORTCUTS: [(&str, gdk::Key, &str); 2] = [
+    ("agent", gdk::Key::_1, "Alt+1"),
+    ("environment", gdk::Key::_2, "Alt+2"),
+];
+
 mod imp {
     use std::cell::{OnceCell, RefCell};
 
@@ -41,6 +49,7 @@ mod imp {
     use gtk::glib;
     use gtk::prelude::*;
 
+    use crate::ui::environment::EnvironmentTab;
     use crate::ui::session::AgentTab;
 
     #[derive(Debug, Default, gtk::CompositeTemplate)]
@@ -71,7 +80,15 @@ mod imp {
         #[template_child]
         pub(super) outcome_problem: TemplateChild<gtk::Label>,
         #[template_child]
+        pub(super) tab_switcher: TemplateChild<adw::ViewSwitcher>,
+        #[template_child]
+        pub(super) tabs: TemplateChild<adw::ViewStack>,
+        #[template_child]
         pub(super) agent_tab: TemplateChild<AgentTab>,
+        #[template_child]
+        pub(super) environment_page: TemplateChild<adw::ViewStackPage>,
+        #[template_child]
+        pub(super) environment_tab: TemplateChild<EnvironmentTab>,
         pub(super) model: OnceCell<HostModel>,
         /// Connected to the model, which outlives the screen's widgets.
         pub(super) handlers: RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>,
@@ -85,6 +102,7 @@ mod imp {
 
         fn class_init(klass: &mut Self::Class) {
             AgentTab::ensure_type();
+            EnvironmentTab::ensure_type();
             klass.bind_template();
         }
 
@@ -119,6 +137,23 @@ impl SessionScreen {
             .set(model.clone())
             .expect("the screen shows one model");
         imp.agent_tab.set_model(model);
+        imp.environment_tab.set_model(model);
+        // The switcher makes its buttons itself: it names their shortcuts for them.
+        let shortcuts = TAB_SHORTCUTS
+            .iter()
+            .map(|(tab, _, shortcut)| {
+                let title = imp
+                    .tabs
+                    .child_by_name(tab)
+                    .and_then(|page| imp.tabs.page(&page).title())
+                    .unwrap_or_default();
+                format!("{title} ({shortcut})")
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        imp.tab_switcher.set_tooltip_text(Some(&shortcuts));
+        imp.tab_switcher
+            .update_property(&[accessible::Property::Description(&shortcuts)]);
         let changed = model.connect_session_header_notify(glib::clone!(
             #[weak(rename_to = screen)]
             self,
@@ -160,6 +195,24 @@ impl SessionScreen {
             (&imp.end_button, SessionOutcome::End),
         ] {
             show_outcome(button, header, outcome);
+        }
+        // A single session has no Environment tab; the tab chosen stays for the next
+        // worktree session.
+        imp.environment_page.set_visible(header.has_environment);
+        imp.tab_switcher.set_visible(header.has_environment);
+        if !header.has_environment {
+            imp.tabs.set_visible_child_name("agent");
+        }
+    }
+
+    /// Shows the tab `name` names, if the session has it.
+    pub fn show_tab(&self, name: &str) {
+        let imp = self.imp();
+        let Some(page) = imp.tabs.child_by_name(name) else {
+            return;
+        };
+        if imp.tabs.page(&page).is_visible() {
+            imp.tabs.set_visible_child(&page);
         }
     }
 }

@@ -1,7 +1,7 @@
 //! The main window: the sidebar beside the screen of what it selects, or why the host
-//! isn't running, and the model's open dialog over them. New session (Ctrl+N) and the
-//! selected session's Stop, Start and End (Ctrl+Alt+S, R and E) are its actions, so their
-//! buttons and shortcuts share them. The application asks before closing it quits
+//! isn't running, and the model's open dialog over them. New session (Ctrl+N), the
+//! selected session's Stop, Start and End (Ctrl+Alt+S, R and E) and its tabs (Alt+1,
+//! Alt+2) are its actions, so their buttons and shortcuts share them. The application asks before closing it quits
 //! (ADR-0016).
 
 use adw::prelude::*;
@@ -15,7 +15,7 @@ use tracing::info;
 
 use crate::ui::add_project::{AddProjectDialog, choose_folder};
 use crate::ui::new_session::NewSessionDialog;
-use crate::ui::session::OUTCOME_SHORTCUTS;
+use crate::ui::session::{OUTCOME_SHORTCUTS, TAB_SHORTCUTS};
 
 /// What Settings says until its screen comes to the Linux app.
 const SETTINGS_LATER: &str = "Settings come to the Linux app later.";
@@ -28,7 +28,7 @@ mod imp {
     use gtk::glib;
     use gtk::prelude::*;
 
-    use super::{OUTCOME_SHORTCUTS, SETTINGS_LATER, gdk};
+    use super::{OUTCOME_SHORTCUTS, SETTINGS_LATER, TAB_SHORTCUTS, gdk};
     use crate::ui::add_project::AddProjectDialog;
     use crate::ui::home::Home;
     use crate::ui::new_session::NewSessionDialog;
@@ -114,6 +114,24 @@ mod imp {
                     window.new_session(project);
                 },
             );
+            // The selected session's tabs, from Alt+1 and Alt+2.
+            klass.install_action(
+                "win.session-tab",
+                Some(glib::VariantTy::STRING),
+                |window, _, tab| {
+                    let imp = window.imp();
+                    let is_session_shown = imp
+                        .model
+                        .get()
+                        .and_then(HostModel::selected_session)
+                        .is_some();
+                    if let Some(tab) = tab.and_then(glib::Variant::get::<String>)
+                        && is_session_shown
+                    {
+                        imp.session_screen.show_tab(&tab);
+                    }
+                },
+            );
             // The selected session's outcomes, from its screen's buttons or their shortcuts.
             for (outcome, action, key, _) in OUTCOME_SHORTCUTS {
                 klass.install_action(action, None, move |window, _, _| {
@@ -133,6 +151,24 @@ mod imp {
     }
 
     impl ObjectImpl for DailiesWindow {
+        fn constructed(&self) {
+            self.parent_constructed();
+            // Alt+1 and Alt+2 switch the session's tabs from anywhere in the window, even
+            // from inside a terminal, which would take the keys otherwise: caught on the
+            // way down to it.
+            let shortcuts = gtk::ShortcutController::new();
+            shortcuts.set_propagation_phase(gtk::PropagationPhase::Capture);
+            for (tab, key, _) in TAB_SHORTCUTS {
+                let shortcut = gtk::Shortcut::new(
+                    Some(gtk::KeyvalTrigger::new(key, gdk::ModifierType::ALT_MASK)),
+                    Some(gtk::NamedAction::new("win.session-tab")),
+                );
+                shortcut.set_arguments(Some(&tab.to_variant()));
+                shortcuts.add_shortcut(shortcut);
+            }
+            self.obj().add_controller(shortcuts);
+        }
+
         fn dispose(&self) {
             for (object, handler) in self.handlers.take() {
                 object.disconnect(handler);

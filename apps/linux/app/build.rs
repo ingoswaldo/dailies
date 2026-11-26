@@ -18,6 +18,8 @@ use serde_json::Value;
 const BLUEPRINTS: &[&str] = &[
     "add_project/add_project_dialog.blp",
     "add_project/project_preview.blp",
+    "environment/environment_tab.blp",
+    "environment/process_row.blp",
     "home/home.blp",
     "home/home_session_row.blp",
     "home/needs_input_notice.blp",
