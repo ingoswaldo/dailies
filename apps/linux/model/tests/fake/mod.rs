@@ -79,6 +79,9 @@ pub struct FakeCore {
     /// How many times the model read a session's environment; reads only, so not in
     /// `calls`.
     environment_reads: Cell<usize>,
+    /// While set, a read of an environment answers only once the test sends on its
+    /// sender, with the environment as it was when it was asked for.
+    environment_gate: RefCell<Option<async_channel::Receiver<()>>>,
     /// What the model asked for: `preview <path> <choices>`, `add <path> <choices>`,
     /// `preview-session <project> <mode> <branch> <choices>`, `create <project> <branch>
     /// <choices>`, `create-single <project> <agent> <prompt>`, `stop <session>`, `start
@@ -121,6 +124,7 @@ impl FakeCore {
             process_gate: RefCell::default(),
             logs: RefCell::default(),
             environment_reads: Cell::new(0),
+            environment_gate: RefCell::default(),
             calls: RefCell::default(),
             events: async_channel::unbounded(),
         });
@@ -215,6 +219,14 @@ impl FakeCore {
     pub fn hold_process_calls(&self) -> async_channel::Sender<()> {
         let (release, gate) = async_channel::unbounded();
         self.process_gate.replace(Some(gate));
+        release
+    }
+
+    /// Holds the reads of environments from now on: each answers once the test sends on
+    /// the sender returned.
+    pub fn hold_environment_reads(&self) -> async_channel::Sender<()> {
+        let (release, gate) = async_channel::unbounded();
+        self.environment_gate.replace(Some(gate));
         release
     }
 
@@ -564,7 +576,14 @@ impl CoreApi for FakeCore {
     fn environment(&self, reference: &str) -> CoreCall<EnvironmentView> {
         self.environment_reads.set(self.environment_reads.get() + 1);
         let session = self.session(reference).expect("the core has the session");
-        answer(Ok(environment_of(&session)))
+        let environment = environment_of(&session);
+        let gate = self.environment_gate.borrow().clone();
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                let _ = gate.recv().await;
+            }
+            Ok(environment)
+        })
     }
 
     fn restart_process(&self, reference: &str, process: &str) -> CoreCall<SessionView> {

@@ -14,6 +14,13 @@ use gtk::prelude::*;
 use crate::ui::environment::ProcessRow;
 use crate::ui::shared::text;
 
+/// The rows the tab shows, in order, and the session whose processes they are.
+#[derive(Debug, Default)]
+struct ShownRows {
+    session: String,
+    rows: Vec<ProcessRow>,
+}
+
 mod imp {
     use std::cell::{Cell, OnceCell, RefCell};
 
@@ -44,8 +51,7 @@ mod imp {
         #[template_child]
         pub(super) console: TemplateChild<LogConsole>,
         pub(super) model: OnceCell<HostModel>,
-        /// The rows it shows, in order, and the session whose processes they are.
-        pub(super) rows: RefCell<(String, Vec<ProcessRow>)>,
+        pub(super) rows: RefCell<super::ShownRows>,
         /// It is selecting the row of the process the model shows, which isn't the user
         /// choosing one.
         pub(super) is_selecting: Cell<bool>,
@@ -97,7 +103,7 @@ mod imp {
                     if !imp.is_selecting.get()
                         && let Some(model) = imp.model.get()
                     {
-                        model.show_logs_of(&row.process());
+                        model.show_logs_of(row.process());
                     }
                 }
             ));
@@ -177,12 +183,13 @@ impl EnvironmentTab {
     fn show_rows(&self, tab: &EnvironmentTabModel) {
         let imp = self.imp();
         let is_same = {
-            let (session, rows) = &*imp.rows.borrow();
-            *session == tab.session
-                && rows
+            let shown = imp.rows.borrow();
+            shown.session == tab.session
+                && shown
+                    .rows
                     .iter()
                     .map(ProcessRow::process)
-                    .eq(tab.processes.iter().map(|row| row.name.clone()))
+                    .eq(tab.processes.iter().map(|row| row.name.as_str()))
         };
         if !is_same {
             imp.processes.remove_all();
@@ -194,18 +201,33 @@ impl EnvironmentTab {
             for row in &rows {
                 imp.processes.append(row);
             }
-            imp.rows.replace((tab.session.clone(), rows));
+            imp.rows.replace(ShownRows {
+                session: tab.session.clone(),
+                rows,
+            });
         }
-        let rows = imp.rows.borrow().1.clone();
+        let rows = imp.rows.borrow().rows.clone();
         for (widget, row) in rows.iter().zip(&tab.processes) {
             widget.show(row);
         }
-        let shown = rows
-            .iter()
-            .find(|row| tab.shown_process.as_deref() == Some(row.process().as_str()));
+        let shown = tab
+            .shown_process
+            .as_deref()
+            .and_then(|process| self.row_of(process));
         imp.is_selecting.set(true);
-        imp.processes.select_row(shown);
+        imp.processes.select_row(shown.as_ref());
         imp.is_selecting.set(false);
+    }
+
+    /// The row of `process`, if it shows one.
+    fn row_of(&self, process: &str) -> Option<ProcessRow> {
+        self.imp()
+            .rows
+            .borrow()
+            .rows
+            .iter()
+            .find(|row| row.process() == process)
+            .cloned()
     }
 
     /// Runs `call` with the model on the main loop.
@@ -226,15 +248,7 @@ impl EnvironmentTab {
         self.with_model(|model| async move {
             model.act_on_process(&process, action).await;
             let Some(tab) = tab.upgrade() else { return };
-            let row = tab
-                .imp()
-                .rows
-                .borrow()
-                .1
-                .iter()
-                .find(|row| row.process() == process)
-                .cloned();
-            if let Some(row) = row
+            if let Some(row) = tab.row_of(&process)
                 && row.is_drawable()
             {
                 row.focus_after(action);

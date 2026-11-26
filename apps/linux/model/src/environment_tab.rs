@@ -74,8 +74,7 @@ pub struct ProcessRow {
     pub name: String,
     /// What it runs; `—` while its environment is down.
     pub command: String,
-    /// `:41000`.
-    pub port: String,
+    pub port: u16,
     /// `Running`, `Crashed`, `Gave up` or `Stopped`.
     pub state: String,
     /// The colour its state shows in.
@@ -93,8 +92,8 @@ pub struct ProcessRow {
 pub(crate) struct EnvironmentMemory {
     /// What the core said last; `None` until it was read.
     pub view: Option<EnvironmentView>,
-    /// The action running for each process, by name.
-    pub running: HashMap<String, ProcessAction>,
+    /// The action chosen for each process that the core hasn't done yet, by name.
+    pub pending: HashMap<String, ProcessAction>,
     /// Why the core refused the action last chosen, until another is.
     pub problem: Option<String>,
     /// The process whose logs the user chose to see.
@@ -167,8 +166,8 @@ impl EnvironmentTab {
                 .processes
                 .iter()
                 .map(|process| {
-                    let running = memory.running.get(&process.name).copied();
-                    ProcessRow::of(process, is_up, running)
+                    let pending = memory.pending.get(&process.name).copied();
+                    ProcessRow::of(process, is_up, pending)
                 })
                 .collect(),
             empty_notice,
@@ -191,18 +190,18 @@ impl ProcessRow {
     /// What a screen reader reads for its row: its name, its state (which the row shows by
     /// colour too), its port and its note.
     pub fn label(&self) -> String {
-        let port = format!("port {}", self.port.trim_start_matches(':'));
+        let port = format!("port {}", self.port);
         let mut parts = vec![self.name.as_str(), self.state.as_str(), port.as_str()];
         parts.extend(self.note.as_deref());
         parts.join(", ")
     }
 
-    /// The row of `process`, in an environment that `is_up` or not, while `running` runs
+    /// The row of `process`, in an environment that `is_up` or not, while `pending` runs
     /// for it.
-    fn of(process: &ProcessView, is_up: bool, running: Option<ProcessAction>) -> Self {
+    fn of(process: &ProcessView, is_up: bool, pending: Option<ProcessAction>) -> Self {
         // While its action runs, where it is going, rather than where the core's events
         // say it passes on the way.
-        let (state, colour) = match (running, &process.state) {
+        let (state, colour) = match (pending, &process.state) {
             (Some(ProcessAction::Restart | ProcessAction::Start), _) => {
                 ("Starting", StateColour::Blue)
             }
@@ -214,7 +213,7 @@ impl ProcessRow {
         };
         // Not when it starts again: the wait it said is gone by the next read.
         let note = match &process.state {
-            _ if running.is_some() => None,
+            _ if pending.is_some() => None,
             ProcessStateView::Crashed {
                 status, crashes, ..
             } if *crashes > 1 => Some(format!(
@@ -243,12 +242,12 @@ impl ProcessRow {
                 .command
                 .clone()
                 .unwrap_or_else(|| "\u{2014}".to_owned()),
-            port: format!(":{}", process.port),
+            port: process.port,
             state: state.to_owned(),
             colour,
             note,
             actions,
-            can_act: is_up && running.is_none(),
+            can_act: is_up && pending.is_none(),
         }
     }
 }

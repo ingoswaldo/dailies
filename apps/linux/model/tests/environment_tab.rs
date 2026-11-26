@@ -84,7 +84,7 @@ async fn a_running_sessions_tab_lists_its_processes_with_their_states() {
     assert_eq!(web.state, "Running");
     assert_eq!(web.colour, StateColour::Green);
     assert_eq!(web.command, "php artisan web --port=41000");
-    assert_eq!(web.port, ":41000");
+    assert_eq!(web.port, 41000);
     assert_eq!(web.note, None);
     let queue = row(&model, "queue");
     assert_eq!(queue.state, "Stopped");
@@ -389,6 +389,51 @@ async fn restarting_a_process_shows_it_starting_until_it_runs_and_its_logs_keep_
     );
     drop(stream);
     assert!(fake_logs.is_detached.get());
+}
+
+#[glib::async_test]
+async fn a_restart_never_shows_the_stopped_state_the_core_passed_through() {
+    let (core, model) = selected(
+        SessionStatus::Running,
+        vec![process("web", 41000, ProcessStateView::Running)],
+    )
+    .await;
+    let release_restart = core.hold_process_calls();
+    let restarting = glib::spawn_future_local({
+        let model = model.clone();
+        async move { model.act_on_process("web", ProcessAction::Restart).await }
+    });
+    glib::timeout_future(Duration::from_millis(20)).await;
+    // Midway, the core stopped it, and the model read it stopped.
+    let release_read = core.hold_environment_reads();
+    core.set_process("shop/feat-cart", "web", ProcessStateView::Stopped);
+    core.send(EventView::ProcessStopped {
+        session: "shop/feat-cart".to_owned(),
+        process: "web".to_owned(),
+        status: "signal 15 (SIGTERM)".to_owned(),
+    });
+    glib::timeout_future(SETTLE).await;
+    release_read.send(()).await.expect("the read waits");
+    glib::timeout_future(Duration::from_millis(20)).await;
+    // Started again: the model is reading the core when the restart returns.
+    core.set_process("shop/feat-cart", "web", ProcessStateView::Running);
+    core.send(EventView::ProcessStarted {
+        session: "shop/feat-cart".to_owned(),
+        process: "web".to_owned(),
+        pid: 4243,
+    });
+    glib::timeout_future(SETTLE).await;
+
+    release_restart.send(()).await.expect("the restart waits");
+    glib::timeout_future(Duration::from_millis(20)).await;
+
+    assert_ne!(row(&model, "web").state, "Stopped");
+    for _ in 0..2 {
+        release_read.send(()).await.expect("a read waits");
+    }
+    restarting.await.expect("the restart finishes");
+    glib::timeout_future(SETTLE).await;
+    assert_eq!(row(&model, "web").state, "Running");
 }
 
 #[glib::async_test]

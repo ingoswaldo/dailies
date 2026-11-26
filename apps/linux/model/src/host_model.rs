@@ -908,7 +908,7 @@ impl HostModel {
         let reference = tab.session;
         self.remember_environment(&reference, |memory| {
             memory.problem = None;
-            memory.running.insert(process.to_owned(), action);
+            memory.pending.insert(process.to_owned(), action);
         });
         self.update_environment_tab();
         info!(session = %reference, process, ?action, "choosing a process action");
@@ -920,14 +920,23 @@ impl HostModel {
         if let Err(error) = &result {
             info!(%error, session = %reference, process, "the core refused the process action");
         }
+        // Read here, not by a refresh, which may be reading already and have what the
+        // core said midway, such as stopped during a restart: the row goes from where it
+        // was going to where the core says it is now.
+        let read = core.environment(&reference).await;
+        if let Err(error) = &read {
+            warn!(%error, session = %reference, "could not read the environment");
+        }
         self.remember_environment(&reference, |memory| {
-            memory.running.remove(process);
+            memory.pending.remove(process);
             memory.problem = result.err().map(|error| error.to_string());
+            if let Ok(view) = read {
+                memory.view = Some(view);
+            }
         });
-        // The session's status may have changed too, as from crashing to running.
-        self.imp().environment_stale.set(true);
-        self.refresh().await;
         self.update_environment_tab();
+        // The session's status may have changed too, as from crashing to running.
+        self.refresh().await;
     }
 
     /// The selected session, when it is a worktree session the core has.

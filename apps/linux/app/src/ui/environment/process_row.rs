@@ -10,7 +10,7 @@ use gtk::{accessible, glib};
 use crate::ui::shared::{state, text};
 
 mod imp {
-    use std::cell::RefCell;
+    use std::cell::OnceCell;
 
     use adw::subclass::prelude::*;
     use gtk::glib;
@@ -37,7 +37,7 @@ mod imp {
         #[template_child]
         pub(super) start_button: TemplateChild<gtk::Button>,
         /// The process it shows.
-        pub(super) process: RefCell<String>,
+        pub(super) process: OnceCell<String>,
     }
 
     #[glib::object_subclass]
@@ -71,7 +71,9 @@ impl ProcessRow {
     pub fn new(name: &str) -> Self {
         let row: Self = glib::Object::new();
         let imp = row.imp();
-        imp.process.replace(name.to_owned());
+        imp.process
+            .set(name.to_owned())
+            .expect("a new row has no process yet");
         for (button, action) in row.buttons() {
             button.set_icon_name(action.icon_name());
             button.set_action_target_value(Some(&name.to_variant()));
@@ -83,8 +85,11 @@ impl ProcessRow {
     }
 
     /// The process it shows.
-    pub fn process(&self) -> String {
-        self.imp().process.borrow().clone()
+    pub fn process(&self) -> &str {
+        self.imp()
+            .process
+            .get()
+            .expect("a row is made with its process")
     }
 
     /// Shows `row`, the model's row of its process.
@@ -99,7 +104,7 @@ impl ProcessRow {
         imp.command.set_tooltip_text(Some(&row.command));
         text::show(&imp.note, row.note.as_deref());
         imp.note.set_tooltip_text(row.note.as_deref());
-        imp.port.set_label(&row.port);
+        imp.port.set_label(&format!(":{}", row.port));
         for (button, action) in self.buttons() {
             button.set_visible(row.actions.contains(&action));
             button.set_sensitive(row.can_act);
