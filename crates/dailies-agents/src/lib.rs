@@ -3,6 +3,7 @@
 //! (AG-5), from Claude Code's hooks or guessed from the terminal. The same terminal runner
 //! runs a session's session shell (TN-1).
 
+pub mod codex_hooks;
 pub mod detect;
 pub mod heuristics;
 pub mod hooks;

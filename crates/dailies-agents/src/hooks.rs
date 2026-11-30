@@ -1,6 +1,7 @@
 //! Claude Code's hooks (AG-5): the `--settings` JSON that makes the built-in Claude Code
 //! agent report its agent state to the control endpoint, and what each hook event it
-//! reports means for that state.
+//! reports means for that state. Also what a hook event means for the session's current
+//! conversation (AG-7), which Codex's hooks report ([`crate::codex_hooks`]).
 //!
 //! The hooks are `http` hooks: Claude Code POSTs each hook's JSON input to the session's
 //! hook route, with the launch's hook token from `$DAILIES_HOOK_TOKEN` as a bearer token.
@@ -8,12 +9,16 @@
 //! Claude Code settings, hooks included, keep working: Claude Code merges hooks from every
 //! source.
 
-use dailies_domain::agent::AgentState;
+use dailies_domain::agent::{AgentState, ConversationId};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 /// The variable that holds a launch's hook token, in the agent's environment only.
 pub const TOKEN_VARIABLE: &str = "DAILIES_HOOK_TOKEN";
+
+/// The variable that holds the session's hook route, for hooks that read it from the
+/// agent's environment, as Codex's do.
+pub const URL_VARIABLE: &str = "DAILIES_HOOK_URL";
 
 /// Seconds Claude Code waits for the host to answer a hook. Short, so a host that is gone
 /// or slow never holds up the agent: a hook that fails or times out is skipped.
@@ -78,11 +83,25 @@ pub fn settings(url: &str) -> String {
 #[derive(Debug, Deserialize)]
 struct HookInput {
     hook_event_name: String,
+    /// The conversation the event happened in.
+    #[serde(default)]
+    session_id: Option<String>,
     #[serde(default)]
     notification_type: Option<String>,
     /// Set when the event fired in a subagent or a teammate, not the main agent.
     #[serde(default)]
     agent_id: Option<String>,
+}
+
+/// The conversation a hook event's JSON `input` reports: the `session_id` of a
+/// `SessionStart`, which an agent sends each time it starts or resumes a conversation.
+/// `None` for any other event, or an id that isn't a conversation id.
+pub fn conversation_after(input: &[u8]) -> Option<ConversationId> {
+    let input: HookInput = serde_json::from_slice(input).ok()?;
+    if input.hook_event_name != "SessionStart" {
+        return None;
+    }
+    input.session_id?.parse().ok()
 }
 
 /// The agent state a hook event's JSON input means, or `None` when it changes nothing: an
@@ -202,6 +221,43 @@ mod tests {
                 String::from_utf8_lossy(input)
             );
         }
+    }
+
+    #[test]
+    fn a_session_start_reports_its_conversation_by_its_session_id() {
+        let input = json!({
+            "hook_event_name": "SessionStart",
+            "session_id": "01a22cce-ff15-7c43-954b-ee43cdfd828d",
+            "source": "resume",
+            "cwd": "/repo",
+        });
+
+        let reported = conversation_after(input.to_string().as_bytes());
+
+        assert_eq!(
+            reported.as_ref().map(ConversationId::as_str),
+            Some("01a22cce-ff15-7c43-954b-ee43cdfd828d")
+        );
+    }
+
+    #[test]
+    fn only_a_session_start_with_a_conversation_id_reports_a_conversation() {
+        let id = "01a22cce-ff15-7c43-954b-ee43cdfd828d";
+        for input in [
+            json!({"hook_event_name": "UserPromptSubmit", "session_id": id}),
+            json!({"hook_event_name": "Stop", "session_id": id}),
+            json!({"hook_event_name": "SessionStart"}),
+            json!({"hook_event_name": "SessionStart", "session_id": "../../etc"}),
+            json!({"hook_event_name": "SessionStart", "session_id": 3}),
+            json!({"session_id": id}),
+        ] {
+            assert_eq!(
+                conversation_after(input.to_string().as_bytes()),
+                None,
+                "{input}"
+            );
+        }
+        assert_eq!(conversation_after(b"not json"), None);
     }
 
     #[test]
