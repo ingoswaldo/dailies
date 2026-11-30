@@ -22,7 +22,7 @@ use crate::git;
 use crate::store::ProjectRow;
 use crate::view_models::{
     ActiveSingleView, AgentView, BaseBranchView, BranchCheckView, BranchOutcomeView,
-    DatabasePreviewView, SessionPreviewView,
+    DatabasePreviewView, ResumeArgumentView, SessionPreviewView,
 };
 use crate::workflows::session_branch::{self, Checkout};
 
@@ -100,7 +100,12 @@ pub(crate) async fn run(
         && agent_problem.is_none();
     let main_checkout_branch = main_checkout_branch(core, &project).await?;
     let active_single_sessions = core.active_single_sessions(name.as_str()).await?;
-    let single_warning = single_warning(&project, &active_single_sessions);
+    let resumes_latest = choices
+        .agent
+        .as_ref()
+        .and_then(|key| agents.iter().find(|agent| agent.key == *key))
+        .is_some_and(|agent| matches!(agent.resume, ResumeArgumentView::Latest { .. }));
+    let single_warning = single_warning(&project, &active_single_sessions, resumes_latest);
     let can_create = match mode {
         SessionMode::Worktree => is_worktree_ready,
         SessionMode::Single => agent_problem.is_none(),
@@ -184,18 +189,31 @@ async fn check_branch(
     Ok((view, Some((checkout, slug))))
 }
 
-/// The SE-5 warning for one more single session of `project` beside the `active` ones.
-fn single_warning(project: &ProjectRow, active: &[ActiveSingleView]) -> Option<String> {
+/// The SE-5 warning for one more single session of `project` beside the `active` ones,
+/// `resumes_latest` when its agent resumes the latest conversation in the main checkout,
+/// which may be another session's.
+fn single_warning(
+    project: &ProjectRow,
+    active: &[ActiveSingleView],
+    resumes_latest: bool,
+) -> Option<String> {
     if active.is_empty() {
         return None;
     }
     let names: Vec<&str> = active.iter().map(|active| active.name.as_str()).collect();
-    Some(format!(
+    let mut warning = format!(
         "Another single session is already active in {}: {}. Two agents editing the same \
          files can overwrite each other's work.",
         project.path.display(),
         names.join(", ")
-    ))
+    );
+    if resumes_latest {
+        warning.push_str(
+            " This agent resumes the latest conversation in the main checkout, so resuming \
+             it may load another session's conversation.",
+        );
+    }
+    Some(warning)
 }
 
 /// Why setup of a session on `branch`, from `base`, which `checkout` gives its branch,

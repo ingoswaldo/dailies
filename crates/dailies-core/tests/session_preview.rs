@@ -411,6 +411,61 @@ async fn a_single_session_shows_the_main_checkout_and_warns_while_another_is_act
     assert!(beside.can_create);
 }
 
+const LOADS_ANOTHERS: &str = "may load another session's conversation";
+
+#[tokio::test]
+async fn an_agent_that_resumes_the_latest_conversation_is_warned_of_while_another_is_active() {
+    let (host, _repo) = host_with("single-latest").await;
+    add_agent(&host, "Present", &write_agent(&host)).await;
+    host.core()
+        .add_agent(NewAgent {
+            name: "Latest".to_owned(),
+            command: write_agent(&host),
+            arguments: Vec::new(),
+            prompt: PromptArgumentView::None,
+            resume: ResumeArgumentView::Latest {
+                arguments: vec!["--continue".to_owned()],
+            },
+        })
+        .await
+        .unwrap();
+    let latest = SessionChoices::with_agent("latest", None);
+
+    let alone = single_preview(&host, "single-latest", &latest).await;
+    host.core()
+        .create_single_session("single-latest", "present", None, false)
+        .await
+        .unwrap();
+    let beside = single_preview(&host, "single-latest", &latest).await;
+
+    assert_eq!(alone.single_warning, None);
+    let warning = beside.single_warning.unwrap();
+    assert!(warning.contains("Present on main"), "{warning}");
+    assert!(warning.contains(LOADS_ANOTHERS), "{warning}");
+    assert!(beside.can_create);
+}
+
+#[tokio::test]
+async fn an_agent_that_resumes_its_own_conversation_is_not_warned_of() {
+    let (host, _repo) = host_with("single-exact").await;
+    add_agent(&host, "Present", &write_agent(&host)).await;
+    host.core()
+        .create_single_session("single-exact", "present", None, false)
+        .await
+        .unwrap();
+
+    for key in ["claude-code", "codex", "gemini-cli", "opencode", "present"] {
+        let preview = single_preview(
+            &host,
+            "single-exact",
+            &SessionChoices::with_agent(key, None),
+        )
+        .await;
+        let warning = preview.single_warning.unwrap();
+        assert!(!warning.contains(LOADS_ANOTHERS), "{key}: {warning}");
+    }
+}
+
 #[tokio::test]
 async fn a_single_session_needs_an_agent() {
     let (host, _repo) = host_with("single-agentless").await;
