@@ -9,17 +9,21 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::rc::Rc;
 
-use dailies_core::api::{ApiError, ErrorKind, ProjectChoices, SessionChoices};
+use dailies_core::api::{
+    ApiError, BeforeDelete, ErrorKind, KeepChoices, ProjectChoices, SessionChoices,
+};
 use dailies_core::view_models::{
     ActiveSingleView, AddedProjectView, AgentView, BaseBranchView, BranchCheckView,
     BranchCommitView, BranchOutcomeView, ChangedFileView, ChangesKindView, ChangesView,
-    ColourFamily, CommittedView, ConfigFileView, DatabasePreviewView, DiffView, EditorOpenedView,
-    EndedView, EnvironmentView, EventView, FindingView, KnownAppView, MainCheckoutView,
-    NeedsInputView, OfferedOutcomeView, OverviewView, ProcessStateView, ProcessView,
-    ProjectOverviewView, ProjectPreviewView, ProjectView, PromptArgumentView, PushView, PushedView,
-    QuitView, ResumeArgumentView, RowStateView, SessionAgentView, SessionModeView,
-    SessionOutcomeView, SessionPreviewView, SessionRowView, SessionStatus, SessionView,
-    StagingView, TerminalRunView,
+    CleanupItemView, ColourFamily, CommittedView, ConfigFileView, DatabasePreviewView, DiffView,
+    EditorOpenedView, EndedView, EnvironmentView, EventView, FindingView, KeepCheckView,
+    KeepOutcomeView, KeptView, KnownAppView, LandingModeView, MainCheckoutView, MergePlaceView,
+    NeedsInputView, OfferedOutcomeView, OverviewView, OwnedView, PreconditionKind,
+    PreconditionView, ProcessStateView, ProcessView, ProjectOverviewView, ProjectPreviewView,
+    ProjectView, PromptArgumentView, PullRequestStateView, PullRequestStatusView, PullRequestView,
+    PushView, PushedView, QuitView, RebaseRequestView, ReminderCommandView, ReminderView,
+    ResumeArgumentView, RowStateView, SessionAgentView, SessionModeView, SessionOutcomeView,
+    SessionPreviewView, SessionRowView, SessionStatus, SessionView, StagingView, TerminalRunView,
 };
 use dailies_linux_model::{
     CoreApi, CoreCall, CoreError, LogLine, LogStream, TerminalInput, TerminalKind, TerminalStream,
@@ -97,6 +101,18 @@ pub struct FakeCore {
     pub review_refusal: RefCell<Option<CoreError>>,
     /// Why pushing fails, alone or after a commit; `None` pushes.
     pub push_refusal: RefCell<Option<CoreError>>,
+    /// Each session's Keep check, by `<project>/<slug>`; a session without one is refused.
+    pub keep_checks: RefCell<HashMap<String, KeepCheckView>>,
+    /// What keeping answers; `None` keeps the session, and the core no longer has it.
+    pub keep_outcome: RefCell<Option<Result<KeepOutcomeView, CoreError>>>,
+    /// Why asking an agent to rebase fails; `None` asks it.
+    pub rebase_refusal: RefCell<Option<CoreError>>,
+    /// Each session's pull request, by `<project>/<slug>`; a session without one is in a
+    /// merge project.
+    pub pull_requests: RefCell<HashMap<String, Result<PullRequestStatusView, CoreError>>>,
+    /// How many times the model read a session's pull request; reads only, so not in
+    /// `calls`.
+    pull_request_reads: Cell<usize>,
     /// What the model asked for: `preview <path> <choices>`, `add <path> <choices>`,
     /// `preview-session <project> <mode> <branch> <choices>`, `create <project> <branch>
     /// <choices>`, `create-single <project> <agent> <prompt>`, `stop <session>`, `start
@@ -106,7 +122,8 @@ pub struct FakeCore {
     /// <process>`, `start-process <session> <process>`, `logs <session> <process>`,
     /// `open-in-editor <session> <path>`, `stage <session> <paths|all>`, `unstage <session>
     /// <paths|all>`, `discard <session> <paths>`, `commit <session> <message>`,
-    /// `commit-and-push <session> <message>` and `push <session>`.
+    /// `commit-and-push <session> <message>`, `push <session>`, `keep-check <session>`, `keep
+    /// <session> <choices>` and `ask-agent <session>`.
     pub calls: RefCell<Vec<String>>,
     events: (
         async_channel::Sender<EventView>,
@@ -149,6 +166,11 @@ impl FakeCore {
             editor_refusal: RefCell::default(),
             review_refusal: RefCell::default(),
             push_refusal: RefCell::default(),
+            keep_checks: RefCell::default(),
+            keep_outcome: RefCell::default(),
+            rebase_refusal: RefCell::default(),
+            pull_requests: RefCell::default(),
+            pull_request_reads: Cell::new(0),
             calls: RefCell::default(),
             events: async_channel::unbounded(),
         });
@@ -172,6 +194,25 @@ impl FakeCore {
             .collect();
         *self.sessions.borrow_mut() = sessions;
         self.overview.borrow_mut().projects = projects;
+    }
+
+    /// From now on the Keep check of its session is `check`.
+    pub fn set_keep_check(&self, check: KeepCheckView) {
+        self.keep_checks
+            .borrow_mut()
+            .insert(check.session.clone(), check);
+    }
+
+    /// How many times the model read a session's pull request.
+    pub fn pull_request_reads(&self) -> usize {
+        self.pull_request_reads.get()
+    }
+
+    /// From now on the code host says `status` of its session's pull request.
+    pub fn set_pull_request(&self, status: PullRequestStatusView) {
+        self.pull_requests
+            .borrow_mut()
+            .insert(status.session.clone(), Ok(status));
     }
 
     /// From now on the core says `needing_input` wait for the user.
@@ -504,6 +545,31 @@ fn session_asked(choices: &SessionChoices) -> String {
         if let Some(value) = value {
             let _ = write!(asked, " {key}={value}");
         }
+    }
+    asked
+}
+
+/// ` strategy=<s> message=<m> commit=<m> leave=<kinds> skip-hooks merged-confirmed`, each
+/// choice only when made.
+fn keep_asked(choices: &KeepChoices) -> String {
+    let mut asked = String::new();
+    for (key, value) in [
+        ("strategy", &choices.strategy),
+        ("message", &choices.message),
+        ("commit", &choices.commit_message),
+    ] {
+        if let Some(value) = value {
+            let _ = write!(asked, " {key}={value}");
+        }
+    }
+    if !choices.leave.is_empty() {
+        let _ = write!(asked, " leave={}", choices.leave.join(","));
+    }
+    if choices.before_delete == BeforeDelete::Skip {
+        asked.push_str(" skip-hooks");
+    }
+    if choices.merged_confirmed {
+        asked.push_str(" merged-confirmed");
     }
     asked
 }
@@ -860,6 +926,57 @@ impl CoreApi for FakeCore {
         let mut changes = self.changes.borrow_mut();
         let changes = changes.entry(reference.to_owned()).or_default();
         answer(self.push_branch(reference, changes))
+    }
+
+    fn keep_check(&self, reference: &str) -> CoreCall<KeepCheckView> {
+        self.calls
+            .borrow_mut()
+            .push(format!("keep-check {reference}"));
+        let check = self.keep_checks.borrow().get(reference).cloned();
+        answer(check.ok_or_else(|| invalid("no Keep check")))
+    }
+
+    fn keep_session(&self, reference: &str, choices: KeepChoices) -> CoreCall<KeepOutcomeView> {
+        self.calls
+            .borrow_mut()
+            .push(format!("keep {reference}{}", keep_asked(&choices)));
+        let outcome = self.keep_outcome.borrow().clone();
+        if let Some(outcome) = outcome {
+            return answer(outcome);
+        }
+        let check = self.keep_checks.borrow().get(reference).cloned();
+        let check = check.expect("the session has a Keep check");
+        self.remove_session(reference);
+        answer(Ok(KeepOutcomeView::Kept(kept_of(&check, &choices))))
+    }
+
+    fn ask_agent_to_rebase(&self, reference: &str) -> CoreCall<RebaseRequestView> {
+        self.calls
+            .borrow_mut()
+            .push(format!("ask-agent {reference}"));
+        if let Some(refusal) = self.rebase_refusal.borrow().clone() {
+            return answer(Err(refusal));
+        }
+        answer(Ok(RebaseRequestView {
+            session: reference.to_owned(),
+            request: "Rebase onto main".to_owned(),
+        }))
+    }
+
+    fn pull_request(&self, reference: &str) -> CoreCall<PullRequestStatusView> {
+        self.pull_request_reads
+            .set(self.pull_request_reads.get() + 1);
+        let status = self.pull_requests.borrow().get(reference).cloned();
+        answer(status.unwrap_or_else(|| {
+            Ok(PullRequestStatusView {
+                session: reference.to_owned(),
+                landing: LandingModeView::Merge,
+                code_host: None,
+                pull_request: None,
+                problem: None,
+                proposal: None,
+            })
+        }))
     }
 
     fn subscribe(&self) -> async_channel::Receiver<EventView> {
@@ -1347,6 +1464,162 @@ pub fn refused_folder(path: &Path, problem: &str) -> ProjectPreviewView {
         path: path.to_owned(),
         folder_problem: Some(problem.to_owned()),
         ..ProjectPreviewView::default()
+    }
+}
+
+/// What keeping the session `check` is of with `choices` did: merged with the strategy
+/// chosen as `c0ffee1`, and removed every clean-up item but those left.
+pub fn kept_of(check: &KeepCheckView, choices: &KeepChoices) -> KeptView {
+    // The processes always stop; their item names the session URL, which goes with them.
+    let (removed, left_behind) = check
+        .cleanup
+        .iter()
+        .filter_map(|item| {
+            let kind = match item.kind.as_str() {
+                "processes" => "route",
+                kind => kind,
+            };
+            Some(OwnedView {
+                kind: kind.to_owned(),
+                name: item.name.clone()?,
+            })
+        })
+        .partition(|owned| !choices.leave.contains(&owned.kind));
+    let landed = check.landing == LandingModeView::PullRequest;
+    KeptView {
+        session: check.session.clone(),
+        branch: check.branch.clone(),
+        base_branch: check.base_branch.clone(),
+        strategy: choices
+            .strategy
+            .clone()
+            .unwrap_or_else(|| "squash".to_owned()),
+        commit: (!landed && !check.is_nothing_to_merge).then(|| "c0ffee1".to_owned()),
+        removed,
+        left_behind,
+        failed: Vec::new(),
+        reminder: ReminderView {
+            general: "The main checkout may need its dependencies and migrations.".to_owned(),
+            commands: vec![ReminderCommandView {
+                command: "php artisan migrate".to_owned(),
+                reason: "the branch adds 1 migration".to_owned(),
+            }],
+        },
+        pull_request: check.pull_request.clone(),
+    }
+}
+
+/// The Keep check of the worktree session `reference` names in a merge project: two
+/// commits to squash into `main` in its main checkout, which is ready, and its session
+/// URL, session database, worktree and branch to clean up.
+pub fn merge_check(reference: &str) -> KeepCheckView {
+    let (project, slug) = reference
+        .split_once('/')
+        .expect("a session is <project>/<slug>");
+    let passed = |kind| PreconditionView {
+        kind,
+        is_passed: true,
+        instead: None,
+        is_detached: false,
+        files: Vec::new(),
+        sessions: Vec::new(),
+    };
+    KeepCheckView {
+        session: reference.to_owned(),
+        branch: slug.to_owned(),
+        base_branch: "main".to_owned(),
+        commits: 2,
+        files: 3,
+        added: 40,
+        removed: 6,
+        uncommitted: Vec::new(),
+        main_checkout: PathBuf::from(format!("/code/{project}")),
+        place: Some(MergePlaceView::MainCheckout),
+        preconditions: vec![
+            passed(PreconditionKind::OnBaseBranch),
+            passed(PreconditionKind::NoUncommittedChanges),
+            passed(PreconditionKind::NoActiveSingleSession),
+        ],
+        blocked: None,
+        is_nothing_to_merge: false,
+        is_merged: false,
+        cleanup: vec![
+            cleanup_item(
+                "processes",
+                Some(&format!("{slug}.{project}.localhost:7443")),
+                true,
+                &[],
+            ),
+            cleanup_item("database", Some(&format!("{project}_{slug}")), false, &[]),
+            cleanup_item(
+                "worktree",
+                Some(&format!("/home/dev/.dailies/worktrees/{project}/{slug}")),
+                false,
+                &[],
+            ),
+            cleanup_item("branch", Some(slug), false, &["worktree"]),
+        ],
+        squash_message: format!("Merge {slug}"),
+        main_database: Some(project.to_owned()),
+        can_keep: true,
+        landing: LandingModeView::Merge,
+        pull_request: None,
+        confirm_merged: None,
+    }
+}
+
+/// The Keep check of the worktree session `reference` names in a `pull-request` project,
+/// whose pull request #12 is in `state` on GitHub: Keep merges nothing, and is refused
+/// until it is merged.
+pub fn landing_check(reference: &str, state: PullRequestStateView) -> KeepCheckView {
+    let is_merged = state == PullRequestStateView::Merged;
+    KeepCheckView {
+        place: None,
+        preconditions: Vec::new(),
+        blocked: (!is_merged)
+            .then(|| "#12 isn't merged on GitHub yet: merge it there first".to_owned()),
+        can_keep: is_merged,
+        landing: LandingModeView::PullRequest,
+        pull_request: Some(pull_request_of(state)),
+        ..merge_check(reference)
+    }
+}
+
+/// Pull request #12 in `state`.
+pub fn pull_request_of(state: PullRequestStateView) -> PullRequestView {
+    PullRequestView {
+        number: 12,
+        state,
+        url: "https://github.com/acme/shop/pull/12".to_owned(),
+    }
+}
+
+/// What GitHub says of the pull request of the session `reference` names in a
+/// `pull-request` project: #12 in `state`.
+pub fn pull_request_status(reference: &str, state: PullRequestStateView) -> PullRequestStatusView {
+    PullRequestStatusView {
+        session: reference.to_owned(),
+        landing: LandingModeView::PullRequest,
+        code_host: Some("GitHub".to_owned()),
+        pull_request: Some(pull_request_of(state)),
+        problem: None,
+        proposal: None,
+    }
+}
+
+/// A clean-up item of `kind`, ticked.
+fn cleanup_item(
+    kind: &str,
+    name: Option<&str>,
+    is_required: bool,
+    requires: &[&str],
+) -> CleanupItemView {
+    CleanupItemView {
+        kind: kind.to_owned(),
+        name: name.map(str::to_owned),
+        is_ticked: true,
+        is_required,
+        requires: requires.iter().map(|kind| (*kind).to_owned()).collect(),
     }
 }
 

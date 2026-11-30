@@ -7,11 +7,12 @@ use std::path::Path;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use dailies_core::api::{self, ApiError, Chain, ProjectChoices, SessionChoices};
+use dailies_core::api::{self, ApiError, Chain, KeepChoices, ProjectChoices, SessionChoices};
 use dailies_core::host::{Host, HostError, HostOptions};
 use dailies_core::view_models::{
     AddedProjectView, ChangesKindView, ChangesView, CommittedView, DiffView, EditorOpenedView,
-    EndedView, EnvironmentView, EventView, OverviewView, ProjectPreviewView, PushedView, QuitView,
+    EndedView, EnvironmentView, EventView, KeepCheckView, KeepOutcomeView, OverviewView,
+    ProjectPreviewView, PullRequestStatusView, PushedView, QuitView, RebaseRequestView,
     SessionPreviewView, SessionView, TerminalOutputView,
 };
 use tokio::runtime::Handle;
@@ -178,6 +179,24 @@ pub trait CoreApi {
 
     /// Pushes the branch of the session `reference` names to the code host (RV-8).
     fn push(&self, reference: &str) -> CoreCall<PushedView>;
+
+    /// The Keep check of the worktree session `reference` names (RV-6), read without
+    /// changing anything: what keeping it merges, where, what blocks it, and what it
+    /// cleans up.
+    fn keep_check(&self, reference: &str) -> CoreCall<KeepCheckView>;
+
+    /// Keeps the worktree session `reference` names with `choices`: merges it, or finds a
+    /// conflict and changes nothing. Refused, with every reason, when the Keep check
+    /// fails; a failing `before_delete` hook refuses after the merge.
+    fn keep_session(&self, reference: &str, choices: KeepChoices) -> CoreCall<KeepOutcomeView>;
+
+    /// Asks the agent of the worktree session `reference` names to rebase onto its base
+    /// branch and resolve the conflicts merging it has.
+    fn ask_agent_to_rebase(&self, reference: &str) -> CoreCall<RebaseRequestView>;
+
+    /// The pull request of the worktree session `reference` names (RV-5), read from its
+    /// code host now and recorded on the session. A merge project asks no code host.
+    fn pull_request(&self, reference: &str) -> CoreCall<PullRequestStatusView>;
 
     /// The host's events from now on. The channel closes once the host stops.
     fn subscribe(&self) -> async_channel::Receiver<EventView>;
@@ -483,6 +502,26 @@ impl CoreApi for HostedCore {
     fn push(&self, reference: &str) -> CoreCall<PushedView> {
         let reference = reference.to_owned();
         on_core!(self, |core| core.push(&reference))
+    }
+
+    fn keep_check(&self, reference: &str) -> CoreCall<KeepCheckView> {
+        let reference = reference.to_owned();
+        on_core!(self, |core| core.keep_check(&reference))
+    }
+
+    fn keep_session(&self, reference: &str, choices: KeepChoices) -> CoreCall<KeepOutcomeView> {
+        let reference = reference.to_owned();
+        on_core!(self, |core| core.keep_session(&reference, &choices))
+    }
+
+    fn ask_agent_to_rebase(&self, reference: &str) -> CoreCall<RebaseRequestView> {
+        let reference = reference.to_owned();
+        on_core!(self, |core| core.ask_agent_to_rebase(&reference))
+    }
+
+    fn pull_request(&self, reference: &str) -> CoreCall<PullRequestStatusView> {
+        let reference = reference.to_owned();
+        on_core!(self, |core| core.pull_request(&reference))
     }
 
     fn subscribe(&self) -> async_channel::Receiver<EventView> {

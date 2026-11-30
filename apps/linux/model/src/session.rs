@@ -62,9 +62,9 @@ impl SessionOutcome {
         }
     }
 
-    /// Whether the Linux app offers it yet: Keep and Cut come with their dialogs.
+    /// Whether the Linux app offers it yet: Cut comes with its dialog.
     fn is_offered_here(self) -> bool {
-        matches!(self, Self::Stop | Self::Start | Self::End)
+        self != Self::Cut
     }
 
     /// What to tell the user once it is done to the session `name`.

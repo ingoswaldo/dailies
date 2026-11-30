@@ -1,6 +1,6 @@
 //! The Linux app's state, without GTK (ADR-0017): the snapshot the core reported, the
-//! selection, the sidebar's rows, Home, the selected session's header, Agent tab, Changes
-//! tab and Environment tab, the open dialog (Add project, New session) and the quit
+//! selection, the sidebar's rows, Home, the selected session's header, pull request, Agent tab, Changes
+//! tab and Environment tab, the open dialog (Add project, New session, Keep) and the quit
 //! confirmation, as `GObject`s widgets bind to. It reaches the core only through [`CoreApi`], so its
 //! tests use a fake core and no display.
 
@@ -11,8 +11,10 @@ mod core;
 mod environment_tab;
 mod home;
 mod host_model;
+mod keep;
 mod logs;
 mod new_session;
+mod pull_request;
 mod quit;
 mod session;
 mod sidebar;
@@ -34,11 +36,16 @@ pub use crate::home::{Home, HomeMainCheckout, HomeNotice, HomeProject, HomeSessi
 pub use crate::host_model::{
     Dialog, HostModel, HostState, QuitOutcome, QuitState, QuitWhileStarting, Selection, Snapshot,
 };
+pub use crate::keep::{
+    Cleanup, CleanupRow, EndableSession, Keep, KeepBody, KeepCheck, KeepConflict, KeepRefusal,
+    KeepStrategy, KeptSummary, Landed, MergePlace, Merging, Precondition, ReminderCommand,
+};
 pub use crate::logs::{LogLine, LogStream, LogsId};
 pub use crate::new_session::{
     AgentChoice, BaseBranch, BranchCheck, DatabaseChoice, NewSession, ProjectChoice,
     SessionCreated, SessionPreview,
 };
+pub use crate::pull_request::{PullRequestBar, PullRequestChip};
 pub use crate::quit::QuitConfirmation;
 pub use crate::session::{OfferedOutcome, OutcomeConfirmation, SessionHeader, SessionOutcome};
 pub use crate::sidebar::{SidebarItem, SidebarItemKind};
