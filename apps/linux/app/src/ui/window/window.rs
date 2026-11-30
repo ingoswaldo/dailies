@@ -1,7 +1,7 @@
 //! The main window: the sidebar beside the screen of what it selects, or why the host
 //! isn't running, and the model's open dialog over them. New session (Ctrl+N), the
-//! selected session's Stop, Start and End (Ctrl+Alt+S, R and E) and its tabs (Alt+1,
-//! Alt+2) are its actions, so their buttons and shortcuts share them. The application
+//! selected session's Stop, Start and End (Ctrl+Alt+S, R and E) and its tabs (Alt+1 to
+//! Alt+3) are its actions, so their buttons and shortcuts share them. The application
 //! asks before closing it quits (ADR-0016).
 
 use adw::prelude::*;
@@ -114,7 +114,7 @@ mod imp {
                     window.new_session(project);
                 },
             );
-            // The selected session's tabs, from Alt+1 and Alt+2.
+            // The selected session's tabs, from Alt+1 to Alt+3.
             klass.install_action(
                 "win.session-tab",
                 Some(glib::VariantTy::STRING),
@@ -153,7 +153,7 @@ mod imp {
     impl ObjectImpl for DailiesWindow {
         fn constructed(&self) {
             self.parent_constructed();
-            // Alt+1 and Alt+2 switch the session's tabs from anywhere in the window, even
+            // Alt+1 to Alt+3 switch the session's tabs from anywhere in the window, even
             // from inside a terminal, which would take the keys otherwise: caught on the
             // way down to it.
             let shortcuts = gtk::ShortcutController::new();

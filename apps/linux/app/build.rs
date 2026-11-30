@@ -2,8 +2,9 @@
 //! from the colour tokens (ADR-0011), with the app's own rules (`src/ui/style/rules.css`)
 //! after the light ones, and bundles them into the app's `GResource` (ADR-0017).
 //! libadwaita loads both stylesheets from the resource base path by itself, the dark one
-//! on top while the system is dark. The terminals' colours, which VTE takes from code
-//! rather than CSS, go to `terminal_colours.rs`.
+//! on top while the system is dark. The terminals' and the diff's colours, which VTE and
+//! text tags take from code rather than CSS, go to `terminal_colours.rs` and
+//! `diff_colours.rs`.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -18,6 +19,8 @@ use serde_json::Value;
 const BLUEPRINTS: &[&str] = &[
     "add_project/add_project_dialog.blp",
     "add_project/project_preview.blp",
+    "changes/changed_file_row.blp",
+    "changes/changes_tab.blp",
     "environment/environment_tab.blp",
     "environment/process_row.blp",
     "home/home.blp",
@@ -44,6 +47,21 @@ const TERMINAL_TOKENS: [(&str, &str); 4] = [
     ("foreground", "text.soft"),
     ("highlight", "surface.selected"),
     ("highlight_text", "text.selected"),
+];
+
+/// The tokens the Changes tab's diff is drawn in, as the macOS app's: added and removed
+/// lines and their marks, hunk headers, line numbers and unchanged lines.
+const DIFF_TOKENS: [(&str, &str); 10] = [
+    ("added_background", "diff.added-background"),
+    ("added_text", "diff.added-text"),
+    ("added_mark", "signal.success"),
+    ("removed_mark", "signal.danger"),
+    ("removed_background", "diff.removed-background"),
+    ("removed_text", "diff.removed-text"),
+    ("hunk_background", "diff.hunk-background"),
+    ("hunk_text", "signal.info-text"),
+    ("line_number", "text.line-number"),
+    ("context_text", "text.code"),
 ];
 
 fn main() {
@@ -96,20 +114,26 @@ fn write_styles(out: &Path) {
     fs::write(out.join("style.css"), light).expect("the stylesheet can be written");
     fs::write(out.join("style-dark.css"), stylesheet(&flat, Mode::Dark))
         .expect("the stylesheet can be written");
-    fs::write(out.join("terminal_colours.rs"), terminal_colours(&flat))
-        .expect("the terminal colours can be written");
+    fs::write(
+        out.join("terminal_colours.rs"),
+        colour_consts(&flat, "TerminalColours", &TERMINAL_TOKENS),
+    )
+    .expect("the terminal colours can be written");
+    fs::write(
+        out.join("diff_colours.rs"),
+        colour_consts(&flat, "DiffColours", &DIFF_TOKENS),
+    )
+    .expect("the diff colours can be written");
 }
 
-/// `LIGHT` and `DARK`, each a `TerminalColours` of CSS colours, for `ui/terminal`.
-fn terminal_colours(tokens: &BTreeMap<String, Token>) -> String {
+/// `LIGHT` and `DARK`, each a `kind` of CSS colours with a field per one of `fields`, for
+/// the widget that defines `kind`.
+fn colour_consts(tokens: &BTreeMap<String, Token>, kind: &str, fields: &[(&str, &str)]) -> String {
     let mut code =
         String::from("// Made by build.rs from design/color.tokens.json (ADR-0011); don't edit.\n");
     for (name, mode) in [("LIGHT", Mode::Light), ("DARK", Mode::Dark)] {
-        let _ = writeln!(
-            code,
-            "pub const {name}: TerminalColours = TerminalColours {{"
-        );
-        for (field, token) in TERMINAL_TOKENS {
+        let _ = writeln!(code, "pub const {name}: {kind} = {kind} {{");
+        for (field, token) in fields {
             let _ = writeln!(code, "    {field}: {:?},", resolve(tokens, token, mode));
         }
         code.push_str("};\n");

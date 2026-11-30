@@ -3,8 +3,8 @@ using Adw 1;
 
 // A session's screen: its name, its row state and agent, Stop, Start or End, as the
 // session offers them, and its tabs; its setup progress while setup runs, why it is
-// failing; then the tab chosen, Agent or Environment (Alt+1, Alt+2), which takes the
-// height left. A short window scrolls rather than squeezing a terminal below its minimum.
+// failing; then the tab chosen, Agent, Changes or Environment (Alt+1, Alt+2, Alt+3), which
+// takes the height left. A short window scrolls rather than squeezing a terminal below its minimum.
 template $DailiesSessionScreen: Adw.Bin {
   child: Gtk.ScrolledWindow {
     hscrollbar-policy: never;
@@ -108,8 +108,7 @@ template $DailiesSessionScreen: Adw.Bin {
         }
       }
 
-      // A single session has no environment of its own: only its Agent tab, without the
-      // switcher.
+      // A single session has no environment of its own: no Environment tab.
       Adw.ViewSwitcher tab_switcher {
         stack: tabs;
         policy: wide;
@@ -179,6 +178,16 @@ template $DailiesSessionScreen: Adw.Bin {
           };
         }
 
+        Adw.ViewStackPage changes_page {
+          name: "changes";
+          title: "Changes";
+          icon-name: "document-edit-symbolic";
+
+          child: $DailiesChangesTab changes_tab {
+            vexpand: true;
+          };
+        }
+
         Adw.ViewStackPage environment_page {
           name: "environment";
           title: "Environment";
@@ -188,17 +197,6 @@ template $DailiesSessionScreen: Adw.Bin {
             vexpand: true;
           };
         }
-      }
-
-      Gtk.Label {
-        label: "The Changes tab comes to the Linux app later.";
-        xalign: 0;
-        wrap: true;
-
-        styles [
-          "dim-label",
-          "caption",
-        ]
       }
     };
   };
