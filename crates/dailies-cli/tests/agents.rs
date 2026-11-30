@@ -61,7 +61,10 @@ fn list_shows_the_built_ins_and_whether_each_was_found() {
         assert!(claude.contains(cell), "{claude}");
     }
     let codex = listed(&sandbox, "Codex").unwrap();
-    assert!(codex.contains("latest: resume --last"), "{codex}");
+    assert!(
+        codex.contains("by reported id: resume, else resume"),
+        "{codex}"
+    );
     for name in ["Codex", "Gemini CLI", "OpenCode"] {
         assert!(listed(&sandbox, name).is_some(), "no {name} in:\n{text}");
     }

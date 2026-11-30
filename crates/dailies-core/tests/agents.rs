@@ -219,7 +219,10 @@ async fn the_built_ins_resume_their_conversation() {
                 start_flag: "--session-id".to_owned(),
                 resume_flag: "--resume".to_owned(),
             },
-            &latest(&["resume", "--last"]),
+            &ResumeArgumentView::Reported {
+                resume_flag: "resume".to_owned(),
+                without_id: vec!["resume".to_owned()],
+            },
             &latest(&["--resume", "latest"]),
             &latest(&["--continue"]),
         ]

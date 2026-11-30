@@ -4,7 +4,8 @@
 //!
 //! The built-in agents here are stand-ins on the PATH of the host's login shell. Each
 //! writes the arguments of every launch to a file, one line each, then runs until it is
-//! stopped or reads `exit`.
+//! stopped or reads `exit`. The stand-in Codex also runs the hook it was given, as Codex
+//! does when it starts or resumes a conversation, when it reads `report`.
 
 #![allow(
     clippy::unwrap_used,
@@ -42,6 +43,46 @@ done
     )
 }
 
+/// A stand-in Codex: it writes its launch line as [`fake_agent`]'s do, then runs until it
+/// reads `exit`. `report <id>` runs the command of the `SessionStart` hook its `-c`
+/// argument gave it, unescaped from its TOML string, with a `SessionStart` input for the
+/// conversation `id`, as Codex does, then appends `id` to `<launches>/codex.reports`. `report-to <slug> <id>` does the same
+/// with the hook route of the session `shop/<slug>` instead of its own.
+fn fake_codex(launches: &Path) -> String {
+    format!(
+        r#"#!/bin/sh
+line="${{DAILIES_HOOK_TOKEN:+token}}"
+hook=''
+for arg in "$@"; do
+  case "$arg" in
+    hooks.SessionStart=*)
+      hook=$(printf '%s' "$arg" | sed -n 's/.*command="\(.*\)",timeout=.*/\1/p' |
+        sed 's/\\"/"/g; s/\\\\/\\/g')
+      ;;
+  esac
+  line="$line [$arg]"
+done
+printf '%s\n' "$line" >> '{launches}'
+run_hook() {{
+  printf '{{"hook_event_name":"SessionStart","session_id":"%s","source":"startup"}}' "$1" |
+    sh -c "$hook"
+  printf '%s\n' "$1" >> '{launches}.reports'
+}}
+while IFS= read -r input; do
+  case "$input" in
+    exit) exit 0 ;;
+    report-to\ *)
+      set -- ${{input#report-to }}
+      DAILIES_HOOK_URL=$(printf '%s' "$DAILIES_HOOK_URL" | sed "s#/shop/[^/]*/agent/#/shop/$1/agent/#") run_hook "$2"
+      ;;
+    report\ *) run_hook "${{input#report }}" ;;
+  esac
+done
+"#,
+        launches = launches.join("codex").display()
+    )
+}
+
 fn script(path: &Path, body: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, body).unwrap();
@@ -64,9 +105,10 @@ async fn host() -> TestHost {
     let bin = dir.path().join("bin");
     let launches = dir.path().join("launches");
     fs::create_dir_all(&launches).unwrap();
-    for command in ["claude", "codex", "gemini", "opencode", "fake-agent"] {
+    for command in ["claude", "gemini", "opencode", "fake-agent"] {
         script(&bin.join(command), &fake_agent(&launches, command));
     }
+    script(&bin.join("codex"), &fake_codex(&launches));
     script(
         &dir.path().join("login-shell"),
         &format!(
@@ -111,7 +153,7 @@ fn launches_file(host: &TestHost, command: &str) -> PathBuf {
 }
 
 /// The arguments of each launch of `command` once there have been `count`, waiting up to
-/// ten seconds, without the `--settings` that point Claude Code's hooks at Dailies.
+/// ten seconds, without the `--settings` and `-c` that point the agents' hooks at Dailies.
 async fn launches(host: &TestHost, command: &str, count: usize) -> Vec<Vec<String>> {
     let file = launches_file(host, command);
     for _ in 0..200 {
@@ -129,7 +171,8 @@ async fn launches(host: &TestHost, command: &str, count: usize) -> Vec<Vec<Strin
     );
 }
 
-/// The arguments of a launch line, `[token] [a] [b]`, without `--settings` and its value.
+/// The arguments of a launch line, `[token] [a] [b]`, without `--settings` or `-c` and
+/// their values.
 fn arguments(line: &str) -> Vec<String> {
     let all: Vec<String> = line
         .trim_start_matches("token")
@@ -144,7 +187,7 @@ fn arguments(line: &str) -> Vec<String> {
     let mut kept = Vec::new();
     let mut all = all.into_iter();
     while let Some(argument) = all.next() {
-        if argument == "--settings" {
+        if argument == "--settings" || argument == "-c" {
             all.next();
         } else {
             kept.push(argument);
@@ -247,16 +290,149 @@ async fn claude_code_launched_before_its_id_was_recorded_resumes_the_latest_conv
     host.host.shutdown().await;
 }
 
+/// The slug of the session `reference` names.
+fn slug(reference: &str) -> &str {
+    reference.split_once('/').unwrap().1
+}
+
+/// Makes the stand-in Codex of `session` run its hook as Codex does when it starts or
+/// resumes the conversation `id`, and waits until the hook has run. With `to`, the hook
+/// posts to the hook route of the session `shop/<to>` instead of its own.
+async fn report(host: &TestHost, session: &str, id: &str, to: Option<&str>) {
+    let reports = host.dir.path().join("launches").join("codex.reports");
+    let count = || {
+        fs::read_to_string(&reports)
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    let before = count();
+    let terminal = host
+        .core()
+        .attach_terminal(session, TerminalKind::Agent)
+        .await
+        .unwrap();
+    let line = match to {
+        Some(slug) => format!("report-to {slug} {id}\r"),
+        None => format!("report {id}\r"),
+    };
+    terminal.input().write(line.as_bytes()).await.unwrap();
+    for _ in 0..200 {
+        if count() > before {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the hook of {session} never ran");
+}
+
+const FIRST: &str = "01a22cce-ff15-7c43-954b-ee43cdfd828d";
+const SECOND: &str = "01a22cd0-0e9b-7f61-bd86-3db7b0f7f580";
+const THIRD: &str = "01a22cd8-b9f2-70b3-b97a-12407a1cb399";
+
 #[tokio::test]
-async fn codex_gemini_cli_and_opencode_resume_the_latest_conversation_in_the_checkout() {
+async fn codex_single_sessions_in_one_checkout_each_resume_the_conversation_they_reported() {
+    let host = host().await;
+    let one = create(&host, "codex", "fix the bug").await;
+    launches(&host, "codex", 1).await;
+    let two = create(&host, "codex", "add the feature").await;
+    let first = launches(&host, "codex", 2).await;
+    assert_eq!(first, [vec!["fix the bug"], vec!["add the feature"]]);
+    report(&host, &one, FIRST, None).await;
+    report(&host, &two, SECOND, None).await;
+    stop(&host, &one).await;
+    stop(&host, &two).await;
+
+    host.core().start_agent(&one).await.unwrap();
+    launches(&host, "codex", 3).await;
+    host.core().start_agent(&two).await.unwrap();
+
+    let all = launches(&host, "codex", 4).await;
+    assert_eq!(all[2], ["resume", FIRST]);
+    assert_eq!(all[3], ["resume", SECOND]);
+    let text = fs::read_to_string(launches_file(&host, "codex")).unwrap();
+    assert!(
+        text.lines().all(|line| line.starts_with("token ")),
+        "every launch gets a hook token: {text}"
+    );
+
+    let host = restart(host).await;
+    host.core().start_agent(&two).await.unwrap();
+    assert_eq!(launches(&host, "codex", 5).await[4], ["resume", SECOND]);
+    host.host.shutdown().await;
+}
+
+#[tokio::test]
+async fn codex_resumes_the_conversation_it_reported_last_as_after_new_inside_it() {
+    let host = host().await;
+    let session = create(&host, "codex", "fix the bug").await;
+    launches(&host, "codex", 1).await;
+    report(&host, &session, FIRST, None).await;
+    report(&host, &session, SECOND, None).await;
+    stop(&host, &session).await;
+
+    host.core().start_agent(&session).await.unwrap();
+
+    assert_eq!(launches(&host, "codex", 2).await[1], ["resume", SECOND]);
+    host.host.shutdown().await;
+}
+
+#[tokio::test]
+async fn codex_without_a_reported_conversation_opens_its_picker_then_resumes_the_one_picked() {
+    let host = host().await;
+    let session = create(&host, "codex", "fix the bug").await;
+    launches(&host, "codex", 1).await;
+    stop(&host, &session).await;
+
+    host.core().start_agent(&session).await.unwrap();
+    assert_eq!(launches(&host, "codex", 2).await[1], ["resume"]);
+    report(&host, &session, FIRST, None).await;
+    stop(&host, &session).await;
+    host.core().start_agent(&session).await.unwrap();
+
+    assert_eq!(launches(&host, "codex", 3).await[2], ["resume", FIRST]);
+    host.host.shutdown().await;
+}
+
+#[tokio::test]
+async fn start_new_conversation_for_codex_resumes_the_one_it_reports_next() {
+    let host = host().await;
+    let session = create(&host, "codex", "fix the bug").await;
+    launches(&host, "codex", 1).await;
+    report(&host, &session, FIRST, None).await;
+    stop(&host, &session).await;
+
+    host.core().start_new_conversation(&session).await.unwrap();
+    assert_eq!(launches(&host, "codex", 2).await[1], Vec::<String>::new());
+    report(&host, &session, SECOND, None).await;
+    stop(&host, &session).await;
+    host.core().start_agent(&session).await.unwrap();
+
+    assert_eq!(launches(&host, "codex", 3).await[2], ["resume", SECOND]);
+    host.host.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_codex_hook_token_reports_only_the_conversation_of_its_own_session() {
+    let host = host().await;
+    let one = create(&host, "codex", "fix the bug").await;
+    launches(&host, "codex", 1).await;
+    let two = create(&host, "codex", "add the feature").await;
+    launches(&host, "codex", 2).await;
+    report(&host, &one, FIRST, None).await;
+
+    report(&host, &two, THIRD, Some(slug(&one))).await;
+    stop(&host, &one).await;
+    host.core().start_agent(&one).await.unwrap();
+
+    assert_eq!(launches(&host, "codex", 3).await[2], ["resume", FIRST]);
+    host.host.shutdown().await;
+}
+
+#[tokio::test]
+async fn gemini_cli_and_opencode_resume_the_latest_conversation_in_the_checkout() {
     let host = host().await;
     let cases = [
-        (
-            "codex",
-            "codex",
-            vec!["fix the bug"],
-            vec!["resume", "--last"],
-        ),
         (
             "gemini-cli",
             "gemini",
@@ -289,8 +465,8 @@ async fn codex_gemini_cli_and_opencode_resume_the_latest_conversation_in_the_che
 #[tokio::test]
 async fn an_agent_that_exited_on_its_own_resumes_when_it_starts_again() {
     let host = host().await;
-    let session = create(&host, "codex", "fix the bug").await;
-    launches(&host, "codex", 1).await;
+    let session = create(&host, "opencode", "fix the bug").await;
+    launches(&host, "opencode", 1).await;
     let terminal = host
         .core()
         .attach_terminal(&session, TerminalKind::Agent)
@@ -301,7 +477,7 @@ async fn an_agent_that_exited_on_its_own_resumes_when_it_starts_again() {
 
     host.core().start_agent(&session).await.unwrap();
 
-    assert_eq!(launches(&host, "codex", 2).await[1], ["resume", "--last"]);
+    assert_eq!(launches(&host, "opencode", 2).await[1], ["--continue"]);
     host.host.shutdown().await;
 }
 

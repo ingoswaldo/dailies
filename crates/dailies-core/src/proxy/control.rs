@@ -715,7 +715,7 @@ async fn agent_hook(
         .collect()
         .await
     {
-        Ok(body) => core.report_agent_hook(launch, &body.to_bytes()),
+        Ok(body) => core.report_agent_hook(launch, &body.to_bytes()).await,
         Err(failure) => debug!(%failure, "could not read an agent hook's input; ignoring it"),
     }
     Response::new(Full::new(Bytes::new()))

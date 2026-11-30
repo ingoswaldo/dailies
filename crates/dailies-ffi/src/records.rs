@@ -1216,6 +1216,12 @@ pub enum ResumeArgumentView {
         start_flag: String,
         resume_flag: String,
     },
+    /// The agent's hooks report its conversation's id, passed after `resume_flag` when it
+    /// resumes; `without_id` resumes when none was reported. Only a built-in agent has it.
+    Reported {
+        resume_flag: String,
+        without_id: Vec<String>,
+    },
 }
 
 impl From<view_models::ResumeArgumentView> for ResumeArgumentView {
@@ -1230,6 +1236,13 @@ impl From<view_models::ResumeArgumentView> for ResumeArgumentView {
             } => Self::Exact {
                 start_flag,
                 resume_flag,
+            },
+            Core::Reported {
+                resume_flag,
+                without_id,
+            } => Self::Reported {
+                resume_flag,
+                without_id,
             },
         }
     }
@@ -1246,6 +1259,13 @@ impl From<ResumeArgumentView> for view_models::ResumeArgumentView {
             } => Self::Exact {
                 start_flag,
                 resume_flag,
+            },
+            ResumeArgumentView::Reported {
+                resume_flag,
+                without_id,
+            } => Self::Reported {
+                resume_flag,
+                without_id,
             },
         }
     }

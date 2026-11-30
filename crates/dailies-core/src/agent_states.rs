@@ -179,6 +179,15 @@ impl AgentStates {
             })
     }
 
+    /// `launch` is its session's last launch, and still runs: Dailies hasn't stopped it, it
+    /// hasn't exited, and the agent hasn't launched again since.
+    pub(crate) fn is_running(&self, launch: HookLaunch) -> bool {
+        self.lock()
+            .by_session
+            .get(&launch.session)
+            .is_some_and(|current| current.id == launch.launch && current.token.is_some())
+    }
+
     fn publish(&self, session: &SessionRef, state: Option<SourcedState>) {
         self.events.publish(AgentEvent {
             session: session.clone(),

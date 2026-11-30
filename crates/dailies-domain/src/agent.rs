@@ -66,9 +66,19 @@ pub enum ResumeArgument {
         /// launch starts a conversation with a new id.
         latest: Option<Vec<String>>,
     },
+    /// The agent can't be given an id, so its hooks report the id of each conversation it
+    /// starts or resumes, and the last one reported is the current one. A launch that
+    /// resumes it passes the id after `resume_flag`; without a reported id, it passes
+    /// `without_id`. A new conversation passes nothing. Only a built-in agent whose hooks
+    /// report its conversation has it.
+    Reported {
+        resume_flag: String,
+        without_id: Vec<String>,
+    },
 }
 
-/// The id Dailies gives an agent's conversation, when the agent takes one: a random UUID.
+/// The id of an agent's conversation: a random UUID Dailies gives it, when the agent takes
+/// one, or the UUID the agent reported, when its hooks report it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ConversationId(String);
 
@@ -102,7 +112,8 @@ impl ConversationId {
 impl FromStr for ConversationId {
     type Err = InvalidConversationId;
 
-    /// Parses an id Dailies gave a conversation earlier: a UUID in lowercase hex.
+    /// Parses an id Dailies gave a conversation earlier, or one an agent reported: a UUID in
+    /// lowercase hex.
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         let groups: Vec<&str> = text.split('-').collect();
         let lengths: Vec<usize> = groups.iter().map(|group| group.len()).collect();
@@ -163,6 +174,16 @@ pub enum AgentOrigin {
     BuiltIn,
     /// Added by the user and kept in the store.
     Custom,
+}
+
+/// The hooks Dailies passes a built-in agent at each launch: they call the session's hook
+/// route on the control endpoint with the launch's hook token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AgentHooks {
+    /// Claude Code's, which report its agent state (AG-5).
+    ClaudeCode,
+    /// Codex's, which report the id of each conversation it starts or resumes (AG-7).
+    Codex,
 }
 
 /// How an agent's state is known (AG-5).
@@ -236,8 +257,10 @@ pub struct AgentDefinition {
     /// every time.
     pub resume: Option<ResumeArgument>,
     pub origin: AgentOrigin,
-    /// How its state is known. Only the built-in Claude Code has hooks; every other
-    /// agent, custom ones included, is guessed.
+    /// The hooks it is passed at launch; only a built-in agent has any.
+    pub hooks: Option<AgentHooks>,
+    /// How its state is known. Only the built-in Claude Code's hooks report it; every
+    /// other agent's, custom ones included, is guessed.
     pub state_source: StateSource,
 }
 
@@ -283,6 +306,7 @@ impl AgentDefinition {
             prompt,
             resume,
             origin: AgentOrigin::Custom,
+            hooks: None,
             state_source: StateSource::Guess,
         };
         agent.check(existing.iter())?;
@@ -317,6 +341,7 @@ impl AgentDefinition {
             prompt: prompt.unwrap_or_else(|| self.prompt.clone()),
             resume: resume.unwrap_or_else(|| self.resume.clone()),
             origin: AgentOrigin::Custom,
+            hooks: None,
             state_source: StateSource::Guess,
         };
         agent.check(existing.iter().filter(|other| other.key != self.key))?;
@@ -344,6 +369,11 @@ impl AgentDefinition {
         {
             return Err(AgentError::EmptyResume);
         }
+        if let Some(ResumeArgument::Reported { .. }) = &self.resume
+            && self.hooks != Some(AgentHooks::Codex)
+        {
+            return Err(AgentError::NothingReports);
+        }
         let name = self.name.to_lowercase();
         if let Some(holder) = others.find(|other| other.name.to_lowercase() == name) {
             return Err(AgentError::NameTaken(holder.name.clone()));
@@ -368,7 +398,9 @@ impl AgentDefinition {
             return fresh;
         };
         match (resume, conversation) {
-            (ResumeArgument::Latest(_), Conversation::New) => fresh,
+            (ResumeArgument::Latest(_) | ResumeArgument::Reported { .. }, Conversation::New) => {
+                fresh
+            }
             (ResumeArgument::Latest(arguments), Conversation::Current(_))
             | (
                 ResumeArgument::Exact {
@@ -380,10 +412,18 @@ impl AgentDefinition {
                 arguments: arguments.clone(),
                 id: None,
             },
-            (ResumeArgument::Exact { resume_flag, .. }, Conversation::Current(Some(id))) => {
+            (
+                ResumeArgument::Exact { resume_flag, .. }
+                | ResumeArgument::Reported { resume_flag, .. },
+                Conversation::Current(Some(id)),
+            ) => ConversationLaunch {
+                arguments: vec![resume_flag.clone(), id.to_string()],
+                id: Some(id.clone()),
+            },
+            (ResumeArgument::Reported { without_id, .. }, Conversation::Current(None)) => {
                 ConversationLaunch {
-                    arguments: vec![resume_flag.clone(), id.to_string()],
-                    id: Some(id.clone()),
+                    arguments: without_id.clone(),
+                    id: None,
                 }
             }
             (
@@ -447,6 +487,10 @@ impl ResumeArgument {
                 resume_flag,
                 ..
             } => start_flag.is_empty() || resume_flag.is_empty(),
+            Self::Reported {
+                resume_flag,
+                without_id,
+            } => resume_flag.is_empty() || without_id.iter().any(String::is_empty),
         }
     }
 }
@@ -491,10 +535,12 @@ pub fn built_ins() -> Vec<AgentDefinition> {
             prompt: Some(prompt),
             resume: Some(ResumeArgument::Latest(strings(latest))),
             origin: AgentOrigin::BuiltIn,
+            hooks: None,
             state_source: StateSource::Guess,
         };
     vec![
         AgentDefinition {
+            hooks: Some(AgentHooks::ClaudeCode),
             state_source: StateSource::Hooks,
             // `--continue` resumes sessions launched before their id was recorded.
             resume: Some(ResumeArgument::Exact {
@@ -510,14 +556,16 @@ pub fn built_ins() -> Vec<AgentDefinition> {
                 &[],
             )
         },
-        // A subcommand; `--last` picks the latest conversation in the checkout.
-        built_in(
-            "codex",
-            "Codex",
-            "codex",
-            PromptArgument::Positional,
-            &["resume", "--last"],
-        ),
+        // A subcommand. Without an id it opens Codex's picker of the checkout's
+        // conversations; `--last` would take the latest, maybe another session's.
+        AgentDefinition {
+            hooks: Some(AgentHooks::Codex),
+            resume: Some(ResumeArgument::Reported {
+                resume_flag: "resume".to_owned(),
+                without_id: strings(&["resume"]),
+            }),
+            ..built_in("codex", "Codex", "codex", PromptArgument::Positional, &[])
+        },
         // `-i` sends the prompt and stays interactive; `-p` would answer it and exit.
         built_in(
             "gemini-cli",
@@ -553,6 +601,9 @@ pub enum AgentError {
     EmptyFlag,
     /// A resume argument without arguments, or with an empty flag or argument.
     EmptyResume,
+    /// A resume argument that waits for the agent to report its conversation, on an agent
+    /// whose hooks don't.
+    NothingReports,
     /// The built-in agent named here is read-only.
     BuiltIn(String),
     /// An edit that names nothing to change.
@@ -579,6 +630,11 @@ impl fmt::Display for AgentError {
             Self::EmptyResume => f.write_str(
                 "an agent's resume argument needs its flags, or the arguments that resume the \
                  latest conversation, none of them empty",
+            ),
+            Self::NothingReports => f.write_str(
+                "only a built-in agent whose hooks report its conversation can resume by the id \
+                 it reports; give the flags that resume by an id Dailies picks, or the arguments \
+                 that resume the latest conversation",
             ),
             Self::BuiltIn(name) => write!(
                 f,
@@ -823,9 +879,48 @@ mod tests {
     }
 
     #[test]
+    fn codex_resumes_the_conversation_it_last_reported_by_its_id() {
+        let codex = built_in("codex");
+        let reported = id(1);
+
+        let resumed = codex.conversation_launch(Conversation::Current(Some(&reported)), id(2));
+
+        assert_eq!(resumed.id, Some(id(1)));
+        assert_eq!(
+            codex.launch_arguments(&resumed.arguments, &[], None),
+            ["codex", "resume", "01010101-0101-4101-8101-010101010101"]
+        );
+    }
+
+    #[test]
+    fn codex_without_a_reported_conversation_opens_its_own_picker() {
+        let codex = built_in("codex");
+
+        let resumed = codex.conversation_launch(Conversation::Current(None), id(2));
+
+        assert_eq!(resumed.id, None);
+        assert_eq!(
+            codex.launch_arguments(&resumed.arguments, &[], None),
+            ["codex", "resume"]
+        );
+    }
+
+    #[test]
+    fn codex_starts_a_new_conversation_without_an_id_until_it_reports_one() {
+        let codex = built_in("codex");
+
+        let started = codex.conversation_launch(Conversation::New, id(2));
+
+        assert_eq!(started.id, None);
+        assert_eq!(
+            codex.launch_arguments(&started.arguments, &[], Some("fix the bug")),
+            ["codex", "fix the bug"]
+        );
+    }
+
+    #[test]
     fn the_other_built_ins_resume_the_latest_conversation_in_the_checkout() {
         let cases = [
-            ("codex", vec!["codex", "resume", "--last"]),
             ("gemini-cli", vec!["gemini", "--resume", "latest"]),
             ("opencode", vec!["opencode", "--continue"]),
         ];
@@ -946,6 +1041,22 @@ mod tests {
             );
             assert_eq!(refused, Err(AgentError::EmptyResume), "{resume:?}");
         }
+    }
+
+    #[test]
+    fn a_custom_agent_cant_resume_by_a_reported_id_as_nothing_reports_one() {
+        let refused = AgentDefinition::custom(
+            AgentDraft {
+                resume: Some(ResumeArgument::Reported {
+                    resume_flag: "resume".to_owned(),
+                    without_id: vec!["resume".to_owned()],
+                }),
+                ..draft("Aider", None)
+            },
+            &built_ins(),
+        );
+
+        assert_eq!(refused, Err(AgentError::NothingReports));
     }
 
     #[test]

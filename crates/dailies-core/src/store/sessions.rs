@@ -69,8 +69,9 @@ pub(crate) struct SessionAgent {
     /// It has launched before, so it launches without the first prompt, and resumes its
     /// conversation (AG-7).
     pub(crate) launched: bool,
-    /// The id of its current conversation, when its agent takes one and it has launched
-    /// since Dailies recorded ids.
+    /// The id of its current conversation: the one Dailies gave its agent, or the one its
+    /// agent reported last. `None` when there is neither, as for a session that launched
+    /// before Dailies recorded ids.
     pub(crate) conversation: Option<ConversationId>,
     /// The name of the custom agent the key names, when there is one.
     pub(crate) custom_name: Option<String>,
@@ -448,6 +449,19 @@ impl Store {
         self.connection.execute(
             "UPDATE sessions SET agent_launched = 1, agent_conversation = ?2 WHERE id = ?1",
             params![session.0, conversation.map(ConversationId::as_str)],
+        )?;
+        Ok(())
+    }
+
+    /// Records `conversation`, which `session`'s agent reported, as its current one.
+    pub(crate) fn set_agent_conversation(
+        &mut self,
+        session: SessionId,
+        conversation: &ConversationId,
+    ) -> Result<(), StoreError> {
+        self.connection.execute(
+            "UPDATE sessions SET agent_conversation = ?2 WHERE id = ?1",
+            params![session.0, conversation.as_str()],
         )?;
         Ok(())
     }
