@@ -62,11 +62,6 @@ impl SessionOutcome {
         }
     }
 
-    /// Whether the Linux app offers it yet: Cut comes with its dialog.
-    fn is_offered_here(self) -> bool {
-        self != Self::Cut
-    }
-
     /// What to tell the user once it is done to the session `name`.
     fn done(self, name: &str) -> String {
         match self {
@@ -169,7 +164,6 @@ impl SessionHeader {
             outcomes: session
                 .outcomes
                 .iter()
-                .filter(|offered| SessionOutcome::from(offered.outcome).is_offered_here())
                 .map(|offered| OfferedOutcome::of(offered, running.is_some()))
                 .collect(),
             outcome_problem: outcome_problem.map(str::to_owned),

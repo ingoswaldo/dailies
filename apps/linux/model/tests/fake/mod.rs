@@ -15,9 +15,10 @@ use dailies_core::api::{
 use dailies_core::view_models::{
     ActiveSingleView, AddedProjectView, AgentView, BaseBranchView, BranchCheckView,
     BranchCommitView, BranchOutcomeView, ChangedFileView, ChangesKindView, ChangesView,
-    CleanupItemView, ColourFamily, CommittedView, ConfigFileView, DatabasePreviewView, DiffView,
-    EditorOpenedView, EndedView, EnvironmentView, EventView, FindingView, KeepCheckView,
-    KeepOutcomeView, KeptView, KnownAppView, LandingModeView, MainCheckoutView, MergePlaceView,
+    CleanupItemView, ColourFamily, CommitView, CommittedView, ConfigFileView, CutView,
+    DatabaseEngine, DatabasePreviewView, DiffView, EditorOpenedView, EndedView, EnvironmentView,
+    EventView, FindingView, KeepCheckView, KeepOutcomeView, KeptView, KnownAppView,
+    LandingModeView, ListingView, LossView, LossesView, MainCheckoutView, MergePlaceView,
     NeedsInputView, OfferedOutcomeView, OverviewView, OwnedView, PreconditionKind,
     PreconditionView, ProcessStateView, ProcessView, ProjectOverviewView, ProjectPreviewView,
     ProjectView, PromptArgumentView, PullRequestStateView, PullRequestStatusView, PullRequestView,
@@ -105,6 +106,12 @@ pub struct FakeCore {
     pub keep_checks: RefCell<HashMap<String, KeepCheckView>>,
     /// What keeping answers; `None` keeps the session, and the core no longer has it.
     pub keep_outcome: RefCell<Option<Result<KeepOutcomeView, CoreError>>>,
+    /// What cutting each session loses, by `<project>/<slug>`; a session without any is
+    /// refused.
+    pub cut_losses: RefCell<HashMap<String, Result<LossesView, CoreError>>>,
+    /// What cutting answers; `None` cuts the session, and the core no longer has it. A cut
+    /// that left something leaves the session broken.
+    pub cut_outcome: RefCell<Option<Result<CutView, CoreError>>>,
     /// Why asking an agent to rebase fails; `None` asks it.
     pub rebase_refusal: RefCell<Option<CoreError>>,
     /// Each session's pull request, by `<project>/<slug>`; a session without one is in a
@@ -123,7 +130,8 @@ pub struct FakeCore {
     /// `open-in-editor <session> <path>`, `stage <session> <paths|all>`, `unstage <session>
     /// <paths|all>`, `discard <session> <paths>`, `commit <session> <message>`,
     /// `commit-and-push <session> <message>`, `push <session>`, `keep-check <session>`, `keep
-    /// <session> <choices>` and `ask-agent <session>`.
+    /// <session> <choices>`, `ask-agent <session>`, `cut-losses <session>` and `cut
+    /// <session> [skip-hooks]`.
     pub calls: RefCell<Vec<String>>,
     events: (
         async_channel::Sender<EventView>,
@@ -168,6 +176,8 @@ impl FakeCore {
             push_refusal: RefCell::default(),
             keep_checks: RefCell::default(),
             keep_outcome: RefCell::default(),
+            cut_losses: RefCell::default(),
+            cut_outcome: RefCell::default(),
             rebase_refusal: RefCell::default(),
             pull_requests: RefCell::default(),
             pull_request_reads: Cell::new(0),
@@ -194,6 +204,13 @@ impl FakeCore {
             .collect();
         *self.sessions.borrow_mut() = sessions;
         self.overview.borrow_mut().projects = projects;
+    }
+
+    /// From now on cutting its session loses `losses`.
+    pub fn set_cut_losses(&self, losses: LossesView) {
+        self.cut_losses
+            .borrow_mut()
+            .insert(losses.session.clone(), Ok(losses));
     }
 
     /// From now on the Keep check of its session is `check`.
@@ -950,6 +967,39 @@ impl CoreApi for FakeCore {
         answer(Ok(KeepOutcomeView::Kept(kept_of(&check, &choices))))
     }
 
+    fn cut_losses(&self, reference: &str) -> CoreCall<LossesView> {
+        self.calls
+            .borrow_mut()
+            .push(format!("cut-losses {reference}"));
+        let losses = self.cut_losses.borrow().get(reference).cloned();
+        answer(losses.unwrap_or_else(|| Err(invalid("no losses"))))
+    }
+
+    fn cut_session(&self, reference: &str, before_delete: BeforeDelete) -> CoreCall<CutView> {
+        let skipping = if before_delete == BeforeDelete::Skip {
+            " skip-hooks"
+        } else {
+            ""
+        };
+        self.calls
+            .borrow_mut()
+            .push(format!("cut {reference}{skipping}"));
+        let outcome = self.cut_outcome.borrow().clone();
+        if let Some(outcome) = outcome {
+            if outcome.as_ref().is_ok_and(|cut| !cut.left.is_empty()) {
+                self.set_status(reference, SessionStatus::Broken);
+            }
+            return answer(outcome);
+        }
+        self.remove_session(reference);
+        answer(Ok(CutView {
+            session: reference.to_owned(),
+            removed: Vec::new(),
+            left: Vec::new(),
+            kept_branch: None,
+        }))
+    }
+
     fn ask_agent_to_rebase(&self, reference: &str) -> CoreCall<RebaseRequestView> {
         self.calls
             .borrow_mut()
@@ -1604,6 +1654,46 @@ pub fn pull_request_status(reference: &str, state: PullRequestStateView) -> Pull
         pull_request: Some(pull_request_of(state)),
         problem: None,
         proposal: None,
+    }
+}
+
+/// What cutting the worktree session `reference` names loses: its session URL, its MySQL
+/// session database, its worktree with two uncommitted files, and its branch with one
+/// commit main doesn't have, pushed to `origin`.
+pub fn losses_of(reference: &str) -> LossesView {
+    let (project, slug) = reference
+        .split_once('/')
+        .expect("a session is <project>/<slug>");
+    LossesView {
+        session: reference.to_owned(),
+        losses: vec![
+            LossView::SessionUrl {
+                url: format!("https://{slug}.{project}.localhost:7443"),
+            },
+            LossView::Database {
+                engine: DatabaseEngine::Mysql,
+                name: format!("{project}_{slug}"),
+                server: Some("127.0.0.1:3306".to_owned()),
+            },
+            LossView::Worktree {
+                path: PathBuf::from(format!("/home/dev/.dailies/worktrees/{project}/{slug}")),
+                uncommitted: ListingView::Listed {
+                    items: vec!["app/Cart.php".to_owned(), "tests/CartTest.php".to_owned()],
+                },
+            },
+            LossView::Branch {
+                name: slug.to_owned(),
+                base_branch: "main".to_owned(),
+                lost: ListingView::Listed {
+                    items: vec![CommitView {
+                        id: "c0ffee1".to_owned(),
+                        subject: "Add the cart".to_owned(),
+                    }],
+                },
+                pushed: vec![format!("origin/{slug}")],
+            },
+        ],
+        kept_branch: None,
     }
 }
 

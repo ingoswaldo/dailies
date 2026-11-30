@@ -21,6 +21,7 @@ use crate::changes_tab::{
     ViewCounts, counted,
 };
 use crate::core::{CoreApi, CoreError, HostStart, StartError};
+use crate::cut::Cut;
 use crate::environment_tab::{
     EnvironmentMemory, EnvironmentTab, ProcessAction, changed_environment,
 };
@@ -79,6 +80,8 @@ pub enum Dialog {
     NewSession,
     /// Keep, whose state is the model's `keep`.
     Keep,
+    /// Cut, whose state is the model's `cut`.
+    Cut,
 }
 
 /// What a quit did.
@@ -182,6 +185,7 @@ mod imp {
     use crate::agent_tab::{AgentTab, TabMemory};
     use crate::changes_tab::{ChangesMemory, ChangesTab};
     use crate::core::CoreApi;
+    use crate::cut::Cut;
     use crate::environment_tab::{EnvironmentMemory, EnvironmentTab};
     use crate::home::Home;
     use crate::keep::Keep;
@@ -278,6 +282,9 @@ mod imp {
         /// Keep, while it is open.
         #[property(get, nullable)]
         pub(super) keep: RefCell<Option<Keep>>,
+        /// Cut, while it is open.
+        #[property(get, nullable)]
+        pub(super) cut: RefCell<Option<Cut>>,
         #[property(get, builder(QuitState::default()))]
         pub(super) quit_state: Cell<QuitState>,
         pub(super) quit_while_starting: Cell<Option<QuitWhileStarting>>,
@@ -338,6 +345,7 @@ mod imp {
                 add_project: RefCell::default(),
                 new_session: RefCell::default(),
                 keep: RefCell::default(),
+                cut: RefCell::default(),
                 quit_state: Cell::default(),
                 quit_while_starting: Cell::default(),
                 core: RefCell::default(),
@@ -735,6 +743,54 @@ impl HostModel {
         let Some(dialog) = self.keep() else { return };
         dialog.end_single_session(reference).await;
         self.refresh().await;
+    }
+
+    /// Opens Cut on the selected session, as its header's Cut… does, and reads what cutting
+    /// it loses through the core. Nothing changes until the user cuts it. Only while the
+    /// header offers Cut now and no other dialog is open.
+    pub async fn open_cut(&self) {
+        let core = self.imp().core.borrow().clone();
+        let Some(core) = core else { return };
+        let Some(header) = self.session_header() else {
+            return;
+        };
+        if !header.can_choose(SessionOutcome::Cut) || self.dialog() != Dialog::None {
+            return;
+        }
+        let dialog = Cut::new(core, &header.session, &header.name);
+        self.imp().cut.replace(Some(dialog.clone()));
+        self.notify_cut();
+        self.set_dialog(Dialog::Cut);
+        dialog.read_losses().await;
+    }
+
+    /// Cuts the session Cut is open on, skipping the `before_delete` hooks when
+    /// `skipping_hooks`, as its Cut and Cut without the hooks do; its outcomes can't be
+    /// chosen meanwhile. Then reads the core again. Cut entirely, the session leaves the
+    /// sidebar, the selection moves to Home and the dialog closes; otherwise the dialog
+    /// shows why. What to tell the user once it is cut.
+    pub async fn confirm_cut(&self, skipping_hooks: bool) -> Option<String> {
+        let imp = self.imp();
+        let dialog = self.cut()?;
+        let reference = dialog.session();
+        if imp.running_outcomes.borrow().contains_key(&reference) {
+            return None;
+        }
+        imp.running_outcomes
+            .borrow_mut()
+            .insert(reference.clone(), SessionOutcome::Cut);
+        self.update_header();
+        let is_cut = dialog.cut(skipping_hooks).await;
+        imp.running_outcomes.borrow_mut().remove(&reference);
+        self.refresh().await;
+        self.update_header();
+        if !is_cut {
+            return None;
+        }
+        if self.cut().as_ref() == Some(&dialog) {
+            self.close_dialog();
+        }
+        Some(format!("Cut {}", dialog.name()))
     }
 
     /// Chooses `outcome` for the selected session, as its header's button does: asks with
@@ -1574,6 +1630,9 @@ impl HostModel {
         if self.imp().keep.take().is_some() {
             self.notify_keep();
         }
+        if self.imp().cut.take().is_some() {
+            self.notify_cut();
+        }
         self.set_dialog(Dialog::None);
     }
 
@@ -1692,9 +1751,10 @@ impl HostModel {
         }
     }
 
-    /// Shows `snapshot`: the sidebar and Home list it, and a selected session it no longer
-    /// has goes back to Home. The sidebar's rows and Home stay when they show the same, so
-    /// the row under the pointer or with the focus stays too.
+    /// Shows `snapshot`: the sidebar and Home list it, a selected session it no longer has
+    /// goes back to Home, and Cut on a session it no longer has closes. The sidebar's rows
+    /// and Home stay when they show the same, so the row under the pointer or with the focus
+    /// stays too.
     fn show(&self, snapshot: Snapshot) {
         let imp = self.imp();
         let rows = sidebar::rows(&snapshot.overview);
@@ -1708,9 +1768,18 @@ impl HostModel {
             Selection::Home => false,
             Selection::Session(reference) => is_gone(&reference, imp.snapshot.borrow().as_ref()),
         };
+        // Cut from elsewhere, as from the CLI: there is nothing left to cut.
+        let cut_is_gone = imp
+            .cut
+            .borrow()
+            .as_ref()
+            .is_some_and(|cut| snapshot.session(&cut.session()).is_none());
         imp.snapshot.replace(Some(snapshot));
         if selection_is_gone {
             self.select(&Selection::Home);
+        }
+        if cut_is_gone {
+            self.close_dialog();
         }
         if *imp.sidebar_rows.borrow() != rows {
             let items: Vec<_> = rows.iter().map(sidebar::Row::item).collect();

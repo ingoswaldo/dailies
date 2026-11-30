@@ -604,7 +604,7 @@ impl KeptSummary {
 }
 
 /// As a sentence names `owned`: `the worktree ~/.dailies/…`.
-fn described(owned: &OwnedView) -> String {
+pub(crate) fn described(owned: &OwnedView) -> String {
     let name = &owned.name;
     match owned.kind.as_str() {
         "route" => format!("the session URL {name}"),
