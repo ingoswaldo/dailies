@@ -116,7 +116,7 @@ _Avoid_: stage, phase
 
 **Lifecycle hook**:
 Commands from `[hooks]` that Dailies runs in a worktree session's worktree at a point of its life: `after_create`, `before_start` or `before_delete`.
-_Avoid_: agent hook (an agent's own hooks, which report its agent state), script
+_Avoid_: agent hook (an agent's own hooks, which report its agent state or its conversation), script
 
 **Uncommitted changes**:
 What a session's checkout holds that isn't committed yet: staged, unstaged and untracked files, ignored files left out.
@@ -183,7 +183,7 @@ What a session's agent is doing right now: working, needs input, done, or error.
 _Avoid_: agent status
 
 **Hook token**:
-The token Dailies gives one launch of a session's agent, so its hooks can report that session's agent state to the control endpoint and do nothing else.
+The token Dailies gives one launch of a session's agent, so its hooks can report that session's agent state, or its conversation, to the control endpoint and do nothing else.
 _Avoid_: session token, agent token
 
 ### Settings
