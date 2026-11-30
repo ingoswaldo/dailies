@@ -276,3 +276,18 @@ diff-text .diff-lines text selection {
 .commit-id {
   color: @dailies_text_highlight;
 }
+
+/* The commit bar at the foot of the Changes tab, on the sidebar's surface, with why the last
+   commit or push failed in a box above it. */
+.commit-bar {
+  padding: 12px 16px;
+  border-radius: 12px;
+  background-color: @dailies_surface_sidebar;
+  border: 1px solid @dailies_line_default;
+}
+
+.commit-failure {
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid @dailies_signal_danger;
+}
