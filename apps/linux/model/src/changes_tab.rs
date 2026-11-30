@@ -5,10 +5,11 @@
 
 use dailies_core::view_models::{
     BranchCommitView, ChangedFileView, ChangesKindView, ChangesView, DiffLineKind as CoreLineKind,
-    DiffView, FileKindView, SessionModeView, SessionView,
+    DiffView, FileKindView, PushView, SessionModeView, SessionView, StagingView,
 };
 
 use crate::core::CoreError;
+use crate::home::tilde;
 
 /// Which view of a session's changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -61,6 +62,38 @@ pub struct ViewChoice {
     pub kind: ChangesKind,
     /// `Uncommitted · 3`, `Branch vs main · 7`; without the count until it is known.
     pub title: String,
+}
+
+impl ViewChoice {
+    /// The views the tab of `session` offers, with the files each lists in `counts`: a
+    /// worktree session's two; none for a single session, which has only its uncommitted
+    /// changes.
+    fn of(session: &SessionView, counts: Option<ViewCounts>) -> Vec<Self> {
+        if session.mode == SessionModeView::Single {
+            return Vec::new();
+        }
+        let titled = |title: String, count: Option<u32>| match count {
+            Some(count) => format!("{title} \u{b7} {count}"),
+            None => title,
+        };
+        let base = session.base_branch.as_deref().unwrap_or("base");
+        vec![
+            Self {
+                kind: ChangesKind::Uncommitted,
+                title: titled(
+                    "Uncommitted".to_owned(),
+                    counts.map(|counts| counts.uncommitted),
+                ),
+            },
+            Self {
+                kind: ChangesKind::Branch,
+                title: titled(
+                    format!("Branch vs {base}"),
+                    counts.and_then(|counts| counts.branch),
+                ),
+            },
+        ]
+    }
 }
 
 /// How many files each view of a session's changes lists, as the core said last.
@@ -134,6 +167,38 @@ impl From<FileKindView> for FileKind {
     }
 }
 
+/// Whether an uncommitted file's changes are staged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Staging {
+    /// All its changes are in the index.
+    Staged,
+    /// None of its changes are in the index.
+    Unstaged,
+    /// Some in the index, more in the working tree.
+    Partly,
+}
+
+impl From<StagingView> for Staging {
+    fn from(staging: StagingView) -> Self {
+        match staging {
+            StagingView::Staged => Self::Staged,
+            StagingView::Unstaged => Self::Unstaged,
+            StagingView::Partly => Self::Partly,
+        }
+    }
+}
+
+/// What the user can do to an uncommitted file from the Changes tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FileAction {
+    /// Stages its changes, or those left to stage.
+    Stage,
+    /// Takes its changes out of the index, leaving the file as it is.
+    Unstage,
+    /// Returns it to how it was last committed, after asking: it can't be undone.
+    Discard,
+}
+
 /// One changed file, as its row shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangedFile {
@@ -144,6 +209,11 @@ pub struct ChangedFile {
     pub kind: FileKind,
     /// `None` for a binary file.
     pub lines: Option<LineCount>,
+    /// Uncommitted changes only.
+    pub staging: Option<Staging>,
+    /// What discarding it does, as the core words it: uncommitted changes only, which
+    /// alone can be discarded.
+    pub discard: Option<String>,
 }
 
 impl ChangedFile {
@@ -179,18 +249,85 @@ impl ChangedFile {
         self.kind != FileKind::Deleted
     }
 
+    /// What the tab offers to do to it: staging what is left to stage, unstaging what is
+    /// staged, and discarding; nothing in a worktree session's branch changes.
+    pub fn actions(&self) -> Vec<FileAction> {
+        let staging = match self.staging {
+            Some(Staging::Unstaged) => vec![FileAction::Stage],
+            Some(Staging::Staged) => vec![FileAction::Unstage],
+            Some(Staging::Partly) => vec![FileAction::Stage, FileAction::Unstage],
+            None => Vec::new(),
+        };
+        let discard = self.discard.is_some().then_some(FileAction::Discard);
+        staging.into_iter().chain(discard).collect()
+    }
+
+    /// What its check box does: stages what is left to stage, or unstages a file staged
+    /// whole; `None` when it can't be staged.
+    pub fn toggle(&self) -> Option<FileAction> {
+        match self.staging? {
+            Staging::Staged => Some(FileAction::Unstage),
+            Staging::Unstaged | Staging::Partly => Some(FileAction::Stage),
+        }
+    }
+
+    /// What a screen reader reads for its check box: `Stage app/Cart.php`, or
+    /// `Unstage app/Cart.php` once it is staged whole.
+    pub fn toggle_label(&self) -> String {
+        match self.staging {
+            Some(Staging::Staged) => format!("Unstage {}", self.path),
+            Some(Staging::Unstaged | Staging::Partly) | None => format!("Stage {}", self.path),
+        }
+    }
+
     fn of(file: &ChangedFileView) -> Self {
         Self {
             path: file.path.clone(),
             old_path: file.old_path.clone(),
             kind: file.kind.into(),
             lines: LineCount::of_file(file),
+            staging: file.staging.map(Into::into),
+            discard: file.discard.clone(),
         }
     }
 }
 
+/// What discarding a file asks first: it can't be undone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscardConfirmation {
+    /// `Discard the changes to Cart.php?`
+    pub heading: String,
+    /// What discarding the file does, as the core words it, where it is when that is the
+    /// main checkout, and that it can't be undone.
+    pub body: String,
+}
+
+impl DiscardConfirmation {
+    /// What discarding `file`, of `session`'s uncommitted changes, asks; `None` when it
+    /// can't be discarded.
+    pub(crate) fn of(file: &ChangedFile, session: &SessionView) -> Option<Self> {
+        let discard = file.discard.as_deref()?;
+        let name = file.path.rsplit('/').next().unwrap_or(&file.path);
+        // A single session works in the user's own checkout, not one Dailies made.
+        let place = match (session.mode, &session.main_checkout) {
+            (SessionModeView::Single, Some(checkout)) => format!(
+                " The file is in the main checkout, {}.",
+                tilde(checkout, &glib::home_dir())
+            ),
+            (SessionModeView::Single, None) => {
+                " The file is in the main checkout, the project's folder.".to_owned()
+            }
+            (SessionModeView::Worktree, _) => String::new(),
+        };
+        Some(Self {
+            heading: format!("Discard the changes to {name}?"),
+            body: format!("{discard}.{place} This can't be undone."),
+        })
+    }
+}
+
 /// `count` of `noun`: `1 line`, `3 lines`.
-fn counted(count: impl Into<u64>, noun: &str) -> String {
+pub(crate) fn counted(count: impl Into<u64>, noun: &str) -> String {
     match count.into() {
         1 => format!("1 {noun}"),
         count => format!("{count} {noun}s"),
@@ -354,6 +491,131 @@ impl Totals {
     }
 }
 
+/// The Push button: what pushing the session's branch would send (RV-8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushButton {
+    /// `Push 3 commits to origin`, `Push to origin` for a branch the remote has all of but
+    /// that has no upstream yet, or `Push` when Dailies won't push it.
+    pub label: String,
+    /// What it does, or why it can't.
+    pub tooltip: String,
+    /// Why Dailies won't push the branch, such as a repository with no remote.
+    pub refused: Option<String>,
+}
+
+impl PushButton {
+    /// Dailies won't push the branch.
+    pub fn is_refused(&self) -> bool {
+        self.refused.is_some()
+    }
+
+    /// What the bar says over its buttons when Dailies won't push: `Can't push: <why>`.
+    pub fn refusal_notice(&self) -> Option<String> {
+        self.refused
+            .as_ref()
+            .map(|refused| format!("Can't push: {refused}"))
+    }
+
+    fn of(push: &PushView) -> Self {
+        let label = match (&push.remote, push.commits) {
+            (None, _) => "Push".to_owned(),
+            (Some(remote), 0) => format!("Push to {remote}"),
+            (Some(remote), commits) => format!("Push {} to {remote}", counted(commits, "commit")),
+        };
+        let tooltip = push.refused.clone().unwrap_or_else(|| {
+            if push.has_upstream {
+                format!("Push {} to its upstream", push.branch)
+            } else {
+                format!("Push {} and set its upstream", push.branch)
+            }
+        });
+        Self {
+            label,
+            tooltip,
+            refused: push.refused.clone(),
+        }
+    }
+}
+
+/// The bar at the foot of the Changes tab. Under the uncommitted changes: a message,
+/// Commit and Commit & push, once something is staged and the message isn't empty. In
+/// either view: Push whenever the branch has something to push, staged files or not, so
+/// an agent's own commits can be pushed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitBar {
+    /// Files with staged changes; `None` in the branch view, which has no commit form.
+    pub staged: Option<u32>,
+    /// `None` when there is nothing to push.
+    pub push: Option<PushButton>,
+    /// A commit or a push is running: its buttons wait.
+    pub is_working: bool,
+    /// Why the last commit or push failed, a failing hook's output or git's own words
+    /// included, until the next one goes through.
+    pub failure: Option<String>,
+}
+
+impl CommitBar {
+    /// The bar under `changes`, a view that can be read: in the uncommitted view, or while
+    /// the branch has something to push.
+    fn of(changes: &ChangesView, memory: &ChangesMemory) -> Option<Self> {
+        let is_uncommitted = changes.view == ChangesKindView::Uncommitted;
+        (is_uncommitted || changes.push.is_some()).then(|| Self {
+            staged: is_uncommitted.then_some(changes.staged_count),
+            push: changes.push.as_ref().map(PushButton::of),
+            is_working: memory.is_sending,
+            failure: memory.send_failure.clone(),
+        })
+    }
+
+    /// `Commit 2 files`, or `Commit` while nothing is staged.
+    pub fn commit_label(&self) -> String {
+        match self.staged {
+            Some(staged) if staged > 0 => format!("Commit {}", counted(staged, "file")),
+            _ => "Commit".to_owned(),
+        }
+    }
+
+    /// What Commit does, or what it needs first.
+    pub fn commit_tooltip(&self) -> &'static str {
+        if self.has_staged() {
+            "Commit the staged files"
+        } else {
+            "Stage the files to commit first"
+        }
+    }
+
+    /// What Commit & push does, or why it can't.
+    pub fn commit_and_push_tooltip(&self) -> &str {
+        match self.push.as_ref().and_then(|push| push.refused.as_deref()) {
+            Some(refused) => refused,
+            None if self.has_staged() => "Commit the staged files, then push the branch",
+            None => "Stage the files to commit first",
+        }
+    }
+
+    /// Commit with `message`: something is staged, the message isn't blank, and no commit
+    /// or push is running.
+    pub fn can_commit(&self, message: &str) -> bool {
+        self.has_staged() && !message.trim().is_empty() && !self.is_working
+    }
+
+    /// Commit & push with `message`: it can commit, and Dailies doesn't refuse to push
+    /// the branch. A branch with nothing to push yet will have the new commit.
+    pub fn can_commit_and_push(&self, message: &str) -> bool {
+        self.can_commit(message) && !self.push.as_ref().is_some_and(PushButton::is_refused)
+    }
+
+    /// Push: the branch has something Dailies would push, and no commit or push is
+    /// running.
+    pub fn can_push(&self) -> bool {
+        !self.is_working && self.push.as_ref().is_some_and(|push| !push.is_refused())
+    }
+
+    fn has_staged(&self) -> bool {
+        self.staged.is_some_and(|staged| staged > 0)
+    }
+}
+
 /// What the selected session's Changes tab shows.
 #[derive(Debug, Clone, PartialEq, Eq, glib::Boxed)]
 #[boxed_type(name = "DailiesChangesTabModel", nullable)]
@@ -371,6 +633,9 @@ pub struct ChangesTab {
     pub read_problem: Option<String>,
     /// Sorted by path.
     pub files: Vec<ChangedFile>,
+    /// The uncommitted view only: its files with staged changes, partly staged ones
+    /// included; something to commit when it isn't 0.
+    pub staged_count: u32,
     /// When it lists none: what that means.
     pub empty_notice: Option<String>,
     /// While the view can be read.
@@ -385,6 +650,12 @@ pub struct ChangesTab {
     pub diff: DiffPane,
     /// Why the core couldn't open the file last chosen in the editor, until another is.
     pub open_problem: Option<String>,
+    /// Why the core refused the last staging, unstaging or discarding, until one goes
+    /// through.
+    pub action_problem: Option<String>,
+    /// While the view can be read, in the uncommitted view or while the branch has
+    /// something to push.
+    pub commit_bar: Option<CommitBar>,
 }
 
 impl ChangesTab {
@@ -395,33 +666,7 @@ impl ChangesTab {
             return None;
         }
         let view = memory.view(session.mode);
-        let views = match session.mode {
-            SessionModeView::Single => Vec::new(),
-            SessionModeView::Worktree => {
-                let counts = memory.counts;
-                let titled = |title: String, count: Option<u32>| match count {
-                    Some(count) => format!("{title} \u{b7} {count}"),
-                    None => title,
-                };
-                let base = session.base_branch.as_deref().unwrap_or("base");
-                vec![
-                    ViewChoice {
-                        kind: ChangesKind::Uncommitted,
-                        title: titled(
-                            "Uncommitted".to_owned(),
-                            counts.map(|counts| counts.uncommitted),
-                        ),
-                    },
-                    ViewChoice {
-                        kind: ChangesKind::Branch,
-                        title: titled(
-                            format!("Branch vs {base}"),
-                            counts.and_then(|counts| counts.branch),
-                        ),
-                    },
-                ]
-            }
-        };
+        let views = ViewChoice::of(session, memory.counts);
         // Until the view chosen is read, the one read last stays, so nothing flashes.
         let Some(changes) = &memory.changes else {
             return Some(Self {
@@ -431,6 +676,7 @@ impl ChangesTab {
                 problem: memory.read_problem.clone(),
                 read_problem: None,
                 files: Vec::new(),
+                staged_count: 0,
                 empty_notice: None,
                 totals: None,
                 commits: None,
@@ -438,6 +684,8 @@ impl ChangesTab {
                 selected: None,
                 diff: DiffPane::NoFile,
                 open_problem: None,
+                action_problem: memory.action_problem.clone(),
+                commit_bar: None,
             });
         };
         let files: Vec<ChangedFile> = changes.files.iter().map(ChangedFile::of).collect();
@@ -452,6 +700,14 @@ impl ChangesTab {
             },
             view: shown,
         });
+        let staged_count = if shown == ChangesKind::Uncommitted {
+            changes.staged_count
+        } else {
+            0
+        };
+        let commit_bar = is_readable
+            .then(|| CommitBar::of(changes, memory))
+            .flatten();
         let commits = (is_readable && shown == ChangesKind::Branch)
             .then(|| changes.commits.iter().map(BranchCommit::of).collect());
         let selected = memory
@@ -477,6 +733,7 @@ impl ChangesTab {
             problem: changes.problem.clone(),
             read_problem: memory.read_problem.clone(),
             files,
+            staged_count,
             empty_notice,
             totals,
             commits,
@@ -484,6 +741,8 @@ impl ChangesTab {
             selected,
             diff,
             open_problem: memory.open_problem.clone(),
+            action_problem: memory.action_problem.clone(),
+            commit_bar,
         })
     }
 
@@ -510,6 +769,18 @@ impl ChangesTab {
     /// The row of the file whose diff shows.
     pub fn selected_file(&self) -> Option<&ChangedFile> {
         self.file(self.selected.as_deref()?)
+    }
+
+    /// Stage all: some file it lists has changes left to stage.
+    pub fn can_stage_all(&self) -> bool {
+        self.files
+            .iter()
+            .any(|file| file.actions().contains(&FileAction::Stage))
+    }
+
+    /// Unstage all: something is staged.
+    pub fn can_unstage_all(&self) -> bool {
+        self.staged_count > 0
     }
 }
 
@@ -539,6 +810,12 @@ pub(crate) struct ChangesMemory {
     pub diff: Option<ReadDiff>,
     /// Why the core couldn't open the file last chosen in the editor.
     pub open_problem: Option<String>,
+    /// Why the core refused the last staging, unstaging or discarding.
+    pub action_problem: Option<String>,
+    /// A commit or a push is running.
+    pub is_sending: bool,
+    /// Why the last commit or push failed.
+    pub send_failure: Option<String>,
 }
 
 impl ChangesMemory {

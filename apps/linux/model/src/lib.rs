@@ -24,8 +24,9 @@ pub use crate::add_project::{
 };
 pub use crate::agent_tab::{AgentAction, AgentCard, AgentTab, ShellCard};
 pub use crate::changes_tab::{
-    BranchCommit, ChangedFile, ChangesKind, ChangesTab, DiffHunk, DiffLine, DiffLineKind, DiffPane,
-    FileDiff, FileKind, LineCount, Totals, ViewChoice,
+    BranchCommit, ChangedFile, ChangesKind, ChangesTab, CommitBar, DiffHunk, DiffLine,
+    DiffLineKind, DiffPane, DiscardConfirmation, FileAction, FileDiff, FileKind, LineCount,
+    PushButton, Staging, Totals, ViewChoice,
 };
 pub use crate::core::{CoreApi, CoreCall, CoreError, HostStart, HostedCore, StartError};
 pub use crate::environment_tab::{EnvironmentTab, ProcessAction, ProcessRow};

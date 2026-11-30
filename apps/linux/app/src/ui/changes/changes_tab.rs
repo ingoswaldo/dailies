@@ -3,15 +3,33 @@
 //! rows stay while the view lists the same files, so the row with the focus keeps it
 //! through every update. Choosing a row shows its diff; `changes.open-in-editor` opens the
 //! selected file in the editor.
+//!
+//! In the uncommitted view, a row's check box activates `changes.toggle-staged`,
+//! `changes.stage-all` and `changes.unstage-all` move every file, and `changes.discard`
+//! discards the selected file once the user confirms. The commit bar's `changes.commit`,
+//! `changes.commit-and-push` and `changes.push` send the branch; Enter in the message
+//! commits. Each is a focusable button, and a screen reader hears what each did.
 
-use std::future::Future;
+use std::future::{Future, ready};
 
+use adw::prelude::*;
 use adw::subclass::prelude::*;
 use dailies_linux_model::{
-    BranchCommit, ChangesKind, ChangesTab as ChangesTabModel, DiffPane, HostModel,
+    BranchCommit, ChangesKind, ChangesTab as ChangesTabModel, CommitBar, DiffPane,
+    DiscardConfirmation, FileAction, HostModel, PushButton,
 };
 use gtk::glib;
-use gtk::prelude::*;
+
+/// What the commit bar sends.
+#[derive(Debug, Clone, Copy)]
+enum Sending {
+    /// Commit, with the message typed.
+    Commit,
+    /// Commit & push, with the message typed.
+    CommitAndPush,
+    /// Push.
+    Push,
+}
 
 use crate::ui::changes::ChangedFileRow;
 use crate::ui::shared::text;
@@ -28,10 +46,11 @@ mod imp {
     use std::cell::{Cell, OnceCell, RefCell};
 
     use adw::subclass::prelude::*;
-    use dailies_linux_model::{BranchCommit, ChangesKind, HostModel};
+    use dailies_linux_model::{BranchCommit, ChangesKind, FileAction, HostModel};
     use gtk::glib;
     use gtk::prelude::*;
 
+    use super::Sending;
     use crate::ui::changes::{ChangedFileRow, DiffText, LineCounts};
 
     #[derive(Debug, Default, gtk::CompositeTemplate)]
@@ -60,11 +79,17 @@ mod imp {
         #[template_child]
         pub(super) open_problem: TemplateChild<gtk::Label>,
         #[template_child]
+        pub(super) action_problem: TemplateChild<gtk::Label>,
+        #[template_child]
         pub(super) problem: TemplateChild<gtk::Label>,
         #[template_child]
         pub(super) body: TemplateChild<gtk::Box>,
         #[template_child]
         pub(super) file_count: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub(super) unstage_all_button: TemplateChild<gtk::Button>,
+        #[template_child]
+        pub(super) stage_all_button: TemplateChild<gtk::Button>,
         #[template_child]
         pub(super) files_scroll: TemplateChild<gtk::ScrolledWindow>,
         #[template_child]
@@ -92,6 +117,8 @@ mod imp {
         #[template_child]
         pub(super) open_button: TemplateChild<gtk::Button>,
         #[template_child]
+        pub(super) discard_button: TemplateChild<gtk::Button>,
+        #[template_child]
         pub(super) diff_pages: TemplateChild<gtk::Stack>,
         #[template_child]
         pub(super) diff_title: TemplateChild<gtk::Label>,
@@ -101,8 +128,31 @@ mod imp {
         pub(super) diff_reading: TemplateChild<gtk::Spinner>,
         #[template_child]
         pub(super) diff_text: TemplateChild<DiffText>,
+        #[template_child]
+        pub(super) commit_bar: TemplateChild<gtk::Box>,
+        #[template_child]
+        pub(super) commit_failure_scroll: TemplateChild<gtk::ScrolledWindow>,
+        #[template_child]
+        pub(super) commit_failure: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub(super) push_refused: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub(super) commit_form: TemplateChild<gtk::Box>,
+        #[template_child]
+        pub(super) message: TemplateChild<gtk::Entry>,
+        #[template_child]
+        pub(super) commit_button: TemplateChild<gtk::Button>,
+        #[template_child]
+        pub(super) commit_and_push_button: TemplateChild<gtk::Button>,
+        #[template_child]
+        pub(super) push_spacer: TemplateChild<gtk::Box>,
+        #[template_child]
+        pub(super) push_button: TemplateChild<gtk::Button>,
         pub(super) model: OnceCell<HostModel>,
         pub(super) rows: RefCell<super::ShownRows>,
+        /// The session whose commit message the message field holds: another session's
+        /// tab starts with an empty one.
+        pub(super) message_session: RefCell<String>,
         /// It is showing what the model says, which isn't the user choosing a row or a
         /// view.
         pub(super) is_showing: Cell<bool>,
@@ -124,6 +174,29 @@ mod imp {
             klass.install_action("changes.open-in-editor", None, |tab, _, _| {
                 tab.open_in_editor();
             });
+            klass.install_action(
+                "changes.toggle-staged",
+                Some(glib::VariantTy::STRING),
+                |tab, _, path| {
+                    if let Some(path) = path.and_then(glib::Variant::get::<String>) {
+                        tab.toggle_staged(path);
+                    }
+                },
+            );
+            klass.install_action("changes.stage-all", None, |tab, _, _| {
+                tab.act_on_all(FileAction::Stage);
+            });
+            klass.install_action("changes.unstage-all", None, |tab, _, _| {
+                tab.act_on_all(FileAction::Unstage);
+            });
+            klass.install_action("changes.discard", None, |tab, _, _| tab.discard());
+            klass.install_action("changes.commit", None, |tab, _, _| {
+                tab.send(Sending::Commit);
+            });
+            klass.install_action("changes.commit-and-push", None, |tab, _, _| {
+                tab.send(Sending::CommitAndPush);
+            });
+            klass.install_action("changes.push", None, |tab, _, _| tab.send(Sending::Push));
         }
 
         fn instance_init(obj: &glib::subclass::InitializingObject<Self>) {
@@ -149,6 +222,21 @@ mod imp {
                         model.select_changed_file(&path).await;
                     });
                 }
+            ));
+            // Commit and Commit & push need a message.
+            self.message.connect_changed(glib::clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |_| {
+                    let tab = imp.obj();
+                    let bar = tab.tab_model().and_then(|shown| shown.commit_bar);
+                    tab.enable_commit_actions(bar.as_ref());
+                }
+            ));
+            self.message.connect_activate(glib::clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |_| imp.obj().send(Sending::Commit)
             ));
             for (button, view) in self.view_buttons() {
                 button.connect_toggled(glib::clone!(
@@ -222,6 +310,10 @@ impl ChangesTab {
         imp.reading.set_spinning(false);
         imp.pages.set_visible_child_name("tab");
         imp.is_showing.set(true);
+        if *imp.message_session.borrow() != tab.session {
+            imp.message_session.replace(tab.session.clone());
+            imp.message.set_text("");
+        }
         self.show_views(tab);
         let is_readable = tab.problem.is_none();
         imp.totals.set_visible(tab.totals.is_some());
@@ -246,15 +338,84 @@ impl ChangesTab {
         {
             self.announce(problem, gtk::AccessibleAnnouncementPriority::High);
         }
+        let was = imp.action_problem.label();
+        text::show(&imp.action_problem, tab.action_problem.as_deref());
+        if let Some(problem) = &tab.action_problem
+            && was != *problem
+        {
+            self.announce(problem, gtk::AccessibleAnnouncementPriority::High);
+        }
         text::show(&imp.problem, tab.problem.as_deref());
         imp.body.set_visible(is_readable);
         imp.file_count.set_label(&tab.file_count());
+        for (button, action, is_offered) in [
+            (
+                &imp.stage_all_button,
+                "changes.stage-all",
+                tab.can_stage_all(),
+            ),
+            (
+                &imp.unstage_all_button,
+                "changes.unstage-all",
+                tab.can_unstage_all(),
+            ),
+        ] {
+            button.set_visible(is_offered);
+            self.action_set_enabled(action, is_offered);
+        }
         text::show(&imp.empty_notice, tab.empty_notice.as_deref());
         imp.files_scroll.set_visible(!tab.files.is_empty());
         self.show_rows(tab);
         self.show_commits(tab.commits.as_deref());
         self.show_diff(tab);
+        self.show_commit_bar(tab.commit_bar.as_ref());
         imp.is_showing.set(false);
+    }
+
+    /// Shows `bar`, the commit bar, or hides it when the tab has none: the commit form in
+    /// the uncommitted view, Push while there is something to push, why Dailies won't push,
+    /// and why the last commit or push failed, which a screen reader hears.
+    fn show_commit_bar(&self, bar: Option<&CommitBar>) {
+        let imp = self.imp();
+        imp.commit_bar.set_visible(bar.is_some());
+        self.enable_commit_actions(bar);
+        let Some(bar) = bar else { return };
+        imp.commit_form.set_visible(bar.staged.is_some());
+        imp.push_spacer.set_visible(bar.staged.is_none());
+        imp.commit_button.set_label(&bar.commit_label());
+        imp.commit_button
+            .set_tooltip_text(Some(bar.commit_tooltip()));
+        imp.commit_and_push_button
+            .set_tooltip_text(Some(bar.commit_and_push_tooltip()));
+        imp.push_button.set_visible(bar.push.is_some());
+        if let Some(push) = &bar.push {
+            imp.push_button.set_label(&push.label);
+            imp.push_button.set_tooltip_text(Some(&push.tooltip));
+        }
+        let refused = bar.push.as_ref().and_then(PushButton::refusal_notice);
+        text::show(&imp.push_refused, refused.as_deref());
+        let was = imp.commit_failure.label();
+        imp.commit_failure_scroll.set_visible(bar.failure.is_some());
+        imp.commit_failure
+            .set_label(bar.failure.as_deref().unwrap_or_default());
+        if let Some(failure) = &bar.failure
+            && was != *failure
+        {
+            self.announce(failure, gtk::AccessibleAnnouncementPriority::High);
+        }
+    }
+
+    /// Enables Commit, Commit & push and Push as `bar` offers them with the message typed.
+    fn enable_commit_actions(&self, bar: Option<&CommitBar>) {
+        let message = self.imp().message.text();
+        let offers =
+            |offers: fn(&CommitBar, &str) -> bool| bar.is_some_and(|bar| offers(bar, &message));
+        self.action_set_enabled("changes.commit", offers(CommitBar::can_commit));
+        self.action_set_enabled(
+            "changes.commit-and-push",
+            offers(CommitBar::can_commit_and_push),
+        );
+        self.action_set_enabled("changes.push", offers(|bar, _| bar.can_push()));
     }
 
     /// Shows the views `tab` offers, with their counts, the one it shows chosen.
@@ -366,6 +527,9 @@ impl ChangesTab {
             "changes.open-in-editor",
             file.is_some_and(dailies_linux_model::ChangedFile::can_open),
         );
+        let can_discard = file.is_some_and(|file| file.actions().contains(&FileAction::Discard));
+        imp.discard_button.set_visible(can_discard);
+        self.action_set_enabled("changes.discard", can_discard);
         let message = |title: &str, detail: &str| {
             imp.diff_title.set_label(title);
             imp.diff_detail.set_label(detail);
@@ -415,6 +579,80 @@ impl ChangesTab {
         };
         self.with_model(|model| async move { model.open_in_editor(&path).await });
     }
+}
+
+impl ChangesTab {
+    /// The model's Changes tab of the selected session, as it is now.
+    fn tab_model(&self) -> Option<ChangesTabModel> {
+        self.imp().model.get().and_then(HostModel::changes_tab)
+    }
+
+    /// Stages or unstages the file at `path`, as its check box does.
+    fn toggle_staged(&self, path: String) {
+        let toggle = self.tab_model().and_then(|tab| tab.file(&path)?.toggle());
+        let Some(action) = toggle else { return };
+        // Staging never asks.
+        self.with_model(move |model| async move {
+            model.act_on_file(&path, action, |_| ready(false)).await;
+        });
+    }
+
+    /// Stages or unstages every file, as Stage all and Unstage all do.
+    fn act_on_all(&self, action: FileAction) {
+        self.with_model(move |model| async move { model.act_on_all(action).await });
+    }
+
+    /// Discards the selected file once the user confirms, as Discard file does.
+    fn discard(&self) {
+        let Some(path) = self.tab_model().and_then(|tab| tab.selected) else {
+            return;
+        };
+        let asking = self.clone();
+        self.with_model(move |model| async move {
+            model
+                .act_on_file(&path, FileAction::Discard, move |confirmation| {
+                    ask_discard(asking, confirmation)
+                })
+                .await;
+        });
+    }
+
+    /// Has the model do `sending` with the message typed, and a screen reader hears what
+    /// was done. A commit that went in clears the message, unless the field has since
+    /// moved to another session or been typed in.
+    fn send(&self, sending: Sending) {
+        let imp = self.imp();
+        let message = imp.message.text().to_string();
+        let session = imp.message_session.borrow().clone();
+        let tab = self.clone();
+        self.with_model(move |model| async move {
+            let (done, is_commit) = match sending {
+                Sending::Commit => (model.commit(&message).await, true),
+                Sending::CommitAndPush => (model.commit_and_push(&message).await, true),
+                Sending::Push => (model.push().await, false),
+            };
+            let Some(done) = done else { return };
+            let imp = tab.imp();
+            if is_commit
+                && *imp.message_session.borrow() == session
+                && imp.message.text() == message
+            {
+                imp.message.set_text("");
+            }
+            tab.announce(&done, gtk::AccessibleAnnouncementPriority::Medium);
+        });
+    }
+}
+
+/// Asks over `tab` whether to discard a file, as `confirmation` says; whether the user
+/// confirmed. Cancel is the default.
+async fn ask_discard(tab: ChangesTab, confirmation: DiscardConfirmation) -> bool {
+    let dialog = adw::AlertDialog::new(Some(&confirmation.heading), Some(&confirmation.body));
+    dialog.add_responses(&[("cancel", "Cancel"), ("discard", "Discard")]);
+    dialog.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("cancel");
+    dialog.choose_future(Some(&tab)).await == "discard"
 }
 
 /// A commit's row: its hash, over its subject and who made it how long ago, read as one.
