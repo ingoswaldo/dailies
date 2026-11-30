@@ -16,7 +16,8 @@ use tracing::{debug, info, warn};
 use crate::add_project::{AddProject, ProjectAdded};
 use crate::agent_tab::{AgentAction, AgentTab, TabMemory};
 use crate::changes_tab::{
-    ChangedFile, ChangesKind, ChangesMemory, ChangesTab, ReadDiff, ViewCounts,
+    ChangedFile, ChangesKind, ChangesMemory, ChangesTab, DiscardConfirmation, FileAction, ReadDiff,
+    ViewCounts, counted,
 };
 use crate::core::{CoreApi, CoreError, HostStart, StartError};
 use crate::environment_tab::{
@@ -131,6 +132,28 @@ pub(crate) enum ChangesRead {
     Diff,
     /// The view's files, then the selected file's diff.
     All,
+}
+
+/// What the commit bar sends to the core.
+#[derive(Debug, Clone, Copy)]
+enum Sending<'a> {
+    /// A commit with its message.
+    Commit(&'a str),
+    /// A commit with its message, then a push.
+    CommitAndPush(&'a str),
+    /// A push of the branch.
+    Push,
+}
+
+impl Sending<'_> {
+    /// What it is, for the logs, which leave out the user's message.
+    fn kind(self) -> &'static str {
+        match self {
+            Self::Commit(_) => "commit",
+            Self::CommitAndPush(_) => "commit and push",
+            Self::Push => "push",
+        }
+    }
 }
 
 /// What the window shows: Home, or one session's screen.
@@ -1157,6 +1180,180 @@ impl HostModel {
             memory.open_problem = opened.err().map(|error| error.to_string());
         });
         self.update_changes_tab();
+    }
+
+    /// Does `action` to the file at `path` of the selected session's Changes tab, as its
+    /// row's check box or Discard file does, asking with `ask` first to discard it; then
+    /// reads the changes again, so its row shows where it is now. Does nothing when the
+    /// file doesn't offer it now; a refusal shows on the tab until the next one goes
+    /// through.
+    pub async fn act_on_file<F, Answer>(&self, path: &str, action: FileAction, ask: F)
+    where
+        F: FnOnce(DiscardConfirmation) -> Answer,
+        Answer: Future<Output = bool>,
+    {
+        let Some((reference, file)) = self.listed_file(path) else {
+            return;
+        };
+        if !file.actions().contains(&action) {
+            return;
+        }
+        if action == FileAction::Discard {
+            let confirmation = self
+                .snapshot()
+                .and_then(|snapshot| DiscardConfirmation::of(&file, snapshot.session(&reference)?));
+            let Some(confirmation) = confirmation else {
+                return;
+            };
+            if !ask(confirmation).await {
+                return;
+            }
+        }
+        self.review(&reference, action, Some(&[path.to_owned()]))
+            .await;
+    }
+
+    /// Stages or unstages every file of the selected session's uncommitted changes, as
+    /// Stage all and Unstage all do, when the tab offers it now. Discarding them all isn't
+    /// offered.
+    pub async fn act_on_all(&self, action: FileAction) {
+        let Some(tab) = self.changes_tab() else {
+            return;
+        };
+        let is_offered = match action {
+            FileAction::Stage => tab.can_stage_all(),
+            FileAction::Unstage => tab.can_unstage_all(),
+            FileAction::Discard => false,
+        };
+        if is_offered {
+            self.review(&tab.session, action, None).await;
+        }
+    }
+
+    /// Has the core do `action` to `paths` of the uncommitted changes of the session
+    /// `reference` names, or to every file, then reads them again.
+    async fn review(&self, reference: &str, action: FileAction, paths: Option<&[String]>) {
+        let core = self.imp().core.borrow().clone();
+        let Some(core) = core else { return };
+        info!(
+            session = reference,
+            ?action,
+            ?paths,
+            "changing the uncommitted changes"
+        );
+        let result = match action {
+            FileAction::Stage => core.stage(reference, paths).await,
+            FileAction::Unstage => core.unstage(reference, paths).await,
+            FileAction::Discard => core.discard(reference, paths.unwrap_or_default()).await,
+        };
+        if let Err(error) = &result {
+            info!(%error, session = reference, ?action, "the core refused to change the changes");
+        }
+        self.remember_changes(reference, |memory| {
+            memory.action_problem = result.err().map(|error| error.to_string());
+        });
+        self.update_changes_tab();
+        self.read_changes().await;
+    }
+
+    /// Commits what is staged in the selected session's checkout with `message`, as the
+    /// commit bar's Commit does, when it can. What to tell the user once the commit went
+    /// in, `Committed c0ffee1`; `None` when it can't commit now or the core refused, whose
+    /// refusal, a failing hook's output included, the bar then shows.
+    pub async fn commit(&self, message: &str) -> Option<String> {
+        self.send(Sending::Commit(message)).await
+    }
+
+    /// Commits as [`commit`](Self::commit) does, then pushes the session's branch, as
+    /// Commit & push does. Once the commit went in it says so, with whether the push did
+    /// too; a push that failed shows on the bar.
+    pub async fn commit_and_push(&self, message: &str) -> Option<String> {
+        self.send(Sending::CommitAndPush(message)).await
+    }
+
+    /// Pushes the selected session's branch, as Push does, when it has something Dailies
+    /// would push. What to tell the user once it is pushed; `None` when it can't push now
+    /// or the push failed, which the bar then shows in git's own words.
+    pub async fn push(&self) -> Option<String> {
+        self.send(Sending::Push).await
+    }
+
+    /// Has the core do `sending` for the selected session while the commit bar offers it,
+    /// its buttons waiting meanwhile, then reads the changes again.
+    async fn send(&self, sending: Sending<'_>) -> Option<String> {
+        let tab = self.changes_tab()?;
+        let bar = tab.commit_bar.as_ref()?;
+        let is_offered = match sending {
+            Sending::Commit(message) => bar.can_commit(message),
+            Sending::CommitAndPush(message) => bar.can_commit_and_push(message),
+            Sending::Push => bar.can_push(),
+        };
+        if !is_offered {
+            return None;
+        }
+        let core = self.imp().core.borrow().clone()?;
+        let reference = tab.session;
+        self.remember_changes(&reference, |memory| memory.is_sending = true);
+        self.update_changes_tab();
+        info!(session = %reference, sending = sending.kind(), "sending the session's changes");
+        let sent = match sending {
+            Sending::Commit(message) => core
+                .commit(&reference, message)
+                .await
+                .map(|committed| (format!("Committed {}", committed.commit), None)),
+            Sending::CommitAndPush(message) => {
+                core.commit_and_push(&reference, message)
+                    .await
+                    .map(
+                        |committed| match (committed.push_failure, committed.pushed) {
+                            (Some(failure), _) => (
+                                format!("Committed {}, but the push failed", committed.commit),
+                                Some(failure),
+                            ),
+                            (None, Some(pushed)) => (
+                                format!(
+                                    "Committed {} and pushed it to {}/{}",
+                                    committed.commit, pushed.remote, pushed.remote_branch
+                                ),
+                                None,
+                            ),
+                            (None, None) => (format!("Committed {}", committed.commit), None),
+                        },
+                    )
+            }
+            Sending::Push => core.push(&reference).await.map(|pushed| {
+                let what = match pushed.commits {
+                    0 => pushed.branch.clone(),
+                    commits => counted(commits, "commit"),
+                };
+                (
+                    format!(
+                        "Pushed {what} to {}/{}",
+                        pushed.remote, pushed.remote_branch
+                    ),
+                    None,
+                )
+            }),
+        };
+        let (done, failure) = match sent {
+            Ok((done, failure)) => (Some(done), failure),
+            Err(error) => {
+                info!(
+                    %error,
+                    session = %reference,
+                    sending = sending.kind(),
+                    "the core refused to send the changes"
+                );
+                (None, Some(error.to_string()))
+            }
+        };
+        self.remember_changes(&reference, |memory| {
+            memory.is_sending = false;
+            memory.send_failure = failure;
+        });
+        self.update_changes_tab();
+        self.read_changes().await;
+        done
     }
 
     /// The selected session's Changes tab's row of the file at `path`, and the session,

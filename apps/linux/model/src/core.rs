@@ -10,9 +10,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use dailies_core::api::{self, ApiError, Chain, ProjectChoices, SessionChoices};
 use dailies_core::host::{Host, HostError, HostOptions};
 use dailies_core::view_models::{
-    AddedProjectView, ChangesKindView, ChangesView, DiffView, EditorOpenedView, EndedView,
-    EnvironmentView, EventView, OverviewView, ProjectPreviewView, QuitView, SessionPreviewView,
-    SessionView, TerminalOutputView,
+    AddedProjectView, ChangesKindView, ChangesView, CommittedView, DiffView, EditorOpenedView,
+    EndedView, EnvironmentView, EventView, OverviewView, ProjectPreviewView, PushedView, QuitView,
+    SessionPreviewView, SessionView, TerminalOutputView,
 };
 use tokio::runtime::Handle;
 use tokio::sync::RwLock;
@@ -155,6 +155,29 @@ pub trait CoreApi {
     /// Opens `path`, a file in the checkout of the session `reference` names, in the editor
     /// the settings name (RV-3).
     fn open_in_editor(&self, reference: &str, path: &str) -> CoreCall<EditorOpenedView>;
+
+    /// Stages `paths`, files the uncommitted changes of the session `reference` names
+    /// list, or every one of them when `None`.
+    fn stage(&self, reference: &str, paths: Option<&[String]>) -> CoreCall<()>;
+
+    /// Takes `paths`, or every uncommitted file when `None`, out of the index of the
+    /// session `reference` names, leaving the files as they are.
+    fn unstage(&self, reference: &str, paths: Option<&[String]>) -> CoreCall<()>;
+
+    /// Returns `paths`, uncommitted files of the session `reference` names, to how they
+    /// were last committed, which can't be undone.
+    fn discard(&self, reference: &str, paths: &[String]) -> CoreCall<()>;
+
+    /// Commits what is staged in the checkout of the session `reference` names with
+    /// `message`. Refused with an empty message or nothing staged, or by a failing hook.
+    fn commit(&self, reference: &str, message: &str) -> CoreCall<CommittedView>;
+
+    /// Commits as [`commit`](Self::commit) does, then pushes the session's branch; a push
+    /// that fails after the commit went in is the view's `push_failure`.
+    fn commit_and_push(&self, reference: &str, message: &str) -> CoreCall<CommittedView>;
+
+    /// Pushes the branch of the session `reference` names to the code host (RV-8).
+    fn push(&self, reference: &str) -> CoreCall<PushedView>;
 
     /// The host's events from now on. The channel closes once the host stops.
     fn subscribe(&self) -> async_channel::Receiver<EventView>;
@@ -430,6 +453,36 @@ impl CoreApi for HostedCore {
     fn open_in_editor(&self, reference: &str, path: &str) -> CoreCall<EditorOpenedView> {
         let (reference, path) = (reference.to_owned(), path.to_owned());
         on_core!(self, |core| core.open_in_editor(&reference, Some(&path)))
+    }
+
+    fn stage(&self, reference: &str, paths: Option<&[String]>) -> CoreCall<()> {
+        let (reference, paths) = (reference.to_owned(), paths.map(<[String]>::to_vec));
+        on_core!(self, |core| core.stage(&reference, paths.as_deref()))
+    }
+
+    fn unstage(&self, reference: &str, paths: Option<&[String]>) -> CoreCall<()> {
+        let (reference, paths) = (reference.to_owned(), paths.map(<[String]>::to_vec));
+        on_core!(self, |core| core.unstage(&reference, paths.as_deref()))
+    }
+
+    fn discard(&self, reference: &str, paths: &[String]) -> CoreCall<()> {
+        let (reference, paths) = (reference.to_owned(), paths.to_vec());
+        on_core!(self, |core| core.discard(&reference, &paths))
+    }
+
+    fn commit(&self, reference: &str, message: &str) -> CoreCall<CommittedView> {
+        let (reference, message) = (reference.to_owned(), message.to_owned());
+        on_core!(self, |core| core.commit(&reference, &message))
+    }
+
+    fn commit_and_push(&self, reference: &str, message: &str) -> CoreCall<CommittedView> {
+        let (reference, message) = (reference.to_owned(), message.to_owned());
+        on_core!(self, |core| core.commit_and_push(&reference, &message))
+    }
+
+    fn push(&self, reference: &str) -> CoreCall<PushedView> {
+        let reference = reference.to_owned();
+        on_core!(self, |core| core.push(&reference))
     }
 
     fn subscribe(&self) -> async_channel::Receiver<EventView> {

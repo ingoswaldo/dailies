@@ -13,12 +13,13 @@ use dailies_core::api::{ApiError, ErrorKind, ProjectChoices, SessionChoices};
 use dailies_core::view_models::{
     ActiveSingleView, AddedProjectView, AgentView, BaseBranchView, BranchCheckView,
     BranchCommitView, BranchOutcomeView, ChangedFileView, ChangesKindView, ChangesView,
-    ColourFamily, ConfigFileView, DatabasePreviewView, DiffView, EditorOpenedView, EndedView,
-    EnvironmentView, EventView, FindingView, KnownAppView, MainCheckoutView, NeedsInputView,
-    OfferedOutcomeView, OverviewView, ProcessStateView, ProcessView, ProjectOverviewView,
-    ProjectPreviewView, ProjectView, PromptArgumentView, QuitView, ResumeArgumentView,
-    RowStateView, SessionAgentView, SessionModeView, SessionOutcomeView, SessionPreviewView,
-    SessionRowView, SessionStatus, SessionView, TerminalRunView,
+    ColourFamily, CommittedView, ConfigFileView, DatabasePreviewView, DiffView, EditorOpenedView,
+    EndedView, EnvironmentView, EventView, FindingView, KnownAppView, MainCheckoutView,
+    NeedsInputView, OfferedOutcomeView, OverviewView, ProcessStateView, ProcessView,
+    ProjectOverviewView, ProjectPreviewView, ProjectView, PromptArgumentView, PushView, PushedView,
+    QuitView, ResumeArgumentView, RowStateView, SessionAgentView, SessionModeView,
+    SessionOutcomeView, SessionPreviewView, SessionRowView, SessionStatus, SessionView,
+    StagingView, TerminalRunView,
 };
 use dailies_linux_model::{
     CoreApi, CoreCall, CoreError, LogLine, LogStream, TerminalInput, TerminalKind, TerminalStream,
@@ -92,14 +93,20 @@ pub struct FakeCore {
     diff_reads: Cell<usize>,
     /// Why opening a file in the editor fails; `None` opens it.
     pub editor_refusal: RefCell<Option<CoreError>>,
+    /// Why staging, unstaging, discarding or committing fails; `None` does it.
+    pub review_refusal: RefCell<Option<CoreError>>,
+    /// Why pushing fails, alone or after a commit; `None` pushes.
+    pub push_refusal: RefCell<Option<CoreError>>,
     /// What the model asked for: `preview <path> <choices>`, `add <path> <choices>`,
     /// `preview-session <project> <mode> <branch> <choices>`, `create <project> <branch>
     /// <choices>`, `create-single <project> <agent> <prompt>`, `stop <session>`, `start
     /// <session>`, `end <session>`, `start-agent <session>`, `new-conversation <session>`,
     /// `stop-agent <session>`, `attach <session> <agent|shell>`, `start-shell <session>`,
     /// `new-shell <session>`, `restart <session> <process>`, `stop-process <session>
-    /// <process>`, `start-process <session> <process>`, `logs <session> <process>` and
-    /// `open-in-editor <session> <path>`.
+    /// <process>`, `start-process <session> <process>`, `logs <session> <process>`,
+    /// `open-in-editor <session> <path>`, `stage <session> <paths|all>`, `unstage <session>
+    /// <paths|all>`, `discard <session> <paths>`, `commit <session> <message>`,
+    /// `commit-and-push <session> <message>` and `push <session>`.
     pub calls: RefCell<Vec<String>>,
     events: (
         async_channel::Sender<EventView>,
@@ -140,6 +147,8 @@ impl FakeCore {
             changes_reads: Cell::new(0),
             diff_reads: Cell::new(0),
             editor_refusal: RefCell::default(),
+            review_refusal: RefCell::default(),
+            push_refusal: RefCell::default(),
             calls: RefCell::default(),
             events: async_channel::unbounded(),
         });
@@ -283,6 +292,65 @@ impl FakeCore {
             .or_default()
             .diffs
             .insert((diff.view.as_str(), diff.file.path.clone()), diff);
+    }
+
+    /// From now on pushing the branch of the session `reference` names would send `push`;
+    /// `None` when it is pushed.
+    pub fn set_push(&self, reference: &str, push: Option<PushView>) {
+        self.changes
+            .borrow_mut()
+            .entry(reference.to_owned())
+            .or_default()
+            .push = push;
+    }
+
+    /// Records `call` of the session `reference` names, then answers with the review
+    /// refusal, if any, or with what `then` does to the session's changes.
+    fn review_call<T: 'static>(
+        &self,
+        call: String,
+        reference: &str,
+        then: impl FnOnce(&mut FakeChanges) -> Result<T, CoreError>,
+    ) -> CoreCall<T> {
+        self.calls.borrow_mut().push(call);
+        if let Some(refusal) = self.review_refusal.borrow().clone() {
+            return answer(Err(refusal));
+        }
+        answer(then(
+            self.changes
+                .borrow_mut()
+                .entry(reference.to_owned())
+                .or_default(),
+        ))
+    }
+
+    /// Pushes the branch of `changes`, unless the push refusal or the branch's own refusal
+    /// stops it.
+    fn push_branch(
+        &self,
+        reference: &str,
+        changes: &mut FakeChanges,
+    ) -> Result<PushedView, CoreError> {
+        if let Some(refusal) = self.push_refusal.borrow().clone() {
+            return Err(refusal);
+        }
+        let push = changes
+            .push
+            .take()
+            .ok_or_else(|| invalid("there is nothing to push"))?;
+        if let Some(refused) = &push.refused {
+            let refusal = invalid(refused);
+            changes.push = Some(push);
+            return Err(refusal);
+        }
+        Ok(PushedView {
+            session: reference.to_owned(),
+            remote_branch: push.branch.clone(),
+            branch: push.branch,
+            remote: push.remote.unwrap_or_else(|| "origin".to_owned()),
+            commits: push.commits,
+            set_upstream: !push.has_upstream,
+        })
     }
 
     /// How many times the model read a view of a session's changes.
@@ -438,6 +506,19 @@ fn session_asked(choices: &SessionChoices) -> String {
         }
     }
     asked
+}
+
+/// `file` has changes in the index: it is staged, whole or in part.
+fn has_staged_changes(file: &ChangedFileView) -> bool {
+    matches!(
+        file.staging,
+        Some(StagingView::Staged | StagingView::Partly)
+    )
+}
+
+/// `paths`, space-separated, or `all`.
+fn listed(paths: Option<&[String]>) -> String {
+    paths.map_or_else(|| "all".to_owned(), |paths| paths.join(" "))
 }
 
 fn answer<T: 'static>(value: Result<T, CoreError>) -> CoreCall<T> {
@@ -731,6 +812,56 @@ impl CoreApi for FakeCore {
         }))
     }
 
+    fn stage(&self, reference: &str, paths: Option<&[String]>) -> CoreCall<()> {
+        let call = format!("stage {reference} {}", listed(paths));
+        self.review_call(call, reference, |changes| {
+            changes.set_staging(paths, StagingView::Staged);
+            Ok(())
+        })
+    }
+
+    fn unstage(&self, reference: &str, paths: Option<&[String]>) -> CoreCall<()> {
+        let call = format!("unstage {reference} {}", listed(paths));
+        self.review_call(call, reference, |changes| {
+            changes.set_staging(paths, StagingView::Unstaged);
+            Ok(())
+        })
+    }
+
+    fn discard(&self, reference: &str, paths: &[String]) -> CoreCall<()> {
+        let call = format!("discard {reference} {}", paths.join(" "));
+        self.review_call(call, reference, |changes| {
+            changes
+                .uncommitted
+                .retain(|file| !paths.contains(&file.path));
+            Ok(())
+        })
+    }
+
+    fn commit(&self, reference: &str, message: &str) -> CoreCall<CommittedView> {
+        let call = format!("commit {reference} {message}");
+        self.review_call(call, reference, |changes| changes.commit(reference))
+    }
+
+    fn commit_and_push(&self, reference: &str, message: &str) -> CoreCall<CommittedView> {
+        let call = format!("commit-and-push {reference} {message}");
+        self.review_call(call, reference, |changes| {
+            let mut committed = changes.commit(reference)?;
+            match self.push_branch(reference, changes) {
+                Ok(pushed) => committed.pushed = Some(pushed),
+                Err(error) => committed.push_failure = Some(error.to_string()),
+            }
+            Ok(committed)
+        })
+    }
+
+    fn push(&self, reference: &str) -> CoreCall<PushedView> {
+        self.calls.borrow_mut().push(format!("push {reference}"));
+        let mut changes = self.changes.borrow_mut();
+        let changes = changes.entry(reference.to_owned()).or_default();
+        answer(self.push_branch(reference, changes))
+    }
+
     fn subscribe(&self) -> async_channel::Receiver<EventView> {
         self.events.1.clone()
     }
@@ -752,9 +883,48 @@ struct FakeChanges {
     diffs: HashMap<(&'static str, String), DiffView>,
     /// Why neither view can be read.
     problem: Option<String>,
+    /// What pushing the branch would send; `None` when it is pushed.
+    push: Option<PushView>,
 }
 
 impl FakeChanges {
+    /// Puts `paths` of its uncommitted files, or every one of them, in `staging`.
+    fn set_staging(&mut self, paths: Option<&[String]>, staging: StagingView) {
+        for file in &mut self.uncommitted {
+            if paths.is_none_or(|paths| paths.contains(&file.path)) {
+                file.staging = Some(staging);
+            }
+        }
+    }
+
+    /// Commits what is staged, as `c0ffee1`: its files staged whole leave the uncommitted
+    /// changes, those partly staged keep what wasn't, and the branch has one more commit
+    /// to push.
+    fn commit(&mut self, reference: &str) -> Result<CommittedView, CoreError> {
+        if !self.uncommitted.iter().any(has_staged_changes) {
+            return Err(invalid("nothing is staged to commit"));
+        }
+        self.uncommitted
+            .retain(|file| file.staging != Some(StagingView::Staged));
+        for file in &mut self.uncommitted {
+            file.staging = Some(StagingView::Unstaged);
+        }
+        let push = self.push.get_or_insert_with(|| PushView {
+            branch: reference.rsplit('/').next().unwrap_or(reference).to_owned(),
+            remote: Some("origin".to_owned()),
+            commits: 0,
+            has_upstream: true,
+            refused: None,
+        });
+        push.commits += 1;
+        Ok(CommittedView {
+            session: reference.to_owned(),
+            commit: "c0ffee1".to_owned(),
+            pushed: None,
+            push_failure: None,
+        })
+    }
+
     /// Its `view`, as the core reports it of `session`, `reference`.
     fn view(&self, reference: &str, view: ChangesKindView, session: &SessionView) -> ChangesView {
         let files = match (&self.problem, view) {
@@ -781,14 +951,20 @@ impl FakeChanges {
             files,
             uncommitted_count: count(&self.uncommitted),
             branch_count: is_worktree.then(|| count(&self.branch)),
-            staged_count: 0,
+            staged_count: u32::try_from(
+                self.uncommitted
+                    .iter()
+                    .filter(|file| has_staged_changes(file))
+                    .count(),
+            )
+            .expect("a few files"),
             commits: match view {
                 ChangesKindView::Uncommitted => Vec::new(),
                 ChangesKindView::Branch => self.commits.clone(),
             },
             live: true,
             problem: self.problem.clone(),
-            push: None,
+            push: self.push.clone(),
         }
     }
 }

@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use dailies_core::view_models::{
     BranchCommitView, ChangedFileView, ChangesKindView, DiffLineKind as CoreLineKind, DiffLineView,
-    DiffView, EventView, FileKindView, HunkView, SessionStatus, StagingView,
+    DiffView, EventView, FileKindView, HunkView, SessionStatus,
 };
 use dailies_linux_model::{
     BranchCommit, ChangedFile, ChangesKind, ChangesTab, DiffLine, DiffLineKind, DiffPane, FileKind,
@@ -27,7 +27,8 @@ const SETTLE: Duration = Duration::from_millis(400);
 
 const SESSION: &str = "shop/feat-cart";
 
-/// A text file of `kind` at `path`, with `added` and `removed` lines.
+/// A text file of `kind` at `path`, with `added` and `removed` lines, without the staging
+/// the tests here don't look at.
 fn file(path: &str, kind: FileKindView, added: u32, removed: u32) -> ChangedFileView {
     ChangedFileView {
         path: path.to_owned(),
@@ -36,7 +37,7 @@ fn file(path: &str, kind: FileKindView, added: u32, removed: u32) -> ChangedFile
         added: Some(added),
         removed: Some(removed),
         binary: false,
-        staging: Some(StagingView::Unstaged),
+        staging: None,
         discard: None,
     }
 }
@@ -153,6 +154,8 @@ async fn a_worktree_session_shows_its_branch_changes_and_can_show_its_uncommitte
             old_path: None,
             kind: FileKind::Deleted,
             lines: None,
+            staging: None,
+            discard: None,
         }
     );
     assert_eq!(
@@ -523,6 +526,8 @@ fn a_screen_reader_reads_each_files_kind_of_change_and_path() {
             added: 1,
             removed: 2,
         }),
+        staging: None,
+        discard: None,
     };
     assert_eq!(
         renamed.label(),
@@ -537,6 +542,8 @@ fn a_screen_reader_reads_each_files_kind_of_change_and_path() {
         old_path: None,
         kind: FileKind::Added,
         lines: None,
+        staging: None,
+        discard: None,
     };
     assert_eq!(logo.label(), "Added public/logo.png, binary");
     assert_eq!(logo.tooltip(), "public/logo.png");
