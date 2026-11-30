@@ -185,3 +185,94 @@ log-console .log-text text selection {
 .logs-notice {
   padding: 14px;
 }
+
+/* The Changes tab: a bar with the views, the totals and the live dot, over the files beside
+   the selected file's diff, which is drawn in the terminal's colours (.terminal-card). */
+.live-dot {
+  min-width: 6px;
+  min-height: 6px;
+  border-radius: 999px;
+  background-color: @dailies_signal_info;
+}
+
+line-counts .count-added,
+.file-kind.added {
+  color: @dailies_signal_success;
+}
+
+line-counts .count-removed,
+.file-kind.deleted {
+  color: @dailies_signal_danger;
+}
+
+.file-kind.modified {
+  color: @dailies_signal_info_text;
+}
+
+.file-kind {
+  font-weight: bold;
+}
+
+.changed-files-head {
+  padding: 12px 16px;
+  border-bottom: 1px solid @dailies_line_default;
+}
+
+.changed-file-list {
+  background-color: transparent;
+}
+
+.changed-file-list > row:selected {
+  background-color: @dailies_surface_selected_accent;
+}
+
+.changed-file-row {
+  padding: 6px 12px;
+  min-height: 22px;
+}
+
+.changed-files-empty {
+  padding: 16px;
+}
+
+.diff-head {
+  padding: 6px 8px 6px 14px;
+  min-height: 38px;
+  background-color: @dailies_surface_sidebar;
+  border-bottom: 1px solid @dailies_line_terminal;
+}
+
+.diff-message {
+  padding: 20px 16px;
+}
+
+diff-text .diff-lines,
+diff-text .diff-lines text {
+  background-color: @dailies_surface_terminal;
+}
+
+diff-text .diff-lines {
+  padding: 6px 0;
+}
+
+diff-text .diff-lines text selection {
+  background-color: @dailies_surface_selected;
+  color: @dailies_text_selected;
+}
+
+/* The branch view's commits, under its files: each hash in the highlight colour. */
+.branch-commits {
+  padding: 12px;
+}
+
+.commit-list {
+  background-color: transparent;
+}
+
+.commit-list > row {
+  padding: 4px 0;
+}
+
+.commit-id {
+  color: @dailies_text_highlight;
+}

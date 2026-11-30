@@ -1,5 +1,5 @@
 //! A session's screen: the model's [`SessionHeader`] of the selected session, shown again
-//! each time it changes, over its Agent tab. Its outcome buttons activate the window's
+//! each time it changes, over its Agent, Changes and Environment tabs. Its outcome buttons activate the window's
 //! actions, which the window enables as the header allows.
 
 use adw::subclass::prelude::*;
@@ -36,9 +36,10 @@ pub const OUTCOME_SHORTCUTS: [(SessionOutcome, &str, gdk::Key, &str); 3] = [
 /// Each tab's name in the stack, its key with Alt, and how a screen reader names the
 /// shortcut, as GNOME's tabbed apps switch tabs. The window's `win.session-tab` action
 /// shows it.
-pub const TAB_SHORTCUTS: [(&str, gdk::Key, &str); 2] = [
+pub const TAB_SHORTCUTS: [(&str, gdk::Key, &str); 3] = [
     ("agent", gdk::Key::_1, "Alt+1"),
-    ("environment", gdk::Key::_2, "Alt+2"),
+    ("changes", gdk::Key::_2, "Alt+2"),
+    ("environment", gdk::Key::_3, "Alt+3"),
 ];
 
 mod imp {
@@ -49,6 +50,7 @@ mod imp {
     use gtk::glib;
     use gtk::prelude::*;
 
+    use crate::ui::changes::ChangesTab;
     use crate::ui::environment::EnvironmentTab;
     use crate::ui::session::AgentTab;
 
@@ -86,6 +88,10 @@ mod imp {
         #[template_child]
         pub(super) agent_tab: TemplateChild<AgentTab>,
         #[template_child]
+        pub(super) changes_page: TemplateChild<adw::ViewStackPage>,
+        #[template_child]
+        pub(super) changes_tab: TemplateChild<ChangesTab>,
+        #[template_child]
         pub(super) environment_page: TemplateChild<adw::ViewStackPage>,
         #[template_child]
         pub(super) environment_tab: TemplateChild<EnvironmentTab>,
@@ -102,6 +108,7 @@ mod imp {
 
         fn class_init(klass: &mut Self::Class) {
             AgentTab::ensure_type();
+            ChangesTab::ensure_type();
             EnvironmentTab::ensure_type();
             klass.bind_template();
         }
@@ -137,6 +144,7 @@ impl SessionScreen {
             .set(model.clone())
             .expect("the screen shows one model");
         imp.agent_tab.set_model(model);
+        imp.changes_tab.set_model(model);
         imp.environment_tab.set_model(model);
         // The switcher makes its buttons itself: it names their shortcuts for them.
         let shortcuts = TAB_SHORTCUTS
@@ -159,10 +167,18 @@ impl SessionScreen {
             self,
             move |model| screen.show(model.session_header().as_ref())
         ));
-        imp.handlers
-            .borrow_mut()
-            .push((model.clone().upcast(), changed));
+        // The Changes tab's title counts the files of the view it shows, as on macOS.
+        let counted = model.connect_changes_tab_notify(glib::clone!(
+            #[weak(rename_to = screen)]
+            self,
+            move |model| screen.show_changes_title(model)
+        ));
+        imp.handlers.borrow_mut().extend([
+            (model.clone().upcast(), changed),
+            (model.clone().upcast(), counted),
+        ]);
         self.show(model.session_header().as_ref());
+        self.show_changes_title(model);
     }
 
     /// Shows `header`; nothing to show on Home.
@@ -196,13 +212,21 @@ impl SessionScreen {
         ] {
             show_outcome(button, header, outcome);
         }
-        // A single session has no Environment tab; the tab chosen stays for the next
-        // worktree session.
+        // A single session has no Environment tab: it shows its Agent tab instead.
         imp.environment_page.set_visible(header.has_environment);
-        imp.tab_switcher.set_visible(header.has_environment);
-        if !header.has_environment {
+        if !header.has_environment
+            && imp.tabs.visible_child_name().as_deref() == Some("environment")
+        {
             imp.tabs.set_visible_child_name("agent");
         }
+    }
+
+    /// Titles the Changes tab with its count of files, once the model has read them.
+    fn show_changes_title(&self, model: &HostModel) {
+        let title = model
+            .changes_tab()
+            .map_or_else(|| "Changes".to_owned(), |tab| tab.title());
+        self.imp().changes_page.set_title(Some(&title));
     }
 
     /// Shows the tab `name` names, if the session has it.

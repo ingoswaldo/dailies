@@ -15,6 +15,9 @@ use tracing::{debug, info, warn};
 
 use crate::add_project::{AddProject, ProjectAdded};
 use crate::agent_tab::{AgentAction, AgentTab, TabMemory};
+use crate::changes_tab::{
+    ChangedFile, ChangesKind, ChangesMemory, ChangesTab, ReadDiff, ViewCounts,
+};
 use crate::core::{CoreApi, CoreError, HostStart, StartError};
 use crate::environment_tab::{
     EnvironmentMemory, EnvironmentTab, ProcessAction, changed_environment,
@@ -119,6 +122,17 @@ impl Snapshot {
     }
 }
 
+/// What the model reads next of the selected session's changes.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ChangesRead {
+    #[default]
+    Nothing,
+    /// The selected file's diff.
+    Diff,
+    /// The view's files, then the selected file's diff.
+    All,
+}
+
 /// What the window shows: Home, or one session's screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Selection {
@@ -135,9 +149,10 @@ mod imp {
     use glib::prelude::*;
     use glib::subclass::prelude::*;
 
-    use super::{Dialog, HostState, QuitState, QuitWhileStarting, Snapshot};
+    use super::{ChangesRead, Dialog, HostState, QuitState, QuitWhileStarting, Snapshot};
     use crate::add_project::AddProject;
     use crate::agent_tab::{AgentTab, TabMemory};
+    use crate::changes_tab::{ChangesMemory, ChangesTab};
     use crate::core::CoreApi;
     use crate::environment_tab::{EnvironmentMemory, EnvironmentTab};
     use crate::home::Home;
@@ -190,6 +205,19 @@ mod imp {
         pub(super) read_environment_again: Cell<bool>,
         /// An event changed the selected session's environment: the next refresh reads it.
         pub(super) environment_stale: Cell<bool>,
+        /// The selected session's Changes tab; `None` on Home, and until the core was read.
+        /// Notified only when it changes.
+        #[property(get, nullable)]
+        pub(super) changes_tab: RefCell<Option<ChangesTab>>,
+        /// What the model keeps of each session's Changes tab, by `<project>/<slug>`.
+        pub(super) changes: RefCell<HashMap<String, ChangesMemory>>,
+        /// The changes of the selected session are being read.
+        pub(super) is_reading_changes: Cell<bool>,
+        /// What to read of them next: asked while they were being read, it is read once
+        /// they are.
+        pub(super) changes_to_read: Cell<ChangesRead>,
+        /// A read of them is waiting out the coalescing time.
+        pub(super) changes_read_scheduled: Cell<bool>,
         /// The setup step each session being set up is on, by `<project>/<slug>`, as the
         /// core's events report them.
         pub(super) setup_steps: RefCell<HashMap<String, String>>,
@@ -254,6 +282,11 @@ mod imp {
                 is_reading_environment: Cell::default(),
                 read_environment_again: Cell::default(),
                 environment_stale: Cell::default(),
+                changes_tab: RefCell::default(),
+                changes: RefCell::default(),
+                is_reading_changes: Cell::default(),
+                changes_to_read: Cell::default(),
+                changes_read_scheduled: Cell::default(),
                 setup_steps: RefCell::default(),
                 running_outcomes: RefCell::default(),
                 outcome_problems: RefCell::default(),
@@ -287,8 +320,11 @@ mod imp {
                 model.update_header();
                 model.update_agent_tab();
                 model.update_environment_tab();
-                let model = model.clone();
-                glib::spawn_future_local(async move { model.read_environment().await });
+                model.update_changes_tab();
+                let reading = model.clone();
+                glib::spawn_future_local(async move { reading.read_environment().await });
+                let reading = model.clone();
+                glib::spawn_future_local(async move { reading.read_changes().await });
             });
         }
 
@@ -371,18 +407,39 @@ impl HostModel {
     }
 
     /// Reads the core again after an event, once a burst of them is over. A changes event
-    /// changes only a session's Changes tab, not what the sidebar shows. A setup step's
-    /// event shows on its session's header at once. An event that changed the selected
-    /// session's environment has the refresh read it too.
+    /// changes only a session's Changes tab, not what the sidebar shows: its counts at
+    /// once, and the selected session's files and diff once a burst of them is over. A
+    /// setup step's event shows on its session's header at once. An event that changed the
+    /// selected session's environment has the refresh read it too, and its status, which
+    /// may have made its checkout, its changes.
     pub fn handle(&self, event: &EventView) {
         debug!(?event, "a host event");
         if let Some(session) = changed_environment(event)
             && self.selected_session().as_deref() == Some(session)
         {
             self.imp().environment_stale.set(true);
+            if matches!(event, EventView::SessionStatusChanged { .. }) {
+                self.schedule_changes_read();
+            }
         }
         match event {
-            EventView::ChangesUpdated { .. } => return,
+            EventView::ChangesUpdated {
+                session,
+                uncommitted,
+                branch,
+            } => {
+                self.remember_changes(session, |memory| {
+                    memory.counts = Some(ViewCounts {
+                        uncommitted: *uncommitted,
+                        branch: *branch,
+                    });
+                });
+                if self.selected_session().as_deref() == Some(session) {
+                    self.update_changes_tab();
+                    self.schedule_changes_read();
+                }
+                return;
+            }
             EventView::SetupStepStarted { session, label, .. } => {
                 self.imp()
                     .setup_steps
@@ -396,11 +453,14 @@ impl HostModel {
             EventView::ShellStarted { session, .. } => {
                 self.launched(session, TerminalKind::Shell);
             }
-            EventView::SetupStepFailed { session, .. }
-            | EventView::SessionCut { session }
+            EventView::SetupStepFailed { session, .. } => {
+                self.imp().setup_steps.borrow_mut().remove(session);
+            }
+            EventView::SessionCut { session }
             | EventView::SessionKept { session }
             | EventView::SessionEnded { session } => {
                 self.imp().setup_steps.borrow_mut().remove(session);
+                self.imp().changes.borrow_mut().remove(session);
             }
             EventView::SessionStatusChanged { session, status }
                 if *status != SessionStatus::Creating =>
@@ -961,6 +1021,191 @@ impl HostModel {
         }
     }
 
+    /// Reads the changes of the selected session, then its selected file's diff, then
+    /// shows its Changes tab.
+    pub async fn read_changes(&self) {
+        self.read_changes_now(ChangesRead::All).await;
+    }
+
+    /// Reads `what` of the selected session's changes. Asked again while it reads, it reads
+    /// what it was asked once more when done.
+    async fn read_changes_now(&self, what: ChangesRead) {
+        let imp = self.imp();
+        imp.changes_to_read.set(imp.changes_to_read.get().max(what));
+        if imp.is_reading_changes.replace(true) {
+            return;
+        }
+        loop {
+            let what = imp.changes_to_read.take();
+            if what == ChangesRead::Nothing {
+                break;
+            }
+            let core = imp.core.borrow().clone();
+            let Some(core) = core else { break };
+            let Some((reference, mode)) = self.selected_session_mode() else {
+                break;
+            };
+            let view = self.remember_changes(&reference, |memory| memory.view(mode));
+            if what == ChangesRead::All {
+                let read = core.changes(&reference, view.into()).await;
+                if let Err(error) = &read {
+                    warn!(%error, session = %reference, "could not read the changes");
+                }
+                self.remember_changes(&reference, |memory| {
+                    // A view chosen meanwhile is read next.
+                    if memory.view(mode) == view {
+                        memory.remember(read);
+                    }
+                });
+                self.update_changes_tab();
+            }
+            let selected = self.remember_changes(&reference, |memory| memory.selected.clone());
+            if let Some(path) = selected {
+                let diff = core.file_diff(&reference, view.into(), &path).await;
+                if let Err(error) = &diff {
+                    warn!(%error, session = %reference, path, "could not read a file's diff");
+                }
+                self.remember_changes(&reference, |memory| {
+                    memory.diff = Some(ReadDiff {
+                        view,
+                        path,
+                        diff: diff.map_err(|error| error.to_string()),
+                    });
+                });
+                self.update_changes_tab();
+            }
+        }
+        imp.is_reading_changes.set(false);
+    }
+
+    /// Reads the selected session's changes once the coalescing time has passed since the
+    /// first call; the calls meanwhile join that read, so a burst of the agent's edits reads
+    /// them once.
+    fn schedule_changes_read(&self) {
+        if self.imp().changes_read_scheduled.replace(true) {
+            return;
+        }
+        let model = self.downgrade();
+        glib::spawn_future_local(async move {
+            glib::timeout_future(COALESCING).await;
+            let Some(model) = model.upgrade() else { return };
+            model.imp().changes_read_scheduled.set(false);
+            model.read_changes().await;
+        });
+    }
+
+    /// Shows the `view` of the selected session's changes, as its switcher does, from now on
+    /// while the app runs. A single session has only its uncommitted changes.
+    pub async fn show_changes(&self, view: ChangesKind) {
+        let Some((reference, mode)) = self.selected_session_mode() else {
+            return;
+        };
+        if mode == SessionModeView::Single && view == ChangesKind::Branch {
+            return;
+        }
+        let is_shown = self.remember_changes(&reference, |memory| {
+            let is_shown = memory.view(mode) == view;
+            memory.chosen = Some(view);
+            is_shown
+        });
+        if is_shown {
+            return;
+        }
+        self.update_changes_tab();
+        self.read_changes().await;
+    }
+
+    /// Shows the diff of the file at `path`, as choosing its row does, while the selected
+    /// session's Changes tab lists it.
+    pub async fn select_changed_file(&self, path: &str) {
+        let Some((session, _)) = self.listed_file(path) else {
+            return;
+        };
+        let is_selected = self
+            .imp()
+            .changes_tab
+            .borrow()
+            .as_ref()
+            .is_some_and(|tab| tab.selected.as_deref() == Some(path));
+        if is_selected {
+            return;
+        }
+        self.remember_changes(&session, |memory| {
+            memory.selected = Some(path.to_owned());
+        });
+        self.update_changes_tab();
+        self.read_changes_now(ChangesRead::Diff).await;
+    }
+
+    /// Opens the file at `path` of the selected session's Changes tab in the editor the
+    /// settings name; a refusal shows on the tab until the next file is opened.
+    pub async fn open_in_editor(&self, path: &str) {
+        let Some((session, file)) = self.listed_file(path) else {
+            return;
+        };
+        if !file.can_open() {
+            return;
+        }
+        let core = self.imp().core.borrow().clone();
+        let Some(core) = core else { return };
+        info!(session, path, "opening a changed file in the editor");
+        let opened = core.open_in_editor(&session, path).await;
+        if let Err(error) = &opened {
+            info!(%error, session, path, "the core refused to open the file");
+        }
+        self.remember_changes(&session, |memory| {
+            memory.open_problem = opened.err().map(|error| error.to_string());
+        });
+        self.update_changes_tab();
+    }
+
+    /// The selected session's Changes tab's row of the file at `path`, and the session,
+    /// while it lists it.
+    fn listed_file(&self, path: &str) -> Option<(String, ChangedFile)> {
+        let tab = self.imp().changes_tab.borrow();
+        let tab = tab.as_ref()?;
+        Some((tab.session.clone(), tab.file(path)?.clone()))
+    }
+
+    /// Changes what the model keeps of the Changes tab of the session `reference` names.
+    fn remember_changes<T>(
+        &self,
+        reference: &str,
+        change: impl FnOnce(&mut ChangesMemory) -> T,
+    ) -> T {
+        change(
+            self.imp()
+                .changes
+                .borrow_mut()
+                .entry(reference.to_owned())
+                .or_default(),
+        )
+    }
+
+    /// The selected session, when the core has it, and its mode.
+    fn selected_session_mode(&self) -> Option<(String, SessionModeView)> {
+        let reference = self.selected_session()?;
+        let snapshot = self.imp().snapshot.borrow();
+        let mode = snapshot.as_ref()?.session(&reference)?.mode;
+        Some((reference, mode))
+    }
+
+    /// Shows the selected session's Changes tab as the model last read it; notifies only
+    /// when it changed.
+    fn update_changes_tab(&self) {
+        let imp = self.imp();
+        let tab = self.selected_session().and_then(|reference| {
+            let snapshot = imp.snapshot.borrow();
+            let session = snapshot.as_ref()?.session(&reference)?;
+            let changes = imp.changes.borrow();
+            ChangesTab::of(session, changes.get(&reference)?)
+        });
+        if *imp.changes_tab.borrow() != tab {
+            imp.changes_tab.replace(tab);
+            self.notify_changes_tab();
+        }
+    }
+
     /// Closes the open dialog without doing what it asks.
     pub fn close_dialog(&self) {
         if self.imp().add_project.take().is_some() {
@@ -1115,6 +1360,7 @@ impl HostModel {
         self.notify_snapshot();
         self.update_header();
         self.update_agent_tab();
+        self.update_changes_tab();
         if imp.home.borrow().as_ref() != Some(&home) {
             imp.home.replace(Some(home));
             self.notify_home();

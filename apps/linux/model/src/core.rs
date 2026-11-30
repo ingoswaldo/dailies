@@ -10,8 +10,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use dailies_core::api::{self, ApiError, Chain, ProjectChoices, SessionChoices};
 use dailies_core::host::{Host, HostError, HostOptions};
 use dailies_core::view_models::{
-    AddedProjectView, EndedView, EnvironmentView, EventView, OverviewView, ProjectPreviewView,
-    QuitView, SessionPreviewView, SessionView, TerminalOutputView,
+    AddedProjectView, ChangesKindView, ChangesView, DiffView, EditorOpenedView, EndedView,
+    EnvironmentView, EventView, OverviewView, ProjectPreviewView, QuitView, SessionPreviewView,
+    SessionView, TerminalOutputView,
 };
 use tokio::runtime::Handle;
 use tokio::sync::RwLock;
@@ -141,6 +142,19 @@ pub trait CoreApi {
     /// A viewer of the logs of `process` of the session `reference` names. Refused while
     /// its environment isn't running.
     fn attach_logs(&self, reference: &str, process: &str) -> CoreCall<LogStream>;
+
+    /// The `view` of the changes of the session `reference` names: its files, their totals
+    /// and both views' file counts, or the view's problem. Starts watching its checkout, so
+    /// a changes-updated event follows each change.
+    fn changes(&self, reference: &str, view: ChangesKindView) -> CoreCall<ChangesView>;
+
+    /// The diff of `path`, a file the `view` of the changes of the session `reference`
+    /// names lists.
+    fn file_diff(&self, reference: &str, view: ChangesKindView, path: &str) -> CoreCall<DiffView>;
+
+    /// Opens `path`, a file in the checkout of the session `reference` names, in the editor
+    /// the settings name (RV-3).
+    fn open_in_editor(&self, reference: &str, path: &str) -> CoreCall<EditorOpenedView>;
 
     /// The host's events from now on. The channel closes once the host stops.
     fn subscribe(&self) -> async_channel::Receiver<EventView>;
@@ -401,6 +415,21 @@ impl CoreApi for HostedCore {
         let attached: CoreCall<api::LogStream> =
             on_core!(self, |core| core.attach_logs(&reference, Some(&process)));
         Box::pin(async move { Ok(log_stream_of(&runtime, attached.await?)) })
+    }
+
+    fn changes(&self, reference: &str, view: ChangesKindView) -> CoreCall<ChangesView> {
+        let reference = reference.to_owned();
+        on_core!(self, |core| core.changes(&reference, view))
+    }
+
+    fn file_diff(&self, reference: &str, view: ChangesKindView, path: &str) -> CoreCall<DiffView> {
+        let (reference, path) = (reference.to_owned(), path.to_owned());
+        on_core!(self, |core| core.file_diff(&reference, view, &path))
+    }
+
+    fn open_in_editor(&self, reference: &str, path: &str) -> CoreCall<EditorOpenedView> {
+        let (reference, path) = (reference.to_owned(), path.to_owned());
+        on_core!(self, |core| core.open_in_editor(&reference, Some(&path)))
     }
 
     fn subscribe(&self) -> async_channel::Receiver<EventView> {

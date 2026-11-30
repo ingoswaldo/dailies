@@ -1,0 +1,345 @@
+using Gtk 4.0;
+using Adw 1;
+
+// A session's Changes tab (the prototype's screens 03 and 06): a bar with Uncommitted and
+// Branch vs its base for a worktree session, the view's totals and whether it is live,
+// over the view's files beside the selected file's diff. A spinner until the core was
+// read.
+template $DailiesChangesTab: Adw.Bin {
+  child: Gtk.Stack pages {
+    vhomogeneous: false;
+
+    Gtk.StackPage {
+      name: "reading";
+
+      child: Gtk.Spinner reading {
+        halign: center;
+        valign: start;
+        margin-top: 48;
+        width-request: 32;
+        height-request: 32;
+
+        accessibility {
+          label: "Reading the changes";
+        }
+      };
+    }
+
+    Gtk.StackPage {
+      name: "tab";
+
+      child: Gtk.Box {
+        orientation: vertical;
+        spacing: 12;
+
+        Gtk.Box {
+          spacing: 16;
+
+          // A single session has only its uncommitted changes: no switcher.
+          Gtk.Box views {
+            accessibility {
+              label: "Changes to show";
+            }
+
+            styles [
+              "linked",
+            ]
+
+            Gtk.ToggleButton uncommitted_button {}
+
+            Gtk.ToggleButton branch_button {
+              group: uncommitted_button;
+            }
+          }
+
+          Gtk.Box totals {
+            spacing: 6;
+            valign: center;
+
+            $DailiesLineCounts totals_counts {}
+
+            Gtk.Label totals_scope {
+              styles [
+                "dim-label",
+              ]
+            }
+          }
+
+          Gtk.Box {
+            hexpand: true;
+          }
+
+          Gtk.Box live {
+            spacing: 6;
+            valign: center;
+
+            Gtk.Box {
+              valign: center;
+              accessible-role: presentation;
+
+              styles [
+                "live-dot",
+              ]
+            }
+
+            Gtk.Label {
+              label: "Live — updates as the agent edits";
+
+              styles [
+                "dim-label",
+                "caption",
+              ]
+            }
+          }
+        }
+
+        // Why the core couldn't be read again; the files read last stay.
+        Gtk.Label read_problem {
+          visible: false;
+          xalign: 0;
+          wrap: true;
+          selectable: true;
+
+          styles [
+            "error",
+          ]
+        }
+
+        // Why the core couldn't open the file last chosen in the editor.
+        Gtk.Label open_problem {
+          visible: false;
+          xalign: 0;
+          wrap: true;
+          selectable: true;
+
+          styles [
+            "error",
+          ]
+        }
+
+        // Instead of the files: why the view can't be read.
+        Gtk.Label problem {
+          visible: false;
+          xalign: 0;
+          yalign: 0;
+          wrap: true;
+          selectable: true;
+
+          styles [
+            "dim-label",
+          ]
+        }
+
+        Gtk.Box body {
+          spacing: 16;
+          vexpand: true;
+          height-request: 320;
+
+          Gtk.Box {
+            orientation: vertical;
+            spacing: 16;
+            width-request: 320;
+
+            Gtk.Box {
+              orientation: vertical;
+              vexpand: true;
+              overflow: hidden;
+
+              styles [
+                "card",
+              ]
+
+              Gtk.Label file_count {
+                xalign: 0;
+
+                styles [
+                  "dim-label",
+                  "changed-files-head",
+                ]
+              }
+
+              Gtk.ScrolledWindow files_scroll {
+                hscrollbar-policy: never;
+                vexpand: true;
+
+                // Choosing a row, with the arrow keys or Enter, shows its diff.
+                child: Gtk.ListBox files {
+                  selection-mode: browse;
+
+                  accessibility {
+                    label: "Changed files";
+                  }
+
+                  styles [
+                    "changed-file-list",
+                  ]
+                };
+              }
+
+              Gtk.Label empty_notice {
+                visible: false;
+                xalign: 0;
+                yalign: 0;
+                wrap: true;
+                vexpand: true;
+
+                styles [
+                  "dim-label",
+                  "changed-files-empty",
+                ]
+              }
+            }
+
+            // The branch view only: the commits its base branch doesn't have.
+            Gtk.Box commits {
+              orientation: vertical;
+              spacing: 8;
+
+              styles [
+                "card",
+                "branch-commits",
+              ]
+
+              Gtk.Label commits_title {
+                xalign: 0;
+                accessible-role: heading;
+
+                styles [
+                  "dim-label",
+                  "caption-heading",
+                ]
+              }
+
+              Gtk.Label commits_empty {
+                label: "No commits yet: the branch is where its base branch was.";
+                xalign: 0;
+                wrap: true;
+
+                styles [
+                  "dim-label",
+                  "caption",
+                ]
+              }
+
+              // A long branch scrolls inside the card.
+              Gtk.ScrolledWindow commits_scroll {
+                hscrollbar-policy: never;
+                propagate-natural-height: true;
+                max-content-height: 220;
+
+                child: Gtk.ListBox commits_list {
+                  selection-mode: none;
+
+                  accessibility {
+                    label: "Commits on this branch";
+                  }
+
+                  styles [
+                    "commit-list",
+                  ]
+                };
+              }
+            }
+          }
+
+          Gtk.Box {
+            orientation: vertical;
+            hexpand: true;
+            overflow: hidden;
+
+            styles [
+              "terminal-card",
+            ]
+
+            Gtk.Box diff_head {
+              spacing: 12;
+
+              styles [
+                "diff-head",
+              ]
+
+              Gtk.Label diff_path {
+                xalign: 0;
+                hexpand: true;
+                ellipsize: middle;
+                selectable: true;
+                accessible-role: heading;
+
+                styles [
+                  "monospace",
+                ]
+              }
+
+              $DailiesLineCounts diff_counts {}
+
+              Gtk.Button open_button {
+                label: "Open in editor";
+                action-name: "changes.open-in-editor";
+                valign: center;
+
+                styles [
+                  "flat",
+                ]
+              }
+            }
+
+            Gtk.Stack diff_pages {
+              vexpand: true;
+
+              Gtk.StackPage {
+                name: "message";
+
+                child: Gtk.Box {
+                  orientation: vertical;
+                  spacing: 4;
+
+                  styles [
+                    "diff-message",
+                  ]
+
+                  Gtk.Label diff_title {
+                    xalign: 0;
+
+                    styles [
+                      "heading",
+                    ]
+                  }
+
+                  Gtk.Label diff_detail {
+                    xalign: 0;
+                    wrap: true;
+                    selectable: true;
+
+                    styles [
+                      "dim-label",
+                    ]
+                  }
+                };
+              }
+
+              Gtk.StackPage {
+                name: "reading";
+
+                child: Gtk.Spinner diff_reading {
+                  halign: center;
+                  valign: start;
+                  margin-top: 32;
+
+                  accessibility {
+                    label: "Reading the diff";
+                  }
+                };
+              }
+
+              Gtk.StackPage {
+                name: "lines";
+
+                child: $DailiesDiffText diff_text {};
+              }
+            }
+          }
+        }
+      };
+    }
+  };
+}

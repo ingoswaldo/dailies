@@ -2,6 +2,7 @@
 //! model asked of it, and sends the events the test sends.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::future::{Future, ready};
 use std::path::{Path, PathBuf};
@@ -11,12 +12,13 @@ use std::rc::Rc;
 use dailies_core::api::{ApiError, ErrorKind, ProjectChoices, SessionChoices};
 use dailies_core::view_models::{
     ActiveSingleView, AddedProjectView, AgentView, BaseBranchView, BranchCheckView,
-    BranchOutcomeView, ColourFamily, ConfigFileView, DatabasePreviewView, EndedView,
-    EnvironmentView, EventView, FindingView, MainCheckoutView, NeedsInputView, OfferedOutcomeView,
-    OverviewView, ProcessStateView, ProcessView, ProjectOverviewView, ProjectPreviewView,
-    ProjectView, PromptArgumentView, QuitView, ResumeArgumentView, RowStateView, SessionAgentView,
-    SessionModeView, SessionOutcomeView, SessionPreviewView, SessionRowView, SessionStatus,
-    SessionView, TerminalRunView,
+    BranchCommitView, BranchOutcomeView, ChangedFileView, ChangesKindView, ChangesView,
+    ColourFamily, ConfigFileView, DatabasePreviewView, DiffView, EditorOpenedView, EndedView,
+    EnvironmentView, EventView, FindingView, KnownAppView, MainCheckoutView, NeedsInputView,
+    OfferedOutcomeView, OverviewView, ProcessStateView, ProcessView, ProjectOverviewView,
+    ProjectPreviewView, ProjectView, PromptArgumentView, QuitView, ResumeArgumentView,
+    RowStateView, SessionAgentView, SessionModeView, SessionOutcomeView, SessionPreviewView,
+    SessionRowView, SessionStatus, SessionView, TerminalRunView,
 };
 use dailies_linux_model::{
     CoreApi, CoreCall, CoreError, LogLine, LogStream, TerminalInput, TerminalKind, TerminalStream,
@@ -82,13 +84,22 @@ pub struct FakeCore {
     /// While set, a read of an environment answers only once the test sends on its
     /// sender, with the environment as it was when it was asked for.
     environment_gate: RefCell<Option<async_channel::Receiver<()>>>,
+    /// Each session's changes, by `<project>/<slug>`; a session without any has none.
+    changes: RefCell<HashMap<String, FakeChanges>>,
+    /// How many times the model read a view of a session's changes.
+    changes_reads: Cell<usize>,
+    /// How many times the model read a file's diff.
+    diff_reads: Cell<usize>,
+    /// Why opening a file in the editor fails; `None` opens it.
+    pub editor_refusal: RefCell<Option<CoreError>>,
     /// What the model asked for: `preview <path> <choices>`, `add <path> <choices>`,
     /// `preview-session <project> <mode> <branch> <choices>`, `create <project> <branch>
     /// <choices>`, `create-single <project> <agent> <prompt>`, `stop <session>`, `start
     /// <session>`, `end <session>`, `start-agent <session>`, `new-conversation <session>`,
     /// `stop-agent <session>`, `attach <session> <agent|shell>`, `start-shell <session>`,
     /// `new-shell <session>`, `restart <session> <process>`, `stop-process <session>
-    /// <process>`, `start-process <session> <process>` and `logs <session> <process>`.
+    /// <process>`, `start-process <session> <process>`, `logs <session> <process>` and
+    /// `open-in-editor <session> <path>`.
     pub calls: RefCell<Vec<String>>,
     events: (
         async_channel::Sender<EventView>,
@@ -125,6 +136,10 @@ impl FakeCore {
             logs: RefCell::default(),
             environment_reads: Cell::new(0),
             environment_gate: RefCell::default(),
+            changes: RefCell::default(),
+            changes_reads: Cell::new(0),
+            diff_reads: Cell::new(0),
+            editor_refusal: RefCell::default(),
             calls: RefCell::default(),
             events: async_channel::unbounded(),
         });
@@ -228,6 +243,56 @@ impl FakeCore {
         let (release, gate) = async_channel::unbounded();
         self.environment_gate.replace(Some(gate));
         release
+    }
+
+    /// From now on the `view` of the changes of the session `reference` lists `files`, and
+    /// no diffs of them until [`set_diff`](Self::set_diff).
+    pub fn set_changes(&self, reference: &str, view: ChangesKindView, files: Vec<ChangedFileView>) {
+        let mut changes = self.changes.borrow_mut();
+        let changes = changes.entry(reference.to_owned()).or_default();
+        match view {
+            ChangesKindView::Uncommitted => changes.uncommitted = files,
+            ChangesKindView::Branch => changes.branch = files,
+        }
+    }
+
+    /// From now on the branch of the session `reference` has `commits`, newest first.
+    pub fn set_commits(&self, reference: &str, commits: Vec<BranchCommitView>) {
+        self.changes
+            .borrow_mut()
+            .entry(reference.to_owned())
+            .or_default()
+            .commits = commits;
+    }
+
+    /// From now on the `view` of the changes of the session `reference` can't be read, for
+    /// `problem`, as when its checkout is missing.
+    pub fn set_changes_problem(&self, reference: &str, problem: &str) {
+        self.changes
+            .borrow_mut()
+            .entry(reference.to_owned())
+            .or_default()
+            .problem = Some(problem.to_owned());
+    }
+
+    /// From now on `diff` is the diff of its file in its view of its session's changes.
+    pub fn set_diff(&self, diff: DiffView) {
+        self.changes
+            .borrow_mut()
+            .entry(diff.session.clone())
+            .or_default()
+            .diffs
+            .insert((diff.view.as_str(), diff.file.path.clone()), diff);
+    }
+
+    /// How many times the model read a view of a session's changes.
+    pub fn changes_reads(&self) -> usize {
+        self.changes_reads.get()
+    }
+
+    /// How many times the model read a file's diff.
+    pub fn diff_reads(&self) -> usize {
+        self.diff_reads.get()
     }
 
     /// The `index`th logs the model attached to.
@@ -621,6 +686,51 @@ impl CoreApi for FakeCore {
         answer(Ok(LogStream::new(read, move || is_detached.set(true))))
     }
 
+    fn changes(&self, reference: &str, view: ChangesKindView) -> CoreCall<ChangesView> {
+        self.changes_reads.set(self.changes_reads.get() + 1);
+        let session = self.session(reference).expect("the core has the session");
+        let is_single = session.mode == SessionModeView::Single;
+        if is_single && view == ChangesKindView::Branch {
+            return answer(Err(invalid("a single session has no branch changes")));
+        }
+        let changes = self
+            .changes
+            .borrow()
+            .get(reference)
+            .cloned()
+            .unwrap_or_default();
+        answer(Ok(changes.view(reference, view, &session)))
+    }
+
+    fn file_diff(&self, reference: &str, view: ChangesKindView, path: &str) -> CoreCall<DiffView> {
+        self.diff_reads.set(self.diff_reads.get() + 1);
+        let diff = self.changes.borrow().get(reference).and_then(|changes| {
+            changes
+                .diffs
+                .get(&(view.as_str(), path.to_owned()))
+                .cloned()
+        });
+        answer(diff.ok_or_else(|| invalid(&format!("{path} isn't in these changes"))))
+    }
+
+    fn open_in_editor(&self, reference: &str, path: &str) -> CoreCall<EditorOpenedView> {
+        self.calls
+            .borrow_mut()
+            .push(format!("open-in-editor {reference} {path}"));
+        if let Some(refusal) = self.editor_refusal.borrow().clone() {
+            return answer(Err(refusal));
+        }
+        let checkout = PathBuf::from(format!("/home/dev/.dailies/worktrees/{reference}"));
+        answer(Ok(EditorOpenedView {
+            editor: KnownAppView {
+                key: "vscode".to_owned(),
+                name: "Visual Studio Code".to_owned(),
+            },
+            opened: checkout.join(path),
+            checkout,
+        }))
+    }
+
     fn subscribe(&self) -> async_channel::Receiver<EventView> {
         self.events.1.clone()
     }
@@ -628,6 +738,58 @@ impl CoreApi for FakeCore {
     fn shutdown(&self) -> Pin<Box<dyn Future<Output = ()>>> {
         self.shutdowns.set(self.shutdowns.get() + 1);
         Box::pin(ready(()))
+    }
+}
+
+/// A session's changes, as the fake core has them.
+#[derive(Debug, Clone, Default)]
+struct FakeChanges {
+    uncommitted: Vec<ChangedFileView>,
+    branch: Vec<ChangedFileView>,
+    /// The commits on the branch, newest first.
+    commits: Vec<BranchCommitView>,
+    /// By the view's name and the file's path.
+    diffs: HashMap<(&'static str, String), DiffView>,
+    /// Why neither view can be read.
+    problem: Option<String>,
+}
+
+impl FakeChanges {
+    /// Its `view`, as the core reports it of `session`, `reference`.
+    fn view(&self, reference: &str, view: ChangesKindView, session: &SessionView) -> ChangesView {
+        let files = match (&self.problem, view) {
+            (Some(_), _) => Vec::new(),
+            (None, ChangesKindView::Uncommitted) => self.uncommitted.clone(),
+            (None, ChangesKindView::Branch) => self.branch.clone(),
+        };
+        let count = |files: &[ChangedFileView]| u32::try_from(files.len()).expect("a few files");
+        let is_worktree = session.mode == SessionModeView::Worktree;
+        ChangesView {
+            session: reference.to_owned(),
+            view,
+            base_branch: session.base_branch.clone(),
+            added: files
+                .iter()
+                .filter_map(|file| file.added)
+                .map(u64::from)
+                .sum(),
+            removed: files
+                .iter()
+                .filter_map(|file| file.removed)
+                .map(u64::from)
+                .sum(),
+            files,
+            uncommitted_count: count(&self.uncommitted),
+            branch_count: is_worktree.then(|| count(&self.branch)),
+            staged_count: 0,
+            commits: match view {
+                ChangesKindView::Uncommitted => Vec::new(),
+                ChangesKindView::Branch => self.commits.clone(),
+            },
+            live: true,
+            problem: self.problem.clone(),
+            push: None,
+        }
     }
 }
 
