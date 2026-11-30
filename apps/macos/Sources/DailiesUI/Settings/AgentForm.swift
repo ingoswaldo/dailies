@@ -71,6 +71,9 @@ struct AgentDraft {
             resume = .exact
             self.startFlag = startFlag
             self.resumeFlag = resumeFlag
+        case .reported:
+            // Only a built-in agent has it, and the form never edits one.
+            resume = .none
         }
     }
 

@@ -4,10 +4,11 @@
 //! first prompt. Every later launch resumes the session's current conversation (AG-7),
 //! unless it starts a new one, which becomes the current one.
 //!
-//! Then follow its agent state (AG-5): an agent with hooks gets the `--settings` that
-//! point them at the session's hook route, and a fresh hook token in its environment; every
-//! other agent's state is guessed from its terminal as it runs. Either way its exit makes
-//! it done or in error.
+//! An agent with hooks gets the arguments that point them at the session's hook route, and
+//! a fresh hook token in its environment: Claude Code's `--settings` report its agent state
+//! (AG-5), and Codex's `-c` hook its conversation (AG-7). Every other agent's state is
+//! guessed from its terminal as it runs, Codex's included. Either way its exit makes it
+//! done or in error.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -16,9 +17,10 @@ use std::time::Instant;
 use dailies_agents::heuristics::{Heuristics, Thresholds};
 use dailies_agents::pty::PtyCommand;
 use dailies_agents::runner::{Activity, TerminalRunner};
-use dailies_agents::{detect, hooks};
+use dailies_agents::{codex_hooks, detect, hooks};
 use dailies_domain::agent::{
-    AgentDefinition, AgentKey, AgentState, Conversation, ConversationId, SourcedState, StateSource,
+    AgentDefinition, AgentHooks, AgentKey, AgentState, Conversation, ConversationId, SourcedState,
+    StateSource,
 };
 use dailies_domain::events::{AgentChange, AgentEvent};
 use dailies_domain::naming::SessionRef;
@@ -167,17 +169,23 @@ async fn launch_in(
     for name in hooks::SESSION_VARIABLES {
         env.remove(OsStr::new(name));
     }
-    let (token, extra) = match definition.state_source {
-        StateSource::Hooks => {
-            let (token, arguments) = hooks_for(core, reference)?;
+    // Ones the host inherited, as from a Dailies agent terminal, aren't this agent's.
+    env.remove(OsStr::new(hooks::TOKEN_VARIABLE));
+    env.remove(OsStr::new(hooks::URL_VARIABLE));
+    let (token, extra) = match definition.hooks {
+        Some(kind) => {
+            let (token, url) = hook_token_and_route(core, reference)?;
             env.insert(hooks::TOKEN_VARIABLE.into(), token.secret().into());
+            let arguments = match kind {
+                AgentHooks::ClaudeCode => hooks::launch_arguments(&url).to_vec(),
+                AgentHooks::Codex => {
+                    env.insert(hooks::URL_VARIABLE.into(), url.into());
+                    codex_hooks::launch_arguments().to_vec()
+                }
+            };
             (Some(token), arguments)
         }
-        StateSource::Guess => {
-            // One the host inherited, as from a Dailies agent terminal, isn't this agent's.
-            env.remove(OsStr::new(hooks::TOKEN_VARIABLE));
-            (None, Vec::new())
-        }
+        None => (None, Vec::new()),
     };
     let command = PtyCommand {
         program,
@@ -253,8 +261,8 @@ fn follow_state(
 }
 
 /// A fresh hook token for a launch of the agent of the session `reference` names, and the
-/// arguments that point its hooks at the session's hook route.
-fn hooks_for(core: &Core, reference: &SessionRef) -> Result<(Token, Vec<String>), ApiError> {
+/// session's hook route, where its hooks post.
+fn hook_token_and_route(core: &Core, reference: &SessionRef) -> Result<(Token, String), ApiError> {
     let token = Token::generate().map_err(|error| {
         ApiError::failed(
             format!("could not make a hook token for {reference}"),
@@ -266,7 +274,7 @@ fn hooks_for(core: &Core, reference: &SessionRef) -> Result<(Token, Vec<String>)
         reference.project.as_str(),
         reference.slug.as_str(),
     );
-    Ok((token, hooks::launch_arguments(&url).to_vec()))
+    Ok((token, url))
 }
 
 /// A launch of a session's agent, followed until it exits.

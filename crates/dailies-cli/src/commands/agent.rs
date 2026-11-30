@@ -93,6 +93,13 @@ fn resume(resume: &ResumeArgumentView) -> String {
             start_flag,
             resume_flag,
         } => format!("by id: {start_flag}, {resume_flag}"),
+        ResumeArgumentView::Reported {
+            resume_flag,
+            without_id,
+        } => format!(
+            "by reported id: {resume_flag}, else {}",
+            without_id.join(" ")
+        ),
     }
 }
 

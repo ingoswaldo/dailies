@@ -120,6 +120,12 @@ impl<'a> ResumeColumns<'a> {
                 start_flag: Some(start_flag),
                 flag: Some(resume_flag),
             },
+            // The agent definition refuses one on a custom agent, as nothing reports its id.
+            Some(ResumeArgument::Reported { .. }) => {
+                return Err(StoreError::Corrupt(
+                    "a custom agent can't resume by a reported conversation id".to_owned(),
+                ));
+            }
         })
     }
 }
@@ -194,6 +200,7 @@ impl AgentColumns {
             prompt,
             resume,
             origin: AgentOrigin::Custom,
+            hooks: None,
             state_source: StateSource::Guess,
         })
     }

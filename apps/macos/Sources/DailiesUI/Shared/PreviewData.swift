@@ -382,7 +382,8 @@ enum PreviewData {
             found: "/Users/me/.local/bin/claude"),
         AgentView(
             key: "codex", name: "Codex", command: "codex", arguments: [], prompt: .positional,
-            resume: .latest(arguments: ["resume", "--last"]), builtIn: true, found: "/opt/homebrew/bin/codex"),
+            resume: .reported(resumeFlag: "resume", withoutId: ["resume"]), builtIn: true,
+            found: "/opt/homebrew/bin/codex"),
         AgentView(
             key: "gemini-cli", name: "Gemini CLI", command: "gemini", arguments: [], prompt: .flag(flag: "-i"),
             resume: .latest(arguments: ["--resume", "latest"]), builtIn: true, found: nil),
