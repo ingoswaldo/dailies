@@ -1,6 +1,6 @@
 //! The main window: the sidebar beside the screen of what it selects, or why the host
 //! isn't running, and the model's open dialog over them. New session (Ctrl+N), the
-//! selected session's Keep, Stop, Start and End (Ctrl+Alt+K, S, R and E) and its tabs
+//! selected session's Keep, Stop, Start, Cut and End (Ctrl+Alt+K, S, R, X and E) and its tabs
 //! (Alt+1 to Alt+3) are its actions, so their buttons and shortcuts share them. The application
 //! asks before closing it quits (ADR-0016).
 
@@ -14,6 +14,7 @@ use gtk::{gdk, gio, glib};
 use tracing::info;
 
 use crate::ui::add_project::{AddProjectDialog, choose_folder};
+use crate::ui::cut::CutDialog;
 use crate::ui::keep::KeepDialog;
 use crate::ui::new_session::NewSessionDialog;
 use crate::ui::session::{OUTCOME_SHORTCUTS, TAB_SHORTCUTS};
@@ -31,6 +32,7 @@ mod imp {
 
     use super::{OUTCOME_SHORTCUTS, SETTINGS_LATER, TAB_SHORTCUTS, gdk};
     use crate::ui::add_project::AddProjectDialog;
+    use crate::ui::cut::CutDialog;
     use crate::ui::home::Home;
     use crate::ui::keep::KeepDialog;
     use crate::ui::new_session::NewSessionDialog;
@@ -63,6 +65,8 @@ mod imp {
         pub(super) new_session: RefCell<Option<NewSessionDialog>>,
         /// Keep, while the model has it open.
         pub(super) keep: RefCell<Option<KeepDialog>>,
+        /// Cut, while the model has it open.
+        pub(super) cut: RefCell<Option<CutDialog>>,
         /// Add project's folder chooser is up.
         pub(super) is_choosing_folder: Cell<bool>,
         /// Connected to the model, which outlives the window's widgets.
@@ -242,6 +246,11 @@ impl DailiesWindow {
             window,
             move |_| window.show_keep()
         ));
+        let cut = model.connect_cut_notify(glib::clone!(
+            #[weak]
+            window,
+            move |_| window.show_cut()
+        ));
         let header = model.connect_session_header_notify(glib::clone!(
             #[weak]
             window,
@@ -252,13 +261,23 @@ impl DailiesWindow {
             }
         ));
         imp.handlers.borrow_mut().extend(
-            [state, selected, read, dialog, new_session, keep, header]
-                .map(|handler| (model.clone().upcast(), handler)),
+            [
+                state,
+                selected,
+                read,
+                dialog,
+                new_session,
+                keep,
+                cut,
+                header,
+            ]
+            .map(|handler| (model.clone().upcast(), handler)),
         );
         window.show_screen();
         window.show_add_project();
         window.show_new_session();
         window.show_keep();
+        window.show_cut();
         window.enable_outcomes();
         // So the arrow keys move through the sidebar's rows from the start.
         GtkWindowExt::set_focus(&window, Some(&*imp.sidebar));
@@ -396,6 +415,32 @@ impl DailiesWindow {
         dialog.present(Some(self));
     }
 
+    /// Presents Cut while the model has it open, and closes it once the model closed it, as
+    /// it does once the session is cut entirely.
+    fn show_cut(&self) {
+        let imp = self.imp();
+        let Some(model) = imp.model.get() else { return };
+        let Some(cut) = model.cut() else {
+            // Taken first: closing it tells the model, which has closed it already.
+            let shown = imp.cut.take();
+            if let Some(shown) = shown {
+                shown.dismiss();
+            }
+            return;
+        };
+        if imp.cut.borrow().is_some() {
+            return;
+        }
+        let dialog = CutDialog::new(model, &cut);
+        dialog.connect_cut(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_, done| window.toast(done)
+        ));
+        imp.cut.replace(Some(dialog.clone()));
+        dialog.present(Some(self));
+    }
+
     /// Enables the outcome actions the selected session's header can choose now.
     fn enable_outcomes(&self) {
         let header = self.imp().model.get().and_then(HostModel::session_header);
@@ -408,15 +453,22 @@ impl DailiesWindow {
     }
 
     /// Chooses `outcome` for the selected session, asking first when it asks; says so once
-    /// it is done. The session's screen shows why the core refused it. Keep opens its
-    /// dialog.
+    /// it is done. The session's screen shows why the core refused it. Keep and Cut open
+    /// their dialogs.
     fn choose(&self, outcome: SessionOutcome) {
         let Some(model) = self.imp().model.get().cloned() else {
             return;
         };
-        if outcome == SessionOutcome::Keep {
-            glib::spawn_future_local(async move { model.open_keep().await });
-            return;
+        match outcome {
+            SessionOutcome::Keep => {
+                glib::spawn_future_local(async move { model.open_keep().await });
+                return;
+            }
+            SessionOutcome::Cut => {
+                glib::spawn_future_local(async move { model.open_cut().await });
+                return;
+            }
+            SessionOutcome::Stop | SessionOutcome::Start | SessionOutcome::End => {}
         }
         glib::spawn_future_local(glib::clone!(
             #[weak(rename_to = window)]

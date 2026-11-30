@@ -292,25 +292,30 @@ diff-text .diff-lines text selection {
   border: 1px solid @dailies_signal_danger;
 }
 
-/* Keep's boxes: what keeping did, a conflict or a refusal, and what to confirm or know. */
-.keep-box {
+/* Keep's and Cut's boxes: what keeping or cutting did, a conflict, a failing hook or a
+   refusal, and what to confirm or know. */
+.keep-box,
+.cut-box {
   border-radius: 12px;
   padding: 12px 16px;
 }
 
-.keep-box.success {
+.keep-box.success,
+.cut-box.success {
   background-color: @dailies_box_success_background;
   border: 1px solid @dailies_box_success_border;
   color: @dailies_box_success_text;
 }
 
-.keep-box.error {
+.keep-box.error,
+.cut-box.error {
   background-color: @dailies_box_error_background;
   border: 1px solid @dailies_box_error_border;
   color: @dailies_box_error_text;
 }
 
-.keep-box.warning {
+.keep-box.warning,
+.cut-box.warning {
   background-color: @dailies_box_warning_background;
   border: 1px solid @dailies_box_warning_border;
   color: @dailies_box_warning_text;
@@ -329,4 +334,9 @@ diff-text .diff-lines text selection {
 /* A command the main checkout may need, in Keep's summary. */
 .monospace-title .title {
   font-family: monospace;
+}
+
+/* What git couldn't list of a loss in Cut: the cut loses it all the same. */
+.cut-warning-text {
+  color: @dailies_box_warning_text;
 }

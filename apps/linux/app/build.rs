@@ -21,6 +21,7 @@ const BLUEPRINTS: &[&str] = &[
     "add_project/project_preview.blp",
     "changes/changed_file_row.blp",
     "changes/changes_tab.blp",
+    "cut/cut_dialog.blp",
     "environment/environment_tab.blp",
     "environment/process_row.blp",
     "home/home.blp",

@@ -7,13 +7,15 @@ use std::path::Path;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use dailies_core::api::{self, ApiError, Chain, KeepChoices, ProjectChoices, SessionChoices};
+use dailies_core::api::{
+    self, ApiError, BeforeDelete, Chain, KeepChoices, ProjectChoices, SessionChoices,
+};
 use dailies_core::host::{Host, HostError, HostOptions};
 use dailies_core::view_models::{
-    AddedProjectView, ChangesKindView, ChangesView, CommittedView, DiffView, EditorOpenedView,
-    EndedView, EnvironmentView, EventView, KeepCheckView, KeepOutcomeView, OverviewView,
-    ProjectPreviewView, PullRequestStatusView, PushedView, QuitView, RebaseRequestView,
-    SessionPreviewView, SessionView, TerminalOutputView,
+    AddedProjectView, ChangesKindView, ChangesView, CommittedView, CutView, DiffView,
+    EditorOpenedView, EndedView, EnvironmentView, EventView, KeepCheckView, KeepOutcomeView,
+    LossesView, OverviewView, ProjectPreviewView, PullRequestStatusView, PushedView, QuitView,
+    RebaseRequestView, SessionPreviewView, SessionView, TerminalOutputView,
 };
 use tokio::runtime::Handle;
 use tokio::sync::RwLock;
@@ -189,6 +191,15 @@ pub trait CoreApi {
     /// conflict and changes nothing. Refused, with every reason, when the Keep check
     /// fails; a failing `before_delete` hook refuses after the merge.
     fn keep_session(&self, reference: &str, choices: KeepChoices) -> CoreCall<KeepOutcomeView>;
+
+    /// The exact list of what cutting the worktree session `reference` names loses (NF-6),
+    /// read without changing anything.
+    fn cut_losses(&self, reference: &str) -> CoreCall<LossesView>;
+
+    /// Cuts the worktree session `reference` names (SE-8), running its `before_delete`
+    /// hooks unless `before_delete` skips them. A failing hook refuses and changes nothing;
+    /// a resource it can't remove is left, and the session stays, broken.
+    fn cut_session(&self, reference: &str, before_delete: BeforeDelete) -> CoreCall<CutView>;
 
     /// Asks the agent of the worktree session `reference` names to rebase onto its base
     /// branch and resolve the conflicts merging it has.
@@ -512,6 +523,16 @@ impl CoreApi for HostedCore {
     fn keep_session(&self, reference: &str, choices: KeepChoices) -> CoreCall<KeepOutcomeView> {
         let reference = reference.to_owned();
         on_core!(self, |core| core.keep_session(&reference, &choices))
+    }
+
+    fn cut_losses(&self, reference: &str) -> CoreCall<LossesView> {
+        let reference = reference.to_owned();
+        on_core!(self, |core| core.cut_losses(&reference))
+    }
+
+    fn cut_session(&self, reference: &str, before_delete: BeforeDelete) -> CoreCall<CutView> {
+        let reference = reference.to_owned();
+        on_core!(self, |core| core.cut_session(&reference, before_delete))
     }
 
     fn ask_agent_to_rebase(&self, reference: &str) -> CoreCall<RebaseRequestView> {
