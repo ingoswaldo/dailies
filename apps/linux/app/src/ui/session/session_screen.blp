@@ -1,7 +1,7 @@
 using Gtk 4.0;
 using Adw 1;
 
-// A session's screen: its name, its row state and agent, Keep, Stop, Start or End, as the
+// A session's screen: its name, its row state and agent, Keep, Stop, Start, Cut or End, as the
 // session offers them, its pull request in a pull-request project, and its tabs; its setup
 // progress while setup runs, why it is failing; then the tab chosen, Agent, Changes or Environment (Alt+1, Alt+2, Alt+3), which
 // takes the height left. A short window scrolls rather than squeezing a terminal below its minimum.
@@ -102,6 +102,16 @@ template $DailiesSessionScreen: Adw.Bin {
             styles [
               "pill",
               "suggested-action",
+            ]
+          }
+
+          Gtk.Button cut_button {
+            action-name: "win.cut-session";
+            visible: false;
+
+            styles [
+              "pill",
+              "destructive-action",
             ]
           }
 

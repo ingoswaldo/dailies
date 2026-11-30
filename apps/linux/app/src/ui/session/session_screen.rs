@@ -12,8 +12,9 @@ use crate::ui::shared::{state, text};
 
 /// Each outcome's shortcut, the window's action it activates, its key and how a screen
 /// reader and its tooltip name the shortcut: Ctrl+Alt and a letter, as ⌥⌘ and a letter on
-/// macOS.
-pub const OUTCOME_SHORTCUTS: [(SessionOutcome, &str, gdk::Key, &str); 4] = [
+/// macOS. Cut is Ctrl+Alt+X, not macOS's ⌥⌘⌫: Ctrl+Alt+Backspace kills the X server where
+/// it is enabled.
+pub const OUTCOME_SHORTCUTS: [(SessionOutcome, &str, gdk::Key, &str); 5] = [
     (
         SessionOutcome::Keep,
         "win.keep-session",
@@ -31,6 +32,12 @@ pub const OUTCOME_SHORTCUTS: [(SessionOutcome, &str, gdk::Key, &str); 4] = [
         "win.start-session",
         gdk::Key::r,
         "Control+Alt+R",
+    ),
+    (
+        SessionOutcome::Cut,
+        "win.cut-session",
+        gdk::Key::x,
+        "Control+Alt+X",
     ),
     (
         SessionOutcome::End,
@@ -78,6 +85,8 @@ mod imp {
         pub(super) stop_button: TemplateChild<gtk::Button>,
         #[template_child]
         pub(super) start_button: TemplateChild<gtk::Button>,
+        #[template_child]
+        pub(super) cut_button: TemplateChild<gtk::Button>,
         #[template_child]
         pub(super) end_button: TemplateChild<gtk::Button>,
         #[template_child]
@@ -253,6 +262,7 @@ impl SessionScreen {
             (&imp.keep_button, SessionOutcome::Keep),
             (&imp.stop_button, SessionOutcome::Stop),
             (&imp.start_button, SessionOutcome::Start),
+            (&imp.cut_button, SessionOutcome::Cut),
             (&imp.end_button, SessionOutcome::End),
         ] {
             show_outcome(button, header, outcome);
