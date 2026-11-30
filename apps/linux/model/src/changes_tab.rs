@@ -63,6 +63,38 @@ pub struct ViewChoice {
     pub title: String,
 }
 
+impl ViewChoice {
+    /// The views the tab of `session` offers, with the files each lists in `counts`: a
+    /// worktree session's two; none for a single session, which has only its uncommitted
+    /// changes.
+    fn of(session: &SessionView, counts: Option<ViewCounts>) -> Vec<Self> {
+        if session.mode == SessionModeView::Single {
+            return Vec::new();
+        }
+        let titled = |title: String, count: Option<u32>| match count {
+            Some(count) => format!("{title} \u{b7} {count}"),
+            None => title,
+        };
+        let base = session.base_branch.as_deref().unwrap_or("base");
+        vec![
+            Self {
+                kind: ChangesKind::Uncommitted,
+                title: titled(
+                    "Uncommitted".to_owned(),
+                    counts.map(|counts| counts.uncommitted),
+                ),
+            },
+            Self {
+                kind: ChangesKind::Branch,
+                title: titled(
+                    format!("Branch vs {base}"),
+                    counts.and_then(|counts| counts.branch),
+                ),
+            },
+        ]
+    }
+}
+
 /// How many files each view of a session's changes lists, as the core said last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ViewCounts {
@@ -395,33 +427,7 @@ impl ChangesTab {
             return None;
         }
         let view = memory.view(session.mode);
-        let views = match session.mode {
-            SessionModeView::Single => Vec::new(),
-            SessionModeView::Worktree => {
-                let counts = memory.counts;
-                let titled = |title: String, count: Option<u32>| match count {
-                    Some(count) => format!("{title} \u{b7} {count}"),
-                    None => title,
-                };
-                let base = session.base_branch.as_deref().unwrap_or("base");
-                vec![
-                    ViewChoice {
-                        kind: ChangesKind::Uncommitted,
-                        title: titled(
-                            "Uncommitted".to_owned(),
-                            counts.map(|counts| counts.uncommitted),
-                        ),
-                    },
-                    ViewChoice {
-                        kind: ChangesKind::Branch,
-                        title: titled(
-                            format!("Branch vs {base}"),
-                            counts.and_then(|counts| counts.branch),
-                        ),
-                    },
-                ]
-            }
-        };
+        let views = ViewChoice::of(session, memory.counts);
         // Until the view chosen is read, the one read last stays, so nothing flashes.
         let Some(changes) = &memory.changes else {
             return Some(Self {
