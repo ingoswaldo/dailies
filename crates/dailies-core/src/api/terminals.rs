@@ -1,13 +1,15 @@
 //! A session's terminals: its agent's agent terminal (SE-10, AG-2) and its session shell
 //! (TN-1). Starting and stopping the agent, opening and ending the shell, viewers that read
 //! a terminal's output, type into it and resize it, and the hook events that report the
-//! agent's state (AG-5). Viewers and the session shell are for shells in the host's
-//! process only; the control endpoint serves the agent's start and stop, and its hooks.
+//! agent's state (AG-5) or its conversation (AG-7). Viewers and the session shell are for
+//! shells in the host's process only; the control endpoint serves the agent's start and
+//! stop, and its hooks.
 
 use dailies_agents::hooks;
 use dailies_agents::pty::TerminalSize;
 use dailies_agents::runner::{TerminalChunk, TerminalRunner, Viewer};
 use dailies_domain::naming::SessionRef;
+use tracing::warn;
 
 use super::{ApiError, Core, ErrorKind, parse};
 use crate::agent_states::HookLaunch;
@@ -156,13 +158,35 @@ impl Core {
             })
     }
 
-    /// Takes a Claude Code hook event's JSON `input` from the agent of `launch` (AG-5): the
-    /// events that say what the agent is doing change its agent state. Anything else,
-    /// input that isn't a hook event included, changes nothing.
-    pub(crate) fn report_agent_hook(&self, launch: HookLaunch, input: &[u8]) {
+    /// Takes a hook event's JSON `input` from the agent of `launch`: the events that say
+    /// what the agent is doing change its agent state (AG-5), and one that reports the
+    /// conversation the agent started or resumed makes it the session's current one
+    /// (AG-7). Anything else, input that isn't a hook event included, changes nothing.
+    pub(crate) async fn report_agent_hook(&self, launch: HookLaunch, input: &[u8]) {
         if let Some(state) = hooks::state_after(input) {
             self.agent_states
                 .update(launch.session, launch.launch, state);
+        }
+        if let Some(conversation) = hooks::conversation_after(input) {
+            // Checked again where the store writes, one call at a time: a launch that ended
+            // since its token was checked must not undo its successor's conversation.
+            let states = self.agent_states.clone();
+            let recorded = self
+                .store
+                .run(move |store| {
+                    if !states.is_running(launch) {
+                        return Ok(());
+                    }
+                    store.set_agent_conversation(launch.session, &conversation)
+                })
+                .await;
+            if let Err(error) = recorded {
+                warn!(
+                    session = ?launch.session,
+                    %error,
+                    "could not record the conversation an agent reported"
+                );
+            }
         }
     }
 }
