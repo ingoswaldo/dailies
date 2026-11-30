@@ -259,6 +259,10 @@ pub struct AgentDefinition {
     pub origin: AgentOrigin,
     /// The hooks it is passed at launch; only a built-in agent has any.
     pub hooks: Option<AgentHooks>,
+    /// What goes before each conversation id Dailies passes the agent, for an agent whose
+    /// ids must start a certain way: `ses_` for the built-in `opencode`, as its ids start
+    /// with `ses`. Only a built-in agent has one; a custom agent is passed the bare id.
+    pub conversation_id_prefix: Option<&'static str>,
     /// How its state is known. Only the built-in Claude Code's hooks report it; every
     /// other agent's, custom ones included, is guessed.
     pub state_source: StateSource,
@@ -307,6 +311,7 @@ impl AgentDefinition {
             resume,
             origin: AgentOrigin::Custom,
             hooks: None,
+            conversation_id_prefix: None,
             state_source: StateSource::Guess,
         };
         agent.check(existing.iter())?;
@@ -342,6 +347,7 @@ impl AgentDefinition {
             resume: resume.unwrap_or_else(|| self.resume.clone()),
             origin: AgentOrigin::Custom,
             hooks: None,
+            conversation_id_prefix: None,
             state_source: StateSource::Guess,
         };
         agent.check(existing.iter().filter(|other| other.key != self.key))?;
@@ -417,7 +423,7 @@ impl AgentDefinition {
                 | ResumeArgument::Reported { resume_flag, .. },
                 Conversation::Current(Some(id)),
             ) => ConversationLaunch {
-                arguments: vec![resume_flag.clone(), id.to_string()],
+                arguments: vec![resume_flag.clone(), self.conversation_argument(id)],
                 id: Some(id.clone()),
             },
             (ResumeArgument::Reported { without_id, .. }, Conversation::Current(None)) => {
@@ -430,10 +436,16 @@ impl AgentDefinition {
                 ResumeArgument::Exact { start_flag, .. },
                 Conversation::New | Conversation::Current(None),
             ) => ConversationLaunch {
-                arguments: vec![start_flag.clone(), new_id.to_string()],
+                arguments: vec![start_flag.clone(), self.conversation_argument(&new_id)],
                 id: Some(new_id),
             },
         }
+    }
+
+    /// The argument that names the conversation `id` to the agent: the id, after the
+    /// agent's conversation id prefix when it has one.
+    fn conversation_argument(&self, id: &ConversationId) -> String {
+        format!("{}{id}", self.conversation_id_prefix.unwrap_or_default())
     }
 
     /// The full argument list that launches the agent: its command, its arguments, the
@@ -526,18 +538,18 @@ pub fn built_ins() -> Vec<AgentDefinition> {
             .map(|&argument| argument.to_owned())
             .collect()
     };
-    let built_in =
-        |key: &str, name: &str, command: &str, prompt, latest: &[&str]| AgentDefinition {
-            key: AgentKey(key.to_owned()),
-            name: name.to_owned(),
-            command: command.to_owned(),
-            arguments: Vec::new(),
-            prompt: Some(prompt),
-            resume: Some(ResumeArgument::Latest(strings(latest))),
-            origin: AgentOrigin::BuiltIn,
-            hooks: None,
-            state_source: StateSource::Guess,
-        };
+    let built_in = |key: &str, name: &str, command: &str, prompt| AgentDefinition {
+        key: AgentKey(key.to_owned()),
+        name: name.to_owned(),
+        command: command.to_owned(),
+        arguments: Vec::new(),
+        prompt: Some(prompt),
+        resume: None,
+        origin: AgentOrigin::BuiltIn,
+        hooks: None,
+        conversation_id_prefix: None,
+        state_source: StateSource::Guess,
+    };
     vec![
         AgentDefinition {
             hooks: Some(AgentHooks::ClaudeCode),
@@ -553,7 +565,6 @@ pub fn built_ins() -> Vec<AgentDefinition> {
                 "Claude Code",
                 "claude",
                 PromptArgument::Positional,
-                &[],
             )
         },
         // A subcommand. Without an id it opens Codex's picker of the checkout's
@@ -564,23 +575,47 @@ pub fn built_ins() -> Vec<AgentDefinition> {
                 resume_flag: "resume".to_owned(),
                 without_id: strings(&["resume"]),
             }),
-            ..built_in("codex", "Codex", "codex", PromptArgument::Positional, &[])
+            ..built_in("codex", "Codex", "codex", PromptArgument::Positional)
         },
         // `-i` sends the prompt and stays interactive; `-p` would answer it and exit.
-        built_in(
-            "gemini-cli",
-            "Gemini CLI",
-            "gemini",
-            PromptArgument::Flag("-i".to_owned()),
-            &["--resume", "latest"],
-        ),
-        built_in(
-            "opencode",
-            "OpenCode",
-            "opencode",
-            PromptArgument::Flag("--prompt".to_owned()),
-            &["--continue"],
-        ),
+        // `--session-id` takes any id of `[A-Za-z0-9_-]` (Gemini CLI 0.41.0 on). A
+        // conversation quit before its first prompt can't be resumed: Gemini refuses its
+        // empty session file, and the failed resume shows the agent's exit (AG-7).
+        // `--resume latest` resumes sessions launched before their id was recorded.
+        AgentDefinition {
+            resume: Some(ResumeArgument::Exact {
+                start_flag: "--session-id".to_owned(),
+                resume_flag: "--resume".to_owned(),
+                latest: Some(strings(&["--resume", "latest"])),
+            }),
+            ..built_in(
+                "gemini-cli",
+                "Gemini CLI",
+                "gemini",
+                PromptArgument::Flag("-i".to_owned()),
+            )
+        },
+        // `--session` opens the conversation with that id, or gives the id to the first
+        // conversation when none has it yet, so every launch passes it. OpenCode's ids
+        // start with `ses`. `--continue` resumes sessions launched before their id was
+        // recorded.
+        // Upstream, `--session` with `--prompt` sends the prompt again into the next new
+        // conversation started in the same run (anomalyco/opencode#63979, open as of this
+        // writing); drop this note once that fix ships.
+        AgentDefinition {
+            resume: Some(ResumeArgument::Exact {
+                start_flag: "--session".to_owned(),
+                resume_flag: "--session".to_owned(),
+                latest: Some(strings(&["--continue"])),
+            }),
+            conversation_id_prefix: Some("ses_"),
+            ..built_in(
+                "opencode",
+                "OpenCode",
+                "opencode",
+                PromptArgument::Flag("--prompt".to_owned()),
+            )
+        },
     ]
 }
 
@@ -919,7 +954,89 @@ mod tests {
     }
 
     #[test]
-    fn the_other_built_ins_resume_the_latest_conversation_in_the_checkout() {
+    fn gemini_cli_starts_its_first_conversation_with_the_id_dailies_picks() {
+        let gemini = built_in("gemini-cli");
+
+        let started = gemini.conversation_launch(Conversation::New, id(1));
+
+        assert_eq!(started.id, Some(id(1)));
+        assert_eq!(
+            gemini.launch_arguments(&started.arguments, &[], Some("fix the bug")),
+            [
+                "gemini",
+                "--session-id",
+                "01010101-0101-4101-8101-010101010101",
+                "-i",
+                "fix the bug"
+            ]
+        );
+    }
+
+    #[test]
+    fn gemini_cli_resumes_its_current_conversation_by_its_id() {
+        let gemini = built_in("gemini-cli");
+        let current = id(1);
+
+        let resumed = gemini.conversation_launch(Conversation::Current(Some(&current)), id(2));
+
+        assert_eq!(resumed.id, Some(id(1)));
+        assert_eq!(
+            gemini.launch_arguments(&resumed.arguments, &[], None),
+            ["gemini", "--resume", "01010101-0101-4101-8101-010101010101"]
+        );
+    }
+
+    #[test]
+    fn opencode_passes_its_conversation_id_with_the_ses_prefix_at_every_launch() {
+        let opencode = built_in("opencode");
+        let current = id(1);
+
+        let started = opencode.conversation_launch(Conversation::New, id(1));
+        let resumed = opencode.conversation_launch(Conversation::Current(Some(&current)), id(2));
+
+        assert_eq!(started.id, Some(id(1)));
+        assert_eq!(
+            opencode.launch_arguments(&started.arguments, &[], Some("fix the bug")),
+            [
+                "opencode",
+                "--session",
+                "ses_01010101-0101-4101-8101-010101010101",
+                "--prompt",
+                "fix the bug"
+            ]
+        );
+        assert_eq!(resumed.id, Some(id(1)));
+        assert_eq!(
+            opencode.launch_arguments(&resumed.arguments, &[], None),
+            [
+                "opencode",
+                "--session",
+                "ses_01010101-0101-4101-8101-010101010101"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_custom_agent_that_takes_ids_gets_them_without_a_prefix() {
+        let exact = custom(AgentDraft {
+            resume: Some(ResumeArgument::Exact {
+                start_flag: "--session".to_owned(),
+                resume_flag: "--session".to_owned(),
+                latest: None,
+            }),
+            ..draft("My OpenCode", None)
+        });
+
+        let started = exact.conversation_launch(Conversation::New, id(1));
+
+        assert_eq!(
+            started.arguments,
+            ["--session", "01010101-0101-4101-8101-010101010101"]
+        );
+    }
+
+    #[test]
+    fn gemini_cli_and_opencode_launched_before_their_id_was_recorded_resume_the_latest() {
         let cases = [
             ("gemini-cli", vec!["gemini", "--resume", "latest"]),
             ("opencode", vec!["opencode", "--continue"]),
@@ -937,23 +1054,38 @@ mod tests {
     }
 
     #[test]
-    fn a_new_conversation_launches_without_resuming_and_claude_code_gets_a_new_id() {
-        assert_eq!(
-            launch(&built_in("claude-code"), Conversation::New, id(2), None),
-            [
-                "claude",
-                "--session-id",
-                "02020202-0202-4202-8202-020202020202"
-            ]
-        );
-        for (key, command) in [
-            ("codex", "codex"),
-            ("gemini-cli", "gemini"),
-            ("opencode", "opencode"),
-        ] {
+    fn a_new_conversation_launches_without_resuming_and_gets_a_new_id_when_the_agent_takes_one() {
+        let cases = [
+            (
+                "claude-code",
+                vec![
+                    "claude",
+                    "--session-id",
+                    "02020202-0202-4202-8202-020202020202",
+                ],
+            ),
+            ("codex", vec!["codex"]),
+            (
+                "gemini-cli",
+                vec![
+                    "gemini",
+                    "--session-id",
+                    "02020202-0202-4202-8202-020202020202",
+                ],
+            ),
+            (
+                "opencode",
+                vec![
+                    "opencode",
+                    "--session",
+                    "ses_02020202-0202-4202-8202-020202020202",
+                ],
+            ),
+        ];
+        for (key, expected) in cases {
             assert_eq!(
                 launch(&built_in(key), Conversation::New, id(2), None),
-                [command],
+                expected,
                 "{key}"
             );
         }

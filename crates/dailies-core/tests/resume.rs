@@ -429,35 +429,113 @@ async fn a_codex_hook_token_reports_only_the_conversation_of_its_own_session() {
     host.host.shutdown().await;
 }
 
+/// How a built-in agent that takes a conversation id is launched.
+struct ById {
+    agent: &'static str,
+    command: &'static str,
+    /// The arguments that send the first prompt `fix the bug`.
+    first: [&'static str; 2],
+    start_flag: &'static str,
+    resume_flag: &'static str,
+    /// What goes before the id.
+    prefix: &'static str,
+}
+
+/// The built-in `gemini-cli` and `opencode`, whose ids need `ses_` before them.
+const BY_ID: [ById; 2] = [
+    ById {
+        agent: "gemini-cli",
+        command: "gemini",
+        first: ["-i", "fix the bug"],
+        start_flag: "--session-id",
+        resume_flag: "--resume",
+        prefix: "",
+    },
+    ById {
+        agent: "opencode",
+        command: "opencode",
+        first: ["--prompt", "fix the bug"],
+        start_flag: "--session",
+        resume_flag: "--session",
+        prefix: "ses_",
+    },
+];
+
+/// The conversation id a launch gave the agent after `start_flag`, with `prefix` before
+/// it, sent with `first` as its first prompt. Returns the id as the agent got it.
+fn started_with(launch: &[String], start_flag: &str, prefix: &str, first: [&str; 2]) -> String {
+    assert_eq!(launch.len(), 4, "{launch:?}");
+    assert_eq!(launch[0], start_flag, "{launch:?}");
+    let id = launch[1].strip_prefix(prefix).unwrap();
+    assert!(is_uuid(id), "{launch:?}");
+    assert_eq!(
+        launch[2..],
+        first,
+        "the first prompt is sent once: {launch:?}"
+    );
+    launch[1].clone()
+}
+
 #[tokio::test]
-async fn gemini_cli_and_opencode_resume_the_latest_conversation_in_the_checkout() {
+async fn gemini_cli_and_opencode_single_sessions_in_one_checkout_each_resume_their_own() {
+    for ById {
+        agent,
+        command,
+        first,
+        start_flag,
+        resume_flag,
+        prefix,
+    } in BY_ID
+    {
+        let host = host().await;
+        let one = create(&host, agent, "fix the bug").await;
+        launches(&host, command, 1).await;
+        let two = create(&host, agent, "fix the bug").await;
+        let started = launches(&host, command, 2).await;
+        let first_id = started_with(&started[0], start_flag, prefix, first);
+        let second_id = started_with(&started[1], start_flag, prefix, first);
+        assert_ne!(first_id, second_id, "{agent}");
+        stop(&host, &one).await;
+        stop(&host, &two).await;
+
+        host.core().start_agent(&one).await.unwrap();
+        launches(&host, command, 3).await;
+        host.core().start_agent(&two).await.unwrap();
+
+        let all = launches(&host, command, 4).await;
+        assert_eq!(all[2], [resume_flag, first_id.as_str()], "{agent}");
+        assert_eq!(all[3], [resume_flag, second_id.as_str()], "{agent}");
+
+        let host = restart(host).await;
+        host.core().start_agent(&two).await.unwrap();
+        let all = launches(&host, command, 5).await;
+        assert_eq!(all[4], [resume_flag, second_id.as_str()], "{agent}");
+        host.host.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn gemini_cli_and_opencode_launched_before_their_id_was_recorded_resume_the_latest() {
     let host = host().await;
     let cases = [
-        (
-            "gemini-cli",
-            "gemini",
-            vec!["-i", "fix the bug"],
-            vec!["--resume", "latest"],
-        ),
-        (
-            "opencode",
-            "opencode",
-            vec!["--prompt", "fix the bug"],
-            vec!["--continue"],
-        ),
+        ("gemini-cli", "gemini", vec!["--resume", "latest"]),
+        ("opencode", "opencode", vec!["--continue"]),
     ];
-    for (agent, command, first, resumed) in cases {
-        let session = create(&host, agent, "fix the bug").await;
+    let mut sessions = Vec::new();
+    for (agent, command, _) in &cases {
+        sessions.push(create(&host, agent, "fix the bug").await);
         launches(&host, command, 1).await;
-        stop(&host, &session).await;
+    }
+    // As a session launched before Dailies recorded conversation ids is stored.
+    rusqlite::Connection::open(host.home().join("dailies.db"))
+        .unwrap()
+        .execute("UPDATE sessions SET agent_conversation = NULL", [])
+        .unwrap();
+    let host = restart(host).await;
 
-        host.core().start_agent(&session).await.unwrap();
-
-        assert_eq!(
-            launches(&host, command, 2).await,
-            [first, resumed],
-            "{agent}"
-        );
+    for ((agent, command, latest), session) in cases.iter().zip(&sessions) {
+        host.core().start_agent(session).await.unwrap();
+        assert_eq!(launches(&host, command, 2).await[1], *latest, "{agent}");
     }
     host.host.shutdown().await;
 }
@@ -466,7 +544,7 @@ async fn gemini_cli_and_opencode_resume_the_latest_conversation_in_the_checkout(
 async fn an_agent_that_exited_on_its_own_resumes_when_it_starts_again() {
     let host = host().await;
     let session = create(&host, "opencode", "fix the bug").await;
-    launches(&host, "opencode", 1).await;
+    let started = launches(&host, "opencode", 1).await;
     let terminal = host
         .core()
         .attach_terminal(&session, TerminalKind::Agent)
@@ -477,7 +555,7 @@ async fn an_agent_that_exited_on_its_own_resumes_when_it_starts_again() {
 
     host.core().start_agent(&session).await.unwrap();
 
-    assert_eq!(launches(&host, "opencode", 2).await[1], ["--continue"]);
+    assert_eq!(launches(&host, "opencode", 2).await[1], started[0][..2]);
     host.host.shutdown().await;
 }
 
@@ -526,16 +604,51 @@ async fn start_new_conversation_starts_a_fresh_one_that_the_next_resume_resumes(
 #[tokio::test]
 async fn start_new_conversation_without_resuming_for_an_agent_that_resumes_the_latest() {
     let host = host().await;
-    let session = create(&host, "opencode", "fix the bug").await;
-    launches(&host, "opencode", 1).await;
+    let fake = host.dir.path().join("bin/fake-agent");
+    host.core()
+        .add_agent(NewAgent {
+            name: "Latest".to_owned(),
+            command: fake.display().to_string(),
+            arguments: Vec::new(),
+            prompt: PromptArgumentView::Positional,
+            resume: ResumeArgumentView::Latest {
+                arguments: vec!["--continue".to_owned()],
+            },
+        })
+        .await
+        .unwrap();
+    let session = create(&host, "latest", "fix the bug").await;
+    launches(&host, "fake-agent", 1).await;
+    stop(&host, &session).await;
+    host.core().start_agent(&session).await.unwrap();
+    launches(&host, "fake-agent", 2).await;
     stop(&host, &session).await;
 
     host.core().start_new_conversation(&session).await.unwrap();
 
-    assert_eq!(
-        launches(&host, "opencode", 2).await[1],
-        Vec::<String>::new()
-    );
+    let all = launches(&host, "fake-agent", 3).await;
+    assert_eq!(all[1], ["--continue"]);
+    assert_eq!(all[2], Vec::<String>::new());
+    host.host.shutdown().await;
+}
+
+#[tokio::test]
+async fn start_new_conversation_for_opencode_gives_the_new_one_its_own_id() {
+    let host = host().await;
+    let session = create(&host, "opencode", "fix the bug").await;
+    let first = launches(&host, "opencode", 1).await[0][1].clone();
+    stop(&host, &session).await;
+
+    host.core().start_new_conversation(&session).await.unwrap();
+    let fresh = launches(&host, "opencode", 2).await[1].clone();
+    stop(&host, &session).await;
+    host.core().start_agent(&session).await.unwrap();
+
+    assert_eq!(fresh.len(), 2, "the first prompt was sent again: {fresh:?}");
+    assert_eq!(fresh[0], "--session");
+    assert!(fresh[1].starts_with("ses_"), "{fresh:?}");
+    assert_ne!(fresh[1], first);
+    assert_eq!(launches(&host, "opencode", 3).await[2], fresh);
     host.host.shutdown().await;
 }
 

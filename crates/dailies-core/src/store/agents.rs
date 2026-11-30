@@ -201,6 +201,7 @@ impl AgentColumns {
             resume,
             origin: AgentOrigin::Custom,
             hooks: None,
+            conversation_id_prefix: None,
             state_source: StateSource::Guess,
         })
     }
