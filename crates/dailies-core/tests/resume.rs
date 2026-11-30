@@ -434,19 +434,19 @@ struct ById {
     agent: &'static str,
     command: &'static str,
     /// The arguments that send the first prompt `fix the bug`.
-    first: [&'static str; 2],
+    first_prompt: [&'static str; 2],
     start_flag: &'static str,
     resume_flag: &'static str,
     /// What goes before the id.
     prefix: &'static str,
 }
 
-/// The built-in `gemini-cli` and `opencode`, whose ids need `ses_` before them.
+/// The built-in `gemini-cli` and `opencode`.
 const BY_ID: [ById; 2] = [
     ById {
         agent: "gemini-cli",
         command: "gemini",
-        first: ["-i", "fix the bug"],
+        first_prompt: ["-i", "fix the bug"],
         start_flag: "--session-id",
         resume_flag: "--resume",
         prefix: "",
@@ -454,7 +454,7 @@ const BY_ID: [ById; 2] = [
     ById {
         agent: "opencode",
         command: "opencode",
-        first: ["--prompt", "fix the bug"],
+        first_prompt: ["--prompt", "fix the bug"],
         start_flag: "--session",
         resume_flag: "--session",
         prefix: "ses_",
@@ -462,15 +462,20 @@ const BY_ID: [ById; 2] = [
 ];
 
 /// The conversation id a launch gave the agent after `start_flag`, with `prefix` before
-/// it, sent with `first` as its first prompt. Returns the id as the agent got it.
-fn started_with(launch: &[String], start_flag: &str, prefix: &str, first: [&str; 2]) -> String {
+/// it, sent with the `first_prompt` arguments. Returns the id as the agent got it.
+fn started_with(
+    launch: &[String],
+    start_flag: &str,
+    prefix: &str,
+    first_prompt: [&str; 2],
+) -> String {
     assert_eq!(launch.len(), 4, "{launch:?}");
     assert_eq!(launch[0], start_flag, "{launch:?}");
     let id = launch[1].strip_prefix(prefix).unwrap();
     assert!(is_uuid(id), "{launch:?}");
     assert_eq!(
         launch[2..],
-        first,
+        first_prompt,
         "the first prompt is sent once: {launch:?}"
     );
     launch[1].clone()
@@ -481,7 +486,7 @@ async fn gemini_cli_and_opencode_single_sessions_in_one_checkout_each_resume_the
     for ById {
         agent,
         command,
-        first,
+        first_prompt,
         start_flag,
         resume_flag,
         prefix,
@@ -492,8 +497,8 @@ async fn gemini_cli_and_opencode_single_sessions_in_one_checkout_each_resume_the
         launches(&host, command, 1).await;
         let two = create(&host, agent, "fix the bug").await;
         let started = launches(&host, command, 2).await;
-        let first_id = started_with(&started[0], start_flag, prefix, first);
-        let second_id = started_with(&started[1], start_flag, prefix, first);
+        let first_id = started_with(&started[0], start_flag, prefix, first_prompt);
+        let second_id = started_with(&started[1], start_flag, prefix, first_prompt);
         assert_ne!(first_id, second_id, "{agent}");
         stop(&host, &one).await;
         stop(&host, &two).await;
