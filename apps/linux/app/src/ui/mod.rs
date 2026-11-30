@@ -5,6 +5,7 @@ pub mod add_project;
 pub mod changes;
 pub mod environment;
 pub mod home;
+pub mod keep;
 pub mod new_session;
 pub mod session;
 pub mod shared;

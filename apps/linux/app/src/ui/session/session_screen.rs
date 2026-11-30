@@ -1,9 +1,10 @@
 //! A session's screen: the model's [`SessionHeader`] of the selected session, shown again
-//! each time it changes, over its Agent, Changes and Environment tabs. Its outcome buttons activate the window's
-//! actions, which the window enables as the header allows.
+//! each time it changes, and its [`PullRequestBar`] in a `pull-request` project, over its
+//! Agent, Changes and Environment tabs. Its outcome buttons activate the window's actions,
+//! which the window enables as the header allows.
 
 use adw::subclass::prelude::*;
-use dailies_linux_model::{HostModel, SessionHeader, SessionOutcome};
+use dailies_linux_model::{HostModel, PullRequestBar, SessionHeader, SessionOutcome};
 use gtk::prelude::*;
 use gtk::{accessible, gdk, glib};
 
@@ -12,7 +13,13 @@ use crate::ui::shared::{state, text};
 /// Each outcome's shortcut, the window's action it activates, its key and how a screen
 /// reader and its tooltip name the shortcut: Ctrl+Alt and a letter, as ⌥⌘ and a letter on
 /// macOS.
-pub const OUTCOME_SHORTCUTS: [(SessionOutcome, &str, gdk::Key, &str); 3] = [
+pub const OUTCOME_SHORTCUTS: [(SessionOutcome, &str, gdk::Key, &str); 4] = [
+    (
+        SessionOutcome::Keep,
+        "win.keep-session",
+        gdk::Key::k,
+        "Control+Alt+K",
+    ),
     (
         SessionOutcome::Stop,
         "win.stop-session",
@@ -66,6 +73,8 @@ mod imp {
         #[template_child]
         pub(super) detail: TemplateChild<gtk::Label>,
         #[template_child]
+        pub(super) keep_button: TemplateChild<gtk::Button>,
+        #[template_child]
         pub(super) stop_button: TemplateChild<gtk::Button>,
         #[template_child]
         pub(super) start_button: TemplateChild<gtk::Button>,
@@ -81,6 +90,20 @@ mod imp {
         pub(super) problem: TemplateChild<gtk::Label>,
         #[template_child]
         pub(super) outcome_problem: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub(super) pull_request: TemplateChild<gtk::Box>,
+        #[template_child]
+        pub(super) pull_request_chip: TemplateChild<gtk::Button>,
+        #[template_child]
+        pub(super) pull_request_dot: TemplateChild<gtk::Box>,
+        #[template_child]
+        pub(super) pull_request_label: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub(super) refresh_pull_request: TemplateChild<gtk::Button>,
+        #[template_child]
+        pub(super) pull_request_reading: TemplateChild<gtk::Spinner>,
+        #[template_child]
+        pub(super) pull_request_problem: TemplateChild<gtk::Label>,
         #[template_child]
         pub(super) tab_switcher: TemplateChild<adw::ViewSwitcher>,
         #[template_child]
@@ -111,10 +134,24 @@ mod imp {
             ChangesTab::ensure_type();
             EnvironmentTab::ensure_type();
             klass.bind_template();
+            klass.bind_template_callbacks();
         }
 
         fn instance_init(obj: &glib::subclass::InitializingObject<Self>) {
             obj.init_template();
+        }
+    }
+
+    #[gtk::template_callbacks]
+    impl SessionScreen {
+        #[template_callback]
+        fn open_pull_request(&self) {
+            self.obj().open_pull_request();
+        }
+
+        #[template_callback]
+        fn refresh_pull_request(&self) {
+            self.obj().refresh_pull_request();
         }
     }
 
@@ -173,12 +210,19 @@ impl SessionScreen {
             self,
             move |model| screen.show_changes_title(model)
         ));
+        let pull_request = model.connect_pull_request_notify(glib::clone!(
+            #[weak(rename_to = screen)]
+            self,
+            move |model| screen.show_pull_request(model.pull_request().as_ref())
+        ));
         imp.handlers.borrow_mut().extend([
             (model.clone().upcast(), changed),
             (model.clone().upcast(), counted),
+            (model.clone().upcast(), pull_request),
         ]);
         self.show(model.session_header().as_ref());
         self.show_changes_title(model);
+        self.show_pull_request(model.pull_request().as_ref());
     }
 
     /// Shows `header`; nothing to show on Home.
@@ -206,6 +250,7 @@ impl SessionScreen {
             self.announce(problem, gtk::AccessibleAnnouncementPriority::High);
         }
         for (button, outcome) in [
+            (&imp.keep_button, SessionOutcome::Keep),
             (&imp.stop_button, SessionOutcome::Stop),
             (&imp.start_button, SessionOutcome::Start),
             (&imp.end_button, SessionOutcome::End),
@@ -219,6 +264,55 @@ impl SessionScreen {
         {
             imp.tabs.set_visible_child_name("agent");
         }
+    }
+
+    /// Shows the session's pull request in a `pull-request` project; nothing in a merge
+    /// project, or until it was read.
+    fn show_pull_request(&self, bar: Option<&PullRequestBar>) {
+        let imp = self.imp();
+        imp.pull_request.set_visible(bar.is_some());
+        let Some(bar) = bar else { return };
+        let chip = bar.chip.as_ref();
+        imp.pull_request_chip.set_visible(chip.is_some());
+        if let Some(chip) = chip {
+            imp.pull_request_label.set_label(&chip.label);
+            imp.pull_request_dot
+                .set_css_classes(&["state-dot", state::colour_class(chip.colour)]);
+            imp.pull_request_chip.set_tooltip_text(Some(&chip.tooltip));
+            imp.pull_request_chip.update_property(&[
+                accessible::Property::Label(&chip.accessible_label),
+                accessible::Property::Description(&chip.tooltip),
+            ]);
+        }
+        imp.refresh_pull_request.set_visible(!bar.is_reading);
+        imp.pull_request_reading.set_visible(bar.is_reading);
+        imp.pull_request_reading.set_spinning(bar.is_reading);
+        text::show(&imp.pull_request_problem, bar.problem.as_deref());
+    }
+
+    /// Reads the session's pull request from its code host again, as Refresh does.
+    fn refresh_pull_request(&self) {
+        let Some(model) = self.imp().model.get().cloned() else {
+            return;
+        };
+        glib::spawn_future_local(async move { model.read_pull_request().await });
+    }
+
+    /// Opens the session's pull request on its code host, in the default browser.
+    fn open_pull_request(&self) {
+        let Some(model) = self.imp().model.get() else {
+            return;
+        };
+        let Some(chip) = model.pull_request().and_then(|bar| bar.chip) else {
+            return;
+        };
+        let window = self.root().and_downcast::<gtk::Window>();
+        let launcher = gtk::UriLauncher::new(&chip.url);
+        glib::spawn_future_local(async move {
+            if let Err(error) = launcher.launch_future(window.as_ref()).await {
+                tracing::warn!(%error, url = %chip.url, "could not open the pull request");
+            }
+        });
     }
 
     /// Titles the Changes tab with its count of files, once the model has read them.

@@ -1,9 +1,9 @@
 using Gtk 4.0;
 using Adw 1;
 
-// A session's screen: its name, its row state and agent, Stop, Start or End, as the
-// session offers them, and its tabs; its setup progress while setup runs, why it is
-// failing; then the tab chosen, Agent, Changes or Environment (Alt+1, Alt+2, Alt+3), which
+// A session's screen: its name, its row state and agent, Keep, Stop, Start or End, as the
+// session offers them, its pull request in a pull-request project, and its tabs; its setup
+// progress while setup runs, why it is failing; then the tab chosen, Agent, Changes or Environment (Alt+1, Alt+2, Alt+3), which
 // takes the height left. A short window scrolls rather than squeezing a terminal below its minimum.
 template $DailiesSessionScreen: Adw.Bin {
   child: Gtk.ScrolledWindow {
@@ -77,6 +77,15 @@ template $DailiesSessionScreen: Adw.Bin {
             label: "Session actions";
           }
 
+          Gtk.Button keep_button {
+            action-name: "win.keep-session";
+            visible: false;
+
+            styles [
+              "pill",
+            ]
+          }
+
           Gtk.Button stop_button {
             action-name: "win.stop-session";
             visible: false;
@@ -105,6 +114,84 @@ template $DailiesSessionScreen: Adw.Bin {
               "destructive-action",
             ]
           }
+        }
+      }
+
+      // In a pull-request project: the session's pull request, which opens on the code
+      // host, and Refresh, which reads it again. Dailies never polls the code host.
+      Gtk.Box pull_request {
+        orientation: vertical;
+        spacing: 6;
+        visible: false;
+
+        Gtk.Box {
+          spacing: 10;
+
+          Gtk.Button pull_request_chip {
+            visible: false;
+            clicked => $open_pull_request() swapped;
+
+            styles [
+              "pill",
+              "pull-request-chip",
+            ]
+
+            child: Gtk.Box {
+              spacing: 6;
+
+              Gtk.Box pull_request_dot {
+                valign: center;
+                accessible-role: presentation;
+
+                styles [
+                  "state-dot",
+                ]
+              }
+
+              Gtk.Label pull_request_label {
+                styles [
+                  "numeric",
+                ]
+              }
+            };
+          }
+
+          Gtk.Button refresh_pull_request {
+            icon-name: "view-refresh-symbolic";
+            tooltip-text: "Ask the code host for the pull request again";
+            valign: center;
+            clicked => $refresh_pull_request() swapped;
+
+            accessibility {
+              label: "Refresh the pull request";
+            }
+
+            styles [
+              "flat",
+              "circular",
+            ]
+          }
+
+          Gtk.Spinner pull_request_reading {
+            visible: false;
+            valign: center;
+
+            accessibility {
+              label: "Reading the pull request";
+            }
+          }
+        }
+
+        Gtk.Label pull_request_problem {
+          visible: false;
+          xalign: 0;
+          wrap: true;
+          selectable: true;
+
+          styles [
+            "caption",
+            "dim-label",
+          ]
         }
       }
 

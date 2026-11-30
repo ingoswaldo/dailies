@@ -291,3 +291,42 @@ diff-text .diff-lines text selection {
   border-radius: 8px;
   border: 1px solid @dailies_signal_danger;
 }
+
+/* Keep's boxes: what keeping did, a conflict or a refusal, and what to confirm or know. */
+.keep-box {
+  border-radius: 12px;
+  padding: 12px 16px;
+}
+
+.keep-box.success {
+  background-color: @dailies_box_success_background;
+  border: 1px solid @dailies_box_success_border;
+  color: @dailies_box_success_text;
+}
+
+.keep-box.error {
+  background-color: @dailies_box_error_background;
+  border: 1px solid @dailies_box_error_border;
+  color: @dailies_box_error_text;
+}
+
+.keep-box.warning {
+  background-color: @dailies_box_warning_background;
+  border: 1px solid @dailies_box_warning_border;
+  color: @dailies_box_warning_text;
+}
+
+/* A precondition's mark in Keep: passed or failed. */
+.keep-success-text,
+.keep-mark.success {
+  color: @dailies_signal_success;
+}
+
+.keep-mark.error {
+  color: @dailies_signal_danger;
+}
+
+/* A command the main checkout may need, in Keep's summary. */
+.monospace-title .title {
+  font-family: monospace;
+}
