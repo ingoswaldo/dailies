@@ -205,26 +205,21 @@ async fn the_built_ins_resume_their_conversation() {
 
     let agents = host.core().agents().await.unwrap();
 
-    let latest = |arguments: &[&str]| ResumeArgumentView::Latest {
-        arguments: arguments
-            .iter()
-            .map(|&argument| argument.to_owned())
-            .collect(),
+    let exact = |start_flag: &str, resume_flag: &str| ResumeArgumentView::Exact {
+        start_flag: start_flag.to_owned(),
+        resume_flag: resume_flag.to_owned(),
     };
     let resumes: Vec<&ResumeArgumentView> = agents.iter().map(|agent| &agent.resume).collect();
     assert_eq!(
         resumes,
         [
-            &ResumeArgumentView::Exact {
-                start_flag: "--session-id".to_owned(),
-                resume_flag: "--resume".to_owned(),
-            },
+            &exact("--session-id", "--resume"),
             &ResumeArgumentView::Reported {
                 resume_flag: "resume".to_owned(),
                 without_id: vec!["resume".to_owned()],
             },
-            &latest(&["--resume", "latest"]),
-            &latest(&["--continue"]),
+            &exact("--session-id", "--resume"),
+            &exact("--session", "--session"),
         ]
     );
 }

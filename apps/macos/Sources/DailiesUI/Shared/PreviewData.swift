@@ -386,10 +386,10 @@ enum PreviewData {
             found: "/opt/homebrew/bin/codex"),
         AgentView(
             key: "gemini-cli", name: "Gemini CLI", command: "gemini", arguments: [], prompt: .flag(flag: "-i"),
-            resume: .latest(arguments: ["--resume", "latest"]), builtIn: true, found: nil),
+            resume: .exact(startFlag: "--session-id", resumeFlag: "--resume"), builtIn: true, found: nil),
         AgentView(
             key: "opencode", name: "OpenCode", command: "opencode", arguments: [], prompt: .flag(flag: "--prompt"),
-            resume: .latest(arguments: ["--continue"]), builtIn: true, found: nil),
+            resume: .exact(startFlag: "--session", resumeFlag: "--session"), builtIn: true, found: nil),
         aider,
     ]
 
