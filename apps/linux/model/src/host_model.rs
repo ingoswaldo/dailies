@@ -7,7 +7,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use dailies_core::view_models::{
-    EventView, OverviewView, SessionModeView, SessionRowView, SessionStatus, SessionView,
+    EventView, LandingModeView, OverviewView, SessionModeView, SessionRowView, SessionStatus,
+    SessionView,
 };
 use gio::prelude::*;
 use glib::subclass::prelude::*;
@@ -24,8 +25,10 @@ use crate::environment_tab::{
     EnvironmentMemory, EnvironmentTab, ProcessAction, changed_environment,
 };
 use crate::home::Home;
+use crate::keep::Keep;
 use crate::logs::{LogStream, LogsId};
 use crate::new_session::{Creation, NewSession, SessionCreated};
+use crate::pull_request::{PullRequestBar, PullRequestMemory};
 use crate::quit::QuitConfirmation;
 use crate::session::{OutcomeConfirmation, SessionHeader, SessionOutcome};
 use crate::sidebar;
@@ -74,6 +77,8 @@ pub enum Dialog {
     AddProject,
     /// New session, whose state is the model's `new-session`.
     NewSession,
+    /// Keep, whose state is the model's `keep`.
+    Keep,
 }
 
 /// What a quit did.
@@ -179,7 +184,9 @@ mod imp {
     use crate::core::CoreApi;
     use crate::environment_tab::{EnvironmentMemory, EnvironmentTab};
     use crate::home::Home;
+    use crate::keep::Keep;
     use crate::new_session::NewSession;
+    use crate::pull_request::{PullRequestBar, PullRequestMemory};
     use crate::session::{SessionHeader, SessionOutcome};
     use crate::sidebar::{Row, SidebarItem};
 
@@ -211,6 +218,14 @@ mod imp {
         /// changes.
         #[property(get, nullable)]
         pub(super) session_header: RefCell<Option<SessionHeader>>,
+        /// The selected worktree session's pull request, in a `pull-request` project; `None`
+        /// on Home, in a merge project, and until it was read. Notified only when it
+        /// changes.
+        #[property(get, nullable)]
+        pub(super) pull_request: RefCell<Option<PullRequestBar>>,
+        /// What the model keeps of each worktree session's pull request, by
+        /// `<project>/<slug>`.
+        pub(super) pull_requests: RefCell<HashMap<String, PullRequestMemory>>,
         /// The selected session's Agent tab; `None` on Home. Notified only when it
         /// changes.
         #[property(get, nullable)]
@@ -260,6 +275,9 @@ mod imp {
         /// New session, while it is open.
         #[property(get, nullable)]
         pub(super) new_session: RefCell<Option<NewSession>>,
+        /// Keep, while it is open.
+        #[property(get, nullable)]
+        pub(super) keep: RefCell<Option<Keep>>,
         #[property(get, builder(QuitState::default()))]
         pub(super) quit_state: Cell<QuitState>,
         pub(super) quit_while_starting: Cell<Option<QuitWhileStarting>>,
@@ -299,6 +317,8 @@ mod imp {
                 snapshot: RefCell::default(),
                 home: RefCell::default(),
                 session_header: RefCell::default(),
+                pull_request: RefCell::default(),
+                pull_requests: RefCell::default(),
                 agent_tab: RefCell::default(),
                 environment_tab: RefCell::default(),
                 environments: RefCell::default(),
@@ -317,6 +337,7 @@ mod imp {
                 dialog: Cell::default(),
                 add_project: RefCell::default(),
                 new_session: RefCell::default(),
+                keep: RefCell::default(),
                 quit_state: Cell::default(),
                 quit_while_starting: Cell::default(),
                 core: RefCell::default(),
@@ -341,11 +362,14 @@ mod imp {
             // However it is selected, the header and the tabs follow.
             self.obj().connect_selected_session_notify(|model| {
                 model.update_header();
+                model.update_pull_request();
                 model.update_agent_tab();
                 model.update_environment_tab();
                 model.update_changes_tab();
                 let reading = model.clone();
                 glib::spawn_future_local(async move { reading.read_environment().await });
+                let reading = model.clone();
+                glib::spawn_future_local(async move { reading.read_pull_request().await });
                 let reading = model.clone();
                 glib::spawn_future_local(async move { reading.read_changes().await });
             });
@@ -484,6 +508,7 @@ impl HostModel {
             | EventView::SessionEnded { session } => {
                 self.imp().setup_steps.borrow_mut().remove(session);
                 self.imp().changes.borrow_mut().remove(session);
+                self.imp().pull_requests.borrow_mut().remove(session);
             }
             EventView::SessionStatusChanged { session, status }
                 if *status != SessionStatus::Creating =>
@@ -671,6 +696,47 @@ impl HostModel {
         }
     }
 
+    /// Opens Keep on the selected session, as its header's Keep… does, and reads its Keep
+    /// check through the core. Nothing changes until the user keeps it. Only while the
+    /// header offers Keep now and no other dialog is open.
+    pub async fn open_keep(&self) {
+        let core = self.imp().core.borrow().clone();
+        let Some(core) = core else { return };
+        let Some(header) = self.session_header() else {
+            return;
+        };
+        if !header.can_choose(SessionOutcome::Keep) || self.dialog() != Dialog::None {
+            return;
+        }
+        let dialog = Keep::new(core, &header.session);
+        self.imp().keep.replace(Some(dialog.clone()));
+        self.notify_keep();
+        self.set_dialog(Dialog::Keep);
+        dialog.read_check().await;
+    }
+
+    /// Keeps the session Keep is open on with what the user picked, skipping the
+    /// `before_delete` hooks when `skipping_hooks`, as its Keep, Clean up and Clean up
+    /// without the hooks do; then reads the core again. Kept, the dialog shows what keeping
+    /// did, the session leaves the sidebar, and the selection moves to Home; otherwise the
+    /// dialog shows why. What to tell the user once it is kept.
+    pub async fn confirm_keep(&self, skipping_hooks: bool) -> Option<String> {
+        let dialog = self.keep()?;
+        let is_kept = dialog.keep(skipping_hooks).await;
+        self.refresh().await;
+        is_kept
+            .then(|| dialog.kept().map(|kept| kept.title))
+            .flatten()
+    }
+
+    /// Ends the active single session `reference` names from Keep, as the precondition
+    /// it fails offers, then reads the core again.
+    pub async fn end_for_keep(&self, reference: &str) {
+        let Some(dialog) = self.keep() else { return };
+        dialog.end_single_session(reference).await;
+        self.refresh().await;
+    }
+
     /// Chooses `outcome` for the selected session, as its header's button does: asks with
     /// `ask` first when the outcome asks (Stop, End), then has the core do it and reads the
     /// core again. What to tell the user once it is done; `None` when the session doesn't
@@ -743,6 +809,77 @@ impl HostModel {
         if *imp.session_header.borrow() != header {
             imp.session_header.replace(header);
             self.notify_session_header();
+        }
+    }
+
+    /// Reads the pull request of the selected worktree session from its code host, through
+    /// the core, as selecting it and Refresh do; then the sessions again, as the core
+    /// records it on the session. Does nothing while it is being read; a failed read shows
+    /// why until the next one goes through.
+    pub async fn read_pull_request(&self) {
+        let core = self.imp().core.borrow().clone();
+        let Some(core) = core else { return };
+        let Some(reference) = self.selected_worktree_session() else {
+            return;
+        };
+        if self.remember_pull_request(&reference, |memory| {
+            std::mem::replace(&mut memory.is_reading, true)
+        }) {
+            return;
+        }
+        self.update_pull_request();
+        let read = core.pull_request(&reference).await;
+        if let Err(error) = &read {
+            info!(%error, session = %reference, "could not read the pull request");
+        }
+        // Only a pull-request project's read records the pull request on the session.
+        let is_landing = read
+            .as_ref()
+            .is_ok_and(|status| status.landing == LandingModeView::PullRequest);
+        // The session may have left Dailies meanwhile: nothing to remember of it then.
+        if let Some(memory) = self.imp().pull_requests.borrow_mut().get_mut(&reference) {
+            memory.is_reading = false;
+            match read {
+                Ok(status) => {
+                    memory.status = Some(status);
+                    memory.problem = None;
+                }
+                Err(error) => memory.problem = Some(error.to_string()),
+            }
+        }
+        self.update_pull_request();
+        if is_landing {
+            self.refresh().await;
+        }
+    }
+
+    /// Changes what the model keeps of the pull request of the session `reference` names.
+    fn remember_pull_request<T>(
+        &self,
+        reference: &str,
+        change: impl FnOnce(&mut PullRequestMemory) -> T,
+    ) -> T {
+        change(
+            self.imp()
+                .pull_requests
+                .borrow_mut()
+                .entry(reference.to_owned())
+                .or_default(),
+        )
+    }
+
+    /// Shows the selected session's pull request as the model last read it; notifies only
+    /// when it changed.
+    fn update_pull_request(&self) {
+        let imp = self.imp();
+        let bar = self.selected_session().and_then(|reference| {
+            let snapshot = imp.snapshot.borrow();
+            let session = snapshot.as_ref()?.session(&reference)?;
+            PullRequestBar::of(session, imp.pull_requests.borrow().get(&reference)?)
+        });
+        if *imp.pull_request.borrow() != bar {
+            imp.pull_request.replace(bar);
+            self.notify_pull_request();
         }
     }
 
@@ -1347,13 +1484,36 @@ impl HostModel {
                 (None, Some(error.to_string()))
             }
         };
+        let is_pushed = match sending {
+            Sending::Commit(_) => false,
+            Sending::CommitAndPush(_) => done.is_some() && failure.is_none(),
+            Sending::Push => done.is_some(),
+        };
         self.remember_changes(&reference, |memory| {
             memory.is_sending = false;
             memory.send_failure = failure;
         });
         self.update_changes_tab();
         self.read_changes().await;
+        if is_pushed {
+            self.read_pull_request_after_push(&reference).await;
+        }
         done
+    }
+
+    /// Reads the pull request of the session `reference` names again after Dailies pushed
+    /// its branch (RV-5), in a `pull-request` project, as its last read said.
+    async fn read_pull_request_after_push(&self, reference: &str) {
+        let is_landing = self
+            .imp()
+            .pull_requests
+            .borrow()
+            .get(reference)
+            .and_then(|memory| memory.status.as_ref())
+            .is_some_and(|status| status.landing == LandingModeView::PullRequest);
+        if is_landing && self.selected_session().as_deref() == Some(reference) {
+            self.read_pull_request().await;
+        }
     }
 
     /// The selected session's Changes tab's row of the file at `path`, and the session,
@@ -1410,6 +1570,9 @@ impl HostModel {
         }
         if self.imp().new_session.take().is_some() {
             self.notify_new_session();
+        }
+        if self.imp().keep.take().is_some() {
+            self.notify_keep();
         }
         self.set_dialog(Dialog::None);
     }
@@ -1556,6 +1719,7 @@ impl HostModel {
         }
         self.notify_snapshot();
         self.update_header();
+        self.update_pull_request();
         self.update_agent_tab();
         self.update_changes_tab();
         if imp.home.borrow().as_ref() != Some(&home) {

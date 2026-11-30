@@ -92,17 +92,18 @@ fn sessions(model: &HostModel) -> Vec<String> {
 }
 
 #[glib::async_test]
-async fn a_running_worktree_sessions_header_offers_stop() {
+async fn a_running_worktree_sessions_header_offers_keep_and_stop() {
     let (_core, model) = running("shop/feat-cart").await;
 
     let header = header(&model);
     assert_eq!(header.name, "feat-cart");
     assert_eq!(header.state, "Running");
     assert_eq!(header.setup, None);
-    // Keep and Cut come with their dialogs.
+    // Cut comes with its dialog.
     assert_eq!(
         outcomes(&model),
         [
+            "Keep\u{2026}: Merge the branch into its base branch, then clean up",
             "Stop\u{2026}: Stop the agent and the environment, keeping the worktree, branch and \
           session database"
         ]
@@ -153,7 +154,10 @@ async fn stop_asks_with_what_stops_then_the_session_offers_start() {
     assert_eq!(header(&model).state, "Stopped");
     assert_eq!(
         outcomes(&model),
-        ["Start: Start the environment again; the agent starts from its Agent tab"]
+        [
+            "Keep\u{2026}: Merge the branch into its base branch, then clean up",
+            "Start: Start the environment again; the agent starts from its Agent tab",
+        ]
     );
     assert!(sessions(&model).contains(&"shop/feat-cart: Stopped".to_owned()));
 }
@@ -183,8 +187,8 @@ async fn start_starts_a_stopped_session_without_asking() {
     assert!(asked.borrow().is_empty());
     assert_eq!(*core.calls.borrow(), ["start shop/feat-cart"]);
     assert_eq!(header(&model).state, "Running");
-    assert_eq!(outcomes(&model).len(), 1);
-    assert!(outcomes(&model)[0].starts_with("Stop\u{2026}"));
+    assert_eq!(outcomes(&model).len(), 2);
+    assert!(outcomes(&model)[1].starts_with("Stop\u{2026}"));
 }
 
 #[glib::async_test]
@@ -262,8 +266,11 @@ async fn a_session_being_set_up_shows_the_setup_step_the_core_reports() {
              Claude Code starts once it's ready."
         )
     );
-    // Keep and Cut wait for the setup, and come with their dialogs.
-    assert_eq!(outcomes(&model), Vec::<String>::new());
+    // Keep waits for the setup; Cut comes with its dialog.
+    assert_eq!(
+        outcomes(&model),
+        ["Keep\u{2026} (disabled): Still being set up"]
+    );
 
     core.send(EventView::SetupStepStarted {
         session: "shop/feat-search".to_owned(),
@@ -289,5 +296,5 @@ async fn a_session_being_set_up_shows_the_setup_step_the_core_reports() {
     let header = header(&model);
     assert_eq!(header.setup, None);
     assert_eq!(header.state, "Running");
-    assert!(outcomes(&model)[0].starts_with("Stop\u{2026}"));
+    assert!(outcomes(&model)[1].starts_with("Stop\u{2026}"));
 }
