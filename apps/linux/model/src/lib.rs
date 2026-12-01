@@ -1,6 +1,6 @@
 //! The Linux app's state, without GTK (ADR-0017): the snapshot the core reported, the
 //! selection, the sidebar's rows, Home, the selected session's header, pull request, Agent tab, Changes
-//! tab and Environment tab, the open dialog (Add project, New session, Keep, Cut) and the quit
+//! tab and Environment tab, the open dialog (Add project, New session, Keep, Cut, Settings) and the quit
 //! confirmation, as `GObject`s widgets bind to. It reaches the core only through [`CoreApi`], so its
 //! tests use a fake core and no display.
 
@@ -18,6 +18,7 @@ mod new_session;
 mod pull_request;
 mod quit;
 mod session;
+mod settings;
 mod sidebar;
 mod state;
 mod terminal;
@@ -50,6 +51,9 @@ pub use crate::new_session::{
 pub use crate::pull_request::{PullRequestBar, PullRequestChip};
 pub use crate::quit::QuitConfirmation;
 pub use crate::session::{OfferedOutcome, OutcomeConfirmation, SessionHeader, SessionOutcome};
+pub use crate::settings::{
+    Domains, KnownAppOption, KnownAppPicker, KnownApps, Setting, Settings, Trusted,
+};
 pub use crate::sidebar::{SidebarItem, SidebarItemKind};
 pub use crate::state::StateColour;
 pub use crate::terminal::{TerminalId, TerminalInput, TerminalKind, TerminalStream};

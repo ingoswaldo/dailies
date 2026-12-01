@@ -1,7 +1,7 @@
 //! A session's screen: the model's [`SessionHeader`] of the selected session, shown again
 //! each time it changes, and its [`PullRequestBar`] in a `pull-request` project, over its
-//! Agent, Changes and Environment tabs. Its outcome buttons activate the window's actions,
-//! which the window enables as the header allows.
+//! Agent, Changes and Environment tabs. Its session URL, Open in editor and outcome buttons
+//! activate the window's actions, which the window enables as the header allows.
 
 use adw::subclass::prelude::*;
 use dailies_linux_model::{HostModel, PullRequestBar, SessionHeader, SessionOutcome};
@@ -79,6 +79,14 @@ mod imp {
         pub(super) state: TemplateChild<gtk::Label>,
         #[template_child]
         pub(super) detail: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub(super) url_button: TemplateChild<gtk::Button>,
+        #[template_child]
+        pub(super) url_label: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub(super) editor_button: TemplateChild<gtk::Button>,
+        #[template_child]
+        pub(super) open_problem: TemplateChild<gtk::Label>,
         #[template_child]
         pub(super) keep_button: TemplateChild<gtk::Button>,
         #[template_child]
@@ -250,6 +258,7 @@ impl SessionScreen {
         imp.setup_spinner.set_spinning(setup.is_some());
         imp.setup_text.set_label(setup.unwrap_or_default());
         text::show(&imp.problem, header.problem.as_deref());
+        self.show_open(header);
         let was = imp.outcome_problem.label();
         text::show(&imp.outcome_problem, header.outcome_problem.as_deref());
         // Nothing has the focus on it: a screen reader says it now.
@@ -273,6 +282,31 @@ impl SessionScreen {
             && imp.tabs.visible_child_name().as_deref() == Some("environment")
         {
             imp.tabs.set_visible_child_name("agent");
+        }
+    }
+
+    /// Shows the session URL and Open in editor, and why the core refused to open it.
+    fn show_open(&self, header: &SessionHeader) {
+        let imp = self.imp();
+        imp.url_button.set_visible(header.url.is_some());
+        if let Some(url) = &header.url {
+            imp.url_label.set_label(url);
+            imp.url_button
+                .update_property(&[accessible::Property::Label(&format!(
+                    "Open the session URL {url} in your browser"
+                ))]);
+        }
+        imp.editor_button
+            .set_tooltip_text(Some(&header.editor_tooltip));
+        imp.editor_button
+            .update_property(&[accessible::Property::Description(&header.editor_tooltip)]);
+        let was = imp.open_problem.label();
+        text::show(&imp.open_problem, header.open_problem.as_deref());
+        // The button keeps the focus: a screen reader says it now.
+        if let Some(problem) = &header.open_problem
+            && was != *problem
+        {
+            self.announce(problem, gtk::AccessibleAnnouncementPriority::High);
         }
     }
 

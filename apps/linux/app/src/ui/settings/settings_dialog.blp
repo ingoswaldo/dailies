@@ -1,0 +1,162 @@
+using Gtk 4.0;
+using Adw 1;
+
+// Settings (Ctrl+,): the browser session URLs open in and the editor files open in, from those
+// the core detected; session URLs, and why clean URLs aren't available; and Trust, which trusts
+// the certificate authority as `dailies trust` does and shows what the core did.
+template $DailiesSettingsDialog: Adw.PreferencesDialog {
+  title: "Settings";
+  search-enabled: false;
+  content-width: 640;
+
+  Adw.PreferencesPage {
+    title: "Settings";
+    icon-name: "preferences-system-symbolic";
+
+    // Why the core couldn't read the settings.
+    Adw.PreferencesGroup problem_group {
+      visible: false;
+
+      Adw.ActionRow problem_row {
+        use-markup: false;
+        title: "Dailies couldn't read the settings";
+        subtitle-selectable: true;
+
+        styles [
+          "error",
+        ]
+      }
+    }
+
+    Adw.PreferencesGroup apps_group {
+      title: "Browser and Editor";
+      description: "Dailies lists the browsers and editors your desktop has installed, and the one chosen even once it isn't.";
+
+      header-suffix: Gtk.Spinner reading {
+        valign: center;
+
+        accessibility {
+          label: "Detecting browsers and editors";
+        }
+      };
+
+      // Saved as soon as it changes; why the core refused a choice shows as its subtitle.
+      Adw.ComboRow browser_row {
+        use-markup: false;
+        title: "Open sessions in";
+        sensitive: false;
+      }
+
+      Adw.ComboRow editor_row {
+        use-markup: false;
+        title: "Open files in";
+        sensitive: false;
+      }
+    }
+
+    Adw.PreferencesGroup domains_group {
+      title: "Domains and HTTPS";
+      visible: false;
+
+      Adw.ActionRow session_urls_row {
+        use-markup: false;
+        title: "Session URLs";
+        subtitle-selectable: true;
+
+        styles [
+          "property",
+        ]
+      }
+
+      Adw.ActionRow clean_urls_row {
+        use-markup: false;
+        title: "Clean URLs";
+
+        [suffix]
+        Gtk.Label clean_urls_state {
+          valign: center;
+
+          styles [
+            "dim-label",
+          ]
+        }
+      }
+    }
+
+    Adw.PreferencesGroup {
+      title: "Certificate Authority";
+      description: "Browsers accept session URLs once they trust Dailies' certificate authority.";
+
+      Adw.ActionRow {
+        title: "Trust the certificate authority";
+        subtitle: "Adds it to your NSS databases, which Chrome, Chromium and Firefox read, without sudo.";
+        activatable-widget: trust_button;
+
+        [suffix]
+        Gtk.Spinner trusting {
+          visible: false;
+          valign: center;
+
+          accessibility {
+            label: "Trusting the certificate authority";
+          }
+        }
+
+        [suffix]
+        Gtk.Button trust_button {
+          label: "Trust";
+          valign: center;
+          clicked => $trust() swapped;
+        }
+      }
+
+      // What trusting did: where, the certificate, and the databases it is trusted in.
+      Adw.ActionRow trusted_row {
+        use-markup: false;
+        visible: false;
+        subtitle-selectable: true;
+        icon-name: "emblem-ok-symbolic";
+      }
+
+      // The command that trusts it system-wide too; it takes sudo, so the user runs it.
+      Adw.ActionRow system_row {
+        use-markup: false;
+        visible: false;
+        title: "To trust it system-wide too, for tools that don't read these, run:";
+        subtitle-selectable: true;
+
+        [suffix]
+        Gtk.Button copy_command {
+          icon-name: "edit-copy-symbolic";
+          tooltip-text: "Copy the command";
+          valign: center;
+          clicked => $copy_command() swapped;
+
+          accessibility {
+            label: "Copy the command";
+          }
+
+          styles [
+            "flat",
+          ]
+        }
+
+        styles [
+          "system-command",
+        ]
+      }
+
+      // Why trusting failed.
+      Adw.ActionRow trust_problem_row {
+        use-markup: false;
+        visible: false;
+        title: "Dailies couldn't trust the certificate authority";
+        subtitle-selectable: true;
+
+        styles [
+          "error",
+        ]
+      }
+    }
+  }
+}

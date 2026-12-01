@@ -1,8 +1,9 @@
 //! The main window: the sidebar beside the screen of what it selects, or why the host
-//! isn't running, and the model's open dialog over them. New session (Ctrl+N), the
-//! selected session's Keep, Stop, Start, Cut and End (Ctrl+Alt+K, S, R, X and E) and its tabs
-//! (Alt+1 to Alt+3) are its actions, so their buttons and shortcuts share them. The application
-//! asks before closing it quits (ADR-0016).
+//! isn't running, and the model's open dialog over them. New session (Ctrl+N), Settings
+//! (Ctrl+,), the selected session's Keep, Stop, Start, Cut and End (Ctrl+Alt+K, S, R, X and
+//! E), Open in browser and Open in editor, and its tabs (Alt+1 to Alt+3) are its actions, so
+//! their buttons and shortcuts share them. The application asks before closing it quits
+//! (ADR-0016).
 
 use adw::prelude::*;
 use adw::subclass::prelude::*;
@@ -18,9 +19,7 @@ use crate::ui::cut::CutDialog;
 use crate::ui::keep::KeepDialog;
 use crate::ui::new_session::NewSessionDialog;
 use crate::ui::session::{OUTCOME_SHORTCUTS, TAB_SHORTCUTS};
-
-/// What Settings says until its screen comes to the Linux app.
-const SETTINGS_LATER: &str = "Settings come to the Linux app later.";
+use crate::ui::settings::SettingsDialog;
 
 mod imp {
     use std::cell::{Cell, OnceCell, RefCell};
@@ -30,13 +29,14 @@ mod imp {
     use gtk::glib;
     use gtk::prelude::*;
 
-    use super::{OUTCOME_SHORTCUTS, SETTINGS_LATER, TAB_SHORTCUTS, gdk};
+    use super::{OUTCOME_SHORTCUTS, TAB_SHORTCUTS, gdk};
     use crate::ui::add_project::AddProjectDialog;
     use crate::ui::cut::CutDialog;
     use crate::ui::home::Home;
     use crate::ui::keep::KeepDialog;
     use crate::ui::new_session::NewSessionDialog;
     use crate::ui::session::SessionScreen;
+    use crate::ui::settings::SettingsDialog;
     use crate::ui::sidebar::Sidebar;
 
     #[derive(Debug, Default, gtk::CompositeTemplate)]
@@ -67,6 +67,8 @@ mod imp {
         pub(super) keep: RefCell<Option<KeepDialog>>,
         /// Cut, while the model has it open.
         pub(super) cut: RefCell<Option<CutDialog>>,
+        /// Settings, while the model has it open.
+        pub(super) settings: RefCell<Option<SettingsDialog>>,
         /// Add project's folder chooser is up.
         pub(super) is_choosing_folder: Cell<bool>,
         /// Connected to the model, which outlives the window's widgets.
@@ -101,8 +103,21 @@ mod imp {
             klass.install_action("win.add-project", None, |window, _, _| {
                 window.add_project();
             });
+            // The sidebar's Settings, and Ctrl+, as GNOME apps open their settings.
             klass.install_action("win.settings", None, |window, _, _| {
-                window.toast(SETTINGS_LATER);
+                window.open_settings();
+            });
+            klass.add_binding_action(
+                gdk::Key::comma,
+                gdk::ModifierType::CONTROL_MASK,
+                "win.settings",
+            );
+            // The selected session's header: its session URL, and its checkout.
+            klass.install_action("win.open-in-browser", None, |window, _, _| {
+                window.open_in_browser();
+            });
+            klass.install_action("win.open-in-editor", None, |window, _, _| {
+                window.open_in_editor();
             });
             // Home's New session, and Ctrl+N: on the first project.
             klass.install_action("win.new-session", None, |window, _, _| {
@@ -251,6 +266,11 @@ impl DailiesWindow {
             window,
             move |_| window.show_cut()
         ));
+        let settings = model.connect_settings_notify(glib::clone!(
+            #[weak]
+            window,
+            move |_| window.show_settings()
+        ));
         let header = model.connect_session_header_notify(glib::clone!(
             #[weak]
             window,
@@ -269,6 +289,7 @@ impl DailiesWindow {
                 new_session,
                 keep,
                 cut,
+                settings,
                 header,
             ]
             .map(|handler| (model.clone().upcast(), handler)),
@@ -278,6 +299,7 @@ impl DailiesWindow {
         window.show_new_session();
         window.show_keep();
         window.show_cut();
+        window.show_settings();
         window.enable_outcomes();
         // So the arrow keys move through the sidebar's rows from the start.
         GtkWindowExt::set_focus(&window, Some(&*imp.sidebar));
@@ -441,7 +463,54 @@ impl DailiesWindow {
         dialog.present(Some(self));
     }
 
-    /// Enables the outcome actions the selected session's header can choose now.
+    /// Opens Settings, which reads the settings and detects the known apps again.
+    fn open_settings(&self) {
+        let Some(model) = self.imp().model.get().cloned() else {
+            return;
+        };
+        glib::spawn_future_local(async move { model.open_settings().await });
+    }
+
+    /// Presents Settings while the model has it open, and closes it once the model closed
+    /// it.
+    fn show_settings(&self) {
+        let imp = self.imp();
+        let Some(model) = imp.model.get() else { return };
+        let Some(settings) = model.settings() else {
+            // Taken first: closing it tells the model, which has closed it already.
+            let shown = imp.settings.take();
+            if let Some(shown) = shown {
+                shown.dismiss();
+            }
+            return;
+        };
+        if imp.settings.borrow().is_some() {
+            return;
+        }
+        let dialog = SettingsDialog::new(model, &settings);
+        imp.settings.replace(Some(dialog.clone()));
+        dialog.present(Some(self));
+    }
+
+    /// Opens the selected session's session URL in the browser setting's browser; its
+    /// screen shows why the core refused.
+    fn open_in_browser(&self) {
+        let Some(model) = self.imp().model.get().cloned() else {
+            return;
+        };
+        glib::spawn_future_local(async move { model.open_in_browser().await });
+    }
+
+    /// Opens the selected session's checkout in the editor setting's editor; its screen
+    /// shows why the core refused.
+    fn open_in_editor(&self) {
+        let Some(model) = self.imp().model.get().cloned() else {
+            return;
+        };
+        glib::spawn_future_local(async move { model.open_checkout_in_editor().await });
+    }
+
+    /// Enables the outcome and open actions the selected session's header offers now.
     fn enable_outcomes(&self) {
         let header = self.imp().model.get().and_then(HostModel::session_header);
         for (outcome, action, ..) in OUTCOME_SHORTCUTS {
@@ -450,6 +519,11 @@ impl DailiesWindow {
                 .is_some_and(|header| header.can_choose(outcome));
             self.action_set_enabled(action, can_choose);
         }
+        self.action_set_enabled(
+            "win.open-in-browser",
+            header.as_ref().is_some_and(|header| header.url.is_some()),
+        );
+        self.action_set_enabled("win.open-in-editor", header.is_some());
     }
 
     /// Chooses `outcome` for the selected session, asking first when it asks; says so once
@@ -491,6 +565,7 @@ impl DailiesWindow {
         let Some(model) = imp.model.get() else { return };
         let is_running = model.state() == HostState::Running;
         self.action_set_enabled("win.add-project", is_running);
+        self.action_set_enabled("win.settings", is_running);
         for action in ["win.new-session", "win.new-session-in"] {
             self.action_set_enabled(action, model.has_projects());
         }

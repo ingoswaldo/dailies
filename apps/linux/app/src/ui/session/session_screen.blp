@@ -1,8 +1,9 @@
 using Gtk 4.0;
 using Adw 1;
 
-// A session's screen: its name, its row state and agent, Keep, Stop, Start, Cut or End, as the
-// session offers them, its pull request in a pull-request project, and its tabs; its setup
+// A session's screen: its name, its row state and agent, a worktree session's session URL,
+// which opens in the browser setting's browser, Open in editor, then Keep, Stop, Start, Cut or
+// End, as the session offers them, its pull request in a pull-request project, and its tabs; its setup
 // progress while setup runs, why it is failing; then the tab chosen, Agent, Changes or Environment (Alt+1, Alt+2, Alt+3), which
 // takes the height left. A short window scrolls rather than squeezing a terminal below its minimum.
 template $DailiesSessionScreen: Adw.Bin {
@@ -127,6 +128,59 @@ template $DailiesSessionScreen: Adw.Bin {
         }
       }
 
+      // A worktree session's session URL, which opens in the browser setting's browser, and
+      // its checkout, which opens in the editor setting's editor.
+      Gtk.Box {
+        spacing: 8;
+
+        accessibility {
+          label: "Open the session";
+        }
+
+        // A worktree session's session URL: opens it in the browser setting's browser.
+        Gtk.Button url_button {
+          action-name: "win.open-in-browser";
+          visible: false;
+          tooltip-text: "Open in your browser";
+
+          styles [
+            "pill",
+            "url-chip",
+          ]
+
+          child: Gtk.Box {
+            spacing: 6;
+
+            Gtk.Image {
+              icon-name: "channel-secure-symbolic";
+              accessible-role: presentation;
+
+              styles [
+                "secure",
+              ]
+            }
+
+            Gtk.Label url_label {
+              ellipsize: middle;
+
+              styles [
+                "numeric",
+              ]
+            }
+          };
+        }
+
+        // A worktree session's worktree, or a single session's main checkout.
+        Gtk.Button editor_button {
+          label: "Open in editor";
+          action-name: "win.open-in-editor";
+
+          styles [
+            "pill",
+          ]
+        }
+      }
+
       // In a pull-request project: the session's pull request, which opens on the code
       // host, and Refresh, which reads it again. Dailies never polls the code host.
       Gtk.Box pull_request {
@@ -239,6 +293,18 @@ template $DailiesSessionScreen: Adw.Bin {
 
       // Why setup failed, why it is broken, or which of its processes crashed.
       Gtk.Label problem {
+        visible: false;
+        xalign: 0;
+        wrap: true;
+        selectable: true;
+
+        styles [
+          "error",
+        ]
+      }
+
+      // Why the core refused to open the session in the browser or the editor.
+      Gtk.Label open_problem {
         visible: false;
         xalign: 0;
         wrap: true;

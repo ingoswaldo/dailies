@@ -9,6 +9,7 @@ pub mod home;
 pub mod keep;
 pub mod new_session;
 pub mod session;
+pub mod settings;
 pub mod shared;
 pub mod sidebar;
 pub mod terminal;

@@ -12,10 +12,11 @@ use dailies_core::api::{
 };
 use dailies_core::host::{Host, HostError, HostOptions};
 use dailies_core::view_models::{
-    AddedProjectView, ChangesKindView, ChangesView, CommittedView, CutView, DiffView,
-    EditorOpenedView, EndedView, EnvironmentView, EventView, KeepCheckView, KeepOutcomeView,
-    LossesView, OverviewView, ProjectPreviewView, PullRequestStatusView, PushedView, QuitView,
-    RebaseRequestView, SessionPreviewView, SessionView, TerminalOutputView,
+    AddedProjectView, BrowserOpenedView, BrowserView, ChangesKindView, ChangesView, CommittedView,
+    CutView, DiffView, EditorOpenedView, EditorView, EndedView, EnvironmentView, EventView,
+    KeepCheckView, KeepOutcomeView, LossesView, OverviewView, ProjectPreviewView,
+    PullRequestStatusView, PushedView, QuitView, RebaseRequestView, SessionPreviewView,
+    SessionView, SettingsView, TerminalOutputView, TrustView,
 };
 use tokio::runtime::Handle;
 use tokio::sync::RwLock;
@@ -155,9 +156,35 @@ pub trait CoreApi {
     /// names lists.
     fn file_diff(&self, reference: &str, view: ChangesKindView, path: &str) -> CoreCall<DiffView>;
 
-    /// Opens `path`, a file in the checkout of the session `reference` names, in the editor
-    /// the settings name (RV-3).
-    fn open_in_editor(&self, reference: &str, path: &str) -> CoreCall<EditorOpenedView>;
+    /// Opens the checkout of the session `reference` names in the editor setting's editor
+    /// (RV-3): with `path`, that file in it.
+    fn open_in_editor(&self, reference: &str, path: Option<&str>) -> CoreCall<EditorOpenedView>;
+
+    /// Opens the session `reference` names in the browser setting's browser (EN-7): a
+    /// worktree session's session URL, which needs it running.
+    fn open_session(&self, reference: &str) -> CoreCall<BrowserOpenedView>;
+
+    /// The browser and editor settings, and the editor First detected opens in now.
+    fn settings(&self) -> CoreCall<SettingsView>;
+
+    /// Every known browser this system has, in list order, with whether it is detected and
+    /// chosen; detected again on every call.
+    fn browsers(&self) -> CoreCall<Vec<BrowserView>>;
+
+    /// Every known editor this system has, in list order, with whether it is detected and
+    /// chosen; detected again on every call.
+    fn editors(&self) -> CoreCall<Vec<EditorView>>;
+
+    /// Sets the browser setting to the known browser `key` names, or to System default.
+    fn set_browser(&self, key: Option<&str>) -> CoreCall<SettingsView>;
+
+    /// Sets the editor setting to the known editor `key` names, or to First detected.
+    fn set_editor(&self, key: Option<&str>) -> CoreCall<SettingsView>;
+
+    /// Makes the user's browsers trust the certificate authority, as `dailies trust` does
+    /// (EN-6): on Linux in the user's NSS databases, with the command that would trust it
+    /// system-wide.
+    fn trust(&self) -> CoreCall<TrustView>;
 
     /// Stages `paths`, files the uncommitted changes of the session `reference` names
     /// list, or every one of them when `None`.
@@ -480,9 +507,41 @@ impl CoreApi for HostedCore {
         on_core!(self, |core| core.file_diff(&reference, view, &path))
     }
 
-    fn open_in_editor(&self, reference: &str, path: &str) -> CoreCall<EditorOpenedView> {
-        let (reference, path) = (reference.to_owned(), path.to_owned());
-        on_core!(self, |core| core.open_in_editor(&reference, Some(&path)))
+    fn open_in_editor(&self, reference: &str, path: Option<&str>) -> CoreCall<EditorOpenedView> {
+        let (reference, path) = (reference.to_owned(), path.map(str::to_owned));
+        on_core!(self, |core| core
+            .open_in_editor(&reference, path.as_deref()))
+    }
+
+    fn open_session(&self, reference: &str) -> CoreCall<BrowserOpenedView> {
+        let reference = reference.to_owned();
+        on_core!(self, |core| core.open_session(&reference))
+    }
+
+    fn settings(&self) -> CoreCall<SettingsView> {
+        on_core!(self, |core| core.settings())
+    }
+
+    fn browsers(&self) -> CoreCall<Vec<BrowserView>> {
+        on_core!(self, |core| core.browsers())
+    }
+
+    fn editors(&self) -> CoreCall<Vec<EditorView>> {
+        on_core!(self, |core| core.editors())
+    }
+
+    fn set_browser(&self, key: Option<&str>) -> CoreCall<SettingsView> {
+        let key = key.map(str::to_owned);
+        on_core!(self, |core| core.set_browser(key.as_deref()))
+    }
+
+    fn set_editor(&self, key: Option<&str>) -> CoreCall<SettingsView> {
+        let key = key.map(str::to_owned);
+        on_core!(self, |core| core.set_editor(key.as_deref()))
+    }
+
+    fn trust(&self) -> CoreCall<TrustView> {
+        on_core!(self, |core| core.trust())
     }
 
     fn stage(&self, reference: &str, paths: Option<&[String]>) -> CoreCall<()> {

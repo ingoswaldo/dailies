@@ -1,6 +1,7 @@
 //! The selected session's header: its name and row state, its setup progress while its
-//! setup runs, and the session outcomes it offers (SE-8), worded as the macOS app's. Stop
-//! and End ask first with an [`OutcomeConfirmation`]; Start doesn't.
+//! setup runs, its session URL and Open in editor, and the session outcomes it offers
+//! (SE-8), worded as the macOS app's. Stop and End ask first with an
+//! [`OutcomeConfirmation`]; Start doesn't.
 
 use dailies_core::view_models::{
     OfferedOutcomeView, SessionModeView, SessionOutcomeView, SessionStatus, SessionView,
@@ -126,19 +127,39 @@ pub struct SessionHeader {
     /// It is a worktree session, with an environment of its own and so an Environment
     /// tab; a single session has neither.
     pub has_environment: bool,
+    /// A worktree session's session URL, without its scheme, which opens in the browser
+    /// setting's browser: `feat-cart.shop.localhost:7443`.
+    pub url: Option<String>,
+    /// What Open in editor opens: the worktree, or a single session's main checkout.
+    pub editor_tooltip: String,
+    /// Why the core refused to open it in the browser or the editor, until an open goes
+    /// through.
+    pub open_problem: Option<String>,
+}
+
+/// What the model keeps of a session for its header, besides the snapshot.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct HeaderState<'a> {
+    /// The setup step the core last reported.
+    pub setup_step: Option<&'a str>,
+    /// The outcome running for it.
+    pub running: Option<SessionOutcome>,
+    /// Why the core refused the outcome last chosen.
+    pub outcome_problem: Option<&'a str>,
+    /// Why the core refused to open it last.
+    pub open_problem: Option<&'a str>,
 }
 
 impl SessionHeader {
-    /// The header of the session `reference` names in `snapshot`, set up as far as
-    /// `setup_step`, while `running` runs for it, after the core refused the last outcome
-    /// with `outcome_problem`; `None` when the snapshot doesn't have it.
-    pub(crate) fn of(
-        snapshot: &Snapshot,
-        reference: &str,
-        setup_step: Option<&str>,
-        running: Option<SessionOutcome>,
-        outcome_problem: Option<&str>,
-    ) -> Option<Self> {
+    /// The header of the session `reference` names in `snapshot`, with what the model keeps
+    /// of it in `state`; `None` when the snapshot doesn't have it.
+    pub(crate) fn of(snapshot: &Snapshot, reference: &str, state: HeaderState<'_>) -> Option<Self> {
+        let HeaderState {
+            setup_step,
+            running,
+            outcome_problem,
+            open_problem,
+        } = state;
         let session = snapshot.session(reference)?;
         let row = snapshot.row(reference);
         let setup = (session.status == Some(SessionStatus::Creating)).then(|| {
@@ -168,6 +189,17 @@ impl SessionHeader {
                 .collect(),
             outcome_problem: outcome_problem.map(str::to_owned),
             has_environment: session.mode == SessionModeView::Worktree,
+            url: session
+                .url
+                .as_deref()
+                .filter(|_| session.mode == SessionModeView::Worktree)
+                .map(|url| without_scheme(url).to_owned()),
+            editor_tooltip: match session.mode {
+                SessionModeView::Worktree => "Open the worktree in your editor",
+                SessionModeView::Single => "Open the main checkout in your editor",
+            }
+            .to_owned(),
+            open_problem: open_problem.map(str::to_owned),
         })
     }
 
