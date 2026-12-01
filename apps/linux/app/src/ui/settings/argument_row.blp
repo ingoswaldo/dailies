@@ -1,0 +1,59 @@
+using Gtk 4.0;
+using Adw 1;
+
+// One argument of the agent form, passed as typed: Move up, Move down and Remove.
+template $DailiesArgumentRow: Adw.EntryRow {
+  title: "Argument";
+
+  [suffix]
+  Gtk.Button up_button {
+    icon-name: "go-up-symbolic";
+    tooltip-text: "Move up";
+    valign: center;
+    clicked => $move_up() swapped;
+
+    accessibility {
+      label: "Move up";
+    }
+
+    styles [
+      "flat",
+    ]
+  }
+
+  [suffix]
+  Gtk.Button down_button {
+    icon-name: "go-down-symbolic";
+    tooltip-text: "Move down";
+    valign: center;
+    clicked => $move_down() swapped;
+
+    accessibility {
+      label: "Move down";
+    }
+
+    styles [
+      "flat",
+    ]
+  }
+
+  [suffix]
+  Gtk.Button {
+    icon-name: "list-remove-symbolic";
+    tooltip-text: "Remove the argument";
+    valign: center;
+    clicked => $remove() swapped;
+
+    accessibility {
+      label: "Remove the argument";
+    }
+
+    styles [
+      "flat",
+    ]
+  }
+
+  styles [
+    "monospace",
+  ]
+}

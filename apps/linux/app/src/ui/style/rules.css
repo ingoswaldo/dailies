@@ -350,3 +350,12 @@ diff-text .diff-lines text selection {
 .system-command .subtitle {
   font-family: monospace;
 }
+
+/* Settings › Agents: whether an agent definition is built in or custom. */
+.agent-origin {
+  color: @dailies_text_muted;
+  border: 1px solid @dailies_line_default;
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 0.85em;
+}

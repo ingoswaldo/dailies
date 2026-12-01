@@ -2,8 +2,9 @@ using Gtk 4.0;
 using Adw 1;
 
 // Settings (Ctrl+,): the browser session URLs open in and the editor files open in, from those
-// the core detected; session URLs, and why clean URLs aren't available; and Trust, which trusts
-// the certificate authority as `dailies trust` does and shows what the core did.
+// the core detected; session URLs, and why clean URLs aren't available; Trust, which trusts
+// the certificate authority as `dailies trust` does and shows what the core did; and the agent
+// definitions, where custom agents are added, edited and removed.
 template $DailiesSettingsDialog: Adw.PreferencesDialog {
   title: "Settings";
   search-enabled: false;
@@ -158,5 +159,7 @@ template $DailiesSettingsDialog: Adw.PreferencesDialog {
         ]
       }
     }
+
+    $DailiesAgentsGroup agents_group {}
   }
 }
