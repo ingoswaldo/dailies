@@ -1,8 +1,9 @@
 //! The main window: the sidebar beside the screen of what it selects, or why the host
 //! isn't running, and the model's open dialog over them. New session (Ctrl+N), Settings
 //! (Ctrl+,), the selected session's Keep, Stop, Start, Cut and End (Ctrl+Alt+K, S, R, X and
-//! E) and its tabs (Alt+1 to Alt+3) are its actions, so their buttons and shortcuts share
-//! them. The application asks before closing it quits (ADR-0016).
+//! E), Open in browser and Open in editor, and its tabs (Alt+1 to Alt+3) are its actions, so
+//! their buttons and shortcuts share them. The application asks before closing it quits
+//! (ADR-0016).
 
 use adw::prelude::*;
 use adw::subclass::prelude::*;
@@ -111,6 +112,13 @@ mod imp {
                 gdk::ModifierType::CONTROL_MASK,
                 "win.settings",
             );
+            // The selected session's header: its session URL, and its checkout.
+            klass.install_action("win.open-in-browser", None, |window, _, _| {
+                window.open_in_browser();
+            });
+            klass.install_action("win.open-in-editor", None, |window, _, _| {
+                window.open_in_editor();
+            });
             // Home's New session, and Ctrl+N: on the first project.
             klass.install_action("win.new-session", None, |window, _, _| {
                 window.new_session(None);
@@ -484,7 +492,25 @@ impl DailiesWindow {
         dialog.present(Some(self));
     }
 
-    /// Enables the outcome actions the selected session's header can choose now.
+    /// Opens the selected session's session URL in the browser setting's browser; its
+    /// screen shows why the core refused.
+    fn open_in_browser(&self) {
+        let Some(model) = self.imp().model.get().cloned() else {
+            return;
+        };
+        glib::spawn_future_local(async move { model.open_in_browser().await });
+    }
+
+    /// Opens the selected session's checkout in the editor setting's editor; its screen
+    /// shows why the core refused.
+    fn open_in_editor(&self) {
+        let Some(model) = self.imp().model.get().cloned() else {
+            return;
+        };
+        glib::spawn_future_local(async move { model.open_checkout_in_editor().await });
+    }
+
+    /// Enables the outcome and open actions the selected session's header offers now.
     fn enable_outcomes(&self) {
         let header = self.imp().model.get().and_then(HostModel::session_header);
         for (outcome, action, ..) in OUTCOME_SHORTCUTS {
@@ -493,6 +519,11 @@ impl DailiesWindow {
                 .is_some_and(|header| header.can_choose(outcome));
             self.action_set_enabled(action, can_choose);
         }
+        self.action_set_enabled(
+            "win.open-in-browser",
+            header.as_ref().is_some_and(|header| header.url.is_some()),
+        );
+        self.action_set_enabled("win.open-in-editor", header.is_some());
     }
 
     /// Chooses `outcome` for the selected session, asking first when it asks; says so once

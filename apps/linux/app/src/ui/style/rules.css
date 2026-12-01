@@ -341,6 +341,11 @@ diff-text .diff-lines text selection {
   color: @dailies_box_warning_text;
 }
 
+/* A worktree session's session URL in its header: the lock says it is HTTPS. */
+.url-chip .secure {
+  color: @dailies_state_green_text;
+}
+
 /* The command that trusts the certificate authority system-wide, to copy and run. */
 .system-command .subtitle {
   font-family: monospace;
