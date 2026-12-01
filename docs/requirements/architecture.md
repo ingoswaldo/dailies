@@ -130,7 +130,7 @@ dailies-git/src/
 
 ```
 dailies-agents/src/
-├── detect          ƒ       # find claude, codex, gemini, opencode… on PATH  AG-1
+├── detect          ƒ       # find claude, codex, gemini, opencode… on PATH, then installer folders  AG-1
 ├── pty             ƒ       # spawn in a pseudo-terminal (portable-pty)      AG-2
 ├── runner          ⚙       # one per agent: owns the PTY, streams output    AG-2
 ├── hooks           ƒ       # agent hook settings that call the control endpoint (Claude Code --settings)  AG-5

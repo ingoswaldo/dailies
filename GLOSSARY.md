@@ -163,7 +163,7 @@ The data that tells Dailies how to launch an agent: name, command, arguments, ho
 _Avoid_: agent config, agent profile
 
 **Detected**:
-An agent whose command is found on the host's `PATH`; or a known browser or editor that the user's system has an app installed for: by its bundle identifier on macOS, by its desktop-file ID on Linux.
+An agent whose command is found on the host's `PATH`, or, for a bare command name that isn't there, in one of the folders agents' official installers put their programs in (such as `~/.local/bin` or `~/.opencode/bin`); or a known browser or editor that the user's system has an app installed for: by its bundle identifier on macOS, by its desktop-file ID on Linux.
 _Avoid_: installed, available
 
 **Conversation**:

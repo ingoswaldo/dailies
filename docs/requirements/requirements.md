@@ -98,7 +98,7 @@ Priority: **P0** = MVP (M0–M1, and M1.1 for what the MVP turned out to need), 
 
 | ID | Requirement | Priority |
 |----|-------------|----------|
-| AG-1 | Detect installed agent CLIs on `PATH` (claude, codex, gemini, opencode, aider…). | P0 |
+| AG-1 | Detect installed agent CLIs on `PATH` (claude, codex, gemini, opencode, aider…), and in the folders their official installers use (such as `~/.local/bin`, `~/.opencode/bin` or npm's global bin) when an app opened from the desktop doesn't have those on its `PATH`. | P0 |
 | AG-2 | Run any agent in a real pseudo-terminal (PTY), so every CLI agent works unmodified with its own login. Until ACP lands, a session's Agent view **is** this terminal: the agent's own interface. | P0 |
 | AG-3 | **Agent definitions** as data: name, command, arguments, **prompt argument** (how to pass a first prompt), an optional **resume argument** (AG-7), and an optional **context argument** (AG-6). Built in for known agents; users can add custom ones. | P0 |
 | AG-4 | Structured sessions via **ACP (Agent Client Protocol)** where supported: status, tool calls, permission prompts, the agent's question quoted in notifications. | P1 |
