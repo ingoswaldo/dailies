@@ -776,8 +776,9 @@ impl HostModel {
         dialog.read_losses().await;
     }
 
-    /// Opens Settings and reads the settings and the known apps through the core, which
-    /// detects them again. Only while the host runs and no other dialog is open.
+    /// Opens Settings and reads the settings, the known apps and the agent definitions
+    /// through the core, which detects them again. Only while the host runs and no other
+    /// dialog is open.
     pub async fn open_settings(&self) {
         let core = self.imp().core.borrow().clone();
         let Some(core) = core else { return };
@@ -788,7 +789,12 @@ impl HostModel {
         self.imp().settings.replace(Some(dialog.clone()));
         self.notify_settings();
         self.set_dialog(Dialog::Settings);
+        // The agents are listed while the settings are read, and both answer before this
+        // returns.
+        let agents = dialog.agents();
+        let listing = glib::spawn_future_local(async move { agents.load().await });
         dialog.load().await;
+        let _ = listing.await;
     }
 
     /// Cuts the session Cut is open on, skipping the `before_delete` hooks when
