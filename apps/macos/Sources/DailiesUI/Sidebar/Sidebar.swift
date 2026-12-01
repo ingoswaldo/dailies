@@ -4,8 +4,9 @@ import DailiesModel
 import SwiftUI
 
 /// The sidebar (prototype screen 01): "Dailies", which shows Home, then each project with its
-/// main checkout and its sessions, and Add project at the bottom. Only Home and sessions can
-/// be selected; the up and down arrow keys move between them while the sidebar has focus.
+/// main checkout and its sessions, and Add project and Settings at the bottom. Only Home and
+/// sessions can be selected; the up and down arrow keys move between them while the sidebar
+/// has focus.
 struct Sidebar: View {
     let model: HostModel
     let overview: OverviewView
@@ -168,7 +169,8 @@ private struct SidebarProject: View {
     }
 }
 
-/// Pinned to the bottom. Settings joins Add project with #65.
+/// Add project, then Settings, pinned to the bottom while the projects scroll. Settings opens
+/// the Settings window (⌘,).
 private struct SidebarFooter: View {
     let addProject: () -> Void
 
@@ -176,10 +178,13 @@ private struct SidebarFooter: View {
         VStack(spacing: 2) {
             Button(action: addProject) {
                 Label("Add project", systemImage: "plus")
-                    .labelStyle(SidebarFooterLabelStyle())
             }
-            .buttonStyle(.sidebarRow())
+            SettingsLink {
+                Label("Settings", systemImage: "gearshape")
+            }
         }
+        .labelStyle(SidebarFooterLabelStyle())
+        .buttonStyle(.sidebarRow())
         .padding(.top, 10)
         .edgeBorder(.top)
         .padding(.horizontal, 12)
