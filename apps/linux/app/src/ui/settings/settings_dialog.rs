@@ -1,5 +1,6 @@
 //! Settings: the model's [`Settings`], showing the browser and editor settings with the
-//! apps the core detected, session URLs and why clean URLs aren't available, and Trust.
+//! apps the core detected, session URLs and why clean URLs aren't available, Trust, and the
+//! agent definitions in an [`AgentsGroup`](super::AgentsGroup).
 //! Choosing an app saves it through the model at once; a picker the core refused goes back
 //! to the setting, with why as its subtitle. Closing it closes the model's Settings.
 
@@ -14,9 +15,12 @@ type Show = fn(&SettingsDialog, &Settings);
 mod imp {
     use std::cell::{Cell, OnceCell};
 
+    use adw::prelude::*;
     use adw::subclass::prelude::*;
     use dailies_linux_model::{HostModel, Settings};
     use gtk::glib;
+
+    use crate::ui::settings::AgentsGroup;
 
     #[derive(Debug, Default, gtk::CompositeTemplate)]
     #[template(resource = "/dev/dailies/Dailies/ui/settings/settings_dialog.ui")]
@@ -49,6 +53,8 @@ mod imp {
         pub(super) system_row: TemplateChild<adw::ActionRow>,
         #[template_child]
         pub(super) trust_problem_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        pub(super) agents_group: TemplateChild<AgentsGroup>,
         pub(super) model: OnceCell<HostModel>,
         pub(super) settings: OnceCell<Settings>,
         /// The pickers are being set to what the model says, not chosen by the user.
@@ -63,6 +69,7 @@ mod imp {
         type ParentType = adw::PreferencesDialog;
 
         fn class_init(klass: &mut Self::Class) {
+            AgentsGroup::ensure_type();
             klass.bind_template();
             klass.bind_template_callbacks();
         }
@@ -179,6 +186,7 @@ impl SettingsDialog {
             show(self, settings);
         }
         self.show_trust_problem(settings);
+        imp.agents_group.bind(&settings.agents());
     }
 
     /// Shows the browser and editor pickers once the settings were read; they wait while a

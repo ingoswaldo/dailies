@@ -1,0 +1,332 @@
+using Gtk 4.0;
+using Adw 1;
+
+// Add custom agent, or the edit form of a custom agent with its key and Remove. Escape or
+// Cancel closes it without saving; neither while it saves. What the core refuses shows at
+// the top, and the form keeps what was typed.
+template $DailiesAgentFormDialog: Adw.Dialog {
+  content-width: 600;
+  content-height: 720;
+  default-widget: save_button;
+  focus-widget: name_row;
+
+  child: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {
+      show-start-title-buttons: false;
+      show-end-title-buttons: false;
+
+      [start]
+      Gtk.Button cancel_button {
+        label: "Cancel";
+        clicked => $cancel() swapped;
+      }
+
+      [end]
+      Gtk.Button save_button {
+        sensitive: false;
+        clicked => $save() swapped;
+
+        styles [
+          "suggested-action",
+        ]
+      }
+
+      [end]
+      Gtk.Spinner saving {
+        visible: false;
+
+        accessibility {
+          label: "Saving the agent";
+        }
+      }
+    }
+
+    content: Gtk.ScrolledWindow {
+      hscrollbar-policy: never;
+      propagate-natural-height: true;
+
+      child: Adw.Clamp {
+        maximum-size: 560;
+
+        child: Gtk.Box fields {
+          orientation: vertical;
+          spacing: 18;
+          margin-top: 12;
+          margin-bottom: 24;
+          margin-start: 18;
+          margin-end: 18;
+
+          // Why the core refused the last save or remove.
+          Gtk.Label problem {
+            visible: false;
+            xalign: 0;
+            wrap: true;
+            selectable: true;
+
+            styles [
+              "error",
+            ]
+          }
+
+          Gtk.Box {
+            orientation: vertical;
+            spacing: 6;
+
+            Gtk.ListBox {
+              selection-mode: none;
+
+              accessibility {
+                label: "Agent";
+              }
+
+              styles [
+                "boxed-list",
+              ]
+
+              // Shown when editing: how commands name it, which stays.
+              Adw.ActionRow key_row {
+                use-markup: false;
+                visible: false;
+                title: "Key";
+                subtitle-selectable: true;
+
+                [suffix]
+                Gtk.Label {
+                  label: "How commands name it; it stays";
+                  valign: center;
+                  wrap: true;
+                  xalign: 1;
+
+                  styles [
+                    "dim-label",
+                    "caption",
+                  ]
+                }
+
+                styles [
+                  "property",
+                ]
+              }
+
+              Adw.EntryRow name_row {
+                title: "Name";
+                activates-default: true;
+              }
+
+              Adw.EntryRow command_row {
+                title: "Command";
+                activates-default: true;
+
+                styles [
+                  "monospace",
+                ]
+              }
+            }
+
+            Gtk.Label {
+              label: "One program: a name found on your PATH or in the folders agent installers use, or an absolute path. It saves even before it is detected.";
+              xalign: 0;
+              wrap: true;
+
+              styles [
+                "dim-label",
+                "caption",
+              ]
+            }
+          }
+
+          Adw.PreferencesGroup {
+            title: "Arguments";
+            description: "One per row, passed as typed.";
+
+            header-suffix: Gtk.Button {
+              icon-name: "list-add-symbolic";
+              tooltip-text: "Add an argument";
+              valign: center;
+              clicked => $add_argument() swapped;
+
+              accessibility {
+                label: "Add an argument";
+              }
+
+              styles [
+                "flat",
+              ]
+            };
+
+            Gtk.ListBox arguments {
+              selection-mode: none;
+              visible: false;
+
+              accessibility {
+                label: "Arguments";
+              }
+
+              styles [
+                "boxed-list",
+              ]
+            }
+          }
+
+          Adw.PreferencesGroup {
+            title: "Prompt argument";
+            description: "How a session's first prompt reaches it.";
+
+            Adw.ComboRow prompt_row {
+              title: "Takes the prompt";
+
+              model: Gtk.StringList {
+                strings [
+                  "None",
+                  "Positional, last",
+                  "After a flag",
+                ]
+              };
+            }
+
+            Adw.EntryRow flag_row {
+              title: "Flag";
+              visible: false;
+              activates-default: true;
+
+              styles [
+                "monospace",
+              ]
+            }
+          }
+
+          Adw.PreferencesGroup {
+            title: "Resume argument";
+            description: "How starting it again resumes its conversation.";
+
+            Adw.ComboRow resume_row {
+              title: "Resumes";
+
+              model: Gtk.StringList {
+                strings [
+                  "None, starts fresh",
+                  "Latest in the checkout",
+                  "By id",
+                ]
+              };
+            }
+
+            // The arguments that resume the latest conversation.
+            Gtk.Box latest_box {
+              orientation: vertical;
+              spacing: 6;
+              margin-top: 12;
+              visible: false;
+
+              Gtk.ListBox resume_arguments {
+                selection-mode: none;
+                visible: false;
+
+                accessibility {
+                  label: "Resume arguments";
+                }
+
+                styles [
+                  "boxed-list",
+                ]
+              }
+
+              Gtk.Box {
+                spacing: 6;
+
+                Gtk.Label {
+                  label: "The arguments that resume the latest conversation, such as --continue.";
+                  xalign: 0;
+                  hexpand: true;
+                  wrap: true;
+
+                  styles [
+                    "dim-label",
+                    "caption",
+                  ]
+                }
+
+                Gtk.Button {
+                  icon-name: "list-add-symbolic";
+                  tooltip-text: "Add a resume argument";
+                  valign: center;
+                  clicked => $add_resume_argument() swapped;
+
+                  accessibility {
+                    label: "Add a resume argument";
+                  }
+
+                  styles [
+                    "flat",
+                  ]
+                }
+              }
+            }
+
+            // Dailies picks the id: the first flag starts a conversation with it, the
+            // second resumes it.
+            Gtk.Box exact_box {
+              orientation: vertical;
+              spacing: 6;
+              margin-top: 12;
+              visible: false;
+
+              Gtk.ListBox {
+                selection-mode: none;
+
+                accessibility {
+                  label: "Resume flags";
+                }
+
+                styles [
+                  "boxed-list",
+                ]
+
+                Adw.EntryRow start_flag_row {
+                  title: "Start flag";
+                  activates-default: true;
+
+                  styles [
+                    "monospace",
+                  ]
+                }
+
+                Adw.EntryRow resume_flag_row {
+                  title: "Resume flag";
+                  activates-default: true;
+
+                  styles [
+                    "monospace",
+                  ]
+                }
+              }
+
+              Gtk.Label {
+                label: "Dailies picks the id: the start flag starts a conversation with it, the resume flag resumes it.";
+                xalign: 0;
+                wrap: true;
+
+                styles [
+                  "dim-label",
+                  "caption",
+                ]
+              }
+            }
+          }
+
+          Gtk.Button remove_button {
+            label: "Remove…";
+            halign: start;
+            visible: false;
+            clicked => $remove() swapped;
+
+            styles [
+              "destructive-action",
+            ]
+          }
+        };
+      };
+    };
+  };
+}

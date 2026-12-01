@@ -1,0 +1,52 @@
+using Gtk 4.0;
+using Adw 1;
+
+// One agent definition: its name, then its command line, whether it is built in or custom,
+// and Detected with where it was found, or Not found. A custom agent's row ends with a
+// chevron, as activating it opens its edit form.
+template $DailiesAgentDefinitionRow: Adw.ActionRow {
+  use-markup: false;
+  subtitle-lines: 2;
+
+  [suffix]
+  Gtk.Box {
+    orientation: vertical;
+    spacing: 2;
+    valign: center;
+    halign: end;
+
+    Gtk.Label state {
+      xalign: 1;
+    }
+
+    // Where the command was found, cut in the middle; all of it in its tooltip.
+    Gtk.Label found {
+      xalign: 1;
+      visible: false;
+      ellipsize: middle;
+      max-width-chars: 28;
+
+      styles [
+        "monospace",
+        "caption",
+        "dim-label",
+      ]
+    }
+  }
+
+  [suffix]
+  Gtk.Label origin {
+    valign: center;
+
+    styles [
+      "agent-origin",
+    ]
+  }
+
+  [suffix]
+  Gtk.Image chevron {
+    icon-name: "go-next-symbolic";
+    visible: false;
+    accessible-role: presentation;
+  }
+}

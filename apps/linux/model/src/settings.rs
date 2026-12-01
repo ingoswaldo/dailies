@@ -1,10 +1,11 @@
-//! [`Settings`]: the Settings dialog, as macOS's Settings › Browser, General and Domains &
-//! HTTPS (EN-6, EN-7, RV-3). It reads the browser and editor settings and the known apps the
-//! core detected each time it opens, never by polling, and saves a choice as soon as it is
-//! made; the core is the only validator. Clean URLs are macOS only for now: it says so, and
-//! that session URLs keep the proxy's port. Trust trusts the certificate authority as
-//! `dailies trust` does, and shows where the core trusted it and the command that would
-//! trust it system-wide.
+//! [`Settings`]: the Settings dialog, as macOS's Settings › Browser, General, Domains &
+//! HTTPS and Agents (EN-6, EN-7, RV-3, AG-1, AG-3). It reads the browser and editor settings
+//! and the known apps the core detected each time it opens, never by polling, and saves a
+//! choice as soon as it is made; the core is the only validator. Clean URLs are macOS only
+//! for now: it says so, and that session URLs keep the proxy's port. Trust trusts the
+//! certificate authority as `dailies trust` does, and shows where the core trusted it and
+//! the command that would trust it system-wide. Its [`Agents`] lists the agent definitions
+//! and adds, edits and removes custom ones.
 
 use std::rc::Rc;
 
@@ -14,6 +15,7 @@ use dailies_core::view_models::{
 use glib::subclass::prelude::*;
 use tracing::info;
 
+use crate::agents::Agents;
 use crate::core::{CoreApi, CoreError};
 use crate::home::tilde;
 
@@ -242,13 +244,14 @@ impl KnownApps {
 }
 
 mod imp {
-    use std::cell::{Cell, RefCell};
+    use std::cell::{Cell, OnceCell, RefCell};
     use std::rc::Rc;
 
     use glib::prelude::*;
     use glib::subclass::prelude::*;
 
     use super::{Domains, KnownApps, Trusted};
+    use crate::agents::Agents;
     use crate::core::CoreApi;
 
     #[derive(Default, glib::Properties)]
@@ -275,6 +278,9 @@ mod imp {
         /// A choice is being saved: the pickers wait for it.
         #[property(get)]
         pub(super) is_saving: Cell<bool>,
+        /// Settings › Agents: the agent definitions, and the form open on one.
+        #[property(get)]
+        pub(super) agents: OnceCell<Agents>,
         pub(super) core: RefCell<Option<Rc<dyn CoreApi>>>,
     }
 
@@ -306,7 +312,11 @@ impl Settings {
     /// The dialog showing the settings of `core`.
     pub(crate) fn new(core: Rc<dyn CoreApi>) -> Self {
         let settings: Self = glib::Object::new();
-        settings.imp().core.replace(Some(core));
+        let imp = settings.imp();
+        imp.agents
+            .set(Agents::new(Rc::clone(&core)))
+            .expect("set once");
+        imp.core.replace(Some(core));
         settings
     }
 
