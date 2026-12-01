@@ -385,12 +385,15 @@ async fn uncommitted_session_files_are_committed_with_the_message_and_end_up_in_
     )
     .await;
 
+    // The merge's second parent, not the log's second line: commits made in the same second
+    // tie on date, and `git log` may then list main's own parent first.
     assert_eq!(
-        log(&repo, "%s", "main")[..2],
-        [
-            "Merge branch 'feat-x' into main",
-            "Wire Payment Element to checkout"
-        ]
+        log(&repo, "%s", "main")[0],
+        "Merge branch 'feat-x' into main"
+    );
+    assert_eq!(
+        log(&repo, "%s", "main^2")[0],
+        "Wire Payment Element to checkout"
     );
     assert_eq!(
         fs::read_to_string(repo.join("cart.txt")).unwrap(),
