@@ -20,7 +20,7 @@ use crate::changes_tab::{
     ChangedFile, ChangesKind, ChangesMemory, ChangesTab, DiscardConfirmation, FileAction, ReadDiff,
     ViewCounts, counted,
 };
-use crate::core::{CoreApi, CoreError, HostStart, StartError};
+use crate::core::{CoreApi, CoreCall, CoreError, HostStart, StartError};
 use crate::cut::Cut;
 use crate::environment_tab::{
     EnvironmentMemory, EnvironmentTab, ProcessAction, changed_environment,
@@ -31,7 +31,8 @@ use crate::logs::{LogStream, LogsId};
 use crate::new_session::{Creation, NewSession, SessionCreated};
 use crate::pull_request::{PullRequestBar, PullRequestMemory};
 use crate::quit::QuitConfirmation;
-use crate::session::{OutcomeConfirmation, SessionHeader, SessionOutcome};
+use crate::session::{HeaderState, OutcomeConfirmation, SessionHeader, SessionOutcome};
+use crate::settings::Settings;
 use crate::sidebar;
 use crate::terminal::{TerminalId, TerminalKind, TerminalStream};
 
@@ -82,6 +83,8 @@ pub enum Dialog {
     Keep,
     /// Cut, whose state is the model's `cut`.
     Cut,
+    /// Settings, whose state is the model's `settings`.
+    Settings,
 }
 
 /// What a quit did.
@@ -192,6 +195,7 @@ mod imp {
     use crate::new_session::NewSession;
     use crate::pull_request::{PullRequestBar, PullRequestMemory};
     use crate::session::{SessionHeader, SessionOutcome};
+    use crate::settings::Settings;
     use crate::sidebar::{Row, SidebarItem};
 
     #[derive(glib::Properties)]
@@ -268,6 +272,8 @@ mod imp {
         pub(super) running_outcomes: RefCell<HashMap<String, SessionOutcome>>,
         /// Why the core refused the outcome last chosen for each session.
         pub(super) outcome_problems: RefCell<HashMap<String, String>>,
+        /// Why the core refused to open each session in the browser or the editor last.
+        pub(super) open_problems: RefCell<HashMap<String, String>>,
         /// What the model keeps of each session's Agent tab, by `<project>/<slug>`.
         pub(super) tabs: RefCell<HashMap<String, TabMemory>>,
         /// The dialog that covers the window.
@@ -285,6 +291,9 @@ mod imp {
         /// Cut, while it is open.
         #[property(get, nullable)]
         pub(super) cut: RefCell<Option<Cut>>,
+        /// Settings, while it is open.
+        #[property(get, nullable)]
+        pub(super) settings: RefCell<Option<Settings>>,
         #[property(get, builder(QuitState::default()))]
         pub(super) quit_state: Cell<QuitState>,
         pub(super) quit_while_starting: Cell<Option<QuitWhileStarting>>,
@@ -340,12 +349,14 @@ mod imp {
                 setup_steps: RefCell::default(),
                 running_outcomes: RefCell::default(),
                 outcome_problems: RefCell::default(),
+                open_problems: RefCell::default(),
                 tabs: RefCell::default(),
                 dialog: Cell::default(),
                 add_project: RefCell::default(),
                 new_session: RefCell::default(),
                 keep: RefCell::default(),
                 cut: RefCell::default(),
+                settings: RefCell::default(),
                 quit_state: Cell::default(),
                 quit_while_starting: Cell::default(),
                 core: RefCell::default(),
@@ -517,6 +528,7 @@ impl HostModel {
                 self.imp().setup_steps.borrow_mut().remove(session);
                 self.imp().changes.borrow_mut().remove(session);
                 self.imp().pull_requests.borrow_mut().remove(session);
+                self.imp().open_problems.borrow_mut().remove(session);
             }
             EventView::SessionStatusChanged { session, status }
                 if *status != SessionStatus::Creating =>
@@ -764,6 +776,21 @@ impl HostModel {
         dialog.read_losses().await;
     }
 
+    /// Opens Settings and reads the settings and the known apps through the core, which
+    /// detects them again. Only while the host runs and no other dialog is open.
+    pub async fn open_settings(&self) {
+        let core = self.imp().core.borrow().clone();
+        let Some(core) = core else { return };
+        if self.state() != HostState::Running || self.dialog() != Dialog::None {
+            return;
+        }
+        let dialog = Settings::new(core);
+        self.imp().settings.replace(Some(dialog.clone()));
+        self.notify_settings();
+        self.set_dialog(Dialog::Settings);
+        dialog.load().await;
+    }
+
     /// Cuts the session Cut is open on, skipping the `before_delete` hooks when
     /// `skipping_hooks`, as its Cut and Cut without the hooks do; its outcomes can't be
     /// chosen meanwhile. Then reads the core again. Cut entirely, the session leaves the
@@ -845,22 +872,74 @@ impl HostModel {
         result.ok().map(|()| header.done(outcome))
     }
 
+    /// Opens the selected worktree session's session URL in the browser setting's browser,
+    /// as its header's URL does. Does nothing when it has none; a refusal shows on the
+    /// header until an open goes through.
+    pub async fn open_in_browser(&self) {
+        let Some(header) = self.session_header() else {
+            return;
+        };
+        if header.url.is_none() {
+            return;
+        }
+        self.open_outside(&header.session, |core, reference| {
+            Box::pin(async move { core.open_session(&reference).await.map(drop) })
+        })
+        .await;
+    }
+
+    /// Opens the selected session's checkout in the editor setting's editor, as its
+    /// header's Open in editor does: a worktree session's worktree, a single session's main
+    /// checkout. A refusal shows on the header until an open goes through.
+    pub async fn open_checkout_in_editor(&self) {
+        let Some(header) = self.session_header() else {
+            return;
+        };
+        self.open_outside(&header.session, |core, reference| {
+            Box::pin(async move { core.open_in_editor(&reference, None).await.map(drop) })
+        })
+        .await;
+    }
+
+    /// Has the core open the session `reference` names outside Dailies with `call`, and
+    /// keeps why it refused for the session's header.
+    async fn open_outside(
+        &self,
+        reference: &str,
+        call: impl FnOnce(Rc<dyn CoreApi>, String) -> CoreCall<()>,
+    ) {
+        let core = self.imp().core.borrow().clone();
+        let Some(core) = core else { return };
+        info!(session = %reference, "opening a session outside Dailies");
+        let opened = call(core, reference.to_owned()).await;
+        let mut problems = self.imp().open_problems.borrow_mut();
+        match opened {
+            Ok(()) => problems.remove(reference),
+            Err(error) => {
+                info!(%error, session = %reference, "the core refused to open the session");
+                problems.insert(reference.to_owned(), error.to_string())
+            }
+        };
+        drop(problems);
+        self.update_header();
+    }
+
     /// Shows the selected session's header as the snapshot, its setup and its outcomes now
     /// say; notifies only when it changed.
     fn update_header(&self) {
         let imp = self.imp();
         let header = self.selected_session().and_then(|reference| {
             let snapshot = imp.snapshot.borrow();
-            SessionHeader::of(
-                snapshot.as_ref()?,
-                &reference,
-                imp.setup_steps.borrow().get(&reference).map(String::as_str),
-                imp.running_outcomes.borrow().get(&reference).copied(),
-                imp.outcome_problems
-                    .borrow()
-                    .get(&reference)
-                    .map(String::as_str),
-            )
+            let setup_steps = imp.setup_steps.borrow();
+            let outcome_problems = imp.outcome_problems.borrow();
+            let open_problems = imp.open_problems.borrow();
+            let state = HeaderState {
+                setup_step: setup_steps.get(&reference).map(String::as_str),
+                running: imp.running_outcomes.borrow().get(&reference).copied(),
+                outcome_problem: outcome_problems.get(&reference).map(String::as_str),
+                open_problem: open_problems.get(&reference).map(String::as_str),
+            };
+            SessionHeader::of(snapshot.as_ref()?, &reference, state)
         });
         if *imp.session_header.borrow() != header {
             imp.session_header.replace(header);
@@ -1365,7 +1444,7 @@ impl HostModel {
         let core = self.imp().core.borrow().clone();
         let Some(core) = core else { return };
         info!(session, path, "opening a changed file in the editor");
-        let opened = core.open_in_editor(&session, path).await;
+        let opened = core.open_in_editor(&session, Some(path)).await;
         if let Err(error) = &opened {
             info!(%error, session, path, "the core refused to open the file");
         }
@@ -1632,6 +1711,9 @@ impl HostModel {
         }
         if self.imp().cut.take().is_some() {
             self.notify_cut();
+        }
+        if self.imp().settings.take().is_some() {
+            self.notify_settings();
         }
         self.set_dialog(Dialog::None);
     }

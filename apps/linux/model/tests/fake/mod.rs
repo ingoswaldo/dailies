@@ -14,17 +14,18 @@ use dailies_core::api::{
 };
 use dailies_core::view_models::{
     ActiveSingleView, AddedProjectView, AgentView, BaseBranchView, BranchCheckView,
-    BranchCommitView, BranchOutcomeView, ChangedFileView, ChangesKindView, ChangesView,
-    CleanupItemView, ColourFamily, CommitView, CommittedView, ConfigFileView, CutView,
-    DatabaseEngine, DatabasePreviewView, DiffView, EditorOpenedView, EndedView, EnvironmentView,
-    EventView, FindingView, KeepCheckView, KeepOutcomeView, KeptView, KnownAppView,
-    LandingModeView, ListingView, LossView, LossesView, MainCheckoutView, MergePlaceView,
-    NeedsInputView, OfferedOutcomeView, OverviewView, OwnedView, PreconditionKind,
+    BranchCommitView, BranchOutcomeView, BrowserOpenedView, BrowserView, ChangedFileView,
+    ChangesKindView, ChangesView, CleanupItemView, ColourFamily, CommitView, CommittedView,
+    ConfigFileView, CutView, DatabaseEngine, DatabasePreviewView, DiffView, EditorOpenedView,
+    EditorView, EndedView, EnvironmentView, EventView, FindingView, KeepCheckView, KeepOutcomeView,
+    KeptView, KnownAppView, LandingModeView, ListingView, LossView, LossesView, MainCheckoutView,
+    MergePlaceView, NeedsInputView, OfferedOutcomeView, OverviewView, OwnedView, PreconditionKind,
     PreconditionView, ProcessStateView, ProcessView, ProjectOverviewView, ProjectPreviewView,
     ProjectView, PromptArgumentView, PullRequestStateView, PullRequestStatusView, PullRequestView,
     PushView, PushedView, QuitView, RebaseRequestView, ReminderCommandView, ReminderView,
     ResumeArgumentView, RowStateView, SessionAgentView, SessionModeView, SessionOutcomeView,
-    SessionPreviewView, SessionRowView, SessionStatus, SessionView, StagingView, TerminalRunView,
+    SessionPreviewView, SessionRowView, SessionStatus, SessionView, SettingsView, StagingView,
+    TerminalRunView, TrustOutcome, TrustStoreView, TrustView,
 };
 use dailies_linux_model::{
     CoreApi, CoreCall, CoreError, LogLine, LogStream, TerminalInput, TerminalKind, TerminalStream,
@@ -120,6 +121,23 @@ pub struct FakeCore {
     /// How many times the model read a session's pull request; reads only, so not in
     /// `calls`.
     pull_request_reads: Cell<usize>,
+    /// The browser and editor settings, as the core keeps them.
+    pub settings: RefCell<SettingsView>,
+    /// The known browsers, in list order; `chosen` follows the settings.
+    pub browsers: RefCell<Vec<BrowserView>>,
+    /// The known editors, in list order; `chosen` follows the settings.
+    pub editors: RefCell<Vec<EditorView>>,
+    /// Why reading the settings fails; `None` reads them.
+    pub settings_problem: RefCell<Option<CoreError>>,
+    /// Why changing a setting fails; `None` changes it.
+    pub setting_refusal: RefCell<Option<CoreError>>,
+    /// What trusting the certificate authority answers.
+    pub trust: RefCell<Result<TrustView, CoreError>>,
+    /// While set, trusting answers only once the test sends on its sender.
+    trust_gate: RefCell<Option<async_channel::Receiver<()>>>,
+    /// Why opening a session in the browser fails; `None` opens its session URL, which it
+    /// refuses without one.
+    pub browser_refusal: RefCell<Option<CoreError>>,
     /// What the model asked for: `preview <path> <choices>`, `add <path> <choices>`,
     /// `preview-session <project> <mode> <branch> <choices>`, `create <project> <branch>
     /// <choices>`, `create-single <project> <agent> <prompt>`, `stop <session>`, `start
@@ -127,7 +145,8 @@ pub struct FakeCore {
     /// `stop-agent <session>`, `attach <session> <agent|shell>`, `start-shell <session>`,
     /// `new-shell <session>`, `restart <session> <process>`, `stop-process <session>
     /// <process>`, `start-process <session> <process>`, `logs <session> <process>`,
-    /// `open-in-editor <session> <path>`, `stage <session> <paths|all>`, `unstage <session>
+    /// `open-in-editor <session> [<path>]`, `open-session <session>`, `set-browser
+    /// <key|default>`, `set-editor <key|default>`, `trust`, `stage <session> <paths|all>`, `unstage <session>
     /// <paths|all>`, `discard <session> <paths>`, `commit <session> <message>`,
     /// `commit-and-push <session> <message>`, `push <session>`, `keep-check <session>`, `keep
     /// <session> <choices>`, `ask-agent <session>`, `cut-losses <session>` and `cut
@@ -181,11 +200,48 @@ impl FakeCore {
             rebase_refusal: RefCell::default(),
             pull_requests: RefCell::default(),
             pull_request_reads: Cell::new(0),
+            settings: RefCell::new(settings_of(None, None)),
+            browsers: RefCell::new(linux_browsers()),
+            editors: RefCell::new(linux_editors()),
+            settings_problem: RefCell::default(),
+            setting_refusal: RefCell::default(),
+            trust: RefCell::new(Ok(trusted_in_nss(TrustOutcome::Trusted))),
+            trust_gate: RefCell::default(),
+            browser_refusal: RefCell::default(),
             calls: RefCell::default(),
             events: async_channel::unbounded(),
         });
         core.set_projects(projects);
         core
+    }
+
+    /// From now on, trusting answers only once the test sends on the returned sender.
+    pub fn hold_trust(&self) -> async_channel::Sender<()> {
+        let (sender, receiver) = async_channel::unbounded();
+        self.trust_gate.replace(Some(receiver));
+        sender
+    }
+
+    /// From now on, the known browsers `keys` name are detected, and no other.
+    pub fn detect_browsers(&self, keys: &[&str]) {
+        for browser in self.browsers.borrow_mut().iter_mut() {
+            browser.detected = keys.contains(&browser.key.as_str());
+        }
+    }
+
+    /// From now on, the known editors `keys` name are detected, in list order, and no
+    /// other.
+    pub fn detect_editors(&self, keys: &[&str]) {
+        for editor in self.editors.borrow_mut().iter_mut() {
+            editor.detected = keys.contains(&editor.key.as_str());
+        }
+        let first = self
+            .editors
+            .borrow()
+            .iter()
+            .find(|editor| editor.detected)
+            .map(known);
+        self.settings.borrow_mut().first_detected_editor = first;
     }
 
     /// From now on the core has `projects` and their sessions.
@@ -877,10 +933,11 @@ impl CoreApi for FakeCore {
         answer(diff.ok_or_else(|| invalid(&format!("{path} isn't in these changes"))))
     }
 
-    fn open_in_editor(&self, reference: &str, path: &str) -> CoreCall<EditorOpenedView> {
-        self.calls
-            .borrow_mut()
-            .push(format!("open-in-editor {reference} {path}"));
+    fn open_in_editor(&self, reference: &str, path: Option<&str>) -> CoreCall<EditorOpenedView> {
+        self.calls.borrow_mut().push(match path {
+            Some(path) => format!("open-in-editor {reference} {path}"),
+            None => format!("open-in-editor {reference}"),
+        });
         if let Some(refusal) = self.editor_refusal.borrow().clone() {
             return answer(Err(refusal));
         }
@@ -890,9 +947,107 @@ impl CoreApi for FakeCore {
                 key: "vscode".to_owned(),
                 name: "Visual Studio Code".to_owned(),
             },
-            opened: checkout.join(path),
+            opened: path.map_or_else(|| checkout.clone(), |path| checkout.join(path)),
             checkout,
         }))
+    }
+
+    fn open_session(&self, reference: &str) -> CoreCall<BrowserOpenedView> {
+        self.calls
+            .borrow_mut()
+            .push(format!("open-session {reference}"));
+        if let Some(refusal) = self.browser_refusal.borrow().clone() {
+            return answer(Err(refusal));
+        }
+        let url = self.session(reference).and_then(|session| session.url);
+        answer(
+            url.map(|url| BrowserOpenedView { url })
+                .ok_or_else(|| invalid(&format!("{reference} has no session URL"))),
+        )
+    }
+
+    fn settings(&self) -> CoreCall<SettingsView> {
+        if let Some(problem) = self.settings_problem.borrow().clone() {
+            return answer(Err(problem));
+        }
+        answer(Ok(self.settings.borrow().clone()))
+    }
+
+    fn browsers(&self) -> CoreCall<Vec<BrowserView>> {
+        if let Some(problem) = self.settings_problem.borrow().clone() {
+            return answer(Err(problem));
+        }
+        let chosen = self.settings.borrow().browser.clone().map(|app| app.key);
+        let mut browsers = self.browsers.borrow().clone();
+        for browser in &mut browsers {
+            browser.chosen = chosen.as_ref() == Some(&browser.key);
+        }
+        answer(Ok(browsers))
+    }
+
+    fn editors(&self) -> CoreCall<Vec<EditorView>> {
+        if let Some(problem) = self.settings_problem.borrow().clone() {
+            return answer(Err(problem));
+        }
+        let chosen = self.settings.borrow().editor.clone().map(|app| app.key);
+        let mut editors = self.editors.borrow().clone();
+        for editor in &mut editors {
+            editor.chosen = chosen.as_ref() == Some(&editor.key);
+        }
+        answer(Ok(editors))
+    }
+
+    fn set_browser(&self, key: Option<&str>) -> CoreCall<SettingsView> {
+        self.calls
+            .borrow_mut()
+            .push(format!("set-browser {}", key.unwrap_or("default")));
+        if let Some(refusal) = self.setting_refusal.borrow().clone() {
+            return answer(Err(refusal));
+        }
+        let browser = key.map(|key| {
+            self.browsers
+                .borrow()
+                .iter()
+                .find(|browser| browser.key == key)
+                .map(|browser| KnownAppView {
+                    key: browser.key.clone(),
+                    name: browser.name.clone(),
+                })
+                .expect("the browser is known")
+        });
+        self.settings.borrow_mut().browser = browser;
+        answer(Ok(self.settings.borrow().clone()))
+    }
+
+    fn set_editor(&self, key: Option<&str>) -> CoreCall<SettingsView> {
+        self.calls
+            .borrow_mut()
+            .push(format!("set-editor {}", key.unwrap_or("default")));
+        if let Some(refusal) = self.setting_refusal.borrow().clone() {
+            return answer(Err(refusal));
+        }
+        let editor = key.map(|key| {
+            self.editors
+                .borrow()
+                .iter()
+                .find(|editor| editor.key == key)
+                .map(known)
+                .expect("the editor is known")
+        });
+        self.settings.borrow_mut().editor = editor;
+        answer(Ok(self.settings.borrow().clone()))
+    }
+
+    fn trust(&self) -> CoreCall<TrustView> {
+        self.calls.borrow_mut().push("trust".to_owned());
+        let trusted = self.trust.borrow().clone();
+        let gate = self.trust_gate.borrow().clone();
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                let _ = gate.recv().await;
+            }
+            trusted
+        })
     }
 
     fn stage(&self, reference: &str, paths: Option<&[String]>) -> CoreCall<()> {
@@ -1710,6 +1865,89 @@ fn cleanup_item(
         is_ticked: true,
         is_required,
         requires: requires.iter().map(|kind| (*kind).to_owned()).collect(),
+    }
+}
+
+/// The browser and editor settings: `browser` and `editor` chosen by their keys, or the
+/// defaults; Visual Studio Code is the first detected editor, and the proxy listens on
+/// 7443.
+pub fn settings_of(browser: Option<(&str, &str)>, editor: Option<(&str, &str)>) -> SettingsView {
+    let app = |(key, name): (&str, &str)| KnownAppView {
+        key: key.to_owned(),
+        name: name.to_owned(),
+    };
+    SettingsView {
+        browser: browser.map(app),
+        editor: editor.map(app),
+        first_detected_editor: Some(app(("vscode", "Visual Studio Code"))),
+        session_url_port: 7443,
+        proxy_port: 7443,
+        clean_urls: false,
+        resolver_port: 7053,
+    }
+}
+
+/// Linux's known browsers in list order, Google Chrome and Firefox detected.
+pub fn linux_browsers() -> Vec<BrowserView> {
+    [
+        ("chrome", "Google Chrome", true),
+        ("firefox", "Firefox", true),
+        ("brave", "Brave Browser", false),
+        ("edge", "Microsoft Edge", false),
+    ]
+    .into_iter()
+    .map(|(key, name, detected)| BrowserView {
+        key: key.to_owned(),
+        name: name.to_owned(),
+        detected,
+        chosen: false,
+        needs_clean_urls: false,
+    })
+    .collect()
+}
+
+/// Linux's known editors in list order, Visual Studio Code and Zed detected.
+pub fn linux_editors() -> Vec<EditorView> {
+    [
+        ("vscode", "Visual Studio Code", true),
+        ("cursor", "Cursor", false),
+        ("phpstorm", "PhpStorm", false),
+        ("zed", "Zed", true),
+        ("sublime", "Sublime Text", false),
+    ]
+    .into_iter()
+    .map(|(key, name, detected)| EditorView {
+        key: key.to_owned(),
+        name: name.to_owned(),
+        detected,
+        chosen: false,
+    })
+    .collect()
+}
+
+/// What trusting in the user's NSS databases did: `outcome`, in the shared database and
+/// one Firefox profile's, with the command that trusts it system-wide.
+pub fn trusted_in_nss(outcome: TrustOutcome) -> TrustView {
+    TrustView {
+        certificate: PathBuf::from("/home/dev/.dailies/ca/root.crt"),
+        outcome,
+        store: TrustStoreView::NssDatabases {
+            databases: vec![
+                PathBuf::from("/home/dev/.pki/nssdb"),
+                PathBuf::from("/home/dev/.mozilla/firefox/abc.default-release"),
+            ],
+        },
+        system_command: Some(
+            "sudo cp /home/dev/.dailies/ca/root.crt /usr/local/share/ca-certificates/dailies.crt && sudo update-ca-certificates".to_owned(),
+        ),
+    }
+}
+
+/// `editor` as the settings name it.
+fn known(editor: &EditorView) -> KnownAppView {
+    KnownAppView {
+        key: editor.key.clone(),
+        name: editor.name.clone(),
     }
 }
 
