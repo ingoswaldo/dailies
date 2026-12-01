@@ -10,7 +10,8 @@ use std::pin::Pin;
 use std::rc::Rc;
 
 use dailies_core::api::{
-    ApiError, BeforeDelete, ErrorKind, KeepChoices, ProjectChoices, SessionChoices,
+    AgentEdit, ApiError, BeforeDelete, ErrorKind, KeepChoices, NewAgent, ProjectChoices,
+    SessionChoices,
 };
 use dailies_core::view_models::{
     ActiveSingleView, AddedProjectView, AgentView, BaseBranchView, BranchCheckView,
@@ -138,6 +139,23 @@ pub struct FakeCore {
     /// Why opening a session in the browser fails; `None` opens its session URL, which it
     /// refuses without one.
     pub browser_refusal: RefCell<Option<CoreError>>,
+    /// The agent definitions, built in first then custom, each with where it was found.
+    pub agents: RefCell<Vec<AgentView>>,
+    /// Why listing the agents fails; `None` lists them.
+    pub agents_problem: RefCell<Option<CoreError>>,
+    /// Why adding, editing or removing an agent fails; `None` does it.
+    pub agent_change_refusal: RefCell<Option<CoreError>>,
+    /// The custom agents the model asked to add, in order.
+    pub new_agents: RefCell<Vec<NewAgent>>,
+    /// The edits the model sent, with the key of the agent each changes, in order.
+    pub agent_edits: RefCell<Vec<(String, AgentEdit)>>,
+    /// How many times the model listed the agents; reads only, so not in `calls`.
+    agent_reads: Cell<usize>,
+    /// While set, listing the agents answers only once the test sends on its sender.
+    listing_gate: RefCell<Option<async_channel::Receiver<()>>>,
+    /// While set, adding, editing or removing an agent answers only once the test sends on
+    /// its sender.
+    agent_change_gate: RefCell<Option<async_channel::Receiver<()>>>,
     /// What the model asked for: `preview <path> <choices>`, `add <path> <choices>`,
     /// `preview-session <project> <mode> <branch> <choices>`, `create <project> <branch>
     /// <choices>`, `create-single <project> <agent> <prompt>`, `stop <session>`, `start
@@ -149,8 +167,9 @@ pub struct FakeCore {
     /// <key|default>`, `set-editor <key|default>`, `trust`, `stage <session> <paths|all>`, `unstage <session>
     /// <paths|all>`, `discard <session> <paths>`, `commit <session> <message>`,
     /// `commit-and-push <session> <message>`, `push <session>`, `keep-check <session>`, `keep
-    /// <session> <choices>`, `ask-agent <session>`, `cut-losses <session>` and `cut
-    /// <session> [skip-hooks]`.
+    /// <session> <choices>`, `ask-agent <session>`, `cut-losses <session>`, `cut
+    /// <session> [skip-hooks]`, `add-agent <name>`, `edit-agent <key>` and `remove-agent
+    /// <key>`.
     pub calls: RefCell<Vec<String>>,
     events: (
         async_channel::Sender<EventView>,
@@ -208,6 +227,14 @@ impl FakeCore {
             trust: RefCell::new(Ok(trusted_in_nss(TrustOutcome::Trusted))),
             trust_gate: RefCell::default(),
             browser_refusal: RefCell::default(),
+            agents: RefCell::new(agents()),
+            agents_problem: RefCell::default(),
+            agent_change_refusal: RefCell::default(),
+            new_agents: RefCell::default(),
+            agent_edits: RefCell::default(),
+            agent_reads: Cell::new(0),
+            listing_gate: RefCell::default(),
+            agent_change_gate: RefCell::default(),
             calls: RefCell::default(),
             events: async_channel::unbounded(),
         });
@@ -222,6 +249,57 @@ impl FakeCore {
         sender
     }
 
+    /// From now on, listing the agents answers only once the test sends on the returned
+    /// sender, with the agents as they were when they were asked for.
+    pub fn hold_agents(&self) -> async_channel::Sender<()> {
+        let (sender, receiver) = async_channel::unbounded();
+        self.listing_gate.replace(Some(receiver));
+        sender
+    }
+
+    /// From now on, adding, editing or removing an agent answers only once the test sends
+    /// on the returned sender.
+    pub fn hold_agent_changes(&self) -> async_channel::Sender<()> {
+        let (sender, receiver) = async_channel::unbounded();
+        self.agent_change_gate.replace(Some(receiver));
+        sender
+    }
+
+    /// How many times the model listed the agents.
+    pub fn agent_reads(&self) -> usize {
+        self.agent_reads.get()
+    }
+
+    /// Answers an agent change with `change` run on the agents, unless the change is
+    /// refused, once the gate, if any, lets it.
+    fn agent_change(
+        &self,
+        call: String,
+        change: impl FnOnce(&mut Vec<AgentView>) -> Result<AgentView, CoreError>,
+    ) -> CoreCall<AgentView> {
+        self.calls.borrow_mut().push(call);
+        let changed = match self.agent_change_refusal.borrow().clone() {
+            Some(refusal) => Err(refusal),
+            None => change(&mut self.agents.borrow_mut()),
+        };
+        held(changed, self.agent_change_gate.borrow().clone())
+    }
+}
+
+/// Answers with `answer` once `gate`, if any, lets it.
+fn held<T: 'static>(
+    answer: Result<T, CoreError>,
+    gate: Option<async_channel::Receiver<()>>,
+) -> CoreCall<T> {
+    Box::pin(async move {
+        if let Some(gate) = gate {
+            let _ = gate.recv().await;
+        }
+        answer
+    })
+}
+
+impl FakeCore {
     /// From now on, the known browsers `keys` name are detected, and no other.
     pub fn detect_browsers(&self, keys: &[&str]) {
         for browser in self.browsers.borrow_mut().iter_mut() {
@@ -1050,6 +1128,73 @@ impl CoreApi for FakeCore {
         })
     }
 
+    fn agents(&self) -> CoreCall<Vec<AgentView>> {
+        self.agent_reads.set(self.agent_reads.get() + 1);
+        let listed = match self.agents_problem.borrow().clone() {
+            Some(problem) => Err(problem),
+            None => Ok(self.agents.borrow().clone()),
+        };
+        held(listed, self.listing_gate.borrow().clone())
+    }
+
+    fn add_agent(&self, agent: NewAgent) -> CoreCall<AgentView> {
+        self.new_agents.borrow_mut().push(agent.clone());
+        self.agent_change(format!("add-agent {}", agent.name), move |agents| {
+            let added = AgentView {
+                key: agent.name.to_lowercase().replace(' ', "-"),
+                name: agent.name,
+                command: agent.command,
+                arguments: agent.arguments,
+                prompt: agent.prompt,
+                resume: agent.resume,
+                built_in: false,
+                found: None,
+            };
+            agents.push(added.clone());
+            Ok(added)
+        })
+    }
+
+    fn edit_agent(&self, key: &str, edit: AgentEdit) -> CoreCall<AgentView> {
+        self.agent_edits
+            .borrow_mut()
+            .push((key.to_owned(), edit.clone()));
+        let key = key.to_owned();
+        self.agent_change(format!("edit-agent {key}"), move |agents| {
+            let agent = agents
+                .iter_mut()
+                .find(|agent| agent.key == key && !agent.built_in)
+                .ok_or_else(|| invalid(&format!("no custom agent {key}")))?;
+            if let Some(name) = edit.name {
+                agent.name = name;
+            }
+            if let Some(command) = edit.command {
+                agent.command = command;
+            }
+            if let Some(arguments) = edit.arguments {
+                agent.arguments = arguments;
+            }
+            if let Some(prompt) = edit.prompt {
+                agent.prompt = prompt;
+            }
+            if let Some(resume) = edit.resume {
+                agent.resume = resume;
+            }
+            Ok(agent.clone())
+        })
+    }
+
+    fn remove_agent(&self, key: &str) -> CoreCall<AgentView> {
+        let key = key.to_owned();
+        self.agent_change(format!("remove-agent {key}"), move |agents| {
+            let index = agents
+                .iter()
+                .position(|agent| agent.key == key && !agent.built_in)
+                .ok_or_else(|| invalid(&format!("no custom agent {key}")))?;
+            Ok(agents.remove(index))
+        })
+    }
+
     fn stage(&self, reference: &str, paths: Option<&[String]>) -> CoreCall<()> {
         let call = format!("stage {reference} {}", listed(paths));
         self.review_call(call, reference, |changes| {
@@ -1497,6 +1642,26 @@ pub fn agents() -> Vec<AgentView> {
         found: is_found.then(|| PathBuf::from(format!("/usr/bin/{key}"))),
     })
     .collect()
+}
+
+/// The custom agent Aider, not detected: `aider --no-git`, which takes its first prompt
+/// after `--message` and resumes by the id Dailies picks.
+pub fn aider() -> AgentView {
+    AgentView {
+        key: "aider".to_owned(),
+        name: "Aider".to_owned(),
+        command: "aider".to_owned(),
+        arguments: vec!["--no-git".to_owned()],
+        prompt: PromptArgumentView::Flag {
+            flag: "--message".to_owned(),
+        },
+        resume: ResumeArgumentView::Exact {
+            start_flag: "--session-id".to_owned(),
+            resume_flag: "--resume".to_owned(),
+        },
+        built_in: false,
+        found: None,
+    }
 }
 
 /// The session preview of `project` (a Laravel project at `/code/<project>` on `main`, with

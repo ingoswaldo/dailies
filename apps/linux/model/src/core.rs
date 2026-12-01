@@ -8,13 +8,14 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use dailies_core::api::{
-    self, ApiError, BeforeDelete, Chain, KeepChoices, ProjectChoices, SessionChoices,
+    self, AgentEdit, ApiError, BeforeDelete, Chain, KeepChoices, NewAgent, ProjectChoices,
+    SessionChoices,
 };
 use dailies_core::host::{Host, HostError, HostOptions};
 use dailies_core::view_models::{
-    AddedProjectView, BrowserOpenedView, BrowserView, ChangesKindView, ChangesView, CommittedView,
-    CutView, DiffView, EditorOpenedView, EditorView, EndedView, EnvironmentView, EventView,
-    KeepCheckView, KeepOutcomeView, LossesView, OverviewView, ProjectPreviewView,
+    AddedProjectView, AgentView, BrowserOpenedView, BrowserView, ChangesKindView, ChangesView,
+    CommittedView, CutView, DiffView, EditorOpenedView, EditorView, EndedView, EnvironmentView,
+    EventView, KeepCheckView, KeepOutcomeView, LossesView, OverviewView, ProjectPreviewView,
     PullRequestStatusView, PushedView, QuitView, RebaseRequestView, SessionPreviewView,
     SessionView, SettingsView, TerminalOutputView, TrustView,
 };
@@ -185,6 +186,22 @@ pub trait CoreApi {
     /// (EN-6): on Linux in the user's NSS databases, with the command that would trust it
     /// system-wide.
     fn trust(&self) -> CoreCall<TrustView>;
+
+    /// Every agent definition, built in first then custom in the order they were added,
+    /// each with where its command was found (AG-1, AG-3). Detection runs on every call,
+    /// so listing again is a rescan.
+    fn agents(&self) -> CoreCall<Vec<AgentView>>;
+
+    /// Adds the custom agent `agent` describes, or refuses it and changes nothing.
+    fn add_agent(&self, agent: NewAgent) -> CoreCall<AgentView>;
+
+    /// Changes the custom agent `key` names as `edit` says; its key stays. Built-in agents
+    /// are refused.
+    fn edit_agent(&self, key: &str, edit: AgentEdit) -> CoreCall<AgentView>;
+
+    /// Removes the custom agent `key` names. Built-in agents are refused; agents already
+    /// running keep running.
+    fn remove_agent(&self, key: &str) -> CoreCall<AgentView>;
 
     /// Stages `paths`, files the uncommitted changes of the session `reference` names
     /// list, or every one of them when `None`.
@@ -542,6 +559,24 @@ impl CoreApi for HostedCore {
 
     fn trust(&self) -> CoreCall<TrustView> {
         on_core!(self, |core| core.trust())
+    }
+
+    fn agents(&self) -> CoreCall<Vec<AgentView>> {
+        on_core!(self, |core| core.agents())
+    }
+
+    fn add_agent(&self, agent: NewAgent) -> CoreCall<AgentView> {
+        on_core!(self, |core| core.add_agent(agent))
+    }
+
+    fn edit_agent(&self, key: &str, edit: AgentEdit) -> CoreCall<AgentView> {
+        let key = key.to_owned();
+        on_core!(self, |core| core.edit_agent(&key, edit))
+    }
+
+    fn remove_agent(&self, key: &str) -> CoreCall<AgentView> {
+        let key = key.to_owned();
+        on_core!(self, |core| core.remove_agent(&key))
     }
 
     fn stage(&self, reference: &str, paths: Option<&[String]>) -> CoreCall<()> {
