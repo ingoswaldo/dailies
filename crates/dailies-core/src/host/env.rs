@@ -7,8 +7,10 @@
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use dailies_agents::detect;
 use tokio::process::Command;
 
 /// The variables the host starts programs with. Cheap to clone.
@@ -50,6 +52,17 @@ impl HostEnv {
     /// The `PATH` programs run with, empty when it isn't set.
     pub(crate) fn path(&self) -> OsString {
         self.var("PATH").unwrap_or_default()
+    }
+
+    /// Where an agent's `command` is (AG-1): on the `PATH` programs run with, or else in a
+    /// folder an agent installer uses under the user's home (`HOME`), which an app opened
+    /// from the desktop may not have on its `PATH`. It looks at files, so it blocks.
+    pub(crate) fn find_agent(&self, command: &str) -> Option<PathBuf> {
+        let fallback = self
+            .var("HOME")
+            .map(|home| detect::installer_folders(Path::new(&home)))
+            .unwrap_or_default();
+        detect::find_agent(command, &self.path(), &fallback)
     }
 
     /// A command that runs `program` with these variables. A bare `program` is looked up

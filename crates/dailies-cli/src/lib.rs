@@ -309,8 +309,8 @@ struct CreateSession {
     /// Create a single session, named `<agent> on <branch>`. Needs --agent.
     #[arg(long, requires = "agent")]
     single: bool,
-    /// The key of the session's agent (see `dailies agent list`). It must be found on
-    /// the PATH the Dailies host runs with.
+    /// The key of the session's agent (see `dailies agent list`). It must be detected: found
+    /// on the PATH the Dailies host runs with, or in the folders agent installers use.
     #[arg(long, value_name = "KEY")]
     agent: Option<String>,
     /// The agent's first prompt, sent only on its first launch.

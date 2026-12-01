@@ -1,14 +1,13 @@
-//! Agent definitions (AG-3) and their detection on the host's `PATH` (AG-1).
+//! Agent definitions (AG-3) and their detection (AG-1): on the host's `PATH`, or in the
+//! folders agent installers use.
 
-use std::ffi::{OsStr, OsString};
-
-use dailies_agents::detect;
 use dailies_domain::agent::{
     AgentChanges, AgentDefinition, AgentDraft, AgentError, AgentKey, built_ins,
 };
 use serde::{Deserialize, Serialize};
 
 use super::{ApiError, Core, parse};
+use crate::host::env::HostEnv;
 use crate::store::Store;
 use crate::store::StoreError;
 use crate::view_models::{AgentView, PromptArgumentView, ResumeArgumentView};
@@ -19,8 +18,8 @@ use crate::view_models::{AgentView, PromptArgumentView, ResumeArgumentView};
 pub struct NewAgent {
     /// Trimmed; its slug becomes the agent's key.
     pub name: String,
-    /// One program: a bare name looked up on `PATH`, or an absolute path. It needn't be
-    /// installed yet.
+    /// One program: a bare name looked up on `PATH`, then in the folders agent installers
+    /// use, or an absolute path. It needn't be installed yet.
     pub command: String,
     #[serde(default)]
     pub arguments: Vec<String>,
@@ -45,11 +44,11 @@ pub struct AgentEdit {
 
 impl Core {
     /// Every agent definition, built in first then custom in the order they were added,
-    /// each with where its command is on the host's `PATH`. Detection runs on every call,
-    /// so listing again is a rescan.
+    /// each with where its command was found: on the host's `PATH`, or in the folders agent
+    /// installers use. Detection runs on every call, so listing again is a rescan.
     pub async fn agents(&self) -> Result<Vec<AgentView>, ApiError> {
         let agents = self.store.run(|store| all_agents(store)).await?;
-        detect_all(agents, self.host_env.path()).await
+        detect_all(agents, self.host_env.clone()).await
     }
 
     /// Adds a custom agent. Its name, trimmed, must not be empty or another agent's,
@@ -74,7 +73,7 @@ impl Core {
                 Ok(Ok(added))
             })
             .await??;
-        detect_one(added, self.host_env.path()).await
+        detect_one(added, self.host_env.clone()).await
     }
 
     /// Changes the custom agent `key` names; its key stays. Built-in agents can't be
@@ -104,7 +103,7 @@ impl Core {
                 Ok(Ok(edited))
             })
             .await??;
-        detect_one(edited, self.host_env.path()).await
+        detect_one(edited, self.host_env.clone()).await
     }
 
     /// Removes the custom agent `key` names, and returns it. Built-in agents can't be
@@ -126,7 +125,7 @@ impl Core {
                 Ok(Ok(agent))
             })
             .await??;
-        detect_one(removed, self.host_env.path()).await
+        detect_one(removed, self.host_env.clone()).await
     }
 }
 
@@ -137,27 +136,32 @@ pub(crate) fn all_agents(store: &Store) -> Result<Vec<AgentDefinition>, StoreErr
     Ok(agents)
 }
 
-/// The views of `agents`, each with where its command was found on `path`. Detection
-/// looks at files, so it runs on the blocking pool.
+/// The views of `agents`, each with where its command was found. Detection looks at
+/// files, so it runs on the blocking pool.
 async fn detect_all(
     agents: Vec<AgentDefinition>,
-    path: OsString,
+    host_env: HostEnv,
 ) -> Result<Vec<AgentView>, ApiError> {
-    tokio::task::spawn_blocking(move || agents.iter().map(|agent| detected(agent, &path)).collect())
-        .await
-        .map_err(|error| ApiError::failed("could not look for the agents", &error))
+    tokio::task::spawn_blocking(move || {
+        agents
+            .iter()
+            .map(|agent| detected(agent, &host_env))
+            .collect()
+    })
+    .await
+    .map_err(|error| ApiError::failed("could not look for the agents", &error))
 }
 
 /// [`detect_all`] for one agent.
-async fn detect_one(agent: AgentDefinition, path: OsString) -> Result<AgentView, ApiError> {
-    tokio::task::spawn_blocking(move || detected(&agent, &path))
+async fn detect_one(agent: AgentDefinition, host_env: HostEnv) -> Result<AgentView, ApiError> {
+    tokio::task::spawn_blocking(move || detected(&agent, &host_env))
         .await
         .map_err(|error| ApiError::failed("could not look for the agent", &error))
 }
 
-/// The view of `agent`, with where its command is on `path`.
-fn detected(agent: &AgentDefinition, path: &OsStr) -> AgentView {
-    AgentView::new(agent, detect::find(&agent.command, path))
+/// The view of `agent`, with where its command was found.
+fn detected(agent: &AgentDefinition, host_env: &HostEnv) -> AgentView {
+    AgentView::new(agent, host_env.find_agent(&agent.command))
 }
 
 /// The agent `key` names among `agents`.

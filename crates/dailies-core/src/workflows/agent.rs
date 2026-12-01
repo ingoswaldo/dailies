@@ -17,7 +17,7 @@ use std::time::Instant;
 use dailies_agents::heuristics::{Heuristics, Thresholds};
 use dailies_agents::pty::PtyCommand;
 use dailies_agents::runner::{Activity, TerminalRunner};
-use dailies_agents::{codex_hooks, detect, hooks};
+use dailies_agents::{codex_hooks, hooks};
 use dailies_domain::agent::{
     AgentDefinition, AgentHooks, AgentKey, AgentState, Conversation, ConversationId, SourcedState,
     StateSource,
@@ -395,22 +395,25 @@ pub(crate) async fn definition(
     Ok(agents.into_iter().find(|agent| agent.key == *key))
 }
 
-/// Where the agent's command is on the host's `PATH`, or why it can't run.
+/// Where the agent's command is, on the host's `PATH` or in the folders agent installers
+/// use ([`find_agent`](crate::host::env::HostEnv::find_agent)), or why it can't run.
 pub(crate) async fn find_command(
     core: &Core,
     agent: &AgentDefinition,
 ) -> Result<PathBuf, ApiError> {
-    let (command, path) = (agent.command.clone(), core.host_env.path());
-    let found = tokio::task::spawn_blocking(move || detect::find(&command, &path))
+    let (command, host_env) = (agent.command.clone(), core.host_env.clone());
+    let found = tokio::task::spawn_blocking(move || host_env.find_agent(&command))
         .await
         .map_err(|error| ApiError::failed("could not look for the agent", &error))?;
-    found.ok_or_else(|| {
-        ApiError::conflict(format!(
-            "{} isn't detected: its command `{}` isn't found on the PATH the Dailies host \
-             runs with",
-            agent.name, agent.command
-        ))
-    })
+    found.ok_or_else(|| ApiError::conflict(not_detected(&agent.name, &agent.command)))
+}
+
+/// Why the agent `name`, whose command is `command`, can't run.
+pub(crate) fn not_detected(name: &str, command: &str) -> String {
+    format!(
+        "{name} isn't detected: its command `{command}` isn't found on the PATH the Dailies \
+         host runs with, nor in the folders agent installers use"
+    )
 }
 
 fn still_creating(reference: &SessionRef) -> ApiError {

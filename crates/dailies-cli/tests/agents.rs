@@ -13,16 +13,18 @@ use std::path::PathBuf;
 
 use support::{Sandbox, Serve, assert_success, stderr, stdout};
 
-/// A host whose `PATH` is one folder, holding an executable `fake-agent`. Returns the host
-/// and where `fake-agent` is.
+/// A host whose `PATH` is one folder, holding an executable `fake-agent`, and whose `HOME`
+/// is empty. Returns the host and where `fake-agent` is.
 fn serve_with_fake_agent(sandbox: &Sandbox) -> (Serve, PathBuf) {
     let bin = sandbox.path().join("bin");
     fs::create_dir_all(&bin).unwrap();
     let agent = bin.join("fake-agent");
     fs::write(&agent, "#!/bin/sh\nexit 0\n").unwrap();
     fs::set_permissions(&agent, fs::Permissions::from_mode(0o755)).unwrap();
+    let user_home = sandbox.path().join("user-home");
+    fs::create_dir_all(&user_home).unwrap();
     let serve = sandbox.serve_with(|command| {
-        command.env("PATH", &bin);
+        command.env("PATH", &bin).env("HOME", &user_home);
     });
     (serve, agent)
 }

@@ -1420,13 +1420,15 @@ pub enum TrustStoreView {
     NssDatabases { databases: Vec<PathBuf> },
 }
 
-/// An agent definition (AG-3), with whether its command is on the host's `PATH` (AG-1).
+/// An agent definition (AG-3), with where its command was found (AG-1): on the host's
+/// `PATH`, or in the folders agent installers use.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentView {
     /// How commands name the agent.
     pub key: String,
     pub name: String,
-    /// One program: a bare name looked up on `PATH`, or an absolute path.
+    /// One program: a bare name looked up on `PATH`, then in the folders agent installers
+    /// use, or an absolute path.
     pub command: String,
     pub arguments: Vec<String>,
     /// How the agent takes a first prompt.
