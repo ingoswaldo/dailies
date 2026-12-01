@@ -103,12 +103,12 @@ fn resume(resume: &ResumeArgumentView) -> String {
     }
 }
 
-/// A note on stderr when the agent's command isn't on the host's `PATH` yet.
+/// A note on stderr when the agent's command isn't found yet.
 fn note_if_not_found(agent: &AgentView) -> anyhow::Result<()> {
     if agent.found.is_none() {
         output::note(&format!(
-            "note: {} isn't on the PATH the Dailies host runs with, so {} isn't detected until \
-             it is installed",
+            "note: {} isn't on the PATH the Dailies host runs with, nor in the folders agent \
+             installers use, so {} isn't detected until it is installed",
             agent.command, agent.name
         ))?;
     }

@@ -219,8 +219,8 @@ impl DailiesCore {
     }
 
     /// Every agent definition, built in first then custom in the order they were added,
-    /// each with where its command was found on the host's `PATH`. Detection runs on every
-    /// call, so listing again is a rescan.
+    /// each with where its command was found: on the host's `PATH`, or in the folders
+    /// agent installers use. Detection runs on every call, so listing again is a rescan.
     pub async fn agents(&self) -> Result<Vec<AgentView>, CoreError> {
         core_call!(self, |core| Ok(core
             .agents()

@@ -10,7 +10,8 @@
 
 mod support;
 
-use dailies_core::api::{ProjectChoices, SessionChoices};
+use dailies_core::api::{NewAgent, ProjectChoices, SessionChoices};
+use dailies_core::view_models::{PromptArgumentView, ResumeArgumentView};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -102,9 +103,17 @@ async fn the_host_uses_the_path_and_dailies_home_its_login_shell_sets() {
     host.shutdown().await;
 }
 
-/// Where the `PATH` the tests run with, which the host inherits, has `claude`, if it does.
+/// Where the variables the tests run with, which the host inherits, have `claude`, if
+/// they do: on their `PATH`, or in the folders agent installers use under their `HOME`.
 fn inherited_claude() -> Option<PathBuf> {
-    dailies_agents::detect::find("claude", &std::env::var_os("PATH").unwrap_or_default())
+    let fallback = std::env::var_os("HOME")
+        .map(|home| dailies_agents::detect::installer_folders(Path::new(&home)))
+        .unwrap_or_default();
+    dailies_agents::detect::find_agent(
+        "claude",
+        &std::env::var_os("PATH").unwrap_or_default(),
+        &fallback,
+    )
 }
 
 /// Starts a host on a home of its own with a login shell whose profile puts the stand-in
@@ -192,5 +201,87 @@ async fn environment_processes_run_with_the_login_shells_variables() {
     );
     let note = wait_for_file(&session.worktree.as_deref().unwrap().join("note.txt")).await;
     assert_eq!(note, "first line\nsecond line");
+    host.host.shutdown().await;
+}
+
+/// A host whose login shell sets `HOME` to `<dir>/user-home` and a `PATH` that has none of
+/// the folders agent installers use, the way an app opened from the desktop sees them when
+/// the installer added its folder to `PATH` only in a startup file the shell doesn't read.
+async fn host_with_home(dir: TempDir) -> (TestHost, PathBuf) {
+    let user_home = dir.path().join("user-home");
+    fs::create_dir_all(&user_home).unwrap();
+    let user_home = user_home.canonicalize().unwrap();
+    let shell = login_shell(
+        dir.path(),
+        &format!(
+            "export HOME='{}'\nexport PATH=/usr/bin:/bin",
+            user_home.display()
+        ),
+    );
+    let home = DailiesHome::new(dir.path().join("home"));
+    let host = Host::start(options(Some(home), Some(LoginShell::new(shell))))
+        .await
+        .unwrap();
+    (TestHost { host, dir }, user_home)
+}
+
+#[tokio::test]
+async fn an_agent_in_its_installers_folder_off_path_is_detected_and_runs_from_there() {
+    let (host, user_home) = host_with_home(TempDir::new().unwrap()).await;
+    let opencode = script(
+        &user_home.join(".opencode/bin"),
+        "opencode",
+        "printf '%s' \"$0\" > ran-as.txt\nexec sleep 60\n",
+    );
+    let repo = host.repo("shop");
+    commit_config(&repo, "[processes]\nworker = \"exec sleep 60\"\n");
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
+
+    let found = host
+        .core()
+        .agents()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|agent| agent.key == "opencode")
+        .unwrap()
+        .found;
+    let session = host
+        .core()
+        .create_session(
+            "shop",
+            "feat-x",
+            &SessionChoices::with_agent("opencode", None),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(found, Some(opencode.clone()));
+    let ran_as = wait_for_file(&session.worktree.as_deref().unwrap().join("ran-as.txt")).await;
+    assert_eq!(ran_as, opencode.display().to_string());
+    host.host.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_custom_agent_with_a_bare_name_in_an_installers_folder_is_detected() {
+    let (host, user_home) = host_with_home(TempDir::new().unwrap()).await;
+    let aider = script(&user_home.join(".local/bin"), "aider", "exit 0\n");
+
+    let added = host
+        .core()
+        .add_agent(NewAgent {
+            name: "Aider".to_owned(),
+            command: "aider".to_owned(),
+            arguments: Vec::new(),
+            prompt: PromptArgumentView::Positional,
+            resume: ResumeArgumentView::None,
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(added.found, Some(aider));
     host.host.shutdown().await;
 }

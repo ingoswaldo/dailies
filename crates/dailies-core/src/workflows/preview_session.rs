@@ -364,11 +364,9 @@ fn agent_problem(
     };
     match agents.iter().find(|agent| agent.key == *key) {
         None => Some(format!("there is no agent {key}")),
-        Some(agent) if agent.found.is_none() => Some(format!(
-            "{} isn't detected: its command `{}` isn't found on the PATH the Dailies host runs \
-             with",
-            agent.name, agent.command
-        )),
+        Some(agent) if agent.found.is_none() => {
+            Some(super::agent::not_detected(&agent.name, &agent.command))
+        }
         Some(_) => None,
     }
 }
