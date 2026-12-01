@@ -340,3 +340,8 @@ diff-text .diff-lines text selection {
 .cut-warning-text {
   color: @dailies_box_warning_text;
 }
+
+/* The command that trusts the certificate authority system-wide, to copy and run. */
+.system-command .subtitle {
+  font-family: monospace;
+}
