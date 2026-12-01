@@ -221,7 +221,8 @@ async fn the_core_stops_starts_and_cuts_a_session_after_listing_what_the_cut_los
     let dir = TempDir::new().unwrap();
     let host = start(&dir.path().join("home")).await.unwrap();
     let core = host.core();
-    let repo = repo(&dir.path().join("worker"));
+    // A worker that keeps running: `echo` may exit, as a crash, before the start returns.
+    let repo = repo_with_worker(&dir.path().join("worker"), "sleep 30");
     core.add_project(repo.display().to_string(), ProjectChoices::default())
         .await
         .unwrap();
