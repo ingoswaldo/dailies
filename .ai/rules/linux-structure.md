@@ -17,7 +17,7 @@ apps/linux/
     ├── build.rs                   # Blueprint → .ui, style.css from the colour tokens, GResource bundle
     ├── data/
     │   ├── resources.gresource.xml
-    │   ├── icons/                 # hicolor app icon, made from design/logo/
+    │   ├── icons/                 # hicolor app icon, made from design/logo/ by scripts/make-logo
     │   └── <app-id>.desktop       # installed by scripts/install-linux
     └── src/
         ├── main.rs                # thin: tracing, resources, the tokio runtime, the host, run
@@ -56,7 +56,7 @@ Each widget is one `.rs` (its `mod imp`, its wrapper, its methods) with its `.bl
 
 ## Conventions
 
-- Crate features stay at the Ubuntu 24.04 floor: `gtk4` `v4_14`, `libadwaita` `v1_5`, `vte4` `v0_76`.
+- Crate features stay at the Ubuntu 24.04 floor: `gtk4` `v4_14`, `libadwaita` `v1_5`, `vte4` `v0_76`. `scripts/install-linux` checks the same floors with `pkg-config` and names their Ubuntu packages, as do the CI job and `CONTRIBUTING.md`: change them together.
 - Every model object that widgets show is a GObject with `#[derive(glib::Properties)]`; widgets bind to its properties.
 - New model behaviour gets a test in `model/tests/` with the fake core, with no display. Widget tests use `#[gtk::test]` and stay few.
 - Both crates opt into the workspace lints (`[lints] workspace = true`).

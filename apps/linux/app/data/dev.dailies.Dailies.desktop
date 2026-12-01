@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Dailies
+Comment=Watch every agent's work run before it makes the cut
+# scripts/install-linux writes the installed binary's full path here, so the desktop can
+# start it before ~/.local/bin is on the session's PATH.
+Exec=dailies-linux
+Icon=dev.dailies.Dailies
+Terminal=false
+StartupNotify=true
+Categories=Development;
+Keywords=agent;worktree;branch;session;git;

@@ -60,6 +60,8 @@ swift build --package-path apps/macos
 apps/macos/.build/debug/Dailies
 ```
 
+On Linux, the app is in early development. On Ubuntu 24.04, `scripts/install-linux` builds it and installs it for your user, without `sudo`: the app and `dailies` in `~/.local/bin`, and Dailies in the application menu. It names the system packages the build needs if any are missing. Run it again to upgrade.
+
 Session URLs are HTTPS, with certificates from a local certificate authority Dailies creates. Trust it once so browsers accept them: Install certificate in Settings › Domains & HTTPS, or `dailies trust` from the command line.
 
 To use Dailies from a terminal instead, see [the command line](docs/cli.md).
