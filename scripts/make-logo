@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Makes the macOS app's logo files from the vector masters in design/logo/ (issue #115):
-# the sidebar mark the design system draws, and the app icon set. Run it after changing a
-# master, and check in what it writes. macOS only: it renders with AppKit and `iconutil`.
+# Makes the apps' logo files from the vector masters in design/logo/ (issues #115, #136):
+# the sidebar mark the macOS design system draws, the macOS app icon set, and the Linux
+# app's hicolor icons. Run it after changing a master, and check in what it writes. macOS
+# only: it renders with AppKit and `iconutil`.
 #
 #   scripts/make-logo
 #
@@ -9,6 +10,10 @@
 #   mark.svg       design/logo/mark.svg, as is
 #   AppIcon.icns   design/logo/app-icon.svg at every size a macOS icon set has; at 16 and
 #                  32 px without the mask that rings two of its dots, so they are solid
+#
+# and in apps/linux/app/data/icons/hicolor/, named after the app ID (dev.dailies.Dailies):
+#   <n>x<n>/apps/  design/logo/app-icon.svg at hicolor's standard sizes, the same way
+#   scalable/apps/ design/logo/app-icon.svg, as is
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -19,6 +24,8 @@ fi
 
 masters=design/logo
 out=apps/macos/Sources/DailiesDesign/Resources
+linux_icons=apps/linux/app/data/icons/hicolor
+app_id=dev.dailies.Dailies
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -65,4 +72,15 @@ done
 mkdir -p "$out"
 iconutil --convert icns --output "$out/AppIcon.icns" "$iconset"
 cp "$masters/mark.svg" "$out/mark.svg"
-echo "scripts/make-logo: wrote $out/AppIcon.icns and $out/mark.svg" >&2
+
+# The Linux app's icons, at hicolor's standard sizes; 32 px and smaller without the holes.
+rm -rf "$linux_icons"
+for pixels in 16 24 32 48 64 128 256 512; do
+  master="$masters/app-icon.svg"
+  if [ "$pixels" -le 32 ]; then master="$work/app-icon-small.svg"; fi
+  mkdir -p "$linux_icons/${pixels}x$pixels/apps"
+  "$work/render" "$master" "$pixels" "$linux_icons/${pixels}x$pixels/apps/$app_id.png"
+done
+mkdir -p "$linux_icons/scalable/apps"
+cp "$masters/app-icon.svg" "$linux_icons/scalable/apps/$app_id.svg"
+echo "scripts/make-logo: wrote $out/AppIcon.icns, $out/mark.svg and $linux_icons" >&2

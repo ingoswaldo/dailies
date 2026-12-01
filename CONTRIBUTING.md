@@ -19,6 +19,7 @@ cargo build                                  # the core and the dailies CLI
 scripts/build-apple --debug                  # the core as an XCFramework, for the app
 swift build --package-path apps/macos        # the macOS app
 cargo run -p dailies-linux                   # the Linux app, on Linux
+scripts/install-linux                        # or install it, with the CLI, in ~/.local/bin
 ```
 
 All logic lives in the Rust core (`crates/`); the apps (`apps/macos`, `apps/linux`) only render what the core returns and forward actions. Where Swift code goes: [`.ai/rules/macos-structure.md`](.ai/rules/macos-structure.md); where the Linux app's code goes: [`.ai/rules/linux-structure.md`](.ai/rules/linux-structure.md).
@@ -45,6 +46,7 @@ For the apps, CI also runs:
 swift test --package-path apps/macos
 scripts/smoke-macos-app                      # runs the app as the host on a temporary DAILIES_HOME
 dbus-run-session -- xvfb-run -a scripts/smoke-linux-app   # the same for the Linux app, on Ubuntu
+scripts/smoke-linux-install                  # runs scripts/install-linux into a temporary home
 ```
 
 CI runs only the jobs a change can affect: Rust changes run the checks above, app changes run the app jobs, and docs-only changes run nothing ([ADR-0015](docs/adr/0015-ci-runs-only-the-jobs-a-change-can-affect.md)).

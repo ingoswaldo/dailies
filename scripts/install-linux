@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# Builds Dailies from source and installs it for the current user, without sudo (#136):
+#
+#   ~/.local/bin/dailies-linux        the app, which is the host (ADR-0016)
+#   ~/.local/bin/dailies              the command line
+#   $XDG_DATA_HOME/applications/      its .desktop entry, so it shows in the application menu
+#   $XDG_DATA_HOME/icons/hicolor/     its icon, at every size scripts/make-logo made
+#
+# XDG_DATA_HOME defaults to ~/.local/share. Running it again upgrades in place, even while
+# Dailies runs. Needs Rust (rust-version in Cargo.toml, from rustup.rs) and, on Ubuntu 24.04:
+#
+#   sudo apt install build-essential pkg-config libgtk-4-dev libadwaita-1-dev \
+#     libvte-2.91-gtk4-dev blueprint-compiler
+#
+#   scripts/install-linux            build the release profile and install it
+#   scripts/install-linux --debug    build the debug profile instead, faster (CI uses it)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+profile=release
+case "${1-}" in
+  "") ;;
+  --debug) profile=debug ;;
+  *)
+    echo "scripts/install-linux: unknown option '$1' (expected --debug)" >&2
+    exit 2
+    ;;
+esac
+if [ "$#" -gt 1 ]; then
+  echo "scripts/install-linux: takes at most one option" >&2
+  exit 2
+fi
+
+if [ "$(uname -s)" != Linux ]; then
+  echo "scripts/install-linux: installs the Linux app, on Linux only" >&2
+  exit 2
+fi
+
+# Each entry: what the build looks for (a command, or a pkg-config module and its floor,
+# ADR-0017), and the Ubuntu package that provides it. Rust comes from rustup, not apt.
+rust_version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+missing=()
+need_command() { command -v "$1" >/dev/null || missing+=("$2"); }
+need_module() {
+  if ! command -v pkg-config >/dev/null || ! pkg-config --exists "$1 >= $2"; then
+    missing+=("$3")
+  fi
+}
+need_command cc build-essential
+need_command pkg-config pkg-config
+need_module gtk4 4.14 libgtk-4-dev
+need_module libadwaita-1 1.5 libadwaita-1-dev
+need_module vte-2.91-gtk4 0.76 libvte-2.91-gtk4-dev
+need_command blueprint-compiler blueprint-compiler
+has_cargo=true
+command -v cargo >/dev/null || has_cargo=false
+if [ "${#missing[@]}" -ne 0 ] || [ "$has_cargo" = false ]; then
+  echo "scripts/install-linux: the build needs what is missing below" >&2
+  if [ "${#missing[@]}" -ne 0 ]; then
+    {
+      echo
+      echo "  sudo apt install ${missing[*]}"
+      echo
+      echo "Those are Ubuntu 24.04's package names; other distributions name them differently."
+    } >&2
+  fi
+  if [ "$has_cargo" = false ]; then
+    echo "Rust $rust_version or later, from https://rustup.rs" >&2
+  fi
+  exit 2
+fi
+
+echo "==> building the app and the dailies CLI ($profile)" >&2
+build=(cargo build -p dailies-linux -p dailies-cli --locked)
+if [ "$profile" = release ]; then build+=(--release); fi
+"${build[@]}"
+target=$(cargo metadata --format-version 1 --no-deps | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+bin="$HOME/.local/bin"
+data="${XDG_DATA_HOME:-$HOME/.local/share}"
+
+# `put <source> <destination> <mode>`: a copy beside the destination, renamed over it, so
+# a running Dailies keeps its old binary and never sees half a new one.
+put() {
+  local next
+  next=$(mktemp "$(dirname "$2")/.$(basename "$2").XXXXXX")
+  if ! { cp "$1" "$next" && chmod "$3" "$next" && mv -f "$next" "$2"; }; then
+    rm -f "$next"
+    exit 1
+  fi
+}
+
+echo "==> installing into $bin" >&2
+mkdir -p "$bin"
+for binary in dailies dailies-linux; do
+  put "$target/$profile/$binary" "$bin/$binary" 755
+done
+
+# `exec_argument <path>`: the path as one argument of a .desktop entry's Exec: quoted, with
+# the characters a quoted argument escapes, then escaped again as the key's string value.
+exec_argument() {
+  local argument=$1
+  argument=${argument//\\/\\\\}
+  argument=${argument//\"/\\\"}
+  argument=${argument//\`/\\\`}
+  argument=${argument//\$/\\\$}
+  argument=${argument//\\/\\\\}
+  argument=${argument//%/%%}
+  printf '"%s"' "$argument"
+}
+
+echo "==> installing the .desktop entry into $data/applications" >&2
+app_id=dev.dailies.Dailies
+mkdir -p "$data/applications"
+while IFS= read -r line; do
+  case "$line" in
+    Exec=*) echo "Exec=$(exec_argument "$bin/dailies-linux")" ;;
+    *) echo "$line" ;;
+  esac
+done <"apps/linux/app/data/$app_id.desktop" >"$work/$app_id.desktop"
+put "$work/$app_id.desktop" "$data/applications/$app_id.desktop" 644
+
+echo "==> installing the icon into $data/icons/hicolor" >&2
+icons=apps/linux/app/data/icons/hicolor
+# Each icon's path in the theme, such as 48x48/apps/dev.dailies.Dailies.png.
+theme_paths=$(cd "$icons" && find . -type f -name "$app_id.*" | sed 's#^\./##')
+while IFS= read -r icon; do
+  mkdir -p "$data/icons/hicolor/$(dirname "$icon")"
+  put "$icons/$icon" "$data/icons/hicolor/$icon" 644
+done <<<"$theme_paths"
+# A newer directory tells GTK an icon cache there is out of date.
+touch "$data/icons/hicolor"
+
+echo "==> installed Dailies; it is in the application menu" >&2
+case ":$PATH:" in
+  *":$bin:"*) ;;
+  *)
+    echo "$bin isn't on your PATH yet. Ubuntu adds it when you next log in; until then," >&2
+    echo "run: export PATH=\"$bin:\$PATH\"" >&2
+    ;;
+esac
