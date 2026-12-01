@@ -57,7 +57,8 @@ jobs:
               - 'scripts/build-apple'
               - 'scripts/smoke-macos-app'
               - '.github/workflows/ci.yml'
-            # The Linux app links dailies-core; its launch test also builds dailies-cli.
+            # The Linux app links dailies-core; its launch and install tests also build
+            # dailies-cli.
             linux:
               - 'apps/linux/**'
               - 'crates/!(dailies-ffi)/**'
@@ -67,6 +68,8 @@ jobs:
               - 'clippy.toml'
               - 'scripts/check'
               - 'scripts/smoke-linux-app'
+              - 'scripts/install-linux'
+              - 'scripts/smoke-linux-install'
               - '.github/workflows/ci.yml'
 
   check:
@@ -157,7 +160,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends libgtk-4-dev libadwaita-1-dev \
-            libvte-2.91-gtk4-dev blueprint-compiler dbus xvfb xauth xdotool
+            libvte-2.91-gtk4-dev blueprint-compiler dbus xvfb xauth xdotool \
+            desktop-file-utils file
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -169,6 +173,9 @@ jobs:
       # A display for GTK, a session bus for its single instance, xdotool for its keys.
       - name: Run the app as the host
         run: dbus-run-session -- xvfb-run --auto-servernum scripts/smoke-linux-app
+      # Into a temporary home, with the debug build the step above made.
+      - name: Install the app
+        run: scripts/smoke-linux-install
 
   msrv:
     name: MSRV
