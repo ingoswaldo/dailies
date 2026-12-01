@@ -166,7 +166,7 @@ struct AgentForm: View {
                     TextField("aider", text: $draft.command)
                         .textFieldStyle(.field)
                         .font(.system(size: 13, design: .monospaced))
-                    Hint("One program: a name found on your PATH, or an absolute path. It saves even before it is detected.")
+                    Hint("One program: a name found on your PATH or in the folders agent installers use, or an absolute path. It saves even before it is detected.")
                 }
                 Field(label: "Arguments", detail: "· one per row, passed as typed", problem: nil) {
                     ArgumentRows(arguments: $draft.arguments)

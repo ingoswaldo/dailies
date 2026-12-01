@@ -64,7 +64,7 @@ private struct AgentsHeader: View {
                 Text("Agents")
                     .font(.system(size: 15, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
-                Text("Found on your PATH. Each runs in a terminal with its own login — Dailies never sees an API key.")
+                Text("Found on your PATH or in the folders agent installers use. Each runs in a terminal with its own login — Dailies never sees an API key.")
                     .font(.system(size: 12.5))
                     .foregroundStyle(Color(.textMuted))
                     .fixedSize(horizontal: false, vertical: true)
