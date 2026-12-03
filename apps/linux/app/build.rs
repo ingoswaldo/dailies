@@ -31,6 +31,7 @@ const BLUEPRINTS: &[&str] = &[
     "keep/keep_dialog.blp",
     "new_session/new_session_dialog.blp",
     "session/agent_tab.blp",
+    "session/create_pull_request_dialog.blp",
     "session/session_screen.blp",
     "settings/agent_definition_row.blp",
     "settings/agent_form_dialog.blp",

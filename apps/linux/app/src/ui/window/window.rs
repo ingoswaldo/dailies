@@ -1,9 +1,9 @@
-//! The main window: the sidebar beside the screen of what it selects, or why the host
-//! isn't running, and the model's open dialog over them. New session (Ctrl+N), Settings
-//! (Ctrl+,), Remove project…, the selected session's Keep, Stop, Start, Cut and End
-//! (Ctrl+Alt+K, S, R, X and E), Open in browser and Open in editor, and its tabs (Alt+1 to
-//! Alt+3) are its actions, so their buttons, menus and shortcuts share them. The
-//! application asks before closing it quits (ADR-0016).
+//! The main window: the sidebar beside the screen of what it selects, or why the host isn't
+//! running, and the model's open dialog over them, Create pull request among them. New
+//! session (Ctrl+N), Settings (Ctrl+,), Remove project…, the selected session's Keep, Stop,
+//! Start, Cut and End (Ctrl+Alt+K, S, R, X and E), Open in browser and Open in editor, and
+//! its tabs (Alt+1 to Alt+3) are its actions, so their buttons, menus and shortcuts share
+//! them. The application asks before closing it quits (ADR-0016).
 
 use adw::prelude::*;
 use adw::subclass::prelude::*;
@@ -18,7 +18,7 @@ use crate::ui::add_project::{AddProjectDialog, choose_folder};
 use crate::ui::cut::CutDialog;
 use crate::ui::keep::KeepDialog;
 use crate::ui::new_session::NewSessionDialog;
-use crate::ui::session::{OUTCOME_SHORTCUTS, TAB_SHORTCUTS};
+use crate::ui::session::{CreatePullRequestDialog, OUTCOME_SHORTCUTS, TAB_SHORTCUTS};
 use crate::ui::settings::SettingsDialog;
 
 mod imp {
@@ -35,7 +35,7 @@ mod imp {
     use crate::ui::home::Home;
     use crate::ui::keep::KeepDialog;
     use crate::ui::new_session::NewSessionDialog;
-    use crate::ui::session::SessionScreen;
+    use crate::ui::session::{CreatePullRequestDialog, SessionScreen};
     use crate::ui::settings::SettingsDialog;
     use crate::ui::sidebar::Sidebar;
 
@@ -67,6 +67,8 @@ mod imp {
         pub(super) keep: RefCell<Option<KeepDialog>>,
         /// Cut, while the model has it open.
         pub(super) cut: RefCell<Option<CutDialog>>,
+        /// Create pull request, while the model has it open.
+        pub(super) create_pull_request: RefCell<Option<CreatePullRequestDialog>>,
         /// Settings, while the model has it open.
         pub(super) settings: RefCell<Option<SettingsDialog>>,
         /// Add project's folder chooser is up.
@@ -277,6 +279,11 @@ impl DailiesWindow {
             window,
             move |_| window.show_cut()
         ));
+        let create_pull_request = model.connect_create_pull_request_notify(glib::clone!(
+            #[weak]
+            window,
+            move |_| window.show_create_pull_request()
+        ));
         let settings = model.connect_settings_notify(glib::clone!(
             #[weak]
             window,
@@ -300,6 +307,7 @@ impl DailiesWindow {
                 new_session,
                 keep,
                 cut,
+                create_pull_request,
                 settings,
                 header,
             ]
@@ -310,6 +318,7 @@ impl DailiesWindow {
         window.show_new_session();
         window.show_keep();
         window.show_cut();
+        window.show_create_pull_request();
         window.show_settings();
         window.enable_outcomes();
         // So the arrow keys move through the sidebar's rows from the start.
@@ -471,6 +480,32 @@ impl DailiesWindow {
             move |_, done| window.toast(done)
         ));
         imp.cut.replace(Some(dialog.clone()));
+        dialog.present(Some(self));
+    }
+
+    /// Presents Create pull request while the model has it open, and closes it once the
+    /// model closed it, as it does once the pull request is created.
+    fn show_create_pull_request(&self) {
+        let imp = self.imp();
+        let Some(model) = imp.model.get() else { return };
+        let Some(create_pull_request) = model.create_pull_request() else {
+            // Taken first: closing it tells the model, which has closed it already.
+            let shown = imp.create_pull_request.take();
+            if let Some(shown) = shown {
+                shown.dismiss();
+            }
+            return;
+        };
+        if imp.create_pull_request.borrow().is_some() {
+            return;
+        }
+        let dialog = CreatePullRequestDialog::new(model, &create_pull_request);
+        dialog.connect_created(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_, done| window.toast(done)
+        ));
+        imp.create_pull_request.replace(Some(dialog.clone()));
         dialog.present(Some(self));
     }
 

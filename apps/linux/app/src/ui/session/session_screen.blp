@@ -182,7 +182,8 @@ template $DailiesSessionScreen: Adw.Bin {
       }
 
       // In a pull-request project: the session's pull request, which opens on the code
-      // host, and Refresh, which reads it again. Dailies never polls the code host.
+      // host, Create pull request… when the core proposes one, and Refresh, which reads it
+      // again. Dailies never polls the code host.
       Gtk.Box pull_request {
         orientation: vertical;
         spacing: 6;
@@ -218,6 +219,17 @@ template $DailiesSessionScreen: Adw.Bin {
                 ]
               }
             };
+          }
+
+          Gtk.Button create_pull_request {
+            label: "Create pull request…";
+            visible: false;
+            valign: center;
+            clicked => $create_pull_request() swapped;
+
+            styles [
+              "pill",
+            ]
           }
 
           Gtk.Button refresh_pull_request {

@@ -1,7 +1,8 @@
 //! A session's screen: the model's [`SessionHeader`] of the selected session, shown again
-//! each time it changes, and its [`PullRequestBar`] in a `pull-request` project, over its
-//! Agent, Changes and Environment tabs. Its session URL, Open in editor and outcome buttons
-//! activate the window's actions, which the window enables as the header allows.
+//! each time it changes, and its [`PullRequestBar`] in a `pull-request` project, whose
+//! Create pull request… opens the model's Create pull request, over its Agent, Changes and
+//! Environment tabs. Its session URL, Open in editor and outcome buttons activate the
+//! window's actions, which the window enables as the header allows.
 
 use adw::subclass::prelude::*;
 use dailies_linux_model::{HostModel, PullRequestBar, SessionHeader, SessionOutcome};
@@ -116,6 +117,8 @@ mod imp {
         #[template_child]
         pub(super) pull_request_label: TemplateChild<gtk::Label>,
         #[template_child]
+        pub(super) create_pull_request: TemplateChild<gtk::Button>,
+        #[template_child]
         pub(super) refresh_pull_request: TemplateChild<gtk::Button>,
         #[template_child]
         pub(super) pull_request_reading: TemplateChild<gtk::Spinner>,
@@ -164,6 +167,11 @@ mod imp {
         #[template_callback]
         fn open_pull_request(&self) {
             self.obj().open_pull_request();
+        }
+
+        #[template_callback]
+        fn create_pull_request(&self) {
+            self.obj().create_pull_request();
         }
 
         #[template_callback]
@@ -328,10 +336,26 @@ impl SessionScreen {
                 accessible::Property::Description(&chip.tooltip),
             ]);
         }
+        let offer = bar.create_offer.as_ref();
+        imp.create_pull_request.set_visible(offer.is_some());
+        if let Some(offer) = offer {
+            imp.create_pull_request.set_sensitive(offer.can_create);
+            imp.create_pull_request
+                .set_tooltip_text(Some(&offer.tooltip));
+            imp.create_pull_request
+                .update_property(&[accessible::Property::Description(&offer.tooltip)]);
+        }
         imp.refresh_pull_request.set_visible(!bar.is_reading);
         imp.pull_request_reading.set_visible(bar.is_reading);
         imp.pull_request_reading.set_spinning(bar.is_reading);
         text::show(&imp.pull_request_problem, bar.problem.as_deref());
+    }
+
+    /// Opens Create pull request on the session, as Create pull request… does.
+    fn create_pull_request(&self) {
+        if let Some(model) = self.imp().model.get() {
+            model.open_create_pull_request();
+        }
     }
 
     /// Reads the session's pull request from its code host again, as Refresh does.
