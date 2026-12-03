@@ -1,0 +1,192 @@
+using Gtk 4.0;
+
+// The Environment tab's Database card, as the macOS app's: the session database's name,
+// server and mode, what becomes of the main checkout's database, and Copy connection URL
+// when the session has a database of its own, or why it has no database. Re-clone and
+// Reset empty stay out until they work.
+template $DailiesDatabaseCard: Gtk.Box {
+  orientation: vertical;
+  spacing: 12;
+
+  accessibility {
+    label: "Database";
+  }
+
+  styles [
+    "card",
+    "database-card",
+  ]
+
+  Gtk.Box {
+    spacing: 8;
+
+    Gtk.Label {
+      label: "Database";
+      xalign: 0;
+      hexpand: true;
+      accessible-role: heading;
+
+      styles [
+        "heading",
+      ]
+    }
+
+    Gtk.Label owned {
+      label: "Created by Dailies";
+      visible: false;
+      valign: center;
+
+      styles [
+        "database-owned",
+      ]
+    }
+  }
+
+  Gtk.Grid details {
+    column-spacing: 12;
+    row-spacing: 8;
+
+    Gtk.Label {
+      label: "Name";
+      xalign: 0;
+      yalign: 0;
+
+      styles [
+        "dim-label",
+      ]
+
+      layout {
+        column: 0;
+        row: 0;
+      }
+    }
+
+    Gtk.Label name {
+      xalign: 0;
+      hexpand: true;
+      wrap: true;
+      wrap-mode: word_char;
+      selectable: true;
+
+      styles [
+        "monospace",
+      ]
+
+      layout {
+        column: 1;
+        row: 0;
+      }
+    }
+
+    Gtk.Label {
+      label: "Server";
+      xalign: 0;
+      yalign: 0;
+
+      styles [
+        "dim-label",
+      ]
+
+      layout {
+        column: 0;
+        row: 1;
+      }
+    }
+
+    Gtk.Label server {
+      xalign: 0;
+      hexpand: true;
+      wrap: true;
+      wrap-mode: word_char;
+      selectable: true;
+
+      layout {
+        column: 1;
+        row: 1;
+      }
+    }
+
+    Gtk.Label {
+      label: "Mode";
+      xalign: 0;
+      yalign: 0;
+
+      styles [
+        "dim-label",
+      ]
+
+      layout {
+        column: 0;
+        row: 2;
+      }
+    }
+
+    Gtk.Label mode {
+      xalign: 0;
+      hexpand: true;
+      wrap: true;
+      wrap-mode: word_char;
+      selectable: true;
+
+      layout {
+        column: 1;
+        row: 2;
+      }
+    }
+
+    Gtk.Label main_checkout_title {
+      label: "Main checkout";
+      xalign: 0;
+      yalign: 0;
+
+      styles [
+        "dim-label",
+      ]
+
+      layout {
+        column: 0;
+        row: 3;
+      }
+    }
+
+    Gtk.Label main_checkout {
+      xalign: 0;
+      hexpand: true;
+      wrap: true;
+      selectable: true;
+
+      layout {
+        column: 1;
+        row: 3;
+      }
+    }
+  }
+
+  Gtk.Button copy_url {
+    label: "Copy connection URL";
+    halign: start;
+    action-name: "database.copy-url";
+  }
+
+  // Why the core gave no connection URL.
+  Gtk.Label problem {
+    visible: false;
+    xalign: 0;
+    wrap: true;
+    selectable: true;
+
+    styles [
+      "error",
+    ]
+  }
+
+  Gtk.Label notice {
+    visible: false;
+    xalign: 0;
+    wrap: true;
+
+    styles [
+      "dim-label",
+    ]
+  }
+}

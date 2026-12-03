@@ -1,7 +1,7 @@
 //! The selected worktree session's Environment tab (EN-9): its processes, each with its
 //! process state, command and port and Restart, Stop or Start, worded as the macOS app's,
-//! and the logs of one of them. While an action runs, its process shows where it is going:
-//! Starting or Stopping.
+//! the logs of one of them, and its Database card. While an action runs, its process shows
+//! where it is going: Starting or Stopping.
 
 use std::collections::HashMap;
 
@@ -9,6 +9,7 @@ use dailies_core::view_models::{
     EnvironmentView, EventView, ProcessStateView, ProcessView, SessionStatus,
 };
 
+use crate::database_card::DatabaseCard;
 use crate::logs::LogsId;
 use crate::state::StateColour;
 
@@ -100,6 +101,8 @@ pub struct EnvironmentTab {
     pub problem: Option<String>,
     /// What its status bar says of the whole environment.
     pub status: EnvironmentStatus,
+    /// Its session database, beside its processes.
+    pub database: DatabaseCard,
 }
 
 /// The Environment tab's status bar, as the macOS app's: how the environment runs and where
@@ -156,6 +159,8 @@ pub(crate) struct EnvironmentMemory {
     pub chosen_process: Option<String>,
     /// How many times the core reported the environment stopped.
     pub stops: u32,
+    /// Why the core gave no connection URL when last asked, until it is asked again.
+    pub database_problem: Option<String>,
 }
 
 /// The session whose environment `event` changed: its processes, its status or its setup
@@ -238,6 +243,11 @@ impl EnvironmentTab {
             status: EnvironmentStatus::of(
                 view,
                 memory.pending.is_empty() && memory.pending_environment.is_none(),
+            ),
+            database: DatabaseCard::of(
+                view.database.as_ref(),
+                memory.database_problem.as_deref(),
+                &glib::home_dir(),
             ),
         })
     }

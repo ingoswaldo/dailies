@@ -3,8 +3,8 @@ using Adw 1;
 
 // A worktree session's Environment tab (the prototype's screen 04): its status bar, with
 // Restart all and Stop or Start environment, then its processes, each with its process
-// state, command and port and Restart and Stop or Start, over the logs of the one chosen. A
-// spinner until the core was read.
+// state, command and port and Restart and Stop or Start, over the logs of the one chosen,
+// beside a side column with its Database card. A spinner until the core was read.
 template $DailiesEnvironmentTab: Adw.Bin {
   child: Gtk.Stack pages {
     vhomogeneous: false;
@@ -46,115 +46,133 @@ template $DailiesEnvironmentTab: Adw.Bin {
           ]
         }
 
-        Gtk.Box {
-          orientation: vertical;
-          overflow: hidden;
+        // Processes and logs, beside the side column's cards; under them on a narrow window.
+        $DailiesSideColumns {
+          vexpand: true;
 
-          styles [
-            "card",
-          ]
-
-          Gtk.Box {
+          main: Gtk.Box {
+            orientation: vertical;
             spacing: 12;
 
-            styles [
-              "processes-head",
-            ]
-
-            Gtk.Label {
-              label: "Processes";
-              xalign: 0;
-              hexpand: true;
-              accessible-role: heading;
+            Gtk.Box {
+              orientation: vertical;
+              overflow: hidden;
 
               styles [
-                "heading",
+                "card",
               ]
+
+              Gtk.Box {
+                spacing: 12;
+
+                styles [
+                  "processes-head",
+                ]
+
+                Gtk.Label {
+                  label: "Processes";
+                  xalign: 0;
+                  hexpand: true;
+                  accessible-role: heading;
+
+                  styles [
+                    "heading",
+                  ]
+                }
+
+                Gtk.Label {
+                  label: "Ports assigned automatically · no collisions";
+                  ellipsize: end;
+
+                  styles [
+                    "dim-label",
+                    "caption",
+                  ]
+                }
+              }
+
+              // Choosing a row, with the arrow keys or Enter, shows its logs.
+              Gtk.ListBox processes {
+                selection-mode: browse;
+
+                accessibility {
+                  label: "Processes";
+                }
+
+                styles [
+                  "process-list",
+                ]
+              }
+
+              Gtk.Label empty_notice {
+                visible: false;
+                xalign: 0;
+                wrap: true;
+
+                styles [
+                  "dim-label",
+                  "processes-empty",
+                ]
+              }
             }
 
-            Gtk.Label {
-              label: "Ports assigned automatically · no collisions";
-              ellipsize: end;
+            Gtk.Box {
+              orientation: vertical;
+              vexpand: true;
+              height-request: 240;
+              overflow: hidden;
 
               styles [
-                "dim-label",
-                "caption",
+                "terminal-card",
               ]
+
+              Gtk.Box {
+                spacing: 8;
+
+                styles [
+                  "terminal-head",
+                ]
+
+                Gtk.Image {
+                  icon-name: "utilities-system-monitor-symbolic";
+                  accessible-role: presentation;
+                }
+
+                Gtk.Label logs_title {
+                  label: "Logs";
+                  xalign: 0;
+                  hexpand: true;
+                  ellipsize: end;
+                  accessible-role: heading;
+                }
+              }
+
+              Gtk.Label logs_notice {
+                visible: false;
+                xalign: 0;
+                yalign: 0;
+                wrap: true;
+                vexpand: true;
+
+                styles [
+                  "dim-label",
+                  "logs-notice",
+                ]
+              }
+
+              $DailiesLogConsole console {
+                vexpand: true;
+              }
             }
-          }
+          };
 
-          // Choosing a row, with the arrow keys or Enter, shows its logs.
-          Gtk.ListBox processes {
-            selection-mode: browse;
+          side: Gtk.Box {
+            orientation: vertical;
+            spacing: 12;
+            valign: start;
 
-            accessibility {
-              label: "Processes";
-            }
-
-            styles [
-              "process-list",
-            ]
-          }
-
-          Gtk.Label empty_notice {
-            visible: false;
-            xalign: 0;
-            wrap: true;
-
-            styles [
-              "dim-label",
-              "processes-empty",
-            ]
-          }
-        }
-
-        Gtk.Box {
-          orientation: vertical;
-          vexpand: true;
-          height-request: 240;
-          overflow: hidden;
-
-          styles [
-            "terminal-card",
-          ]
-
-          Gtk.Box {
-            spacing: 8;
-
-            styles [
-              "terminal-head",
-            ]
-
-            Gtk.Image {
-              icon-name: "utilities-system-monitor-symbolic";
-              accessible-role: presentation;
-            }
-
-            Gtk.Label logs_title {
-              label: "Logs";
-              xalign: 0;
-              hexpand: true;
-              ellipsize: end;
-              accessible-role: heading;
-            }
-          }
-
-          Gtk.Label logs_notice {
-            visible: false;
-            xalign: 0;
-            yalign: 0;
-            wrap: true;
-            vexpand: true;
-
-            styles [
-              "dim-label",
-              "logs-notice",
-            ]
-          }
-
-          $DailiesLogConsole console {
-            vexpand: true;
-          }
+            $DailiesDatabaseCard database {}
+          };
         }
       };
     }

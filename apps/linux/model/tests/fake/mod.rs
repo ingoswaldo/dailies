@@ -17,17 +17,17 @@ use dailies_core::view_models::{
     ActiveSingleView, AddedProjectView, AgentView, BaseBranchView, BranchCheckView,
     BranchCommitView, BranchOutcomeView, BrowserOpenedView, BrowserView, ChangedFileView,
     ChangesKindView, ChangesView, CleanupItemView, ColourFamily, CommitView, CommittedView,
-    ConfigFileView, CutView, DatabaseEngine, DatabasePreviewView, DiffView, EditorOpenedView,
-    EditorView, EndedView, EnvironmentView, EventView, FindingView, KeepCheckView, KeepOutcomeView,
-    KeptView, KnownAppView, LandingModeView, ListingView, LossView, LossesView, MainCheckoutView,
-    MergePlaceView, NeedsInputView, OfferedOutcomeView, OverviewView, OwnedView, PreconditionKind,
-    PreconditionView, ProcessStateView, ProcessView, ProjectOverviewView, ProjectPreviewView,
-    ProjectView, PromptArgumentView, PullRequestProposalView, PullRequestStateView,
-    PullRequestStatusView, PullRequestView, PushView, PushedView, QuitView, RebaseRequestView,
-    ReminderCommandView, ReminderView, ResumeArgumentView, RowStateView, SessionAgentView,
-    SessionModeView, SessionOutcomeView, SessionPreviewView, SessionRowView, SessionStatus,
-    SessionView, SettingsView, StagingView, TerminalRunView, TrustOutcome, TrustStoreView,
-    TrustView,
+    ConfigFileView, CutView, DatabaseEngine, DatabaseModeView, DatabasePreviewView, DatabaseView,
+    DiffView, EditorOpenedView, EditorView, EndedView, EnvironmentView, EventView, FindingView,
+    KeepCheckView, KeepOutcomeView, KeptView, KnownAppView, LandingModeView, ListingView, LossView,
+    LossesView, MainCheckoutView, MergePlaceView, NeedsInputView, OfferedOutcomeView, OverviewView,
+    OwnedView, PreconditionKind, PreconditionView, ProcessStateView, ProcessView,
+    ProjectOverviewView, ProjectPreviewView, ProjectView, PromptArgumentView,
+    PullRequestProposalView, PullRequestStateView, PullRequestStatusView, PullRequestView,
+    PushView, PushedView, QuitView, RebaseRequestView, ReminderCommandView, ReminderView,
+    ResumeArgumentView, RowStateView, SessionAgentView, SessionModeView, SessionOutcomeView,
+    SessionPreviewView, SessionRowView, SessionStatus, SessionView, SettingsView, StagingView,
+    TerminalRunView, TrustOutcome, TrustStoreView, TrustView,
 };
 use dailies_linux_model::{
     CoreApi, CoreCall, CoreError, LogLine, LogStream, TerminalInput, TerminalKind, TerminalStream,
@@ -98,6 +98,11 @@ pub struct FakeCore {
     /// While set, a read of an environment answers only once the test sends on its
     /// sender, with the environment as it was when it was asked for.
     environment_gate: RefCell<Option<async_channel::Receiver<()>>>,
+    /// Each session's database, by `<project>/<slug>`; a session without one has none.
+    pub databases: RefCell<HashMap<String, DatabaseView>>,
+    /// Why giving a connection URL fails; `None` gives one for a session database of its
+    /// own.
+    pub database_url_refusal: RefCell<Option<CoreError>>,
     /// Each session's changes, by `<project>/<slug>`; a session without any has none.
     changes: RefCell<HashMap<String, FakeChanges>>,
     /// How many times the model read a view of a session's changes.
@@ -175,6 +180,7 @@ pub struct FakeCore {
     /// `new-shell <session>`, `restart-environment <session>`, `stop-environment <session>`,
     /// `start-environment <session>`, `restart <session> <process>`, `stop-process <session>
     /// <process>`, `start-process <session> <process>`, `logs <session> <process>`,
+    /// `database-url <session>`,
     /// `open-in-editor <session> [<path>]`, `open-session <session>`, `set-browser
     /// <key|default>`, `set-editor <key|default>`, `trust`, `stage <session> <paths|all>`, `unstage <session>
     /// <paths|all>`, `discard <session> <paths>`, `commit <session> <message>`,
@@ -219,6 +225,8 @@ impl FakeCore {
             logs: RefCell::default(),
             environment_reads: Cell::new(0),
             environment_gate: RefCell::default(),
+            databases: RefCell::default(),
+            database_url_refusal: RefCell::default(),
             changes: RefCell::default(),
             changes_reads: Cell::new(0),
             diff_reads: Cell::new(0),
@@ -1025,7 +1033,8 @@ impl CoreApi for FakeCore {
     fn environment(&self, reference: &str) -> CoreCall<EnvironmentView> {
         self.environment_reads.set(self.environment_reads.get() + 1);
         let session = self.session(reference).expect("the core has the session");
-        let environment = environment_of(&session);
+        let mut environment = environment_of(&session);
+        environment.database = self.databases.borrow().get(reference).cloned();
         let gate = self.environment_gate.borrow().clone();
         Box::pin(async move {
             if let Some(gate) = gate {
@@ -1033,6 +1042,23 @@ impl CoreApi for FakeCore {
             }
             Ok(environment)
         })
+    }
+
+    fn database_url(&self, reference: &str) -> CoreCall<String> {
+        self.calls
+            .borrow_mut()
+            .push(format!("database-url {reference}"));
+        if let Some(refusal) = self.database_url_refusal.borrow().clone() {
+            return answer(Err(refusal));
+        }
+        let databases = self.databases.borrow();
+        let url = databases
+            .get(reference)
+            .filter(|database| database.has_connection_url)
+            .and_then(|database| database.name.as_deref())
+            .map(|name| format!("mysql://shop:secret@127.0.0.1:3306/{name}"))
+            .ok_or_else(|| invalid("the session has no database of its own"));
+        answer(url)
     }
 
     fn restart_environment(&self, reference: &str) -> CoreCall<SessionView> {
@@ -2289,4 +2315,21 @@ pub fn invalid(message: &str) -> CoreError {
         kind: ErrorKind::Invalid,
         message: message.to_owned(),
     })
+}
+
+/// A MySQL session database `name` on `127.0.0.1:3306` in `mode`: a `clone` copies
+/// `shop` then runs `php artisan migrate --force`; one of its own was created by Dailies
+/// and has a connection URL.
+pub fn mysql_database(name: &str, mode: DatabaseModeView) -> DatabaseView {
+    let is_owned = mode != DatabaseModeView::Shared;
+    DatabaseView {
+        engine: Some(DatabaseEngine::Mysql),
+        name: Some(name.to_owned()),
+        server: Some("127.0.0.1:3306".to_owned()),
+        mode: Some(mode),
+        source: (mode == DatabaseModeView::Clone).then(|| "shop".to_owned()),
+        after: is_owned.then(|| "php artisan migrate --force".to_owned()),
+        is_owned,
+        has_connection_url: is_owned,
+    }
 }

@@ -1,6 +1,7 @@
 //! A worktree session's Environment tab: the model's [`EnvironmentTab`] of the selected
-//! session, shown again each time it changes. Its rows stay while the session lists the
-//! same processes, so the row with the focus keeps it through every refresh. Its buttons
+//! session, shown again each time it changes, with its Database card beside its processes.
+//! Its rows stay while the session lists the same processes, so the row with the focus
+//! keeps it through every refresh. Its buttons
 //! are the tab's actions: `process.restart`, `process.stop`, `process.start`, each with the
 //! process's name, after which the keyboard focus stays on the row; and the status bar's
 //! `environment.restart-all`, `environment.stop` and `environment.start`, after which it
@@ -33,7 +34,9 @@ mod imp {
     use gtk::glib;
     use gtk::prelude::*;
 
-    use crate::ui::environment::{EnvironmentStatusBar, LogConsole, ProcessRow};
+    use crate::ui::environment::{
+        DatabaseCard, EnvironmentStatusBar, LogConsole, ProcessRow, SideColumns,
+    };
 
     #[derive(Debug, Default, gtk::CompositeTemplate)]
     #[template(resource = "/dev/dailies/Dailies/ui/environment/environment_tab.ui")]
@@ -56,6 +59,8 @@ mod imp {
         pub(super) logs_notice: TemplateChild<gtk::Label>,
         #[template_child]
         pub(super) console: TemplateChild<LogConsole>,
+        #[template_child]
+        pub(super) database: TemplateChild<DatabaseCard>,
         pub(super) model: OnceCell<HostModel>,
         pub(super) rows: RefCell<super::ShownRows>,
         /// It is selecting the row of the process the model shows, which isn't the user
@@ -72,8 +77,10 @@ mod imp {
         type ParentType = adw::Bin;
 
         fn class_init(klass: &mut Self::Class) {
+            DatabaseCard::ensure_type();
             EnvironmentStatusBar::ensure_type();
             LogConsole::ensure_type();
+            SideColumns::ensure_type();
             klass.bind_template();
             for (name, action) in [
                 ("environment.restart-all", EnvironmentAction::RestartAll),
@@ -151,6 +158,7 @@ impl EnvironmentTab {
             .set(model.clone())
             .expect("the tab shows one model");
         imp.console.set_model(model);
+        imp.database.set_model(model);
         let changed = model.connect_environment_tab_notify(glib::clone!(
             #[weak(rename_to = tab)]
             self,
@@ -193,6 +201,7 @@ impl EnvironmentTab {
         text::show(&imp.logs_notice, tab.logs_notice.as_deref());
         imp.console.set_visible(tab.logs_notice.is_none());
         imp.console.show(tab.logs.as_ref());
+        imp.database.show(&tab.session, &tab.database);
     }
 
     /// Shows `tab`'s processes in their rows, made again only when it lists others, and

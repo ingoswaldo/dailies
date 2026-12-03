@@ -1,8 +1,8 @@
 //! The Linux app's state, without GTK (ADR-0017): the snapshot the core reported, the
 //! selection, the sidebar's rows, Home, the selected session's header, pull request, Agent
-//! tab, Changes tab and Environment tab, the open dialog (Add project, New session, Keep,
-//! Cut, Create pull request, Settings with its agents), the quit confirmation and Remove
-//! project's alerts, as `GObject`s widgets bind to. It reaches the core only through
+//! tab, Changes tab and Environment tab with its Database card, the open dialog (Add
+//! project, New session, Keep, Cut, Create pull request, Settings with its agents), the quit
+//! confirmation and Remove project's alerts, as `GObject`s widgets bind to. It reaches the core only through
 //! [`CoreApi`], so its tests use a fake core and no display.
 
 mod add_project;
@@ -13,6 +13,7 @@ mod changes_tab;
 mod core;
 mod create_pull_request;
 mod cut;
+mod database_card;
 mod environment_tab;
 mod home;
 mod host_model;
@@ -42,6 +43,7 @@ pub use crate::changes_tab::{
 pub use crate::core::{CoreApi, CoreCall, CoreError, HostStart, HostedCore, StartError};
 pub use crate::create_pull_request::CreatePullRequest;
 pub use crate::cut::{Cut, CutLosses, Loss, LossDetail, PartlyCut};
+pub use crate::database_card::{DatabaseCard, DatabaseDetails, MainCheckoutDatabase};
 pub use crate::environment_tab::{
     EnvironmentAction, EnvironmentStatus, EnvironmentTab, ProcessAction, ProcessRow,
 };
