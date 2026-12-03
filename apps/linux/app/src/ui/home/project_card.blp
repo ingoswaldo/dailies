@@ -42,6 +42,19 @@ template $DailiesProjectCard: Gtk.Box {
         "flat",
       ]
     }
+
+    // Always shown, so the keyboard and touch reach it; Dailies forgets the project and
+    // deletes nothing, so not a trash can. Its action target is the project's name.
+    Gtk.Button remove {
+      icon-name: "list-remove-symbolic";
+      tooltip-text: "Remove project…";
+      action-name: "win.remove-project";
+      valign: center;
+
+      styles [
+        "flat",
+      ]
+    }
   }
 
   // Its preset, its database and where its processes come from.

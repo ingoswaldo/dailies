@@ -7,8 +7,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use dailies_core::view_models::{
-    EventView, LandingModeView, OverviewView, SessionModeView, SessionRowView, SessionStatus,
-    SessionView,
+    EventView, LandingModeView, OverviewView, ProjectOverviewView, SessionModeView, SessionRowView,
+    SessionStatus, SessionView,
 };
 use gio::prelude::*;
 use glib::subclass::prelude::*;
@@ -31,6 +31,7 @@ use crate::logs::{LogStream, LogsId};
 use crate::new_session::{Creation, NewSession, SessionCreated};
 use crate::pull_request::{PullRequestBar, PullRequestMemory};
 use crate::quit::QuitConfirmation;
+use crate::remove_project::RemoveProjectAlert;
 use crate::session::{HeaderState, OutcomeConfirmation, SessionHeader, SessionOutcome};
 use crate::settings::Settings;
 use crate::sidebar;
@@ -121,6 +122,14 @@ impl Snapshot {
         self.sessions
             .iter()
             .find(|session| session.reference() == reference)
+    }
+
+    /// The project `name`, if the overview lists it.
+    pub fn project(&self, name: &str) -> Option<&ProjectOverviewView> {
+        self.overview
+            .projects
+            .iter()
+            .find(|project| project.name == name)
     }
 
     /// The overview's row of the session `reference` names: its name and row state, as the
@@ -630,6 +639,50 @@ impl HostModel {
                 None
             }
         }
+    }
+
+    /// Removes `project` from Dailies, as Remove project… does: asks with `ask` first, then
+    /// has the core forget it; its main checkout stays on disk as it is. While it has
+    /// sessions, `ask` names them instead, and nothing is removed; refused by the core,
+    /// `ask` says why. Removed, a selection in it goes back to Home. Whether it was removed.
+    pub async fn remove_project<F, Answer>(&self, project: &str, ask: F) -> bool
+    where
+        F: Fn(RemoveProjectAlert) -> Answer,
+        Answer: Future<Output = bool>,
+    {
+        if self.state() != HostState::Running {
+            return false;
+        }
+        let Some(snapshot) = self.snapshot() else {
+            return false;
+        };
+        let Some(found) = snapshot.project(project) else {
+            return false;
+        };
+        let alert = RemoveProjectAlert::of(found);
+        let can_remove = alert.confirm.is_some();
+        if !ask(alert).await || !can_remove {
+            return false;
+        }
+        let core = self.imp().core.borrow().clone();
+        let Some(core) = core else { return false };
+        info!(project, "removing a project");
+        if let Err(error) = core.remove_project(project).await {
+            info!(%error, project, "the core refused to remove the project");
+            ask(RemoveProjectAlert::refused(&error)).await;
+            return false;
+        }
+        self.refresh().await;
+        // The refresh keeps a session newer than its read; none of this project is left.
+        let is_selection_removed = self.selected_session().is_some_and(|reference| {
+            reference
+                .split_once('/')
+                .is_some_and(|(owner, _)| owner == project)
+        });
+        if is_selection_removed {
+            self.select(&Selection::Home);
+        }
+        true
     }
 
     /// Whether the host runs and has a project, so a session can be created.

@@ -16,8 +16,8 @@ use dailies_core::view_models::{
     AddedProjectView, AgentView, BrowserOpenedView, BrowserView, ChangesKindView, ChangesView,
     CommittedView, CutView, DiffView, EditorOpenedView, EditorView, EndedView, EnvironmentView,
     EventView, KeepCheckView, KeepOutcomeView, LossesView, OverviewView, ProjectPreviewView,
-    PullRequestStatusView, PushedView, QuitView, RebaseRequestView, SessionPreviewView,
-    SessionView, SettingsView, TerminalOutputView, TrustView,
+    ProjectView, PullRequestStatusView, PushedView, QuitView, RebaseRequestView,
+    SessionPreviewView, SessionView, SettingsView, TerminalOutputView, TrustView,
 };
 use tokio::runtime::Handle;
 use tokio::sync::RwLock;
@@ -62,6 +62,10 @@ pub trait CoreApi {
     /// Adds the folder at `path` as a project with `choices`, or refuses it and writes
     /// nothing.
     fn add_project(&self, path: &Path, choices: ProjectChoices) -> CoreCall<AddedProjectView>;
+
+    /// Removes `project` from Dailies, leaving its main checkout as it is; refused while it
+    /// has sessions, naming them.
+    fn remove_project(&self, project: &str) -> CoreCall<ProjectView>;
 
     /// The session preview of `project` for `mode` (`worktree` or `single`, the project's
     /// default mode when `None`), `branch` and `choices`. Creates, stores and writes
@@ -386,6 +390,11 @@ impl CoreApi for HostedCore {
     fn add_project(&self, path: &Path, choices: ProjectChoices) -> CoreCall<AddedProjectView> {
         let path = path.to_owned();
         on_core!(self, |core| core.add_project(&path, choices))
+    }
+
+    fn remove_project(&self, project: &str) -> CoreCall<ProjectView> {
+        let project = project.to_owned();
+        on_core!(self, |core| core.remove_project(&project))
     }
 
     fn preview_session(
