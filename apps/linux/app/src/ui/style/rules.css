@@ -182,6 +182,27 @@ dailies-logo-mark {
   padding: 16px;
 }
 
+/* The Environment tab's Env values and Setup cards: keys in the highlight colour, the main
+   checkout's values, durations and what a step did faint, and a failed step's error in the
+   danger text colour. */
+.env-values-card,
+.setup-card {
+  padding: 16px;
+}
+
+.env-key {
+  color: @dailies_text_highlight;
+}
+
+.env-main-checkout,
+.setup-faint {
+  color: @dailies_text_faint;
+}
+
+.setup-error {
+  color: @dailies_signal_danger_text;
+}
+
 .database-owned {
   background-color: @dailies_box_success_background;
   border: 1px solid @dailies_box_success_border;
