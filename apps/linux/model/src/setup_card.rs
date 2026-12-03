@@ -4,8 +4,10 @@
 
 use dailies_core::view_models::{SetupStepOutcome, SetupStepView};
 
+use crate::environment_tab::duration;
+
 /// What the Setup card shows.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SetupCard {
     /// In the order they ran.
     pub steps: Vec<SetupStepRow>,
@@ -21,7 +23,7 @@ pub struct SetupStepRow {
     pub label: String,
     /// What it did; `None` when the core gives nothing.
     pub detail: Option<String>,
-    /// How long it took, as [`duration`] words it, once it ended.
+    /// How long it took, `2.4 s`, once it ended.
     pub duration: Option<String>,
     pub state: SetupStepState,
     /// Why it failed.
@@ -64,31 +66,6 @@ impl SetupStepRow {
             state,
             error,
         }
-    }
-}
-
-/// `120 ms`, `2.4 s`, `21 s`, `3 min 5 s`: tenths of a second only under ten seconds.
-fn duration(milliseconds: u64) -> String {
-    match milliseconds {
-        0..1_000 => format!("{milliseconds} ms"),
-        1_000..10_000 => format!("{}.{} s", milliseconds / 1_000, milliseconds % 1_000 / 100),
-        10_000..60_000 => format!("{} s", milliseconds / 1_000),
-        _ => format!(
-            "{} min {} s",
-            milliseconds / 60_000,
-            milliseconds % 60_000 / 1_000
-        ),
-    }
-}
-
-impl std::fmt::Debug for SetupCard {
-    /// Leaves out the steps' details and errors, which can hold credentials.
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SetupCard")
-            .field("steps", &self.steps)
-            .field("ready_in", &self.ready_in)
-            .field("notice", &self.notice)
-            .finish()
     }
 }
 

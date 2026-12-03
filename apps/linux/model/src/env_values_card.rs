@@ -8,7 +8,7 @@ use dailies_core::view_models::{EnvValueView, EnvValuesView};
 const NONE: &str = "\u{2014}";
 
 /// What the Env values card shows.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnvValuesCard {
     /// `.env — rewritten for this session`, or `Env file` when Dailies wrote none.
     pub title: String,
@@ -57,17 +57,6 @@ impl EnvValueRow {
                 value.main_checkout.as_deref().unwrap_or(NONE)
             ),
         }
-    }
-}
-
-impl std::fmt::Debug for EnvValuesCard {
-    /// Leaves out the values, which can hold credentials.
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("EnvValuesCard")
-            .field("title", &self.title)
-            .field("rows", &self.rows)
-            .field("notice", &self.notice)
-            .finish()
     }
 }
 

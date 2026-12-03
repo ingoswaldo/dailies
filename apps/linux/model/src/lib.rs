@@ -1,9 +1,10 @@
 //! The Linux app's state, without GTK (ADR-0017): the snapshot the core reported, the
 //! selection, the sidebar's rows, Home, the selected session's header, pull request, Agent
-//! tab, Changes tab and Environment tab with its Database, Env values and Setup cards, the open dialog (Add
-//! project, New session, Keep, Cut, Create pull request, Settings with its agents), the quit
-//! confirmation and Remove project's alerts, as `GObject`s widgets bind to. It reaches the core only through
-//! [`CoreApi`], so its tests use a fake core and no display.
+//! tab, Changes tab and Environment tab with its Database, Env values and Setup cards, the
+//! open dialog (Add project, New session, Keep, Cut, Create pull request, Settings with its
+//! agents), the quit confirmation and Remove project's alerts, as `GObject`s widgets bind
+//! to. It reaches the core only through [`CoreApi`], so its tests use a fake core and no
+//! display.
 
 mod add_project;
 mod agent_form;
