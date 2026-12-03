@@ -1,15 +1,15 @@
 //! The main window: the sidebar beside the screen of what it selects, or why the host
 //! isn't running, and the model's open dialog over them. New session (Ctrl+N), Settings
-//! (Ctrl+,), the selected session's Keep, Stop, Start, Cut and End (Ctrl+Alt+K, S, R, X and
-//! E), Open in browser and Open in editor, and its tabs (Alt+1 to Alt+3) are its actions, so
-//! their buttons and shortcuts share them. The application asks before closing it quits
+//! (Ctrl+,), Remove project…, the selected session's Keep, Stop, Start, Cut and End
+//! (Ctrl+Alt+K, S, R, X and E), Open in browser and Open in editor, and its tabs (Alt+1 to
+//! Alt+3) are its actions, so their buttons, menus and shortcuts share them. The application asks before closing it quits
 //! (ADR-0016).
 
 use adw::prelude::*;
 use adw::subclass::prelude::*;
 use dailies_linux_model::{
-    Dialog, HostModel, HostState, OutcomeConfirmation, ProjectAdded, Selection, SessionCreated,
-    SessionOutcome,
+    Dialog, HostModel, HostState, OutcomeConfirmation, ProjectAdded, RemoveProjectAlert, Selection,
+    SessionCreated, SessionOutcome,
 };
 use gtk::{gdk, gio, glib};
 use tracing::info;
@@ -135,6 +135,17 @@ mod imp {
                 |window, _, project| {
                     let project = project.and_then(glib::Variant::get::<String>);
                     window.new_session(project);
+                },
+            );
+            // A sidebar project row's context menu and a project card's button: Remove
+            // project… on the project the target names.
+            klass.install_action(
+                "win.remove-project",
+                Some(glib::VariantTy::STRING),
+                |window, _, project| {
+                    if let Some(project) = project.and_then(glib::Variant::get::<String>) {
+                        window.remove_project(project);
+                    }
                 },
             );
             // The selected session's tabs, from Alt+1 to Alt+3.
@@ -559,6 +570,23 @@ impl DailiesWindow {
         ));
     }
 
+    /// Removes `project` from Dailies once the user confirms, or says which of its sessions
+    /// to keep, cut or end first, or why the core refused.
+    fn remove_project(&self, project: String) {
+        let Some(model) = self.imp().model.get().cloned() else {
+            return;
+        };
+        glib::spawn_future_local(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            async move {
+                model
+                    .remove_project(&project, |alert| tell(window.clone(), alert))
+                    .await;
+            }
+        ));
+    }
+
     /// Shows the screen of the model's state and selection.
     fn show_screen(&self) {
         let imp = self.imp();
@@ -566,7 +594,11 @@ impl DailiesWindow {
         let is_running = model.state() == HostState::Running;
         self.action_set_enabled("win.add-project", is_running);
         self.action_set_enabled("win.settings", is_running);
-        for action in ["win.new-session", "win.new-session-in"] {
+        for action in [
+            "win.new-session",
+            "win.new-session-in",
+            "win.remove-project",
+        ] {
             self.action_set_enabled(action, model.has_projects());
         }
         let problem = model.problem().unwrap_or_default();
@@ -623,4 +655,22 @@ async fn ask(window: DailiesWindow, confirmation: OutcomeConfirmation) -> bool {
     dialog.set_default_response(Some("cancel"));
     dialog.set_close_response("cancel");
     dialog.choose_future(Some(&window)).await == "confirm"
+}
+
+/// Shows Remove project…'s `alert` over `window`; whether the user chose to remove the
+/// project, when the alert asks.
+async fn tell(window: DailiesWindow, alert: RemoveProjectAlert) -> bool {
+    let dialog = adw::AlertDialog::new(Some(&alert.heading), Some(&alert.body));
+    let Some(confirm) = &alert.confirm else {
+        dialog.add_response("ok", "OK");
+        dialog.set_default_response(Some("ok"));
+        dialog.set_close_response("ok");
+        dialog.choose_future(Some(&window)).await;
+        return false;
+    };
+    dialog.add_responses(&[("cancel", "Cancel"), ("remove", confirm)]);
+    dialog.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("cancel");
+    dialog.choose_future(Some(&window)).await == "remove"
 }

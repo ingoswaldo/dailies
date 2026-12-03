@@ -1,21 +1,21 @@
 //! One row of the sidebar, showing a [`SidebarItem`]: the brand row, which shows Home, with
-//! the Branch D mark and its Home pill; a project's header; its main checkout; or a
-//! session, with its row state's dot and words.
+//! the Branch D mark and its Home pill; a project's header, whose context menu offers
+//! Remove project…; its main checkout; or a session, with its row state's dot and words.
 
 use adw::subclass::prelude::*;
 use dailies_linux_model::{Selection, SidebarItem, SidebarItemKind};
 use gtk::prelude::*;
-use gtk::{accessible, glib};
+use gtk::{accessible, gdk, gio, glib};
 
 use crate::ui::shared::state;
 
 mod imp {
-    use std::cell::OnceCell;
+    use std::cell::{OnceCell, RefCell};
 
     use adw::subclass::prelude::*;
     use dailies_linux_model::SidebarItem;
-    use gtk::glib;
     use gtk::prelude::*;
+    use gtk::{gdk, glib};
 
     use crate::ui::sidebar::LogoMark;
 
@@ -41,6 +41,8 @@ mod imp {
         #[template_child]
         pub(super) home_pill: TemplateChild<gtk::Box>,
         pub(super) item: OnceCell<SidebarItem>,
+        /// A project's context menu.
+        pub(super) menu: RefCell<Option<gtk::PopoverMenu>>,
     }
 
     #[glib::object_subclass]
@@ -52,6 +54,11 @@ mod imp {
         fn class_init(klass: &mut Self::Class) {
             LogoMark::ensure_type();
             klass.bind_template();
+            // Shift+F10 and the Menu key open the context menu, as in other GNOME apps;
+            // enabled on a project's row only.
+            klass.install_action("menu.popup", None, |row, _, _| row.popup_menu(None));
+            klass.add_binding_action(gdk::Key::F10, gdk::ModifierType::SHIFT_MASK, "menu.popup");
+            klass.add_binding_action(gdk::Key::Menu, gdk::ModifierType::empty(), "menu.popup");
         }
 
         fn instance_init(obj: &glib::subclass::InitializingObject<Self>) {
@@ -59,7 +66,14 @@ mod imp {
         }
     }
 
-    impl ObjectImpl for SidebarRow {}
+    impl ObjectImpl for SidebarRow {
+        fn dispose(&self) {
+            if let Some(menu) = self.menu.take() {
+                menu.unparent();
+            }
+        }
+    }
+
     impl WidgetImpl for SidebarRow {}
     impl ListBoxRowImpl for SidebarRow {}
 }
@@ -78,6 +92,7 @@ impl SidebarRow {
         let is_selectable = item.is_selectable();
         row.set_selectable(is_selectable);
         row.set_activatable(is_selectable);
+        row.action_set_enabled("menu.popup", false);
         match item.kind() {
             SidebarItemKind::Home => row.show_brand(),
             SidebarItemKind::Project => {
@@ -85,6 +100,7 @@ impl SidebarRow {
                 imp.title.add_css_class("heading");
                 row.show_subtitle(item.subtitle().as_deref());
                 row.set_margin_top(12);
+                row.add_project_menu(&item.title());
             }
             SidebarItemKind::MainCheckout => {
                 imp.title.set_label(&item.title());
@@ -138,6 +154,59 @@ impl SidebarRow {
             imp.mode.set_label(&mode);
             imp.mode.set_visible(true);
         }
+    }
+
+    /// Remove project… on `project`, from a right-click, a long press, Shift+F10 or the
+    /// Menu key.
+    fn add_project_menu(&self, project: &str) {
+        let remove = gio::MenuItem::new(Some("Remove project\u{2026}"), None);
+        remove.set_action_and_target_value(Some("win.remove-project"), Some(&project.to_variant()));
+        let model = gio::Menu::new();
+        model.append_item(&remove);
+        let menu = gtk::PopoverMenu::from_model(Some(&model));
+        menu.set_has_arrow(false);
+        menu.set_halign(gtk::Align::Start);
+        menu.set_parent(self);
+        self.imp().menu.replace(Some(menu));
+        self.action_set_enabled("menu.popup", true);
+        self.update_property(&[accessible::Property::HasPopup(true)]);
+
+        let click = gtk::GestureClick::builder()
+            .button(gdk::BUTTON_SECONDARY)
+            .build();
+        click.connect_pressed(glib::clone!(
+            #[weak(rename_to = row)]
+            self,
+            move |gesture, _, x, y| {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                row.popup_menu(Some((x, y)));
+            }
+        ));
+        self.add_controller(click);
+        let press = gtk::GestureLongPress::builder().touch_only(true).build();
+        press.connect_pressed(glib::clone!(
+            #[weak(rename_to = row)]
+            self,
+            move |gesture, x, y| {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                row.popup_menu(Some((x, y)));
+            }
+        ));
+        self.add_controller(press);
+    }
+
+    /// Opens the context menu at `point` in the row, or under the whole row from the
+    /// keyboard.
+    fn popup_menu(&self, point: Option<(f64, f64)>) {
+        let menu = self.imp().menu.borrow().clone();
+        let Some(menu) = menu else { return };
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a point in the row, whose size is well within i32"
+        )]
+        let target = point.map(|(x, y)| gdk::Rectangle::new(x as i32, y as i32, 1, 1));
+        menu.set_pointing_to(target.as_ref());
+        menu.popup();
     }
 
     fn show_subtitle(&self, subtitle: Option<&str>) {

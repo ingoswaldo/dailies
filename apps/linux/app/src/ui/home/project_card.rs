@@ -24,6 +24,8 @@ mod imp {
         #[template_child]
         pub(super) new_session: TemplateChild<gtk::Button>,
         #[template_child]
+        pub(super) remove: TemplateChild<gtk::Button>,
+        #[template_child]
         pub(super) rows: TemplateChild<gtk::ListBox>,
         #[template_child]
         pub(super) main_checkout: TemplateChild<adw::ActionRow>,
@@ -71,6 +73,8 @@ impl ProjectCard {
         imp.new_session.set_tooltip_text(Some(&new_session));
         imp.new_session
             .update_property(&[accessible::Property::Label(&new_session)]);
+        imp.remove
+            .set_action_target_value(Some(&project.name.to_variant()));
         if !project.chips.is_empty() {
             imp.chips.set_label(&project.chips.join(" \u{b7} "));
             imp.chips.set_visible(true);
