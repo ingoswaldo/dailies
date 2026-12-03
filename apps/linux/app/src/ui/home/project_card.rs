@@ -75,6 +75,12 @@ impl ProjectCard {
             .update_property(&[accessible::Property::Label(&new_session)]);
         imp.remove
             .set_action_target_value(Some(&project.name.to_variant()));
+        // Its tooltip says what it does beside the name; read alone, it names the project.
+        imp.remove
+            .update_property(&[accessible::Property::Label(&format!(
+                "Remove project {}\u{2026}",
+                project.name
+            ))]);
         if !project.chips.is_empty() {
             imp.chips.set_label(&project.chips.join(" \u{b7} "));
             imp.chips.set_visible(true);
