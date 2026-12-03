@@ -1,7 +1,7 @@
 //! The selected worktree session's Environment tab (EN-9): its processes, each with its
 //! process state, command and port and Restart, Stop or Start, worded as the macOS app's,
-//! the logs of one of them, and its Database card. While an action runs, its process shows
-//! where it is going: Starting or Stopping.
+//! the logs of one of them, and its Database, Env values and Setup cards. While an action
+//! runs, its process shows where it is going: Starting or Stopping.
 
 use std::collections::HashMap;
 
@@ -10,7 +10,9 @@ use dailies_core::view_models::{
 };
 
 use crate::database_card::DatabaseCard;
+use crate::env_values_card::EnvValuesCard;
 use crate::logs::LogsId;
+use crate::setup_card::SetupCard;
 use crate::state::StateColour;
 
 /// What a process's row offers for it.
@@ -103,6 +105,10 @@ pub struct EnvironmentTab {
     pub status: EnvironmentStatus,
     /// Its session database, beside its processes.
     pub database: DatabaseCard,
+    /// The env values Dailies wrote for it, under its database.
+    pub env_values: EnvValuesCard,
+    /// Its setup steps, under its env values.
+    pub setup: SetupCard,
 }
 
 /// The Environment tab's status bar, as the macOS app's: how the environment runs and where
@@ -249,6 +255,8 @@ impl EnvironmentTab {
                 memory.database_problem.as_deref(),
                 &glib::home_dir(),
             ),
+            env_values: EnvValuesCard::of(view.env.as_ref()),
+            setup: SetupCard::of(&view.setup_steps, view.ready_in_ms),
         })
     }
 
@@ -322,8 +330,8 @@ impl EnvironmentStatus {
 }
 
 /// `milliseconds` as the macOS app words a duration: `850 ms`, `2.4 s`, `21 s`,
-/// `1 min 5 s`.
-fn duration(milliseconds: u64) -> String {
+/// `1 min 5 s`: tenths of a second only under ten seconds.
+pub(crate) fn duration(milliseconds: u64) -> String {
     match milliseconds {
         ..1_000 => format!("{milliseconds} ms"),
         1_000..10_000 => format!("{}.{} s", milliseconds / 1_000, milliseconds % 1_000 / 100),

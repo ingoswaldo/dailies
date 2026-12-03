@@ -1,0 +1,45 @@
+using Gtk 4.0;
+
+// The Environment tab's Env values card, as the macOS app's: each key Dailies wrote to the
+// session's env file, with the value the file holds now and the main checkout's under it,
+// or that Dailies wrote none. Its rows are made in env_values_card.rs.
+template $DailiesEnvValuesCard: Gtk.Box {
+  orientation: vertical;
+  spacing: 12;
+
+  accessibility {
+    label: "Environment variables";
+  }
+
+  styles [
+    "card",
+    "env-values-card",
+  ]
+
+  Gtk.Label title {
+    xalign: 0;
+    wrap: true;
+    wrap-mode: word_char;
+    accessible-role: heading;
+
+    styles [
+      "heading",
+    ]
+  }
+
+  Gtk.Grid values {
+    column-spacing: 16;
+    row-spacing: 10;
+    visible: false;
+  }
+
+  Gtk.Label notice {
+    visible: false;
+    xalign: 0;
+    wrap: true;
+
+    styles [
+      "dim-label",
+    ]
+  }
+}

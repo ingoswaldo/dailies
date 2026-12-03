@@ -1,9 +1,9 @@
 //! A worktree session's Environment tab: the model's [`EnvironmentTab`] of the selected
-//! session, shown again each time it changes, with its Database card beside its processes.
-//! Its rows stay while the session lists the same processes, so the row with the focus
-//! keeps it through every refresh. Its buttons
-//! are the tab's actions: `process.restart`, `process.stop`, `process.start`, each with the
-//! process's name, after which the keyboard focus stays on the row; and the status bar's
+//! session, shown again each time it changes, with its Database, Env values and Setup cards
+//! beside its processes. Its rows stay while the session lists the same processes, so the
+//! row with the focus keeps it through every refresh. Its buttons are the tab's actions:
+//! `process.restart`, `process.stop`, `process.start`, each with the process's name, after
+//! which the keyboard focus stays on the row; and the status bar's
 //! `environment.restart-all`, `environment.stop` and `environment.start`, after which it
 //! stays on the status bar.
 
@@ -35,7 +35,8 @@ mod imp {
     use gtk::prelude::*;
 
     use crate::ui::environment::{
-        DatabaseCard, EnvironmentStatusBar, LogConsole, ProcessRow, SideColumns,
+        DatabaseCard, EnvValuesCard, EnvironmentStatusBar, LogConsole, ProcessRow, SetupCard,
+        SideColumns,
     };
 
     #[derive(Debug, Default, gtk::CompositeTemplate)]
@@ -61,6 +62,10 @@ mod imp {
         pub(super) console: TemplateChild<LogConsole>,
         #[template_child]
         pub(super) database: TemplateChild<DatabaseCard>,
+        #[template_child]
+        pub(super) env_values: TemplateChild<EnvValuesCard>,
+        #[template_child]
+        pub(super) setup: TemplateChild<SetupCard>,
         pub(super) model: OnceCell<HostModel>,
         pub(super) rows: RefCell<super::ShownRows>,
         /// It is selecting the row of the process the model shows, which isn't the user
@@ -78,8 +83,10 @@ mod imp {
 
         fn class_init(klass: &mut Self::Class) {
             DatabaseCard::ensure_type();
+            EnvValuesCard::ensure_type();
             EnvironmentStatusBar::ensure_type();
             LogConsole::ensure_type();
+            SetupCard::ensure_type();
             SideColumns::ensure_type();
             klass.bind_template();
             for (name, action) in [
@@ -202,6 +209,8 @@ impl EnvironmentTab {
         imp.console.set_visible(tab.logs_notice.is_none());
         imp.console.show(tab.logs.as_ref());
         imp.database.show(&tab.session, &tab.database);
+        imp.env_values.show(&tab.env_values);
+        imp.setup.show(&tab.setup);
     }
 
     /// Shows `tab`'s processes in their rows, made again only when it lists others, and
