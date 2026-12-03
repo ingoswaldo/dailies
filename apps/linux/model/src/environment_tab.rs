@@ -45,6 +45,38 @@ impl ProcessAction {
     }
 }
 
+/// What the Environment tab's status bar offers for the whole environment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EnvironmentAction {
+    /// Restarts every process on its port, even one stopped by hand.
+    RestartAll,
+    /// Stops its processes and its route; its agent keeps running.
+    Stop,
+    /// Starts it again, as starting the session does, but never its agent.
+    Start,
+}
+
+impl EnvironmentAction {
+    /// Its button's name.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::RestartAll => "Restart all",
+            Self::Stop => "Stop environment",
+            Self::Start => "Start environment",
+        }
+    }
+
+    /// What it does to each of the environment's processes, which their rows show while
+    /// it runs.
+    fn for_process(self) -> ProcessAction {
+        match self {
+            Self::RestartAll => ProcessAction::Restart,
+            Self::Stop => ProcessAction::Stop,
+            Self::Start => ProcessAction::Start,
+        }
+    }
+}
+
 /// What the selected worktree session's Environment tab shows.
 #[derive(Debug, Clone, PartialEq, Eq, glib::Boxed)]
 #[boxed_type(name = "DailiesEnvironmentTabModel", nullable)]
@@ -66,6 +98,28 @@ pub struct EnvironmentTab {
     pub logs: Option<LogsId>,
     /// Why the core refused the action last chosen, until another is.
     pub problem: Option<String>,
+    /// What its status bar says of the whole environment.
+    pub status: EnvironmentStatus,
+}
+
+/// The Environment tab's status bar, as the macOS app's: how the environment runs and where
+/// its config and processes come from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvironmentStatus {
+    /// `Environment running · ready in 21 s · 2 of 3 processes running`.
+    pub headline: String,
+    /// The colour of its dot.
+    pub colour: StateColour,
+    /// `laravel preset · .dailies.toml · processes from php artisan dev`; empty when the
+    /// core names none of them.
+    pub origin: String,
+    /// Why a crashing, broken or failed environment is so.
+    pub problem: Option<String>,
+    /// Its buttons, the ones the core says the environment's status allows: Restart all
+    /// and Stop environment while it is up, Start environment while it is stopped.
+    pub actions: Vec<EnvironmentAction>,
+    /// Its actions can be chosen now: none of the tab's actions is running.
+    pub can_act: bool,
 }
 
 /// One process, as its row shows it.
@@ -94,6 +148,8 @@ pub(crate) struct EnvironmentMemory {
     pub view: Option<EnvironmentView>,
     /// The action chosen for each process that the core hasn't done yet, by name.
     pub pending: HashMap<String, ProcessAction>,
+    /// The action chosen for the whole environment that the core hasn't done yet.
+    pub pending_environment: Option<EnvironmentAction>,
     /// Why the core refused the action last chosen, until another is.
     pub problem: Option<String>,
     /// The process whose logs the user chose to see.
@@ -166,7 +222,9 @@ impl EnvironmentTab {
                 .processes
                 .iter()
                 .map(|process| {
-                    let pending = memory.pending.get(&process.name).copied();
+                    let pending = memory.pending.get(&process.name).copied().or(memory
+                        .pending_environment
+                        .map(EnvironmentAction::for_process));
                     ProcessRow::of(process, is_up, pending)
                 })
                 .collect(),
@@ -177,12 +235,94 @@ impl EnvironmentTab {
             shown_process,
             logs,
             problem: memory.problem.clone(),
+            status: EnvironmentStatus::of(
+                view,
+                memory.pending.is_empty() && memory.pending_environment.is_none(),
+            ),
         })
     }
 
     /// Its row of the process `name`, if it lists it.
     pub fn process(&self, name: &str) -> Option<&ProcessRow> {
         self.processes.iter().find(|row| row.name == name)
+    }
+}
+
+impl EnvironmentStatus {
+    /// The status bar of `view`, whose actions `can_act` or not.
+    fn of(view: &EnvironmentView, can_act: bool) -> Self {
+        let (headline, colour) = match view.status {
+            SessionStatus::Creating => ("Setting up the environment", StateColour::Blue),
+            SessionStatus::Running => ("Environment running", StateColour::Green),
+            SessionStatus::Crashing => ("Environment crashing", StateColour::Red),
+            SessionStatus::NoProcesses => ("Environment up, with no processes", StateColour::Green),
+            SessionStatus::Stopped => ("Environment stopped", StateColour::Grey),
+            SessionStatus::Broken => ("Environment broken", StateColour::Red),
+            SessionStatus::Failed => ("Setup failed", StateColour::Red),
+        };
+        let mut parts = vec![headline.to_owned()];
+        if matches!(
+            view.status,
+            SessionStatus::Running | SessionStatus::Crashing
+        ) && let Some(ready) = view.ready_in_ms
+        {
+            parts.push(format!("ready in {}", duration(ready)));
+        }
+        let all = view.processes.len();
+        let running = usize::try_from(view.running_processes).unwrap_or(usize::MAX);
+        if view.can_stop && running < all {
+            parts.push(format!("{running} of {all} processes running"));
+        }
+        let mut origin: Vec<String> = view
+            .preset
+            .iter()
+            .map(|preset| format!("{preset} preset"))
+            .collect();
+        origin.extend(view.config_files.iter().cloned());
+        origin.extend(
+            view.process_source
+                .iter()
+                .map(|source| format!("processes from {source}")),
+        );
+        let problem = match view.status {
+            SessionStatus::Crashing | SessionStatus::Broken | SessionStatus::Failed => {
+                view.problem.clone()
+            }
+            SessionStatus::Creating
+            | SessionStatus::Running
+            | SessionStatus::NoProcesses
+            | SessionStatus::Stopped => None,
+        };
+        let mut actions = Vec::new();
+        if view.can_stop {
+            actions.extend([EnvironmentAction::RestartAll, EnvironmentAction::Stop]);
+        }
+        if view.can_start {
+            actions.push(EnvironmentAction::Start);
+        }
+        Self {
+            headline: parts.join(" \u{b7} "),
+            colour,
+            origin: origin.join(" \u{b7} "),
+            problem,
+            actions,
+            can_act,
+        }
+    }
+}
+
+/// `milliseconds` as the macOS app words a duration: `850 ms`, `2.4 s`, `21 s`,
+/// `1 min 5 s`.
+fn duration(milliseconds: u64) -> String {
+    match milliseconds {
+        ..1_000 => format!("{milliseconds} ms"),
+        1_000..10_000 => format!("{}.{} s", milliseconds / 1_000, milliseconds % 1_000 / 100),
+        10_000..60_000 => format!("{} s", milliseconds / 1_000),
+        _ => format!(
+            "{} min {} s",
+            milliseconds / 60_000,
+            milliseconds % 60_000 / 1_000
+        ),
     }
 }
 

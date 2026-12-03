@@ -16,7 +16,8 @@ use dailies_core::view_models::{
     EventView, LogLineView, LogSource, ProcessStateView, ProcessView, SessionStatus,
 };
 use dailies_linux_model::{
-    EnvironmentTab, HostModel, LogLine, ProcessAction, ProcessRow, Selection, StateColour,
+    EnvironmentAction, EnvironmentTab, HostModel, LogLine, ProcessAction, ProcessRow, Selection,
+    StateColour,
 };
 
 use crate::fake::{FakeCore, invalid, project, single_session, worktree_session};
@@ -598,6 +599,271 @@ async fn a_screen_reader_reads_each_processs_name_state_and_port() {
         "queue, Crashed, port 41001, Crashed 3 times in a row (exit status: 1) \u{b7} starts \
          again on its own"
     );
+}
+
+#[glib::async_test]
+async fn its_status_bar_says_how_the_environment_runs_and_where_it_comes_from() {
+    let (_core, model) = selected(
+        SessionStatus::Running,
+        vec![process("web", 41000, ProcessStateView::Running)],
+    )
+    .await;
+
+    let status = tab(&model).status;
+    assert_eq!(status.headline, "Environment running \u{b7} ready in 21 s");
+    assert_eq!(status.colour, StateColour::Green);
+    assert_eq!(
+        status.origin,
+        "laravel preset \u{b7} .dailies.toml \u{b7} processes from php artisan dev"
+    );
+    assert_eq!(status.problem, None);
+}
+
+#[glib::async_test]
+async fn its_status_bar_counts_the_running_processes_when_some_dont_run() {
+    let (core, model) = selected(
+        SessionStatus::Running,
+        vec![
+            process("web", 41000, ProcessStateView::Running),
+            process("queue", 41001, ProcessStateView::Stopped),
+            process("vite", 41002, ProcessStateView::Running),
+        ],
+    )
+    .await;
+    assert_eq!(
+        tab(&model).status.headline,
+        "Environment running \u{b7} ready in 21 s \u{b7} 2 of 3 processes running"
+    );
+
+    // Stopped, it says neither how long setup took nor how many run.
+    core.set_status("shop/feat-cart", SessionStatus::Stopped);
+    for name in ["web", "vite"] {
+        core.set_process("shop/feat-cart", name, ProcessStateView::Stopped);
+    }
+    core.send(EventView::SessionStatusChanged {
+        session: "shop/feat-cart".to_owned(),
+        status: SessionStatus::Stopped,
+    });
+    glib::timeout_future(SETTLE).await;
+    let status = tab(&model).status;
+    assert_eq!(status.headline, "Environment stopped");
+    assert_eq!(status.colour, StateColour::Grey);
+}
+
+#[glib::async_test]
+async fn a_crashing_environment_says_why() {
+    let core = FakeCore::new(vec![project("shop", "main", &[])]);
+    let mut session = worktree_session("shop", "feat-cart", SessionStatus::Crashing);
+    session.problem = Some("queue crashed (exit status: 1); it starts again on its own".to_owned());
+    core.add_session(session);
+    let model = HostModel::new();
+    model
+        .run(Rc::clone(&core) as _)
+        .await
+        .expect("the model reads the fake core");
+    model.select(&Selection::Session("shop/feat-cart".to_owned()));
+    glib::timeout_future(SETTLE).await;
+
+    let status = tab(&model).status;
+    assert!(status.headline.starts_with("Environment crashing"));
+    assert_eq!(status.colour, StateColour::Red);
+    assert_eq!(
+        status.problem.as_deref(),
+        Some("queue crashed (exit status: 1); it starts again on its own")
+    );
+}
+
+/// The status bar's buttons, by title.
+fn environment_actions(model: &HostModel) -> Vec<&'static str> {
+    tab(model)
+        .status
+        .actions
+        .iter()
+        .map(|action| action.title())
+        .collect()
+}
+
+#[glib::async_test]
+async fn its_status_bar_offers_what_the_core_allows() {
+    let (core, model) = selected(
+        SessionStatus::Running,
+        vec![process("web", 41000, ProcessStateView::Running)],
+    )
+    .await;
+    assert_eq!(
+        tab(&model).status.actions,
+        [EnvironmentAction::RestartAll, EnvironmentAction::Stop]
+    );
+    assert_eq!(
+        environment_actions(&model),
+        ["Restart all", "Stop environment"]
+    );
+    assert!(tab(&model).status.can_act);
+
+    core.set_status("shop/feat-cart", SessionStatus::Stopped);
+    core.send(EventView::SessionStatusChanged {
+        session: "shop/feat-cart".to_owned(),
+        status: SessionStatus::Stopped,
+    });
+    glib::timeout_future(SETTLE).await;
+    assert_eq!(environment_actions(&model), ["Start environment"]);
+
+    core.set_status("shop/feat-cart", SessionStatus::Failed);
+    core.send(EventView::SessionStatusChanged {
+        session: "shop/feat-cart".to_owned(),
+        status: SessionStatus::Failed,
+    });
+    glib::timeout_future(SETTLE).await;
+    assert_eq!(environment_actions(&model), Vec::<&str>::new());
+}
+
+#[glib::async_test]
+async fn restart_all_shows_every_process_starting_until_the_core_restarted_them() {
+    let (core, model) = selected(
+        SessionStatus::Crashing,
+        vec![
+            process("web", 41000, ProcessStateView::Running),
+            process("queue", 41001, crashed()),
+        ],
+    )
+    .await;
+
+    let release = core.hold_process_calls();
+    let restarting = glib::spawn_future_local({
+        let model = model.clone();
+        async move {
+            model
+                .act_on_environment(EnvironmentAction::RestartAll)
+                .await;
+        }
+    });
+    glib::timeout_future(Duration::from_millis(20)).await;
+
+    let restarting_tab = tab(&model);
+    assert!(!restarting_tab.status.can_act);
+    for row in &restarting_tab.processes {
+        assert_eq!(row.state, "Starting");
+        assert!(!row.can_act);
+    }
+    release.send(()).await.expect("the restart waits");
+    restarting.await.expect("the restart finishes");
+
+    assert_eq!(row(&model, "web").state, "Running");
+    assert_eq!(row(&model, "queue").state, "Running");
+    assert!(row(&model, "queue").can_act);
+    assert!(tab(&model).status.can_act);
+    assert!(
+        tab(&model)
+            .status
+            .headline
+            .starts_with("Environment running")
+    );
+    assert!(
+        core.calls
+            .borrow()
+            .contains(&"restart-environment shop/feat-cart".to_owned())
+    );
+}
+
+#[glib::async_test]
+async fn stop_environment_shows_its_processes_stopping_then_start_brings_it_back() {
+    let (core, model) = selected(
+        SessionStatus::Running,
+        vec![
+            process("web", 41000, ProcessStateView::Running),
+            process("queue", 41001, ProcessStateView::Running),
+        ],
+    )
+    .await;
+
+    let release = core.hold_process_calls();
+    let stopping = glib::spawn_future_local({
+        let model = model.clone();
+        async move { model.act_on_environment(EnvironmentAction::Stop).await }
+    });
+    glib::timeout_future(Duration::from_millis(20)).await;
+    assert_eq!(row(&model, "web").state, "Stopping");
+    assert_eq!(row(&model, "queue").state, "Stopping");
+    release.send(()).await.expect("the stop waits");
+    stopping.await.expect("the stop finishes");
+
+    let stopped = tab(&model);
+    assert!(!stopped.is_up);
+    assert_eq!(stopped.status.headline, "Environment stopped");
+    assert_eq!(environment_actions(&model), ["Start environment"]);
+    assert_eq!(row(&model, "web").state, "Stopped");
+
+    release.send(()).await.expect("the start waits");
+    model.act_on_environment(EnvironmentAction::Start).await;
+
+    let started = tab(&model);
+    assert!(started.is_up);
+    assert!(started.status.headline.starts_with("Environment running"));
+    assert_eq!(row(&model, "web").state, "Running");
+    assert_eq!(row(&model, "queue").state, "Running");
+    let calls = core.calls.borrow();
+    let environment_calls: Vec<&String> = calls
+        .iter()
+        .filter(|call| call.contains("-environment "))
+        .collect();
+    assert_eq!(
+        environment_calls,
+        [
+            "stop-environment shop/feat-cart",
+            "start-environment shop/feat-cart"
+        ]
+    );
+    // Neither stopped nor started the session itself, with its agent.
+    assert!(
+        !calls
+            .iter()
+            .any(|call| call.starts_with("stop ") || call.starts_with("start "))
+    );
+}
+
+#[glib::async_test]
+async fn an_environment_action_the_status_bar_doesnt_offer_asks_nothing_of_the_core() {
+    let (core, model) = selected(
+        SessionStatus::Running,
+        vec![process("web", 41000, ProcessStateView::Running)],
+    )
+    .await;
+
+    model.act_on_environment(EnvironmentAction::Start).await;
+
+    assert!(
+        !core
+            .calls
+            .borrow()
+            .iter()
+            .any(|call| call.contains("-environment "))
+    );
+}
+
+#[glib::async_test]
+async fn a_refused_environment_action_shows_why_until_the_next_one() {
+    let (core, model) = selected(
+        SessionStatus::Running,
+        vec![process("web", 41000, ProcessStateView::Running)],
+    )
+    .await;
+    core.process_refusal
+        .replace(Some(invalid("a before_start hook failed")));
+
+    model
+        .act_on_environment(EnvironmentAction::RestartAll)
+        .await;
+
+    assert_eq!(
+        tab(&model).problem.as_deref(),
+        Some("a before_start hook failed")
+    );
+    assert!(tab(&model).status.can_act);
+    assert_eq!(row(&model, "web").state, "Running");
+
+    core.process_refusal.replace(None);
+    model.act_on_environment(EnvironmentAction::Stop).await;
+    assert_eq!(tab(&model).problem, None);
 }
 
 #[glib::async_test]

@@ -84,9 +84,11 @@ pub struct FakeCore {
     pub shell_refusal: RefCell<Option<CoreError>>,
     /// The terminals the model attached to, in order.
     pub terminals: RefCell<Vec<FakeTerminal>>,
-    /// Why restarting, stopping or starting a process fails; `None` does it.
+    /// Why restarting, stopping or starting a process or a whole environment fails; `None`
+    /// does it.
     pub process_refusal: RefCell<Option<CoreError>>,
-    /// While set, a process call answers only once the test sends on its sender.
+    /// While set, a process or environment call answers only once the test sends on its
+    /// sender.
     process_gate: RefCell<Option<async_channel::Receiver<()>>>,
     /// The logs the model attached to, in order.
     pub logs: RefCell<Vec<FakeLogs>>,
@@ -170,7 +172,8 @@ pub struct FakeCore {
     /// <choices>`, `create-single <project> <agent> <prompt>`, `stop <session>`, `start
     /// <session>`, `end <session>`, `start-agent <session>`, `new-conversation <session>`,
     /// `stop-agent <session>`, `attach <session> <agent|shell>`, `start-shell <session>`,
-    /// `new-shell <session>`, `restart <session> <process>`, `stop-process <session>
+    /// `new-shell <session>`, `restart-environment <session>`, `stop-environment <session>`,
+    /// `start-environment <session>`, `restart <session> <process>`, `stop-process <session>
     /// <process>`, `start-process <session> <process>`, `logs <session> <process>`,
     /// `open-in-editor <session> [<path>]`, `open-session <session>`, `set-browser
     /// <key|default>`, `set-editor <key|default>`, `trust`, `stage <session> <paths|all>`, `unstage <session>
@@ -600,6 +603,37 @@ impl FakeCore {
         })
     }
 
+    /// Records `call` of the session `reference` names, then, once the gate opens, answers
+    /// with the process refusal, if any, or with the session in `status` and every process
+    /// in `state`.
+    fn environment_call(
+        &self,
+        call: &str,
+        reference: &str,
+        status: SessionStatus,
+        state: &ProcessStateView,
+    ) -> CoreCall<SessionView> {
+        self.calls.borrow_mut().push(format!("{call} {reference}"));
+        let refusal = self.process_refusal.borrow().clone();
+        let result = if let Some(refusal) = refusal {
+            Err(refusal)
+        } else {
+            self.set_status(reference, status);
+            let session = self.session(reference).expect("the core has the session");
+            for process in &session.processes {
+                self.set_process(reference, &process.name, state.clone());
+            }
+            Ok(self.session(reference).expect("the core has the session"))
+        };
+        let gate = self.process_gate.borrow().clone();
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                let _ = gate.recv().await;
+            }
+            result
+        })
+    }
+
     /// The session `reference` names, as the core has it now.
     pub fn session(&self, reference: &str) -> Option<SessionView> {
         self.sessions
@@ -999,6 +1033,33 @@ impl CoreApi for FakeCore {
             }
             Ok(environment)
         })
+    }
+
+    fn restart_environment(&self, reference: &str) -> CoreCall<SessionView> {
+        self.environment_call(
+            "restart-environment",
+            reference,
+            SessionStatus::Running,
+            &ProcessStateView::Running,
+        )
+    }
+
+    fn stop_environment(&self, reference: &str) -> CoreCall<SessionView> {
+        self.environment_call(
+            "stop-environment",
+            reference,
+            SessionStatus::Stopped,
+            &ProcessStateView::Stopped,
+        )
+    }
+
+    fn start_environment(&self, reference: &str) -> CoreCall<SessionView> {
+        self.environment_call(
+            "start-environment",
+            reference,
+            SessionStatus::Running,
+            &ProcessStateView::Running,
+        )
     }
 
     fn restart_process(&self, reference: &str, process: &str) -> CoreCall<SessionView> {
@@ -1526,7 +1587,8 @@ impl FakeChanges {
 }
 
 /// The environment view of the worktree session `session`: its processes, up while it
-/// runs, its session URL routed to `web`.
+/// runs, its session URL routed to `web`, set up in 21 s by the `laravel` preset and
+/// `.dailies.toml`, its processes from `php artisan dev`.
 pub fn environment_of(session: &SessionView) -> EnvironmentView {
     let status = session.status.expect("a worktree session has a status");
     let running = session
@@ -1538,9 +1600,9 @@ pub fn environment_of(session: &SessionView) -> EnvironmentView {
         status,
         problem: session.problem.clone(),
         preset: Some("laravel".to_owned()),
-        config_files: Vec::new(),
-        process_source: None,
-        ready_in_ms: None,
+        config_files: vec![".dailies.toml".to_owned()],
+        process_source: Some("php artisan dev".to_owned()),
+        ready_in_ms: Some(21_000),
         processes: session.processes.clone(),
         running_processes: u32::try_from(running.count()).expect("a few processes"),
         can_stop: matches!(
