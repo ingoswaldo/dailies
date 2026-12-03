@@ -1469,6 +1469,27 @@ impl HostModel {
         self.refresh().await;
     }
 
+    /// The connection URL of the selected worktree session's own database, for Copy
+    /// connection URL to copy. `None` when its Database card doesn't offer it, or when the
+    /// core gives none: why then shows on the card until it is asked for again. It holds a
+    /// password: never log it.
+    pub async fn database_url(&self) -> Option<String> {
+        let tab = self.environment_tab()?;
+        if !tab.database.can_copy_url() {
+            return None;
+        }
+        let core = self.imp().core.borrow().clone()?;
+        let reference = tab.session;
+        let result = core.database_url(&reference).await;
+        if let Err(error) = &result {
+            info!(%error, session = %reference, "the core gave no connection URL");
+        }
+        let problem = result.as_ref().err().map(ToString::to_string);
+        self.remember_environment(&reference, |memory| memory.database_problem = problem);
+        self.update_environment_tab();
+        result.ok()
+    }
+
     /// The selected session, when it is a worktree session the core has.
     fn selected_worktree_session(&self) -> Option<String> {
         let reference = self.selected_session()?;

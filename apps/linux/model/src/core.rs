@@ -137,6 +137,12 @@ pub trait CoreApi {
     /// its session URL routes to.
     fn environment(&self, reference: &str) -> CoreCall<EnvironmentView>;
 
+    /// The connection URL of the session database of the worktree session `reference`
+    /// names: a `mysql://` URL with its login, or a SQLite file's path. Refused for a
+    /// session sharing the main checkout's database, or with none. It holds a password:
+    /// never log it.
+    fn database_url(&self, reference: &str) -> CoreCall<String>;
+
     /// Restarts every process of the worktree session `reference` names on its port, even
     /// one stopped by hand, and returns once each has started again.
     fn restart_environment(&self, reference: &str) -> CoreCall<SessionView>;
@@ -518,6 +524,11 @@ impl CoreApi for HostedCore {
     fn environment(&self, reference: &str) -> CoreCall<EnvironmentView> {
         let reference = reference.to_owned();
         on_core!(self, |core| core.environment(&reference))
+    }
+
+    fn database_url(&self, reference: &str) -> CoreCall<String> {
+        let reference = reference.to_owned();
+        on_core!(self, |core| core.database_url(&reference))
     }
 
     fn restart_environment(&self, reference: &str) -> CoreCall<SessionView> {
