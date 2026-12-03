@@ -7,8 +7,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use dailies_core::view_models::{
-    EventView, LandingModeView, OverviewView, SessionModeView, SessionRowView, SessionStatus,
-    SessionView,
+    EventView, LandingModeView, OverviewView, ProjectOverviewView, SessionModeView, SessionRowView,
+    SessionStatus, SessionView,
 };
 use gio::prelude::*;
 use glib::subclass::prelude::*;
@@ -122,6 +122,14 @@ impl Snapshot {
         self.sessions
             .iter()
             .find(|session| session.reference() == reference)
+    }
+
+    /// The project `name`, if the overview lists it.
+    pub fn project(&self, name: &str) -> Option<&ProjectOverviewView> {
+        self.overview
+            .projects
+            .iter()
+            .find(|project| project.name == name)
     }
 
     /// The overview's row of the session `reference` names: its name and row state, as the
@@ -648,12 +656,7 @@ impl HostModel {
         let Some(snapshot) = self.snapshot() else {
             return false;
         };
-        let Some(found) = snapshot
-            .overview
-            .projects
-            .iter()
-            .find(|known| known.name == project)
-        else {
+        let Some(found) = snapshot.project(project) else {
             return false;
         };
         let alert = RemoveProjectAlert::of(found);

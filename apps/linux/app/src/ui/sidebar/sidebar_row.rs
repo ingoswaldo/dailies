@@ -10,7 +10,7 @@ use gtk::{accessible, gdk, gio, glib};
 use crate::ui::shared::state;
 
 mod imp {
-    use std::cell::{OnceCell, RefCell};
+    use std::cell::OnceCell;
 
     use adw::subclass::prelude::*;
     use dailies_linux_model::SidebarItem;
@@ -42,7 +42,7 @@ mod imp {
         pub(super) home_pill: TemplateChild<gtk::Box>,
         pub(super) item: OnceCell<SidebarItem>,
         /// A project's context menu.
-        pub(super) menu: RefCell<Option<gtk::PopoverMenu>>,
+        pub(super) menu: OnceCell<gtk::PopoverMenu>,
     }
 
     #[glib::object_subclass]
@@ -68,7 +68,7 @@ mod imp {
 
     impl ObjectImpl for SidebarRow {
         fn dispose(&self) {
-            if let Some(menu) = self.menu.take() {
+            if let Some(menu) = self.menu.get() {
                 menu.unparent();
             }
         }
@@ -167,7 +167,10 @@ impl SidebarRow {
         menu.set_has_arrow(false);
         menu.set_halign(gtk::Align::Start);
         menu.set_parent(self);
-        self.imp().menu.replace(Some(menu));
+        self.imp()
+            .menu
+            .set(menu)
+            .expect("a project's row has one context menu");
         self.action_set_enabled("menu.popup", true);
         self.update_property(&[accessible::Property::HasPopup(true)]);
 
@@ -198,8 +201,9 @@ impl SidebarRow {
     /// Opens the context menu at `point` in the row, or under the whole row from the
     /// keyboard.
     fn popup_menu(&self, point: Option<(f64, f64)>) {
-        let menu = self.imp().menu.borrow().clone();
-        let Some(menu) = menu else { return };
+        let Some(menu) = self.imp().menu.get() else {
+            return;
+        };
         #[expect(
             clippy::cast_possible_truncation,
             reason = "a point in the row, whose size is well within i32"

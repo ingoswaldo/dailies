@@ -2,8 +2,8 @@
 //! isn't running, and the model's open dialog over them. New session (Ctrl+N), Settings
 //! (Ctrl+,), Remove project…, the selected session's Keep, Stop, Start, Cut and End
 //! (Ctrl+Alt+K, S, R, X and E), Open in browser and Open in editor, and its tabs (Alt+1 to
-//! Alt+3) are its actions, so their buttons, menus and shortcuts share them. The application asks before closing it quits
-//! (ADR-0016).
+//! Alt+3) are its actions, so their buttons, menus and shortcuts share them. The
+//! application asks before closing it quits (ADR-0016).
 
 use adw::prelude::*;
 use adw::subclass::prelude::*;
@@ -581,7 +581,7 @@ impl DailiesWindow {
             self,
             async move {
                 model
-                    .remove_project(&project, |alert| tell(window.clone(), alert))
+                    .remove_project(&project, |alert| ask_to_remove(window.clone(), alert))
                     .await;
             }
         ));
@@ -659,7 +659,7 @@ async fn ask(window: DailiesWindow, confirmation: OutcomeConfirmation) -> bool {
 
 /// Shows Remove project…'s `alert` over `window`; whether the user chose to remove the
 /// project, when the alert asks.
-async fn tell(window: DailiesWindow, alert: RemoveProjectAlert) -> bool {
+async fn ask_to_remove(window: DailiesWindow, alert: RemoveProjectAlert) -> bool {
     let dialog = adw::AlertDialog::new(Some(&alert.heading), Some(&alert.body));
     let Some(confirm) = &alert.confirm else {
         dialog.add_response("ok", "OK");
