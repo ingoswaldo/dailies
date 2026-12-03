@@ -18,16 +18,17 @@ use dailies_core::view_models::{
     BranchCommitView, BranchOutcomeView, BrowserOpenedView, BrowserView, ChangedFileView,
     ChangesKindView, ChangesView, CleanupItemView, ColourFamily, CommitView, CommittedView,
     ConfigFileView, CutView, DatabaseEngine, DatabaseModeView, DatabasePreviewView, DatabaseView,
-    DiffView, EditorOpenedView, EditorView, EndedView, EnvironmentView, EventView, FindingView,
-    KeepCheckView, KeepOutcomeView, KeptView, KnownAppView, LandingModeView, ListingView, LossView,
-    LossesView, MainCheckoutView, MergePlaceView, NeedsInputView, OfferedOutcomeView, OverviewView,
-    OwnedView, PreconditionKind, PreconditionView, ProcessStateView, ProcessView,
-    ProjectOverviewView, ProjectPreviewView, ProjectView, PromptArgumentView,
-    PullRequestProposalView, PullRequestStateView, PullRequestStatusView, PullRequestView,
-    PushView, PushedView, QuitView, RebaseRequestView, ReminderCommandView, ReminderView,
-    ResumeArgumentView, RowStateView, SessionAgentView, SessionModeView, SessionOutcomeView,
-    SessionPreviewView, SessionRowView, SessionStatus, SessionView, SettingsView, StagingView,
-    TerminalRunView, TrustOutcome, TrustStoreView, TrustView,
+    DiffView, EditorOpenedView, EditorView, EndedView, EnvValuesView, EnvironmentView, EventView,
+    FindingView, KeepCheckView, KeepOutcomeView, KeptView, KnownAppView, LandingModeView,
+    ListingView, LossView, LossesView, MainCheckoutView, MergePlaceView, NeedsInputView,
+    OfferedOutcomeView, OverviewView, OwnedView, PreconditionKind, PreconditionView,
+    ProcessStateView, ProcessView, ProjectOverviewView, ProjectPreviewView, ProjectView,
+    PromptArgumentView, PullRequestProposalView, PullRequestStateView, PullRequestStatusView,
+    PullRequestView, PushView, PushedView, QuitView, RebaseRequestView, ReminderCommandView,
+    ReminderView, ResumeArgumentView, RowStateView, SessionAgentView, SessionModeView,
+    SessionOutcomeView, SessionPreviewView, SessionRowView, SessionStatus, SessionView,
+    SettingsView, SetupStepView, StagingView, TerminalRunView, TrustOutcome, TrustStoreView,
+    TrustView,
 };
 use dailies_linux_model::{
     CoreApi, CoreCall, CoreError, LogLine, LogStream, TerminalInput, TerminalKind, TerminalStream,
@@ -57,6 +58,9 @@ pub struct FakeLogs {
     pub lines: async_channel::Sender<Vec<LogLine>>,
     pub is_detached: Rc<Cell<bool>>,
 }
+
+/// A session's setup steps, and how long setup took in all once they were done.
+pub type FakeSetup = (Vec<SetupStepView>, Option<u64>);
 
 pub struct FakeCore {
     pub overview: RefCell<OverviewView>,
@@ -103,6 +107,11 @@ pub struct FakeCore {
     /// Why giving a connection URL fails; `None` gives one for a session database of its
     /// own.
     pub database_url_refusal: RefCell<Option<CoreError>>,
+    /// Each session's env values, by `<project>/<slug>`; a session without any has none.
+    pub env_values: RefCell<HashMap<String, EnvValuesView>>,
+    /// Each session's setup steps and how long setup took, by `<project>/<slug>`; a session
+    /// without any has none recorded, and was ready in 21 s.
+    pub setups: RefCell<HashMap<String, FakeSetup>>,
     /// Each session's changes, by `<project>/<slug>`; a session without any has none.
     changes: RefCell<HashMap<String, FakeChanges>>,
     /// How many times the model read a view of a session's changes.
@@ -227,6 +236,8 @@ impl FakeCore {
             environment_gate: RefCell::default(),
             databases: RefCell::default(),
             database_url_refusal: RefCell::default(),
+            env_values: RefCell::default(),
+            setups: RefCell::default(),
             changes: RefCell::default(),
             changes_reads: Cell::new(0),
             diff_reads: Cell::new(0),
@@ -1035,6 +1046,11 @@ impl CoreApi for FakeCore {
         let session = self.session(reference).expect("the core has the session");
         let mut environment = environment_of(&session);
         environment.database = self.databases.borrow().get(reference).cloned();
+        environment.env = self.env_values.borrow().get(reference).cloned();
+        if let Some((steps, ready_in_ms)) = self.setups.borrow().get(reference).cloned() {
+            environment.setup_steps = steps;
+            environment.ready_in_ms = ready_in_ms;
+        }
         let gate = self.environment_gate.borrow().clone();
         Box::pin(async move {
             if let Some(gate) = gate {
