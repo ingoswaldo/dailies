@@ -1,0 +1,181 @@
+using Gtk 4.0;
+using Adw 1;
+
+// Create pull request: a title, a body and Draft, starting from what the core proposes,
+// against the session's base branch. The core pushes the branch first when it needs to,
+// then opens the pull request on the code host. Escape or Cancel closes it without creating
+// anything, but not while it creates; Enter in the title creates. What the core or the code
+// host refuses shows at the top, and the dialog keeps what was typed.
+template $DailiesCreatePullRequestDialog: Adw.Dialog {
+  title: "Create pull request";
+  content-width: 560;
+  default-widget: create_button;
+  focus-widget: title_row;
+
+  child: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {
+      show-start-title-buttons: false;
+      show-end-title-buttons: false;
+
+      [start]
+      Gtk.Button cancel_button {
+        label: "Cancel";
+        clicked => $cancel() swapped;
+      }
+
+      [end]
+      Gtk.Button create_button {
+        label: "Create pull request";
+        sensitive: false;
+        clicked => $create() swapped;
+
+        styles [
+          "suggested-action",
+        ]
+      }
+    }
+
+    content: Gtk.ScrolledWindow {
+      hscrollbar-policy: never;
+      propagate-natural-height: true;
+
+      child: Adw.Clamp {
+        maximum-size: 520;
+
+        child: Gtk.Box {
+          orientation: vertical;
+          spacing: 18;
+          margin-top: 12;
+          margin-bottom: 24;
+          margin-start: 18;
+          margin-end: 18;
+
+          // Where it goes: the code host and the base branch.
+          Gtk.Label subtitle {
+            xalign: 0;
+            wrap: true;
+
+            styles [
+              "dim-label",
+            ]
+          }
+
+          // Why the core or the code host refused the last create.
+          Gtk.Label problem {
+            visible: false;
+            xalign: 0;
+            wrap: true;
+            selectable: true;
+
+            styles [
+              "error",
+            ]
+          }
+
+          // While the core pushes the branch and creates the pull request.
+          Gtk.Box working {
+            spacing: 8;
+            visible: false;
+
+            Gtk.Spinner working_spinner {
+              accessible-role: presentation;
+            }
+
+            Gtk.Label {
+              label: "Pushing and creating…";
+              xalign: 0;
+
+              styles [
+                "dim-label",
+              ]
+            }
+          }
+
+          Gtk.ListBox {
+            selection-mode: none;
+
+            accessibility {
+              label: "Title";
+            }
+
+            styles [
+              "boxed-list",
+            ]
+
+            Adw.EntryRow title_row {
+              title: "Title";
+              activates-default: true;
+            }
+          }
+
+          Gtk.Box {
+            orientation: vertical;
+            spacing: 6;
+
+            Gtk.Label body_heading {
+              label: "Body";
+              xalign: 0;
+              accessible-role: heading;
+
+              styles [
+                "heading",
+              ]
+            }
+
+            Gtk.ScrolledWindow {
+              hscrollbar-policy: never;
+              min-content-height: 120;
+              max-content-height: 260;
+              propagate-natural-height: true;
+
+              styles [
+                "card",
+              ]
+
+              child: Gtk.TextView body {
+                wrap-mode: word_char;
+                accepts-tab: false;
+                top-margin: 10;
+                bottom-margin: 10;
+                left-margin: 12;
+                right-margin: 12;
+
+                accessibility {
+                  labelled-by: body_heading;
+                }
+              };
+            }
+          }
+
+          Gtk.ListBox {
+            selection-mode: none;
+
+            accessibility {
+              label: "Draft";
+            }
+
+            styles [
+              "boxed-list",
+            ]
+
+            Adw.ActionRow draft_row {
+              title: "Draft";
+              subtitle: "Reviewers see it isn't ready yet";
+              activatable-widget: draft_check;
+
+              [prefix]
+              Gtk.CheckButton draft_check {
+                valign: center;
+
+                accessibility {
+                  labelled-by: draft_row;
+                }
+              }
+            }
+          }
+        };
+      };
+    };
+  };
+}

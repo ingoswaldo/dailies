@@ -1,7 +1,8 @@
 //! [`PullRequestBar`]: a worktree session's pull request in a `pull-request` project (RV-5),
 //! under its header, as the macOS app's bar shows it: the chip `#12 · open`, which opens it
-//! on the code host, and why it can't be shown. Dailies never polls the code host: the
-//! model reads it when the session is selected and on Refresh. A merge project shows none.
+//! on the code host, Create pull request… when the core proposes one, and why it can't be
+//! shown. Dailies never polls the code host: the model reads it when the session is
+//! selected, after Create, and on Refresh. A merge project shows none.
 
 use dailies_core::view_models::{
     LandingModeView, PullRequestStateView, PullRequestStatusView, PullRequestView, SessionView,
@@ -23,6 +24,18 @@ pub struct PullRequestBar {
     pub is_reading: bool,
     /// Why it can't be shown, or why reading it failed.
     pub problem: Option<String>,
+    /// Create pull request…, when the core proposes one: the branch has none, or only one
+    /// closed without merging.
+    pub create_offer: Option<CreateOffer>,
+}
+
+/// Create pull request… on the bar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreateOffer {
+    /// The core refuses none of it: the remote has the base branch.
+    pub can_create: bool,
+    /// What it does, or why the core refuses it.
+    pub tooltip: String,
 }
 
 /// `#12 · open`, its dot in its state's colour.
@@ -74,6 +87,18 @@ impl PullRequestBar {
                 .problem
                 .clone()
                 .or_else(|| status.problem.as_deref().map(capitalised)),
+            create_offer: status.proposal.as_ref().map(|proposal| CreateOffer {
+                can_create: proposal.refused.is_none(),
+                tooltip: proposal.refused.as_deref().map_or_else(
+                    || {
+                        format!(
+                            "Push the branch and open a pull request against {}",
+                            proposal.base_branch
+                        )
+                    },
+                    capitalised,
+                ),
+            }),
         })
     }
 }

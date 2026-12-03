@@ -1,9 +1,9 @@
 //! The Linux app's state, without GTK (ADR-0017): the snapshot the core reported, the
 //! selection, the sidebar's rows, Home, the selected session's header, pull request, Agent
 //! tab, Changes tab and Environment tab, the open dialog (Add project, New session, Keep,
-//! Cut, Settings with its agents), the quit confirmation and Remove project's alerts, as
-//! `GObject`s widgets bind to. It reaches the core only through [`CoreApi`], so its tests use
-//! a fake core and no display.
+//! Cut, Create pull request, Settings with its agents), the quit confirmation and Remove
+//! project's alerts, as `GObject`s widgets bind to. It reaches the core only through
+//! [`CoreApi`], so its tests use a fake core and no display.
 
 mod add_project;
 mod agent_form;
@@ -11,6 +11,7 @@ mod agent_tab;
 mod agents;
 mod changes_tab;
 mod core;
+mod create_pull_request;
 mod cut;
 mod environment_tab;
 mod home;
@@ -39,6 +40,7 @@ pub use crate::changes_tab::{
     PushButton, Staging, Totals, ViewChoice,
 };
 pub use crate::core::{CoreApi, CoreCall, CoreError, HostStart, HostedCore, StartError};
+pub use crate::create_pull_request::CreatePullRequest;
 pub use crate::cut::{Cut, CutLosses, Loss, LossDetail, PartlyCut};
 pub use crate::environment_tab::{EnvironmentTab, ProcessAction, ProcessRow};
 pub use crate::home::{Home, HomeMainCheckout, HomeNotice, HomeProject, HomeSession};
@@ -54,7 +56,7 @@ pub use crate::new_session::{
     AgentChoice, BaseBranch, BranchCheck, DatabaseChoice, NewSession, ProjectChoice,
     SessionCreated, SessionPreview,
 };
-pub use crate::pull_request::{PullRequestBar, PullRequestChip};
+pub use crate::pull_request::{CreateOffer, PullRequestBar, PullRequestChip};
 pub use crate::quit::QuitConfirmation;
 pub use crate::remove_project::RemoveProjectAlert;
 pub use crate::session::{OfferedOutcome, OutcomeConfirmation, SessionHeader, SessionOutcome};

@@ -8,8 +8,8 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use dailies_core::api::{
-    self, AgentEdit, ApiError, BeforeDelete, Chain, KeepChoices, NewAgent, ProjectChoices,
-    SessionChoices,
+    self, AgentEdit, ApiError, BeforeDelete, Chain, KeepChoices, NewAgent, NewPullRequest,
+    ProjectChoices, SessionChoices,
 };
 use dailies_core::host::{Host, HostError, HostOptions};
 use dailies_core::view_models::{
@@ -256,6 +256,16 @@ pub trait CoreApi {
     /// The pull request of the worktree session `reference` names (RV-5), read from its
     /// code host now and recorded on the session. A merge project asks no code host.
     fn pull_request(&self, reference: &str) -> CoreCall<PullRequestStatusView>;
+
+    /// Creates the pull request of the worktree session `reference` names (RV-5) as `new`
+    /// says, against its base branch, pushing its branch first when it needs to; then reads
+    /// it from the code host again. Refused in a merge project, when the branch already has
+    /// one that isn't closed, or when the remote lacks the base branch.
+    fn create_pull_request(
+        &self,
+        reference: &str,
+        new: NewPullRequest,
+    ) -> CoreCall<PullRequestStatusView>;
 
     /// The host's events from now on. The channel closes once the host stops.
     fn subscribe(&self) -> async_channel::Receiver<EventView>;
@@ -646,6 +656,15 @@ impl CoreApi for HostedCore {
     fn pull_request(&self, reference: &str) -> CoreCall<PullRequestStatusView> {
         let reference = reference.to_owned();
         on_core!(self, |core| core.pull_request(&reference))
+    }
+
+    fn create_pull_request(
+        &self,
+        reference: &str,
+        new: NewPullRequest,
+    ) -> CoreCall<PullRequestStatusView> {
+        let reference = reference.to_owned();
+        on_core!(self, |core| core.create_pull_request(&reference, &new))
     }
 
     fn subscribe(&self) -> async_channel::Receiver<EventView> {

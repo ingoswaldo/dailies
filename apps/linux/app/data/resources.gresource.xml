@@ -20,6 +20,7 @@
     <file>ui/keep/keep_dialog.ui</file>
     <file>ui/new_session/new_session_dialog.ui</file>
     <file>ui/session/agent_tab.ui</file>
+    <file>ui/session/create_pull_request_dialog.ui</file>
     <file>ui/session/session_screen.ui</file>
     <file>ui/settings/agent_definition_row.ui</file>
     <file>ui/settings/agent_form_dialog.ui</file>

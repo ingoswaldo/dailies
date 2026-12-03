@@ -10,8 +10,8 @@ use std::pin::Pin;
 use std::rc::Rc;
 
 use dailies_core::api::{
-    AgentEdit, ApiError, BeforeDelete, ErrorKind, KeepChoices, NewAgent, ProjectChoices,
-    SessionChoices,
+    AgentEdit, ApiError, BeforeDelete, ErrorKind, KeepChoices, NewAgent, NewPullRequest,
+    ProjectChoices, SessionChoices,
 };
 use dailies_core::view_models::{
     ActiveSingleView, AddedProjectView, AgentView, BaseBranchView, BranchCheckView,
@@ -22,11 +22,12 @@ use dailies_core::view_models::{
     KeptView, KnownAppView, LandingModeView, ListingView, LossView, LossesView, MainCheckoutView,
     MergePlaceView, NeedsInputView, OfferedOutcomeView, OverviewView, OwnedView, PreconditionKind,
     PreconditionView, ProcessStateView, ProcessView, ProjectOverviewView, ProjectPreviewView,
-    ProjectView, PromptArgumentView, PullRequestStateView, PullRequestStatusView, PullRequestView,
-    PushView, PushedView, QuitView, RebaseRequestView, ReminderCommandView, ReminderView,
-    ResumeArgumentView, RowStateView, SessionAgentView, SessionModeView, SessionOutcomeView,
-    SessionPreviewView, SessionRowView, SessionStatus, SessionView, SettingsView, StagingView,
-    TerminalRunView, TrustOutcome, TrustStoreView, TrustView,
+    ProjectView, PromptArgumentView, PullRequestProposalView, PullRequestStateView,
+    PullRequestStatusView, PullRequestView, PushView, PushedView, QuitView, RebaseRequestView,
+    ReminderCommandView, ReminderView, ResumeArgumentView, RowStateView, SessionAgentView,
+    SessionModeView, SessionOutcomeView, SessionPreviewView, SessionRowView, SessionStatus,
+    SessionView, SettingsView, StagingView, TerminalRunView, TrustOutcome, TrustStoreView,
+    TrustView,
 };
 use dailies_linux_model::{
     CoreApi, CoreCall, CoreError, LogLine, LogStream, TerminalInput, TerminalKind, TerminalStream,
@@ -125,6 +126,10 @@ pub struct FakeCore {
     /// How many times the model read a session's pull request; reads only, so not in
     /// `calls`.
     pull_request_reads: Cell<usize>,
+    /// What each Create pull request asked for, in order.
+    pub created_pull_requests: RefCell<Vec<NewPullRequest>>,
+    /// Why creating a pull request fails; `None` creates #13 on GitHub.
+    pub create_pull_request_refusal: RefCell<Option<CoreError>>,
     /// The browser and editor settings, as the core keeps them.
     pub settings: RefCell<SettingsView>,
     /// The known browsers, in list order; `chosen` follows the settings.
@@ -224,6 +229,8 @@ impl FakeCore {
             rebase_refusal: RefCell::default(),
             pull_requests: RefCell::default(),
             pull_request_reads: Cell::new(0),
+            created_pull_requests: RefCell::default(),
+            create_pull_request_refusal: RefCell::default(),
             settings: RefCell::new(settings_of(None, None)),
             browsers: RefCell::new(linux_browsers()),
             editors: RefCell::new(linux_editors()),
@@ -1374,6 +1381,43 @@ impl CoreApi for FakeCore {
         }))
     }
 
+    fn create_pull_request(
+        &self,
+        reference: &str,
+        new: NewPullRequest,
+    ) -> CoreCall<PullRequestStatusView> {
+        self.calls
+            .borrow_mut()
+            .push(format!("create pull request {reference}"));
+        self.created_pull_requests.borrow_mut().push(new.clone());
+        if let Some(refusal) = self.create_pull_request_refusal.borrow().clone() {
+            return answer(Err(refusal));
+        }
+        let state = if new.draft {
+            PullRequestStateView::Draft
+        } else {
+            PullRequestStateView::Open
+        };
+        let created = PullRequestView {
+            number: 13,
+            state,
+            url: "https://github.com/acme/shop/pull/13".to_owned(),
+        };
+        // The core records it on the session, and reads it from the code host again.
+        if let Some(session) = self
+            .sessions
+            .borrow_mut()
+            .iter_mut()
+            .find(|session| session.reference() == reference)
+        {
+            session.pull_request = Some(created.clone());
+        }
+        let mut status = pull_request_status(reference, state);
+        status.pull_request = Some(created);
+        self.set_pull_request(status.clone());
+        answer(Ok(status))
+    }
+
     fn subscribe(&self) -> async_channel::Receiver<EventView> {
         self.events.1.clone()
     }
@@ -2019,6 +2063,22 @@ pub fn pull_request_status(reference: &str, state: PullRequestStateView) -> Pull
         pull_request: Some(pull_request_of(state)),
         problem: None,
         proposal: None,
+    }
+}
+
+/// What GitHub says of the session `reference` names in a `pull-request` project whose
+/// branch has no pull request yet: Create pull request, against `main`, refused for
+/// `refused`.
+pub fn proposing_status(reference: &str, refused: Option<&str>) -> PullRequestStatusView {
+    PullRequestStatusView {
+        pull_request: None,
+        proposal: Some(PullRequestProposalView {
+            title: "Add the cart".to_owned(),
+            body: "Add the cart\nShow the total".to_owned(),
+            base_branch: "main".to_owned(),
+            refused: refused.map(str::to_owned),
+        }),
+        ..pull_request_status(reference, PullRequestStateView::Open)
     }
 }
 
