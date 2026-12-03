@@ -1,9 +1,9 @@
 //! The application: a single instance, so starting Dailies again presents the window of
-//! the first; that first instance becomes the host as it starts up. Closing the window, or
-//! Ctrl+Q, asks before quitting stops the host (ADR-0016). SIGTERM and SIGINT quit without
-//! asking, so the host still stops its sessions and frees the host lock. The model decides
-//! whether a quit asks and stops the host; the app shows the confirmation, hides the window
-//! while the host stops, and quits once it has.
+//! the first; that first instance becomes the host as it starts up. Closing the window,
+//! Ctrl+Q or the main menu's Quit asks before quitting stops the host (ADR-0016). SIGTERM
+//! and SIGINT quit without asking, so the host still stops its sessions and frees the host
+//! lock. The model decides whether a quit asks and stops the host; the app shows the
+//! confirmation, hides the window while the host stops, and quits once it has.
 
 use adw::prelude::*;
 use adw::subclass::prelude::*;
@@ -84,18 +84,52 @@ impl DailiesApplication {
         app
     }
 
-    /// Quit, and the shortcuts every window has: Ctrl+Q, Ctrl+W, and Ctrl+? for Keyboard
-    /// Shortcuts.
+    /// Quit and About Dailies, from the main menu, and the shortcuts every window has:
+    /// Ctrl+Q, Ctrl+W, and Ctrl+? for Keyboard Shortcuts.
     fn add_actions(&self) {
         let quit = gio::ActionEntry::builder("quit")
-            .activate(|app: &Self, _, _| app.request_quit())
+            .activate(|app: &Self, _, _| app.after_the_menu_closes(Self::request_quit))
             .build();
-        self.add_action_entries([quit]);
+        let about = gio::ActionEntry::builder("about")
+            .activate(|app: &Self, _, _| app.after_the_menu_closes(Self::show_about))
+            .build();
+        self.add_action_entries([quit, about]);
         for shortcut in shortcuts::bound_by(Binding::Application) {
             let target = shortcut.target.map(ToVariant::to_variant);
             let action = gio::Action::print_detailed_name(shortcut.action, target.as_ref());
             self.set_accels_for_action(&action, &[shortcut.accelerator]);
         }
+    }
+
+    /// Runs `then` once the main menu, which may have activated the action, has closed,
+    /// with the window's focus out of it. A dialog gives the focus back, once closed, to
+    /// where it was when it opened; left on the closed menu's item, the window would take
+    /// no keys.
+    fn after_the_menu_closes(&self, then: fn(&Self)) {
+        glib::idle_add_local_once(glib::clone!(
+            #[weak(rename_to = app)]
+            self,
+            move || {
+                if let Some(window) = app.active_window()
+                    && GtkWindowExt::focus(&window).is_some_and(|focus| !focus.is_mapped())
+                {
+                    GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
+                }
+                then(&app);
+            }
+        ));
+    }
+
+    /// About Dailies: its name, icon, version, licence and repository.
+    fn show_about(&self) {
+        let about = adw::AboutDialog::builder()
+            .application_name("Dailies")
+            .application_icon(APP_ID)
+            .version(env!("CARGO_PKG_VERSION"))
+            .license_type(gtk::License::MitX11)
+            .website(env!("CARGO_PKG_REPOSITORY"))
+            .build();
+        about.present(self.active_window().as_ref());
     }
 
     /// As `kill` and Ctrl+C in the terminal that started it expect: quits without asking.

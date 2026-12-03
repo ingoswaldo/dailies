@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Bundled by build.rs. ui/ holds the .ui files compiled from src/ui's Blueprint templates;
      style.css and style-dark.css are made from design/color.tokens.json, and style.css
-     ends with src/ui/style/rules.css. -->
+     ends with src/ui/style/rules.css. GTK looks for the app's icon in icons/ too, so About
+     Dailies shows it before scripts/install-linux installs it. -->
 <gresources>
   <gresource prefix="/dev/dailies/Dailies">
     <file>style.css</file>
     <file>style-dark.css</file>
+    <file alias="icons/scalable/apps/dev.dailies.Dailies.svg">icons/hicolor/scalable/apps/dev.dailies.Dailies.svg</file>
     <file>ui/add_project/add_project_dialog.ui</file>
     <file>ui/add_project/project_preview.ui</file>
     <file>ui/changes/changed_file_row.ui</file>
