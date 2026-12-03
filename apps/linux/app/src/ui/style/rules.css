@@ -176,6 +176,21 @@ dailies-logo-mark {
   padding: 16px;
 }
 
+/* The Environment tab's Database card, and the badge that says Dailies created its
+   database, in the success box's colours. */
+.database-card {
+  padding: 16px;
+}
+
+.database-owned {
+  background-color: @dailies_box_success_background;
+  border: 1px solid @dailies_box_success_border;
+  color: @dailies_box_success_text;
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 0.85em;
+}
+
 /* The logs of the process chosen, in the terminal's colours, under a .terminal-head. */
 log-console .log-text,
 log-console .log-text text {
