@@ -21,6 +21,7 @@ use crate::changes_tab::{
     ViewCounts, counted,
 };
 use crate::core::{CoreApi, CoreCall, CoreError, HostStart, StartError};
+use crate::create_pull_request::CreatePullRequest;
 use crate::cut::Cut;
 use crate::environment_tab::{
     EnvironmentMemory, EnvironmentTab, ProcessAction, changed_environment,
@@ -84,6 +85,8 @@ pub enum Dialog {
     Keep,
     /// Cut, whose state is the model's `cut`.
     Cut,
+    /// Create pull request, whose state is the model's `create-pull-request`.
+    CreatePullRequest,
     /// Settings, whose state is the model's `settings`.
     Settings,
 }
@@ -197,6 +200,7 @@ mod imp {
     use crate::agent_tab::{AgentTab, TabMemory};
     use crate::changes_tab::{ChangesMemory, ChangesTab};
     use crate::core::CoreApi;
+    use crate::create_pull_request::CreatePullRequest;
     use crate::cut::Cut;
     use crate::environment_tab::{EnvironmentMemory, EnvironmentTab};
     use crate::home::Home;
@@ -300,6 +304,9 @@ mod imp {
         /// Cut, while it is open.
         #[property(get, nullable)]
         pub(super) cut: RefCell<Option<Cut>>,
+        /// Create pull request, while it is open.
+        #[property(get, nullable)]
+        pub(super) create_pull_request: RefCell<Option<CreatePullRequest>>,
         /// Settings, while it is open.
         #[property(get, nullable)]
         pub(super) settings: RefCell<Option<Settings>>,
@@ -365,6 +372,7 @@ mod imp {
                 new_session: RefCell::default(),
                 keep: RefCell::default(),
                 cut: RefCell::default(),
+                create_pull_request: RefCell::default(),
                 settings: RefCell::default(),
                 quit_state: Cell::default(),
                 quit_while_starting: Cell::default(),
@@ -1077,6 +1085,67 @@ impl HostModel {
         }
     }
 
+    /// Opens Create pull request on the selected session, as its pull request bar's Create
+    /// pull request… does, starting from what the core proposed when it last read the pull
+    /// request. Only while the bar offers it, the core refuses none of it, and no other
+    /// dialog is open.
+    pub fn open_create_pull_request(&self) {
+        let imp = self.imp();
+        if self.state() != HostState::Running || self.dialog() != Dialog::None {
+            return;
+        }
+        let Some(bar) = self.pull_request() else {
+            return;
+        };
+        if !bar.create_offer.is_some_and(|offer| offer.can_create) {
+            return;
+        }
+        let Some(core) = imp.core.borrow().clone() else {
+            return;
+        };
+        let dialog = imp
+            .pull_requests
+            .borrow()
+            .get(&bar.session)
+            .and_then(|memory| memory.status.as_ref())
+            .and_then(|status| CreatePullRequest::new(core, status));
+        let Some(dialog) = dialog else {
+            return;
+        };
+        imp.create_pull_request.replace(Some(dialog));
+        self.notify_create_pull_request();
+        self.set_dialog(Dialog::CreatePullRequest);
+    }
+
+    /// Creates the pull request Create pull request describes, as its Create pull request
+    /// does: the core pushes the branch first when it needs to. Created, the dialog closes,
+    /// the bar shows the pull request as the core read it then, and the model reads the
+    /// session's changes and the core again. Refused, the dialog stays open with why and
+    /// what was typed. What to tell the user once it is created.
+    pub async fn confirm_create_pull_request(&self) -> Option<String> {
+        let dialog = self.create_pull_request()?;
+        let reference = dialog.session();
+        let status = dialog.create().await?;
+        let done = status.pull_request.as_ref().map_or_else(
+            || "Created the pull request".to_owned(),
+            |pull_request| format!("Created pull request #{}", pull_request.number),
+        );
+        // The session may have left Dailies meanwhile: nothing to remember of it then.
+        if let Some(memory) = self.imp().pull_requests.borrow_mut().get_mut(&reference) {
+            memory.status = Some(status);
+            memory.problem = None;
+        }
+        self.update_pull_request();
+        if self.create_pull_request().as_ref() == Some(&dialog) {
+            self.close_dialog();
+        }
+        // The branch may have been pushed, and the core recorded the pull request on the
+        // session.
+        self.read_changes().await;
+        self.refresh().await;
+        Some(done)
+    }
+
     /// Changes what the model keeps of the Agent tab of the session `reference` names.
     fn remember<T>(&self, reference: &str, change: impl FnOnce(&mut TabMemory) -> T) -> T {
         change(
@@ -1770,6 +1839,9 @@ impl HostModel {
         }
         if self.imp().cut.take().is_some() {
             self.notify_cut();
+        }
+        if self.imp().create_pull_request.take().is_some() {
+            self.notify_create_pull_request();
         }
         if self.imp().settings.take().is_some() {
             self.notify_settings();
