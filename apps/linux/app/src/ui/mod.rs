@@ -11,6 +11,7 @@ pub mod new_session;
 pub mod session;
 pub mod settings;
 pub mod shared;
+pub mod shortcuts;
 pub mod sidebar;
 pub mod terminal;
 pub mod window;

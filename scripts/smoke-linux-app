@@ -2,11 +2,12 @@
 # Runs the Linux app on a temporary DAILIES_HOME and checks that it starts, shows its window
 # and is the host (ADR-0016): the CLI creates a session on it, starting the app again hands
 # over to the first without a second host, and `dailies serve` refuses to be one. Closing
-# the window asks first: cancelling keeps the session running, confirming stops its
-# process with SIGTERM and frees the host lock. Opening it again restores the session, and
-# SIGTERM quits it without asking. Needs a display, a D-Bus session bus and xdotool, so CI
-# runs it as `dbus-run-session -- xvfb-run -a scripts/smoke-linux-app`. Uses the host's
-# default ports, so nothing else may listen on them.
+# the window asks first, as the main menu's Quit does: cancelling keeps the session
+# running, confirming stops its process with SIGTERM and frees the host lock. Opening it
+# again restores the session, and SIGTERM quits it without asking. Needs a display, a D-Bus
+# session bus and xdotool, so CI runs it as
+# `dbus-run-session -- xvfb-run -a scripts/smoke-linux-app`. Uses the host's default ports,
+# so nothing else may listen on them.
 #
 #   scripts/smoke-linux-app
 set -euo pipefail
@@ -157,10 +158,21 @@ kill -0 "$app_pid" || fail "cancelling the quit quit the app"
 worker_running >/dev/null || fail "cancelling the quit stopped the session's process"
 "$dailies" session list >/dev/null || fail "cancelling the quit stopped the host"
 
+echo "==> choosing Quit in the main menu, which asks, and cancelling" >&2
+# F10 opens the main menu; Up wraps round to its last item, Quit.
+press F10
+sleep 0.5
+press Up Return
+wait_for 10 asked 2 || fail "the main menu's Quit didn't ask before quitting"
+sleep 0.5
+press Escape
+sleep 1
+kill -0 "$app_pid" || fail "cancelling the quit quit the app"
+
 echo "==> quitting with Ctrl+Q, and confirming" >&2
 rm -f "$stopped"
 press ctrl+q
-wait_for 10 asked 2 || fail "Ctrl+Q didn't ask before quitting"
+wait_for 10 asked 3 || fail "Ctrl+Q didn't ask before quitting"
 sleep 0.5
 # Cancel has the focus; Tab moves it to Quit.
 press Tab Return

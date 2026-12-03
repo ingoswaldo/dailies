@@ -7,54 +7,18 @@
 use adw::subclass::prelude::*;
 use dailies_linux_model::{HostModel, PullRequestBar, SessionHeader, SessionOutcome};
 use gtk::prelude::*;
-use gtk::{accessible, gdk, glib};
+use gtk::{accessible, glib};
 
 use crate::ui::shared::{state, text};
+use crate::ui::shortcuts;
 
-/// Each outcome's shortcut, the window's action it activates, its key and how a screen
-/// reader and its tooltip name the shortcut: Ctrl+Alt and a letter, as ⌥⌘ and a letter on
-/// macOS. Cut is Ctrl+Alt+X, not macOS's ⌥⌘⌫: Ctrl+Alt+Backspace kills the X server where
-/// it is enabled.
-pub const OUTCOME_SHORTCUTS: [(SessionOutcome, &str, gdk::Key, &str); 5] = [
-    (
-        SessionOutcome::Keep,
-        "win.keep-session",
-        gdk::Key::k,
-        "Control+Alt+K",
-    ),
-    (
-        SessionOutcome::Stop,
-        "win.stop-session",
-        gdk::Key::s,
-        "Control+Alt+S",
-    ),
-    (
-        SessionOutcome::Start,
-        "win.start-session",
-        gdk::Key::r,
-        "Control+Alt+R",
-    ),
-    (
-        SessionOutcome::Cut,
-        "win.cut-session",
-        gdk::Key::x,
-        "Control+Alt+X",
-    ),
-    (
-        SessionOutcome::End,
-        "win.end-session",
-        gdk::Key::e,
-        "Control+Alt+E",
-    ),
-];
-
-/// Each tab's name in the stack, its key with Alt, and how a screen reader names the
-/// shortcut, as GNOME's tabbed apps switch tabs. The window's `win.session-tab` action
-/// shows it.
-pub const TAB_SHORTCUTS: [(&str, gdk::Key, &str); 3] = [
-    ("agent", gdk::Key::_1, "Alt+1"),
-    ("changes", gdk::Key::_2, "Alt+2"),
-    ("environment", gdk::Key::_3, "Alt+3"),
+/// The window's action that chooses each outcome, from its button or its shortcut.
+pub const OUTCOME_ACTIONS: [(SessionOutcome, &str); 5] = [
+    (SessionOutcome::Keep, "win.keep-session"),
+    (SessionOutcome::Stop, "win.stop-session"),
+    (SessionOutcome::Start, "win.start-session"),
+    (SessionOutcome::Cut, "win.cut-session"),
+    (SessionOutcome::End, "win.end-session"),
 ];
 
 mod imp {
@@ -208,16 +172,17 @@ impl SessionScreen {
         imp.agent_tab.set_model(model);
         imp.changes_tab.set_model(model);
         imp.environment_tab.set_model(model);
-        // The switcher makes its buttons itself: it names their shortcuts for them.
-        let shortcuts = TAB_SHORTCUTS
-            .iter()
-            .map(|(tab, _, shortcut)| {
-                let title = imp
-                    .tabs
-                    .child_by_name(tab)
+        // The switcher makes its buttons itself: it names their shortcuts, the window's
+        // `win.session-tab` on each tab's name, for them.
+        let shortcuts = shortcuts::all()
+            .filter(|shortcut| shortcut.action == "win.session-tab")
+            .map(|shortcut| {
+                let title = shortcut
+                    .target
+                    .and_then(|tab| imp.tabs.child_by_name(tab))
                     .and_then(|page| imp.tabs.page(&page).title())
                     .unwrap_or_default();
-                format!("{title} ({shortcut})")
+                format!("{title} ({})", shortcut.label())
             })
             .collect::<Vec<_>>()
             .join(", ");
@@ -412,21 +377,9 @@ fn show_outcome(button: &gtk::Button, header: &SessionHeader, outcome: SessionOu
     button.set_visible(offered.is_some());
     let Some(offered) = offered else { return };
     button.set_label(&offered.title);
-    let shortcut = OUTCOME_SHORTCUTS
-        .iter()
-        .find(|(known, ..)| *known == outcome)
-        .map(|(.., shortcut)| *shortcut);
-    let tooltip = match shortcut {
-        Some(shortcut) => format!(
-            "{} ({})",
-            offered.tooltip,
-            shortcut.replace("Control", "Ctrl")
-        ),
-        None => offered.tooltip.clone(),
-    };
-    button.set_tooltip_text(Some(&tooltip));
-    button.update_property(&[accessible::Property::Description(&offered.tooltip)]);
-    if let Some(shortcut) = shortcut {
-        button.update_property(&[accessible::Property::KeyShortcuts(shortcut)]);
+    match OUTCOME_ACTIONS.iter().find(|(known, _)| *known == outcome) {
+        Some((_, action)) => shortcuts::show_shortcut(button, &offered.tooltip, action),
+        None => button.set_tooltip_text(Some(&offered.tooltip)),
     }
+    button.update_property(&[accessible::Property::Description(&offered.tooltip)]);
 }

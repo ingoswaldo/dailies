@@ -25,11 +25,12 @@ apps/linux/
         └── ui/
             ├── window/  sidebar/  home/  session/  new_session/  add_project/
             ├── keep/  cut/  changes/  environment/  terminal/  settings/
+            ├── shortcuts/         # every keyboard shortcut, which its bindings and Keyboard Shortcuts read
             ├── style/             # rules.css: the app's own CSS rules, in the tokens' named colours
             └── shared/            # widgets two or more features use
 ```
 
-Each widget is one `.rs` (its `mod imp`, its wrapper, its methods) with its `.blp` beside it, both named after the widget in snake_case (`session_header.rs`, `session_header.blp`). A widget that only draws itself in `snapshot`, with no children, has no `.blp` (`sidebar/logo_mark.rs`). A feature folder's `mod.rs` re-exports its public widgets.
+Each widget is one `.rs` (its `mod imp`, its wrapper, its methods) with its `.blp` beside it, both named after the widget in snake_case (`session_header.rs`, `session_header.blp`). A widget that only draws itself in `snapshot`, with no children, has no `.blp` (`sidebar/logo_mark.rs`), nor does one built from data rather than laid out (`shortcuts/shortcuts_window.rs`, from the list of shortcuts). A feature folder's `mod.rs` re-exports its public widgets.
 
 ## Where a change goes
 
@@ -43,7 +44,7 @@ Each widget is one `.rs` (its `mod imp`, its wrapper, its methods) with its `.bl
 | App state, a call to the core, refresh or selection logic | `model/`, as a property or method on a model object, with a test against the fake core |
 | How a core record reads on screen (a label, a notice, a colour family) | A function in the feature's folder, or `ui/shared/` when two features use it |
 | State only widgets need, such as the open terminals | The widget that owns it (`ui/terminal/`), not the model |
-| A menu entry, shortcut, or app lifecycle code | An action in `application.rs` or the window |
+| A menu entry, shortcut, or app lifecycle code | An action in `application.rs` or the window; a shortcut's keys go in `ui/shortcuts/list.rs`, where it is bound from |
 | A new `.blp` | Also into `build.rs`'s list and `resources.gresource.xml` |
 
 ## Dependency rules

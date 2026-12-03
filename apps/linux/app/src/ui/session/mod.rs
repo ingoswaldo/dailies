@@ -9,4 +9,4 @@ mod session_screen;
 
 pub use self::agent_tab::AgentTab;
 pub use self::create_pull_request_dialog::CreatePullRequestDialog;
-pub use self::session_screen::{OUTCOME_SHORTCUTS, SessionScreen, TAB_SHORTCUTS};
+pub use self::session_screen::{OUTCOME_ACTIONS, SessionScreen};

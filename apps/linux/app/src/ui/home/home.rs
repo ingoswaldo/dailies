@@ -16,6 +16,8 @@ mod imp {
     use gtk::glib;
     use gtk::prelude::*;
 
+    use crate::ui::shortcuts;
+
     #[derive(Debug, Default, gtk::CompositeTemplate)]
     #[template(resource = "/dev/dailies/Dailies/ui/home/home.ui")]
     pub struct Home {
@@ -25,6 +27,8 @@ mod imp {
         pub(super) empty: TemplateChild<gtk::Box>,
         #[template_child]
         pub(super) projects: TemplateChild<gtk::Box>,
+        #[template_child]
+        pub(super) new_session_button: TemplateChild<gtk::Button>,
         pub(super) model: OnceCell<HostModel>,
         /// Connected to the model, which outlives Home's widgets.
         pub(super) handlers: RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>,
@@ -46,6 +50,11 @@ mod imp {
     }
 
     impl ObjectImpl for Home {
+        fn constructed(&self) {
+            self.parent_constructed();
+            shortcuts::show_shortcut(&*self.new_session_button, "New session", "win.new-session");
+        }
+
         fn dispose(&self) {
             for (object, handler) in self.handlers.take() {
                 object.disconnect(handler);
