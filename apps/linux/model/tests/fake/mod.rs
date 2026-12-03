@@ -66,6 +66,9 @@ pub struct FakeCore {
     pub preview: RefCell<Previewer>,
     /// Why adding a project fails; `None` adds it, and the overview lists it.
     pub add_refusal: RefCell<Option<CoreError>>,
+    /// Why removing a project fails; `None` removes it, unless it has sessions, which the
+    /// core names in its refusal.
+    pub remove_refusal: RefCell<Option<CoreError>>,
     /// Adding writes the draft `.dailies.toml`, which isn't committed then.
     pub writes_file: Cell<bool>,
     /// The session preview of a project with what it was asked with.
@@ -157,6 +160,7 @@ pub struct FakeCore {
     /// its sender.
     agent_change_gate: RefCell<Option<async_channel::Receiver<()>>>,
     /// What the model asked for: `preview <path> <choices>`, `add <path> <choices>`,
+    /// `remove-project <project>`,
     /// `preview-session <project> <mode> <branch> <choices>`, `create <project> <branch>
     /// <choices>`, `create-single <project> <agent> <prompt>`, `stop <session>`, `start
     /// <session>`, `end <session>`, `start-agent <session>`, `new-conversation <session>`,
@@ -192,6 +196,7 @@ impl FakeCore {
             shutdowns: Cell::new(0),
             preview: RefCell::new(Box::new(|path, _| Ok(preview_of(path)))),
             add_refusal: RefCell::default(),
+            remove_refusal: RefCell::default(),
             writes_file: Cell::new(false),
             session_preview: RefCell::new(Box::new(|project, mode, branch, choices| {
                 Ok(session_preview_of(project, mode, branch, choices))
@@ -788,6 +793,46 @@ impl CoreApi for FakeCore {
                 .writes_file
                 .get()
                 .then(|| ".dailies.toml isn't committed".to_owned()),
+        }))
+    }
+
+    fn remove_project(&self, project: &str) -> CoreCall<ProjectView> {
+        self.calls
+            .borrow_mut()
+            .push(format!("remove-project {project}"));
+        if let Some(refusal) = self.remove_refusal.borrow().clone() {
+            return answer(Err(refusal));
+        }
+        let mut overview = self.overview.borrow_mut();
+        let Some(index) = overview
+            .projects
+            .iter()
+            .position(|known| known.name == project)
+        else {
+            return answer(Err(CoreError::Api(ApiError {
+                kind: ErrorKind::NotFound,
+                message: format!("there is no project {project}"),
+            })));
+        };
+        let sessions: Vec<_> = overview.projects[index]
+            .sessions
+            .iter()
+            .map(|row| row.name.clone())
+            .collect();
+        if !sessions.is_empty() {
+            return answer(Err(CoreError::Api(ApiError {
+                kind: ErrorKind::Conflict,
+                message: format!(
+                    "{project} still has sessions: {}; keep, cut or end them first",
+                    sessions.join(", ")
+                ),
+            })));
+        }
+        let removed = overview.projects.remove(index);
+        answer(Ok(ProjectView {
+            name: removed.name,
+            path: removed.main_checkout.path,
+            main_checkout_url: removed.main_checkout.url,
         }))
     }
 

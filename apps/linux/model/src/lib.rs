@@ -1,9 +1,9 @@
 //! The Linux app's state, without GTK (ADR-0017): the snapshot the core reported, the
-//! selection, the sidebar's rows, Home, the selected session's header, pull request, Agent tab, Changes
-//! tab and Environment tab, the open dialog (Add project, New session, Keep, Cut, Settings with its
-//! agents) and the quit
-//! confirmation, as `GObject`s widgets bind to. It reaches the core only through [`CoreApi`], so its
-//! tests use a fake core and no display.
+//! selection, the sidebar's rows, Home, the selected session's header, pull request, Agent
+//! tab, Changes tab and Environment tab, the open dialog (Add project, New session, Keep,
+//! Cut, Settings with its agents), the quit confirmation and Remove project's alerts, as
+//! `GObject`s widgets bind to. It reaches the core only through [`CoreApi`], so its tests use
+//! a fake core and no display.
 
 mod add_project;
 mod agent_form;
@@ -20,6 +20,7 @@ mod logs;
 mod new_session;
 mod pull_request;
 mod quit;
+mod remove_project;
 mod session;
 mod settings;
 mod sidebar;
@@ -55,6 +56,7 @@ pub use crate::new_session::{
 };
 pub use crate::pull_request::{PullRequestBar, PullRequestChip};
 pub use crate::quit::QuitConfirmation;
+pub use crate::remove_project::RemoveProjectAlert;
 pub use crate::session::{OfferedOutcome, OutcomeConfirmation, SessionHeader, SessionOutcome};
 pub use crate::settings::{
     Domains, KnownAppOption, KnownAppPicker, KnownApps, Setting, Settings, Trusted,
