@@ -11,6 +11,7 @@
     <file>ui/changes/changed_file_row.ui</file>
     <file>ui/changes/changes_tab.ui</file>
     <file>ui/cut/cut_dialog.ui</file>
+    <file>ui/environment/environment_status_bar.ui</file>
     <file>ui/environment/environment_tab.ui</file>
     <file>ui/environment/process_row.ui</file>
     <file>ui/home/home.ui</file>

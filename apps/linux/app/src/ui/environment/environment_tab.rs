@@ -1,13 +1,17 @@
 //! A worktree session's Environment tab: the model's [`EnvironmentTab`] of the selected
 //! session, shown again each time it changes. Its rows stay while the session lists the
 //! same processes, so the row with the focus keeps it through every refresh. Its buttons
-//! are the tab's actions (`process.restart`, `process.stop`, `process.start`, each with the
-//! process's name); after one, the keyboard focus stays on the row.
+//! are the tab's actions: `process.restart`, `process.stop`, `process.start`, each with the
+//! process's name, after which the keyboard focus stays on the row; and the status bar's
+//! `environment.restart-all`, `environment.stop` and `environment.start`, after which it
+//! stays on the status bar.
 
 use std::future::Future;
 
 use adw::subclass::prelude::*;
-use dailies_linux_model::{EnvironmentTab as EnvironmentTabModel, HostModel, ProcessAction};
+use dailies_linux_model::{
+    EnvironmentAction, EnvironmentTab as EnvironmentTabModel, HostModel, ProcessAction,
+};
 use gtk::glib;
 use gtk::prelude::*;
 
@@ -25,11 +29,11 @@ mod imp {
     use std::cell::{Cell, OnceCell, RefCell};
 
     use adw::subclass::prelude::*;
-    use dailies_linux_model::{HostModel, ProcessAction};
+    use dailies_linux_model::{EnvironmentAction, HostModel, ProcessAction};
     use gtk::glib;
     use gtk::prelude::*;
 
-    use crate::ui::environment::{LogConsole, ProcessRow};
+    use crate::ui::environment::{EnvironmentStatusBar, LogConsole, ProcessRow};
 
     #[derive(Debug, Default, gtk::CompositeTemplate)]
     #[template(resource = "/dev/dailies/Dailies/ui/environment/environment_tab.ui")]
@@ -38,6 +42,8 @@ mod imp {
         pub(super) pages: TemplateChild<gtk::Stack>,
         #[template_child]
         pub(super) reading: TemplateChild<gtk::Spinner>,
+        #[template_child]
+        pub(super) status_bar: TemplateChild<EnvironmentStatusBar>,
         #[template_child]
         pub(super) problem: TemplateChild<gtk::Label>,
         #[template_child]
@@ -66,8 +72,18 @@ mod imp {
         type ParentType = adw::Bin;
 
         fn class_init(klass: &mut Self::Class) {
+            EnvironmentStatusBar::ensure_type();
             LogConsole::ensure_type();
             klass.bind_template();
+            for (name, action) in [
+                ("environment.restart-all", EnvironmentAction::RestartAll),
+                ("environment.stop", EnvironmentAction::Stop),
+                ("environment.start", EnvironmentAction::Start),
+            ] {
+                klass.install_action(name, None, move |tab, _, _| {
+                    tab.act_on_environment(action);
+                });
+            }
             for (name, action) in [
                 ("process.restart", ProcessAction::Restart),
                 ("process.stop", ProcessAction::Stop),
@@ -157,9 +173,10 @@ impl EnvironmentTab {
         };
         imp.reading.set_spinning(false);
         imp.pages.set_visible_child_name("tab");
+        imp.status_bar.show(&tab.status);
         let was = imp.problem.label();
         text::show(&imp.problem, tab.problem.as_deref());
-        // The focus stays on the row: a screen reader says it now.
+        // The focus stays where it was: a screen reader says it now.
         if let Some(problem) = &tab.problem
             && was != *problem
         {
@@ -252,6 +269,20 @@ impl EnvironmentTab {
                 && row.is_drawable()
             {
                 row.focus_after(action);
+            }
+        });
+    }
+
+    /// Chooses `action` for the whole environment, then gives the focus back to the status
+    /// bar, or to the tab when none of its buttons can take it.
+    fn act_on_environment(&self, action: EnvironmentAction) {
+        let tab = self.downgrade();
+        self.with_model(|model| async move {
+            model.act_on_environment(action).await;
+            let Some(tab) = tab.upgrade() else { return };
+            let status_bar = &tab.imp().status_bar;
+            if status_bar.is_drawable() && !status_bar.focus_after(action) {
+                tab.grab_focus();
             }
         });
     }

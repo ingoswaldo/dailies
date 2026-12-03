@@ -129,6 +129,16 @@ dailies-logo-mark {
   color: @dailies_signal_success;
 }
 
+/* The Environment tab's status bar, and why a crashing, broken or failed environment is
+   so, as the macOS app's danger text. */
+.environment-status {
+  padding: 12px 16px;
+}
+
+.environment-problem {
+  color: @dailies_signal_danger_text;
+}
+
 /* The Environment tab's processes: a head, then one row per process, its state dot and
    words in its process state's colour (.state-dot and .state-text above). */
 .processes-head {

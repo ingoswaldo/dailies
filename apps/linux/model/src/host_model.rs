@@ -24,7 +24,7 @@ use crate::core::{CoreApi, CoreCall, CoreError, HostStart, StartError};
 use crate::create_pull_request::CreatePullRequest;
 use crate::cut::Cut;
 use crate::environment_tab::{
-    EnvironmentMemory, EnvironmentTab, ProcessAction, changed_environment,
+    EnvironmentAction, EnvironmentMemory, EnvironmentTab, ProcessAction, changed_environment,
 };
 use crate::home::Home;
 use crate::keep::Keep;
@@ -1419,6 +1419,53 @@ impl HostModel {
         });
         self.update_environment_tab();
         // The session's status may have changed too, as from crashing to running.
+        self.refresh().await;
+    }
+
+    /// Chooses `action` for the whole environment of the selected worktree session, as
+    /// the status bar's button does: every process row shows where it is going until the
+    /// core has done it, then the model reads the core again. Does nothing when the status
+    /// bar doesn't offer it now; a refusal shows on the tab until the next action.
+    pub async fn act_on_environment(&self, action: EnvironmentAction) {
+        let Some(tab) = self.environment_tab() else {
+            return;
+        };
+        if !tab.status.can_act || !tab.status.actions.contains(&action) {
+            return;
+        }
+        let Some(core) = self.imp().core.borrow().clone() else {
+            return;
+        };
+        let reference = tab.session;
+        self.remember_environment(&reference, |memory| {
+            memory.problem = None;
+            memory.pending_environment = Some(action);
+        });
+        self.update_environment_tab();
+        info!(session = %reference, ?action, "choosing an environment action");
+        let result = match action {
+            EnvironmentAction::RestartAll => core.restart_environment(&reference).await,
+            EnvironmentAction::Stop => core.stop_environment(&reference).await,
+            EnvironmentAction::Start => core.start_environment(&reference).await,
+        };
+        if let Err(error) = &result {
+            info!(%error, session = %reference, "the core refused the environment action");
+        }
+        // Read here, as after a process action: the rows go from where they were going to
+        // where the core says they are now.
+        let read = core.environment(&reference).await;
+        if let Err(error) = &read {
+            warn!(%error, session = %reference, "could not read the environment");
+        }
+        self.remember_environment(&reference, |memory| {
+            memory.pending_environment = None;
+            memory.problem = result.err().map(|error| error.to_string());
+            if let Ok(view) = read {
+                memory.view = Some(view);
+            }
+        });
+        self.update_environment_tab();
+        // The session's status changed too, and with it what its header offers.
         self.refresh().await;
     }
 

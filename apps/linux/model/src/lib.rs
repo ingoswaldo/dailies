@@ -42,7 +42,9 @@ pub use crate::changes_tab::{
 pub use crate::core::{CoreApi, CoreCall, CoreError, HostStart, HostedCore, StartError};
 pub use crate::create_pull_request::CreatePullRequest;
 pub use crate::cut::{Cut, CutLosses, Loss, LossDetail, PartlyCut};
-pub use crate::environment_tab::{EnvironmentTab, ProcessAction, ProcessRow};
+pub use crate::environment_tab::{
+    EnvironmentAction, EnvironmentStatus, EnvironmentTab, ProcessAction, ProcessRow,
+};
 pub use crate::home::{Home, HomeMainCheckout, HomeNotice, HomeProject, HomeSession};
 pub use crate::host_model::{
     Dialog, HostModel, HostState, QuitOutcome, QuitState, QuitWhileStarting, Selection, Snapshot,

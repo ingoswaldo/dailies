@@ -137,6 +137,18 @@ pub trait CoreApi {
     /// its session URL routes to.
     fn environment(&self, reference: &str) -> CoreCall<EnvironmentView>;
 
+    /// Restarts every process of the worktree session `reference` names on its port, even
+    /// one stopped by hand, and returns once each has started again.
+    fn restart_environment(&self, reference: &str) -> CoreCall<SessionView>;
+
+    /// Stops the environment of the worktree session `reference` names: its processes and
+    /// its route. Its agent and its session shell keep running.
+    fn stop_environment(&self, reference: &str) -> CoreCall<SessionView>;
+
+    /// Starts the stopped environment of the worktree session `reference` names: its
+    /// `before_start` hooks, its processes and its route, but never its agent.
+    fn start_environment(&self, reference: &str) -> CoreCall<SessionView>;
+
     /// Restarts `process` of the session `reference` names on the same port, even one
     /// stopped by hand, and returns once it has started again.
     fn restart_process(&self, reference: &str, process: &str) -> CoreCall<SessionView>;
@@ -506,6 +518,21 @@ impl CoreApi for HostedCore {
     fn environment(&self, reference: &str) -> CoreCall<EnvironmentView> {
         let reference = reference.to_owned();
         on_core!(self, |core| core.environment(&reference))
+    }
+
+    fn restart_environment(&self, reference: &str) -> CoreCall<SessionView> {
+        let reference = reference.to_owned();
+        on_core!(self, |core| core.restart(&reference, None))
+    }
+
+    fn stop_environment(&self, reference: &str) -> CoreCall<SessionView> {
+        let reference = reference.to_owned();
+        on_core!(self, |core| core.stop_environment(&reference, None))
+    }
+
+    fn start_environment(&self, reference: &str) -> CoreCall<SessionView> {
+        let reference = reference.to_owned();
+        on_core!(self, |core| core.start_environment(&reference, None))
     }
 
     fn restart_process(&self, reference: &str, process: &str) -> CoreCall<SessionView> {

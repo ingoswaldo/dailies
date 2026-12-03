@@ -1,9 +1,10 @@
 using Gtk 4.0;
 using Adw 1;
 
-// A worktree session's Environment tab (the prototype's screen 04): its processes, each
-// with its process state, command and port and Restart and Stop or Start, over the logs of
-// the one chosen. A spinner until the core was read.
+// A worktree session's Environment tab (the prototype's screen 04): its status bar, with
+// Restart all and Stop or Start environment, then its processes, each with its process
+// state, command and port and Restart and Stop or Start, over the logs of the one chosen. A
+// spinner until the core was read.
 template $DailiesEnvironmentTab: Adw.Bin {
   child: Gtk.Stack pages {
     vhomogeneous: false;
@@ -31,7 +32,9 @@ template $DailiesEnvironmentTab: Adw.Bin {
         orientation: vertical;
         spacing: 12;
 
-        // Why the core refused the process action last chosen.
+        $DailiesEnvironmentStatusBar status_bar {}
+
+        // Why the core refused the action last chosen.
         Gtk.Label problem {
           visible: false;
           xalign: 0;
