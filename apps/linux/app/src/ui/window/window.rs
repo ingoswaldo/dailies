@@ -3,7 +3,8 @@
 //! session (Ctrl+N), Settings (Ctrl+,), Remove project…, the selected session's Keep, Stop,
 //! Start, Cut and End (Ctrl+Alt+K, S, R, X and E), Open in browser and Open in editor, and
 //! its tabs (Alt+1 to Alt+3) are its actions, so their buttons, menus and shortcuts share
-//! them. The application asks before closing it quits (ADR-0016).
+//! them; its shortcuts come from the app's list of them, which Keyboard Shortcuts, its help
+//! overlay, shows. The application asks before closing it quits (ADR-0016).
 
 use adw::prelude::*;
 use adw::subclass::prelude::*;
@@ -11,15 +12,16 @@ use dailies_linux_model::{
     Dialog, HostModel, HostState, OutcomeConfirmation, ProjectAdded, RemoveProjectAlert, Selection,
     SessionCreated, SessionOutcome,
 };
-use gtk::{gdk, gio, glib};
+use gtk::{gio, glib};
 use tracing::info;
 
 use crate::ui::add_project::{AddProjectDialog, choose_folder};
 use crate::ui::cut::CutDialog;
 use crate::ui::keep::KeepDialog;
 use crate::ui::new_session::NewSessionDialog;
-use crate::ui::session::{CreatePullRequestDialog, OUTCOME_SHORTCUTS, TAB_SHORTCUTS};
+use crate::ui::session::{CreatePullRequestDialog, OUTCOME_ACTIONS};
 use crate::ui::settings::SettingsDialog;
+use crate::ui::shortcuts::shortcuts_window;
 
 mod imp {
     use std::cell::{Cell, OnceCell, RefCell};
@@ -29,7 +31,7 @@ mod imp {
     use gtk::glib;
     use gtk::prelude::*;
 
-    use super::{OUTCOME_SHORTCUTS, TAB_SHORTCUTS, gdk};
+    use super::OUTCOME_ACTIONS;
     use crate::ui::add_project::AddProjectDialog;
     use crate::ui::cut::CutDialog;
     use crate::ui::home::Home;
@@ -37,6 +39,7 @@ mod imp {
     use crate::ui::new_session::NewSessionDialog;
     use crate::ui::session::{CreatePullRequestDialog, SessionScreen};
     use crate::ui::settings::SettingsDialog;
+    use crate::ui::shortcuts::{self, Binding};
     use crate::ui::sidebar::Sidebar;
 
     #[derive(Debug, Default, gtk::CompositeTemplate)]
@@ -109,11 +112,6 @@ mod imp {
             klass.install_action("win.settings", None, |window, _, _| {
                 window.open_settings();
             });
-            klass.add_binding_action(
-                gdk::Key::comma,
-                gdk::ModifierType::CONTROL_MASK,
-                "win.settings",
-            );
             // The selected session's header: its session URL, and its checkout.
             klass.install_action("win.open-in-browser", None, |window, _, _| {
                 window.open_in_browser();
@@ -125,11 +123,6 @@ mod imp {
             klass.install_action("win.new-session", None, |window, _, _| {
                 window.new_session(None);
             });
-            klass.add_binding_action(
-                gdk::Key::n,
-                gdk::ModifierType::CONTROL_MASK,
-                "win.new-session",
-            );
             // A project card's New session: on its project.
             klass.install_action(
                 "win.new-session-in",
@@ -169,15 +162,14 @@ mod imp {
                 },
             );
             // The selected session's outcomes, from its screen's buttons or their shortcuts.
-            for (outcome, action, key, _) in OUTCOME_SHORTCUTS {
+            for (outcome, action) in OUTCOME_ACTIONS {
                 klass.install_action(action, None, move |window, _, _| {
                     window.choose(outcome);
                 });
-                klass.add_binding_action(
-                    key,
-                    gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK,
-                    action,
-                );
+            }
+            // Its shortcuts that a terminal with the focus takes first.
+            for shortcut in shortcuts::bound_by(Binding::Window) {
+                klass.add_shortcut(&shortcut.to_gtk());
             }
         }
 
@@ -192,17 +184,8 @@ mod imp {
             // Alt+1 to Alt+3 switch the session's tabs from anywhere in the window, even
             // from inside a terminal, which would take the keys otherwise: caught on the
             // way down to it.
-            let shortcuts = gtk::ShortcutController::new();
-            shortcuts.set_propagation_phase(gtk::PropagationPhase::Capture);
-            for (tab, key, _) in TAB_SHORTCUTS {
-                let shortcut = gtk::Shortcut::new(
-                    Some(gtk::KeyvalTrigger::new(key, gdk::ModifierType::ALT_MASK)),
-                    Some(gtk::NamedAction::new("win.session-tab")),
-                );
-                shortcut.set_arguments(Some(&tab.to_variant()));
-                shortcuts.add_shortcut(shortcut);
-            }
-            self.obj().add_controller(shortcuts);
+            self.obj()
+                .add_controller(shortcuts::capture_controller(Binding::WindowCapture));
         }
 
         fn dispose(&self) {
@@ -238,6 +221,7 @@ impl DailiesWindow {
         imp.sidebar.set_model(model);
         imp.home.set_model(model);
         imp.session_screen.set_model(model);
+        window.set_help_overlay(Some(&shortcuts_window()));
 
         let state = model.connect_state_notify(glib::clone!(
             #[weak]
@@ -559,7 +543,7 @@ impl DailiesWindow {
     /// Enables the outcome and open actions the selected session's header offers now.
     fn enable_outcomes(&self) {
         let header = self.imp().model.get().and_then(HostModel::session_header);
-        for (outcome, action, ..) in OUTCOME_SHORTCUTS {
+        for (outcome, action) in OUTCOME_ACTIONS {
             let can_choose = header
                 .as_ref()
                 .is_some_and(|header| header.can_choose(outcome));

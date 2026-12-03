@@ -12,6 +12,7 @@ use gtk::{gio, glib};
 use nix::sys::signal::Signal;
 use tracing::info;
 
+use crate::ui::shortcuts::{self, Binding};
 use crate::ui::window::DailiesWindow;
 
 /// The application ID, which also names its D-Bus name, its resources and its desktop
@@ -83,13 +84,18 @@ impl DailiesApplication {
         app
     }
 
+    /// Quit, and the shortcuts every window has: Ctrl+Q, Ctrl+W, and Ctrl+? for Keyboard
+    /// Shortcuts.
     fn add_actions(&self) {
         let quit = gio::ActionEntry::builder("quit")
             .activate(|app: &Self, _, _| app.request_quit())
             .build();
         self.add_action_entries([quit]);
-        self.set_accels_for_action("app.quit", &["<Control>q"]);
-        self.set_accels_for_action("window.close", &["<Control>w"]);
+        for shortcut in shortcuts::bound_by(Binding::Application) {
+            let target = shortcut.target.map(ToVariant::to_variant);
+            let action = gio::Action::print_detailed_name(shortcut.action, target.as_ref());
+            self.set_accels_for_action(&action, &[shortcut.accelerator]);
+        }
     }
 
     /// As `kill` and Ctrl+C in the terminal that started it expect: quits without asking.

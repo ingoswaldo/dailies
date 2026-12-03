@@ -23,9 +23,10 @@ mod imp {
 
     use adw::subclass::prelude::*;
     use dailies_linux_model::{AgentAction, HostModel};
+    use gtk::glib;
     use gtk::prelude::*;
-    use gtk::{gdk, glib};
 
+    use crate::ui::shortcuts::{self, Binding};
     use crate::ui::terminal::SessionTerminal;
 
     #[derive(Debug, Default, gtk::CompositeTemplate)]
@@ -55,6 +56,10 @@ mod imp {
         pub(super) shell_bar: TemplateChild<gtk::Button>,
         #[template_child]
         pub(super) shell_bar_state: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub(super) shell_bar_keys: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub(super) hide_shell_button: TemplateChild<gtk::Button>,
         #[template_child]
         pub(super) shell_card: TemplateChild<gtk::Box>,
         #[template_child]
@@ -114,16 +119,14 @@ mod imp {
             self.parent_constructed();
             // Ctrl+` toggles the shell even from inside a terminal, which would take the
             // key otherwise: caught on the way down to it.
-            let shortcuts = gtk::ShortcutController::new();
-            shortcuts.set_propagation_phase(gtk::PropagationPhase::Capture);
-            shortcuts.add_shortcut(gtk::Shortcut::new(
-                Some(gtk::KeyvalTrigger::new(
-                    gdk::Key::grave,
-                    gdk::ModifierType::CONTROL_MASK,
-                )),
-                Some(gtk::NamedAction::new("shell.toggle")),
-            ));
-            self.obj().add_controller(shortcuts);
+            self.obj()
+                .add_controller(shortcuts::capture_controller(Binding::AgentTab));
+            // The shell's buttons name its shortcut.
+            shortcuts::show_shortcut(&*self.shell_bar, "Show the shell", "shell.toggle");
+            shortcuts::show_shortcut(&*self.hide_shell_button, "Hide the shell", "shell.toggle");
+            if let Some(shortcut) = shortcuts::find("shell.toggle", None) {
+                self.shell_bar_keys.set_label(&shortcut.label());
+            }
         }
 
         fn dispose(&self) {

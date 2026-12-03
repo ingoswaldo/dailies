@@ -119,11 +119,10 @@ template $DailiesAgentTab: Adw.Bin {
     // The session shell, collapsed: one line that says whether it runs, and expands it.
     Gtk.Button shell_bar {
       action-name: "shell.toggle";
-      tooltip-text: "Show the shell (Ctrl+`)";
 
+      // Its tooltip and the shortcut it names come from the app's list of shortcuts.
       accessibility {
         label: "Show the shell";
-        key-shortcuts: "Control+grave";
       }
 
       styles [
@@ -158,8 +157,8 @@ template $DailiesAgentTab: Adw.Bin {
           hexpand: true;
         }
 
-        Gtk.Label {
-          label: "Ctrl+`";
+        // Its shortcut, from the app's list of shortcuts.
+        Gtk.Label shell_bar_keys {
           accessible-role: presentation;
 
           styles [
@@ -221,14 +220,13 @@ template $DailiesAgentTab: Adw.Bin {
           visible: false;
         }
 
-        Gtk.Button {
+        Gtk.Button hide_shell_button {
           icon-name: "pan-down-symbolic";
           action-name: "shell.toggle";
-          tooltip-text: "Hide the shell (Ctrl+`)";
 
+          // Its tooltip and the shortcut it names come from the app's list of shortcuts.
           accessibility {
             label: "Hide the shell";
-            key-shortcuts: "Control+grave";
           }
 
           styles [

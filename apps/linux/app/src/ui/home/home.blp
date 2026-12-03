@@ -62,14 +62,10 @@ template $DailiesHome: Adw.Bin {
               ]
             }
 
-            Gtk.Button {
+            // Its tooltip and the shortcut it names come from the app's list of shortcuts.
+            Gtk.Button new_session_button {
               label: "New session";
               action-name: "win.new-session";
-              tooltip-text: "New session (Ctrl+N)";
-
-              accessibility {
-                key-shortcuts: "Control+N";
-              }
 
               styles [
                 "pill",
