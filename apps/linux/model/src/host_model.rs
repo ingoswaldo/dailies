@@ -30,6 +30,7 @@ use crate::home::Home;
 use crate::keep::Keep;
 use crate::logs::{LogStream, LogsId};
 use crate::new_session::{Creation, NewSession, SessionCreated};
+use crate::preferences::{self, DiffLayout};
 use crate::pull_request::{PullRequestBar, PullRequestMemory};
 use crate::quit::QuitConfirmation;
 use crate::remove_project::RemoveProjectAlert;
@@ -195,6 +196,8 @@ mod imp {
     use glib::prelude::*;
     use glib::subclass::prelude::*;
 
+    use std::path::PathBuf;
+
     use super::{ChangesRead, Dialog, HostState, QuitState, QuitWhileStarting, Snapshot};
     use crate::add_project::AddProject;
     use crate::agent_tab::{AgentTab, TabMemory};
@@ -206,6 +209,7 @@ mod imp {
     use crate::home::Home;
     use crate::keep::Keep;
     use crate::new_session::NewSession;
+    use crate::preferences::DiffLayout;
     use crate::pull_request::{PullRequestBar, PullRequestMemory};
     use crate::session::{SessionHeader, SessionOutcome};
     use crate::settings::Settings;
@@ -270,6 +274,11 @@ mod imp {
         pub(super) changes_tab: RefCell<Option<ChangesTab>>,
         /// What the model keeps of each session's Changes tab, by `<project>/<slug>`.
         pub(super) changes: RefCell<HashMap<String, ChangesMemory>>,
+        /// How the Changes tab lays out diffs, for every session.
+        #[property(get, builder(DiffLayout::default()))]
+        pub(super) diff_layout: Cell<DiffLayout>,
+        /// Where the app's preferences are kept; `None` keeps them only while it runs.
+        pub(super) preferences: RefCell<Option<PathBuf>>,
         /// The changes of the selected session are being read.
         pub(super) is_reading_changes: Cell<bool>,
         /// What to read of them next: asked while they were being read, it is read once
@@ -359,6 +368,8 @@ mod imp {
                 environment_stale: Cell::default(),
                 changes_tab: RefCell::default(),
                 changes: RefCell::default(),
+                diff_layout: Cell::default(),
+                preferences: RefCell::default(),
                 is_reading_changes: Cell::default(),
                 changes_to_read: Cell::default(),
                 changes_read_scheduled: Cell::default(),
@@ -465,6 +476,28 @@ impl HostModel {
         self.show(snapshot);
         self.set_state(HostState::Running);
         Ok(())
+    }
+
+    /// Keeps the app's preferences in `file` from now on, and reads them from it: how the
+    /// Changes tab lays out diffs.
+    pub fn remember_preferences_in(&self, file: &Path) {
+        let layout = preferences::read_diff_layout(file);
+        self.imp().preferences.replace(Some(file.to_owned()));
+        if self.imp().diff_layout.replace(layout) != layout {
+            self.notify_diff_layout();
+        }
+    }
+
+    /// Lays out every session's diffs as `layout`, as the Changes tab's switch does, and
+    /// remembers it for the next launch.
+    pub fn set_diff_layout(&self, layout: DiffLayout) {
+        if self.imp().diff_layout.replace(layout) == layout {
+            return;
+        }
+        self.notify_diff_layout();
+        if let Some(file) = self.imp().preferences.borrow().as_deref() {
+            preferences::write_diff_layout(file, layout);
+        }
     }
 
     /// Until [`start`](Self::start) has started the host or failed to.
