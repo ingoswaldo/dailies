@@ -88,6 +88,20 @@ template $DailiesProjectCard: Gtk.Box {
         icon-name: "go-home-symbolic";
       }
 
+      // Its main checkout URL, when it has one: opens it through the core. Its action, set
+      // with its target, its tooltip and its label come from the project.
+      [suffix]
+      Gtk.Button main_checkout_open {
+        icon-name: "web-browser-symbolic";
+        visible: false;
+        valign: center;
+
+        styles [
+          "flat",
+          "circular",
+        ]
+      }
+
       [suffix]
       Gtk.Label {
         label: "Run by you";

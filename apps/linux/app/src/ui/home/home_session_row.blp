@@ -1,7 +1,8 @@
 using Gtk 4.0;
 using Adw 1;
 
-// A session's row on its project's card. Activating it shows the session.
+// A session's row on its project's card. Activating it shows the session; its button opens its
+// session URL.
 template $DailiesHomeSessionRow: Adw.ActionRow {
   activatable: true;
   use-markup: false;
@@ -45,6 +46,20 @@ template $DailiesHomeSessionRow: Adw.ActionRow {
     styles [
       "caption",
       "dim-label",
+    ]
+  }
+
+  // Its session URL, which opens without showing the session. Its action, set with its
+  // target, its tooltip and its label come from the session.
+  [suffix]
+  Gtk.Button open_button {
+    icon-name: "web-browser-symbolic";
+    visible: false;
+    valign: center;
+
+    styles [
+      "flat",
+      "circular",
     ]
   }
 

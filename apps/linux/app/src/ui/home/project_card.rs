@@ -1,5 +1,5 @@
 //! A project's card on Home: its name, where it is and what Dailies knows of it, then its
-//! main checkout and its sessions.
+//! main checkout, which opens its main checkout URL, and its sessions.
 
 use adw::prelude::*;
 use adw::subclass::prelude::*;
@@ -31,6 +31,8 @@ mod imp {
         pub(super) main_checkout: TemplateChild<adw::ActionRow>,
         #[template_child]
         pub(super) main_checkout_icon: TemplateChild<gtk::Image>,
+        #[template_child]
+        pub(super) main_checkout_open: TemplateChild<gtk::Button>,
     }
 
     #[glib::object_subclass]
@@ -85,7 +87,7 @@ impl ProjectCard {
             imp.chips.set_label(&project.chips.join(" \u{b7} "));
             imp.chips.set_visible(true);
         }
-        card.show_main_checkout(&project.main_checkout);
+        card.show_main_checkout(&project.name, &project.main_checkout);
         for session in &project.sessions {
             imp.rows.append(&HomeSessionRow::new(session));
         }
@@ -107,8 +109,9 @@ impl ProjectCard {
         card
     }
 
-    /// Its branch and main checkout URL, or why git can't say which branch it is on.
-    fn show_main_checkout(&self, main_checkout: &HomeMainCheckout) {
+    /// Its branch and main checkout URL, or why git can't say which branch it is on, and
+    /// Open in browser while it has a URL.
+    fn show_main_checkout(&self, project: &str, main_checkout: &HomeMainCheckout) {
         let imp = self.imp();
         let row = &*imp.main_checkout;
         let subtitle = [
@@ -130,5 +133,13 @@ impl ProjectCard {
         row.update_property(&[accessible::Property::Label(&format!(
             "Main checkout, {subtitle}, run by you"
         ))]);
+        if let Some(label) = main_checkout.open_label() {
+            let open = &*imp.main_checkout_open;
+            open.set_action_name(Some("win.open-main-checkout"));
+            open.set_action_target_value(Some(&project.to_variant()));
+            open.set_tooltip_text(Some(&label));
+            open.update_property(&[accessible::Property::Label(&label)]);
+            open.set_visible(true);
+        }
     }
 }
