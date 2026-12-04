@@ -4,8 +4,9 @@
 //! Start, Cut and End (Ctrl+Alt+K, S, R, X and E), Open in browser and Open in editor, and
 //! its tabs (Alt+1 to Alt+3) are its actions, so their buttons, menus and shortcuts share
 //! them; so are the rows' Open in browser and Home's Open terminal. Its shortcuts come from
-//! the app's list of them, which Keyboard Shortcuts, its help overlay, shows. The
-//! application asks before closing it quits (ADR-0016).
+//! the app's list of them, which Keyboard Shortcuts, its help overlay, shows. It reads the
+//! core again whenever it becomes active. The application asks before closing it quits
+//! (ADR-0016).
 
 use adw::prelude::*;
 use adw::subclass::prelude::*;
@@ -241,6 +242,20 @@ glib::wrapper! {
 }
 
 impl DailiesWindow {
+    /// Reads the core again each time the window becomes active, as the macOS window does
+    /// when it becomes key: a main checkout's branch changes outside Dailies.
+    fn refresh_when_active(&self, model: &HostModel) {
+        self.connect_is_active_notify(glib::clone!(
+            #[weak]
+            model,
+            move |window| {
+                if window.is_active() {
+                    model.schedule_refresh();
+                }
+            }
+        ));
+    }
+
     /// The window of `application`, showing `model`.
     pub fn new(application: &impl IsA<gtk::Application>, model: &HostModel) -> Self {
         let window: Self = glib::Object::builder()
@@ -329,6 +344,7 @@ impl DailiesWindow {
             ]
             .map(|handler| (model.clone().upcast(), handler)),
         );
+        window.refresh_when_active(model);
         window.show_screen();
         window.show_add_project();
         window.show_new_session();
