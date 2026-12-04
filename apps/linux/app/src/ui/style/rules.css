@@ -429,3 +429,26 @@ diff-text .diff-lines text selection {
   min-height: 24px;
   padding: 0;
 }
+
+/* A failed setup's box on the Agent tab, as the macOS error box. */
+.setup-failed {
+  background-color: @dailies_box_error_background;
+  border: 1px solid @dailies_box_error_border;
+  color: @dailies_box_error_text;
+  border-radius: 12px;
+  padding: 10px 14px;
+}
+
+.setup-failed .setup-failed-message {
+  font-family: monospace;
+}
+
+/* A worktree session's summary beside its terminals. */
+.session-summary {
+  padding: 16px;
+}
+
+.session-summary .summary-port {
+  font-family: monospace;
+  color: @dailies_text_muted;
+}

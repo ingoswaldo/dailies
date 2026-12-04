@@ -1,256 +1,322 @@
 using Gtk 4.0;
 using Adw 1;
 
-// A session's Agent tab (the prototype's screens 02 and 06): the agent's card, whose head
-// names the agent and where it works and offers Stop agent, Start agent, Resume agent or
-// Start new conversation, over its terminal; then the session shell, a one-line bar until
-// it is expanded (Ctrl+`).
+// A session's Agent tab (the prototype's screens 02 and 06): why a worktree session's setup
+// failed, if it did; the agent's card, whose head names the agent and where it works and offers
+// Stop agent, Start agent, Resume agent or Start new conversation, over its terminal; then the
+// session shell, a one-line bar until it is expanded (Ctrl+`); beside them, a worktree
+// session's summary.
 template $DailiesAgentTab: Adw.Bin {
-  child: Gtk.Box {
-    orientation: vertical;
-    spacing: 12;
+  // The terminals, beside a worktree session's summary; under them on a narrow window.
+  child: $DailiesSideColumns {
+    vexpand: true;
 
-    Gtk.Box agent_card {
+    main: Gtk.Box {
       orientation: vertical;
-      vexpand: true;
-      height-request: 240;
-      overflow: hidden;
+      spacing: 12;
 
-      accessibility {
-        label: "Agent";
-      }
-
-      styles [
-        "terminal-card",
-      ]
-
-      Gtk.Box agent_head {
-        spacing: 8;
-
-        styles [
-          "terminal-head",
-        ]
-
-        Gtk.Image {
-          icon-name: "utilities-terminal-symbolic";
-          accessible-role: presentation;
-        }
-
-        Gtk.Label agent_title {
-          xalign: 0;
-          hexpand: true;
-          ellipsize: middle;
-        }
-
-        // Narrowing, the note gives way first, then the title; the buttons never.
-        Gtk.Label state_source {
-          visible: false;
-          ellipsize: end;
-
-          styles [
-            "dim-label",
-          ]
-        }
-
-        Gtk.Label agent_notice {
-          visible: false;
-
-          styles [
-            "dim-label",
-          ]
-        }
-
-        Gtk.Button new_conversation_button {
-          label: "Start new conversation";
-          action-name: "agent.new-conversation";
-          visible: false;
-        }
-
-        // Start agent or Resume agent, as the agent offers.
-        Gtk.Button start_button {
-          action-name: "agent.start";
-          visible: false;
-
-          styles [
-            "suggested-action",
-          ]
-        }
-
-        Gtk.Button stop_button {
-          label: "Stop agent";
-          action-name: "agent.stop";
-          visible: false;
-
-          styles [
-            "destructive-action",
-          ]
-        }
-      }
-
-      // Why the core refused the agent action last chosen.
-      Gtk.Label agent_problem {
+      // Why a worktree session's setup failed, and Start agent anyway while its agent hasn't
+      // started, which does what the agent card's Start agent does.
+      Gtk.Box setup_failed {
+        spacing: 12;
         visible: false;
-        xalign: 0;
-        wrap: true;
-        selectable: true;
 
         styles [
-          "error",
-          "terminal-problem",
+          "setup-failed",
         ]
-      }
 
-      // One terminal per session, so switching sessions keeps what each shows.
-      Gtk.Stack agent_terminals {
-        vexpand: true;
-      }
-
-      Gtk.Label no_agent {
-        label: "This session has no agent.";
-        visible: false;
-        vexpand: true;
-
-        styles [
-          "dim-label",
-        ]
-      }
-    }
-
-    // The session shell, collapsed: one line that says whether it runs, and expands it.
-    Gtk.Button shell_bar {
-      action-name: "shell.toggle";
-
-      // Its tooltip and the shortcut it names come from the app's list of shortcuts.
-      accessibility {
-        label: "Show the shell";
-      }
-
-      styles [
-        "terminal-card",
-        "shell-bar",
-      ]
-
-      child: Gtk.Box {
-        spacing: 8;
-
-        Gtk.Image {
-          icon-name: "pan-end-symbolic";
-          accessible-role: presentation;
-        }
-
-        Gtk.Image {
-          icon-name: "utilities-terminal-symbolic";
-          accessible-role: presentation;
-        }
-
-        Gtk.Label {
-          label: "Shell";
-        }
-
-        Gtk.Label {
-          label: "·";
-          accessible-role: presentation;
-        }
-
-        Gtk.Label shell_bar_state {
-          xalign: 0;
+        Gtk.Box {
+          orientation: vertical;
+          spacing: 6;
           hexpand: true;
-        }
 
-        // Its shortcut, from the app's list of shortcuts.
-        Gtk.Label shell_bar_keys {
-          accessible-role: presentation;
+          Gtk.Label {
+            label: "Setup failed";
+            xalign: 0;
 
-          styles [
-            "dim-label",
-          ]
-        }
-      };
-    }
-
-    // The session shell, expanded: its head over its terminal.
-    Gtk.Box shell_card {
-      orientation: vertical;
-      visible: false;
-      height-request: 240;
-      // Its terminal expands within it, not into the agent's height.
-      vexpand: false;
-      overflow: hidden;
-
-      accessibility {
-        label: "Shell";
-      }
-
-      styles [
-        "terminal-card",
-      ]
-
-      Gtk.Box {
-        spacing: 8;
-
-        styles [
-          "terminal-head",
-        ]
-
-        Gtk.Image {
-          icon-name: "utilities-terminal-symbolic";
-          accessible-role: presentation;
-        }
-
-        Gtk.Label {
-          label: "Shell";
-          xalign: 0;
-          hexpand: true;
-        }
-
-        Gtk.Label shell_notice {
-          visible: false;
-          ellipsize: end;
-
-          styles [
-            "dim-label",
-          ]
-        }
-
-        // Only once the shell isn't running: a running shell is the one to use.
-        Gtk.Button new_shell_button {
-          label: "New shell";
-          action-name: "shell.new";
-          tooltip-text: "End the shell, if it runs, and start a fresh one";
-          visible: false;
-        }
-
-        Gtk.Button hide_shell_button {
-          icon-name: "pan-down-symbolic";
-          action-name: "shell.toggle";
-
-          // Its tooltip and the shortcut it names come from the app's list of shortcuts.
-          accessibility {
-            label: "Hide the shell";
+            styles [
+              "heading",
+            ]
           }
 
+          Gtk.Label setup_failed_message {
+            xalign: 0;
+            wrap: true;
+            wrap-mode: word_char;
+            selectable: true;
+            visible: false;
+
+            styles [
+              "setup-failed-message",
+            ]
+          }
+
+          // Why the core refused to start the agent.
+          Gtk.Label setup_failed_problem {
+            xalign: 0;
+            wrap: true;
+            selectable: true;
+            visible: false;
+          }
+        }
+
+        Gtk.Button start_anyway_button {
+          label: "Start agent anyway";
+          action-name: "agent.start";
+          valign: center;
+          visible: false;
+        }
+      }
+
+      Gtk.Box agent_card {
+        orientation: vertical;
+        vexpand: true;
+        height-request: 240;
+        overflow: hidden;
+
+        accessibility {
+          label: "Agent";
+        }
+
+        styles [
+          "terminal-card",
+        ]
+
+        Gtk.Box agent_head {
+          spacing: 8;
+
           styles [
-            "flat",
+            "terminal-head",
+          ]
+
+          Gtk.Image {
+            icon-name: "utilities-terminal-symbolic";
+            accessible-role: presentation;
+          }
+
+          Gtk.Label agent_title {
+            xalign: 0;
+            hexpand: true;
+            ellipsize: middle;
+          }
+
+          // Narrowing, the note gives way first, then the title; the buttons never.
+          Gtk.Label state_source {
+            visible: false;
+            ellipsize: end;
+
+            styles [
+              "dim-label",
+            ]
+          }
+
+          Gtk.Label agent_notice {
+            visible: false;
+
+            styles [
+              "dim-label",
+            ]
+          }
+
+          Gtk.Button new_conversation_button {
+            label: "Start new conversation";
+            action-name: "agent.new-conversation";
+            visible: false;
+          }
+
+          // Start agent or Resume agent, as the agent offers.
+          Gtk.Button start_button {
+            action-name: "agent.start";
+            visible: false;
+
+            styles [
+              "suggested-action",
+            ]
+          }
+
+          Gtk.Button stop_button {
+            label: "Stop agent";
+            action-name: "agent.stop";
+            visible: false;
+
+            styles [
+              "destructive-action",
+            ]
+          }
+        }
+
+        // Why the core refused the agent action last chosen.
+        Gtk.Label agent_problem {
+          visible: false;
+          xalign: 0;
+          wrap: true;
+          selectable: true;
+
+          styles [
+            "error",
+            "terminal-problem",
+          ]
+        }
+
+        // One terminal per session, so switching sessions keeps what each shows.
+        Gtk.Stack agent_terminals {
+          vexpand: true;
+        }
+
+        Gtk.Label no_agent {
+          label: "This session has no agent.";
+          visible: false;
+          vexpand: true;
+
+          styles [
+            "dim-label",
           ]
         }
       }
 
-      // Why the core refused to start the shell.
-      Gtk.Label shell_problem {
-        visible: false;
-        xalign: 0;
-        wrap: true;
-        selectable: true;
+      // The session shell, collapsed: one line that says whether it runs, and expands it.
+      Gtk.Button shell_bar {
+        action-name: "shell.toggle";
+
+        // Its tooltip and the shortcut it names come from the app's list of shortcuts.
+        accessibility {
+          label: "Show the shell";
+        }
 
         styles [
-          "error",
-          "terminal-problem",
+          "terminal-card",
+          "shell-bar",
         ]
+
+        child: Gtk.Box {
+          spacing: 8;
+
+          Gtk.Image {
+            icon-name: "pan-end-symbolic";
+            accessible-role: presentation;
+          }
+
+          Gtk.Image {
+            icon-name: "utilities-terminal-symbolic";
+            accessible-role: presentation;
+          }
+
+          Gtk.Label {
+            label: "Shell";
+          }
+
+          Gtk.Label {
+            label: "·";
+            accessible-role: presentation;
+          }
+
+          Gtk.Label shell_bar_state {
+            xalign: 0;
+            hexpand: true;
+          }
+
+          // Its shortcut, from the app's list of shortcuts.
+          Gtk.Label shell_bar_keys {
+            accessible-role: presentation;
+
+            styles [
+              "dim-label",
+            ]
+          }
+        };
       }
 
-      Gtk.Stack shell_terminals {
-        vexpand: true;
+      // The session shell, expanded: its head over its terminal.
+      Gtk.Box shell_card {
+        orientation: vertical;
+        visible: false;
+        height-request: 240;
+        // Its terminal expands within it, not into the agent's height.
+        vexpand: false;
+        overflow: hidden;
+
+        accessibility {
+          label: "Shell";
+        }
+
+        styles [
+          "terminal-card",
+        ]
+
+        Gtk.Box {
+          spacing: 8;
+
+          styles [
+            "terminal-head",
+          ]
+
+          Gtk.Image {
+            icon-name: "utilities-terminal-symbolic";
+            accessible-role: presentation;
+          }
+
+          Gtk.Label {
+            label: "Shell";
+            xalign: 0;
+            hexpand: true;
+          }
+
+          Gtk.Label shell_notice {
+            visible: false;
+            ellipsize: end;
+
+            styles [
+              "dim-label",
+            ]
+          }
+
+          // Only once the shell isn't running: a running shell is the one to use.
+          Gtk.Button new_shell_button {
+            label: "New shell";
+            action-name: "shell.new";
+            tooltip-text: "End the shell, if it runs, and start a fresh one";
+            visible: false;
+          }
+
+          Gtk.Button hide_shell_button {
+            icon-name: "pan-down-symbolic";
+            action-name: "shell.toggle";
+
+            // Its tooltip and the shortcut it names come from the app's list of shortcuts.
+            accessibility {
+              label: "Hide the shell";
+            }
+
+            styles [
+              "flat",
+            ]
+          }
+        }
+
+        // Why the core refused to start the shell.
+        Gtk.Label shell_problem {
+          visible: false;
+          xalign: 0;
+          wrap: true;
+          selectable: true;
+
+          styles [
+            "error",
+            "terminal-problem",
+          ]
+        }
+
+        Gtk.Stack shell_terminals {
+          vexpand: true;
+        }
       }
-    }
+    };
+
+    side: Gtk.Box summary_column {
+      orientation: vertical;
+      visible: false;
+
+      $DailiesSessionSummaryCard summary {}
+    };
   };
 }

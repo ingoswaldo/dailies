@@ -3,7 +3,8 @@
 //! the session is, so switching sessions keeps what each showed. Its buttons are the tab's
 //! actions (`agent.*`, `shell.*`); after one, the keyboard focus goes back to the terminal.
 //! Showing a session gives its agent's terminal the focus, unless the focus is in the
-//! sidebar, whose arrow keys move the selection.
+//! sidebar, whose arrow keys move the selection. A failed setup shows in a box over the
+//! terminals, and a worktree session's summary beside them.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -26,12 +27,26 @@ mod imp {
     use gtk::glib;
     use gtk::prelude::*;
 
+    use crate::ui::session::SessionSummaryCard;
+    use crate::ui::shared::SideColumns;
     use crate::ui::shortcuts::{self, Binding};
     use crate::ui::terminal::SessionTerminal;
 
     #[derive(Debug, Default, gtk::CompositeTemplate)]
     #[template(resource = "/dev/dailies/Dailies/ui/session/agent_tab.ui")]
     pub struct AgentTab {
+        #[template_child]
+        pub(super) setup_failed: TemplateChild<gtk::Box>,
+        #[template_child]
+        pub(super) setup_failed_message: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub(super) setup_failed_problem: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub(super) start_anyway_button: TemplateChild<gtk::Button>,
+        #[template_child]
+        pub(super) summary_column: TemplateChild<gtk::Box>,
+        #[template_child]
+        pub(super) summary: TemplateChild<SessionSummaryCard>,
         #[template_child]
         pub(super) agent_head: TemplateChild<gtk::Box>,
         #[template_child]
@@ -91,6 +106,8 @@ mod imp {
         type ParentType = adw::Bin;
 
         fn class_init(klass: &mut Self::Class) {
+            SideColumns::ensure_type();
+            SessionSummaryCard::ensure_type();
             klass.bind_template();
             klass.install_action("agent.stop", None, |tab, _, _| {
                 tab.act(AgentAction::Stop);
@@ -168,8 +185,10 @@ impl AgentTab {
     fn show(&self, tab: Option<&AgentTabModel>) {
         self.forget_gone_sessions();
         let Some(tab) = tab else { return };
+        self.show_setup_failure(tab);
         self.show_agent(tab);
         self.show_shell(tab);
+        self.show_summary(tab);
         let shown = self.imp().shown_session.replace(Some(tab.session.clone()));
         if shown.as_deref() != Some(tab.session.as_str()) {
             self.focus_agent_when_shown();
@@ -194,6 +213,33 @@ impl AgentTab {
                 }
             }
         ));
+    }
+
+    /// Why its setup failed, and Start agent anyway while its agent hasn't started; nothing
+    /// unless it failed.
+    fn show_setup_failure(&self, tab: &AgentTabModel) {
+        let imp = self.imp();
+        let failure = tab.setup_failure.as_ref();
+        imp.setup_failed.set_visible(failure.is_some());
+        let Some(failure) = failure else { return };
+        text::show(&imp.setup_failed_message, failure.message.as_deref());
+        imp.start_anyway_button.set_visible(failure.offers_start);
+        let was = imp.setup_failed_problem.label();
+        text::show(&imp.setup_failed_problem, failure.problem.as_deref());
+        if let Some(problem) = &failure.problem
+            && was != *problem
+        {
+            self.announce(problem, gtk::AccessibleAnnouncementPriority::High);
+        }
+    }
+
+    /// A worktree session's summary beside its terminals; none for a single session.
+    fn show_summary(&self, tab: &AgentTabModel) {
+        let imp = self.imp();
+        imp.summary_column.set_visible(tab.summary.is_some());
+        if let Some(summary) = &tab.summary {
+            imp.summary.show(summary);
+        }
     }
 
     fn show_agent(&self, tab: &AgentTabModel) {
