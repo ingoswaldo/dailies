@@ -344,6 +344,17 @@ pub(crate) fn duration(milliseconds: u64) -> String {
     }
 }
 
+/// How a process state reads, and the colour it shows in: `Running`, `Crashed`, `Gave up`
+/// or `Stopped`.
+pub(crate) fn process_state(state: &ProcessStateView) -> (&'static str, StateColour) {
+    match state {
+        ProcessStateView::Running => ("Running", StateColour::Green),
+        ProcessStateView::Crashed { .. } => ("Crashed", StateColour::Red),
+        ProcessStateView::GaveUp { .. } => ("Gave up", StateColour::Red),
+        ProcessStateView::Stopped => ("Stopped", StateColour::Grey),
+    }
+}
+
 impl ProcessRow {
     /// What a screen reader reads for its row: its name, its state (which the row shows by
     /// colour too), its port and its note.
@@ -364,10 +375,7 @@ impl ProcessRow {
                 ("Starting", StateColour::Blue)
             }
             (Some(ProcessAction::Stop), _) => ("Stopping", StateColour::Blue),
-            (None, ProcessStateView::Running) => ("Running", StateColour::Green),
-            (None, ProcessStateView::Crashed { .. }) => ("Crashed", StateColour::Red),
-            (None, ProcessStateView::GaveUp { .. }) => ("Gave up", StateColour::Red),
-            (None, ProcessStateView::Stopped) => ("Stopped", StateColour::Grey),
+            (None, state) => process_state(state),
         };
         // Not when it starts again: the wait it said is gone by the next read.
         let note = match &process.state {

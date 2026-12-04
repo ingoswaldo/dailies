@@ -37,7 +37,10 @@ pub use crate::add_project::{
     AddProject, PreviewConfigFile, PreviewFinding, ProjectAdded, ProjectPreview,
 };
 pub use crate::agent_form::{AgentArgument, AgentForm, ArgumentList, PromptChoice, ResumeChoice};
-pub use crate::agent_tab::{AgentAction, AgentCard, AgentTab, ShellCard};
+pub use crate::agent_tab::{
+    AgentAction, AgentCard, AgentTab, SessionSummary, SetupFailure, ShellCard, SummaryDatabase,
+    SummaryProcess,
+};
 pub use crate::agents::{AgentList, AgentRow, Agents};
 pub use crate::changes_tab::{
     BranchCommit, ChangedFile, ChangesKind, ChangesTab, CommitBar, DiffHunk, DiffLine,

@@ -1,12 +1,17 @@
 //! The selected session's Agent tab: its agent card, with the agent's terminal and Stop
 //! agent, Start agent, Resume agent (AG-7) or Start new conversation, worded as the macOS
-//! app's, and its session shell (TN-1).
+//! app's, its session shell (TN-1), a worktree session's summary of its environment, and a
+//! failed setup's box with Start agent anyway.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use dailies_core::view_models::{SessionStatus, SessionView, StateSourceView, TerminalRunView};
+use dailies_core::view_models::{
+    SessionModeView, SessionStatus, SessionView, StateSourceView, TerminalRunView,
+};
 
+use crate::environment_tab::process_state;
 use crate::home::tilde;
+use crate::state::StateColour;
 use crate::terminal::{TerminalId, TerminalKind};
 
 /// What the agent card offers for its agent.
@@ -55,6 +60,57 @@ pub struct AgentTab {
     /// Its agent's card; `None` for a worktree session made without one.
     pub agent: Option<AgentCard>,
     pub shell: ShellCard,
+    /// A worktree session's summary beside its terminals; `None` for a single session.
+    pub summary: Option<SessionSummary>,
+    /// While its setup failed: why, over its terminals.
+    pub setup_failure: Option<SetupFailure>,
+}
+
+/// A worktree session's summary: its environment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionSummary {
+    /// Its processes, in the order it runs them.
+    pub processes: Vec<SummaryProcess>,
+    /// Its session database, when it has one of its own.
+    pub database: Option<SummaryDatabase>,
+}
+
+/// A process in the summary: its state dot, name, port and process state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SummaryProcess {
+    pub name: String,
+    pub port: u16,
+    /// `Running`, `Crashed`, `Gave up` or `Stopped`.
+    pub state: String,
+    pub colour: StateColour,
+}
+
+impl SummaryProcess {
+    /// What a screen reader reads for it: its name, its state (which the row shows by
+    /// colour too) and its port.
+    pub fn label(&self) -> String {
+        format!("{}, {}, port {}", self.name, self.state, self.port)
+    }
+}
+
+/// A session database in the summary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SummaryDatabase {
+    /// Its file's name, or its name: `feat-cart.sqlite`.
+    pub name: String,
+    /// Its full path, `~` for the home folder, for the tooltip.
+    pub path: String,
+}
+
+/// Why a worktree session's setup failed, in a box over its terminals.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetupFailure {
+    /// The core's message.
+    pub message: Option<String>,
+    /// Start agent anyway can be chosen: the agent hasn't started.
+    pub offers_start: bool,
+    /// Why the core refused to start the agent, until another agent action is chosen.
+    pub problem: Option<String>,
 }
 
 /// The session shell's card, under the agent's: a head over its terminal.
@@ -152,6 +208,14 @@ impl AgentTab {
     /// The tab of `session`, with what the model kept of it.
     pub(crate) fn of(session: &SessionView, state: &TabMemory) -> Self {
         let reference = session.reference();
+        let setup_failure = (session.status == Some(SessionStatus::Failed)).then(|| SetupFailure {
+            message: session.problem.clone(),
+            offers_start: session
+                .agent
+                .as_ref()
+                .is_some_and(|agent| agent.run == TerminalRunView::NotStarted),
+            problem: state.agent_problem.clone(),
+        });
         let agent = session.agent.as_ref().map(|agent| {
             let is_running = agent.run.is_running();
             let actions = if is_running {
@@ -187,7 +251,11 @@ impl AgentTab {
                 }),
                 notice: (!is_running).then(|| notice("Agent", &agent.run)),
                 actions,
-                problem: state.agent_problem.clone(),
+                // While setup failed, the box says it.
+                problem: state
+                    .agent_problem
+                    .clone()
+                    .filter(|_| setup_failure.is_none()),
                 is_busy: state.is_agent_busy,
                 terminal: (agent.run != TerminalRunView::NotStarted).then(|| TerminalId {
                     session: reference.clone(),
@@ -216,6 +284,46 @@ impl AgentTab {
             session: reference,
             agent,
             shell,
+            summary: (session.mode == SessionModeView::Worktree)
+                .then(|| SessionSummary::of(session)),
+            setup_failure,
+        }
+    }
+}
+
+impl SessionSummary {
+    fn of(session: &SessionView) -> Self {
+        let processes = session
+            .processes
+            .iter()
+            .map(|process| {
+                let (state, colour) = process_state(&process.state);
+                SummaryProcess {
+                    name: process.name.clone(),
+                    port: process.port,
+                    state: state.to_owned(),
+                    colour,
+                }
+            })
+            .collect();
+        // The core names a session database by its file's path.
+        let database = session
+            .owned
+            .iter()
+            .find(|owned| owned.kind == "database")
+            .map(|database| {
+                let path = Path::new(&database.name);
+                SummaryDatabase {
+                    name: path.file_name().map_or_else(
+                        || database.name.clone(),
+                        |name| name.to_string_lossy().into_owned(),
+                    ),
+                    path: tilde(path, &glib::home_dir()),
+                }
+            });
+        Self {
+            processes,
+            database,
         }
     }
 }
