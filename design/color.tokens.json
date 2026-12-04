@@ -244,6 +244,11 @@
       "$value": {"colorSpace": "srgb", "components": [1.0, 0.6039, 0.6039], "hex": "#FF9A9A"},
       "$description": "Danger button text.",
       "$extensions": {"dailies.modes": {"light": {"colorSpace": "srgb", "components": [0.7686, 0.2118, 0.2314], "hex": "#C4363B"}}}
+    },
+    "on-fill": {
+      "$value": {"colorSpace": "srgb", "components": [0.102, 0.0706, 0.0157], "hex": "#1A1204"},
+      "$description": "Text on a danger fill: dark on the dark mode's light red, white on the light mode's deep red.",
+      "$extensions": {"dailies.modes": {"light": {"colorSpace": "srgb", "components": [1.0, 1.0, 1.0], "hex": "#FFFFFF"}}}
     }
   },
   "state": {
