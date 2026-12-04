@@ -167,10 +167,8 @@ verify_app() {
   codesign --verify --deep --strict --verbose=2 "$app"
   for executable in MacOS/Dailies MacOS/DailiesCleanURLs Helpers/dailies; do
     archs=$(lipo -archs "$app/Contents/$executable")
-    case " $archs " in
-      *" x86_64 "*" arm64 "* | *" arm64 "*" x86_64 "*) ;;
-      *) die "$executable isn't universal: lipo -archs says '$archs'" ;;
-    esac
+    case " $archs " in *" x86_64 "*) ;; *) die "$executable has no x86_64: lipo -archs says '$archs'" ;; esac
+    case " $archs " in *" arm64 "*) ;; *) die "$executable has no arm64: lipo -archs says '$archs'" ;; esac
   done
   bundled=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
   [ "$bundled" = "$version" ] || die "CFBundleShortVersionString is $bundled, not $version"
@@ -179,7 +177,7 @@ verify_app() {
 }
 
 build_macos() {
-  local signed=$1 version work identity=- app products target
+  local signed=$1 version work identity=- app products target executable
   [ "$(uname -s)" = Darwin ] || die "builds the macOS app on macOS only"
   version=$(workspace_version)
   work=$(mktemp -d)
@@ -195,9 +193,22 @@ build_macos() {
 
   step "building the core (scripts/build-apple)"
   scripts/build-apple
+  # One architecture at a time, then lipo: `--arch arm64 --arch x86_64` uses Xcode's build
+  # system, which can't resolve SwiftTerm's build plugin.
   step "building the app, universal"
-  swift build -c release --arch arm64 --arch x86_64 --package-path apps/macos
-  products=$(swift build -c release --arch arm64 --arch x86_64 --package-path apps/macos --show-bin-path)
+  local arch products_by_arch=()
+  for arch in arm64 x86_64; do
+    swift build -c release --arch "$arch" --package-path apps/macos
+    products_by_arch+=("$(swift build -c release --arch "$arch" \
+      --package-path apps/macos --show-bin-path)")
+  done
+  products="$work/products"
+  mkdir -p "$products"
+  for executable in Dailies DailiesCleanURLs; do
+    lipo -create "${products_by_arch[0]}/$executable" "${products_by_arch[1]}/$executable" \
+      -output "$products/$executable"
+  done
+  cp -R "${products_by_arch[0]}"/*.bundle "$products/"
   step "building the dailies CLI, universal"
   local clis=()
   for target in aarch64-apple-darwin x86_64-apple-darwin; do
