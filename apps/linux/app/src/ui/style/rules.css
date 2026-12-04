@@ -2,6 +2,70 @@
    (ADR-0011): every colour here is a token's named colour, so style-dark.css, which names
    them again with their dark values, turns them dark. */
 
+/* libadwaita's widgets, where it colours them with tints of the text colour rather than
+   its named colours (which build.rs sets from the tokens). These rules outrank all of
+   libadwaita's, whatever their selectors, so each one leaves out what libadwaita draws
+   differently on purpose: flat buttons, icon buttons in toolbars, a split button's or a
+   paned's separator. */
+
+/* Separators in a box, and the edges of cards and boxed lists, as the macOS cards'. */
+box > separator:not(.spacer) {
+  background-color: @dailies_line_default;
+}
+
+.card,
+list.boxed-list,
+list.content {
+  box-shadow: 0 0 0 1px @dailies_line_default;
+}
+
+/* Text fields, as the macOS fields: on the window's surface, inside a strong line. */
+entry:not(.flat),
+spinbutton:not(.flat) {
+  background-color: @dailies_surface_app;
+  box-shadow: inset 0 0 0 1px @dailies_line_strong;
+}
+
+/* Sidebar rows, as the macOS sidebar's: hovered, then selected. */
+.navigation-sidebar > row:hover {
+  background-color: @dailies_surface_hover;
+}
+
+.navigation-sidebar > row:selected {
+  background-color: @dailies_surface_selected;
+  color: @dailies_text_selected;
+}
+
+/* Buttons that hold text, as the macOS secondary button, filled because they have no
+   border; the checked one of a pair, as the macOS segmented control's selected button. */
+button.text-button:not(.flat):not(.suggested-action):not(.destructive-action):not(.opaque) {
+  background-color: @dailies_surface_hover;
+  color: @dailies_text_primary;
+}
+
+button.text-button:not(.flat):not(.suggested-action):not(.destructive-action):not(.opaque):hover,
+button.text-button:not(.flat):not(.suggested-action):not(.destructive-action):not(.opaque):active {
+  background-color: @dailies_surface_selected;
+}
+
+button.text-button:not(.flat):not(.suggested-action):not(.destructive-action):not(.opaque):checked {
+  background-color: @dailies_surface_segment_selected;
+  color: @dailies_text_selected;
+}
+
+/* Primary buttons on hover, as the macOS primary button. */
+button.suggested-action:hover {
+  background-color: @dailies_accent_fill_hover;
+  background-image: none;
+}
+
+/* Selected text everywhere, as in the macOS logs and diff. */
+selection,
+selection:focus-within {
+  background-color: @dailies_surface_selected;
+  color: @dailies_text_selected;
+}
+
 /* The Branch D mark, in the logo's amber. */
 dailies-logo-mark {
   color: @dailies_accent_logo;
@@ -223,11 +287,6 @@ log-console .log-text {
   padding: 10px 14px;
 }
 
-log-console .log-text text selection {
-  background-color: @dailies_surface_selected;
-  color: @dailies_text_selected;
-}
-
 .logs-notice {
   padding: 14px;
 }
@@ -299,11 +358,6 @@ diff-text .diff-lines text {
 
 diff-text .diff-lines {
   padding: 6px 0;
-}
-
-diff-text .diff-lines text selection {
-  background-color: @dailies_surface_selected;
-  color: @dailies_text_selected;
 }
 
 /* The branch view's commits, under its files: each hash in the highlight colour. */
