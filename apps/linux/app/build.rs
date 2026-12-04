@@ -77,6 +77,58 @@ const DIFF_TOKENS: [(&str, &str); 10] = [
     ("context_text", "text.code"),
 ];
 
+/// libadwaita's named colours, each from the token the macOS app draws that role in, so
+/// the widgets libadwaita draws itself take the palette too. The secondary sidebar's, the
+/// thumbnails' and `headerbar_darker_shade_color` are left out, since they colour nothing
+/// the app shows. So is `shade_color`, the translucent black libadwaita dims the window
+/// with behind a dialog: it doubles it there, which would turn `shadow.dialog`'s dark half
+/// black solid, and macOS dims behind a sheet by itself rather than in a token.
+const ADWAITA_TOKENS: [(&str, &str); 38] = [
+    // Amber fills with dark text on them, and amber text.
+    ("accent_bg_color", "accent.fill"),
+    ("accent_fg_color", "accent.on-fill"),
+    ("accent_color", "accent.text"),
+    ("destructive_bg_color", "signal.danger"),
+    ("destructive_fg_color", "signal.on-fill"),
+    ("destructive_color", "signal.danger-text"),
+    ("success_bg_color", "signal.success"),
+    ("success_fg_color", "accent.on-fill"),
+    ("success_color", "signal.success"),
+    ("warning_bg_color", "state.amber.dot"),
+    ("warning_fg_color", "accent.on-fill"),
+    ("warning_color", "state.amber.text"),
+    ("error_bg_color", "signal.danger"),
+    ("error_fg_color", "signal.on-fill"),
+    ("error_color", "signal.danger-text"),
+    ("window_bg_color", "surface.app"),
+    ("window_fg_color", "text.primary"),
+    ("view_bg_color", "surface.app"),
+    ("view_fg_color", "text.primary"),
+    ("headerbar_bg_color", "surface.app"),
+    ("headerbar_fg_color", "text.primary"),
+    ("headerbar_border_color", "line.default"),
+    ("headerbar_backdrop_color", "surface.app"),
+    // The line under a header bar.
+    ("headerbar_shade_color", "line.default"),
+    ("sidebar_bg_color", "surface.sidebar"),
+    ("sidebar_fg_color", "text.soft"),
+    ("sidebar_backdrop_color", "surface.sidebar"),
+    ("sidebar_shade_color", "line.default"),
+    // The sidebar's edge.
+    ("sidebar_border_color", "line.default"),
+    ("card_bg_color", "surface.panel"),
+    ("card_fg_color", "text.primary"),
+    // The line between a boxed list's rows.
+    ("card_shade_color", "line.row"),
+    ("dialog_bg_color", "surface.panel"),
+    ("dialog_fg_color", "text.primary"),
+    ("popover_bg_color", "surface.panel"),
+    ("popover_fg_color", "text.primary"),
+    ("popover_shade_color", "line.default"),
+    // Around a scrollbar's slider, to set it off from what it scrolls.
+    ("scrollbar_outline_color", "surface.app"),
+];
+
 fn main() {
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
     compile_blueprints(&out_dir.join("ui"));
@@ -114,7 +166,7 @@ fn compile_blueprints(out: &Path) {
 }
 
 /// `style.css` with the light colours and `style-dark.css` with the dark ones, each
-/// token a named colour (`@dailies_accent_fill`) and the accent set from them.
+/// token a named colour (`@dailies_accent_fill`) and libadwaita's named colours set from them.
 fn write_styles(out: &Path) {
     println!("cargo:rerun-if-changed={TOKENS}");
     println!("cargo:rerun-if-changed={RULES}");
@@ -272,12 +324,7 @@ fn stylesheet(tokens: &BTreeMap<String, Token>, mode: Mode) -> String {
             resolve(tokens, path, mode)
         );
     }
-    // libadwaita's accent: amber fills with dark text on them, and amber text.
-    for (adwaita, token) in [
-        ("accent_bg_color", "accent.fill"),
-        ("accent_fg_color", "accent.on-fill"),
-        ("accent_color", "accent.text"),
-    ] {
+    for (adwaita, token) in ADWAITA_TOKENS {
         let _ = writeln!(
             css,
             "@define-color {adwaita} {};",
