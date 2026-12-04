@@ -4,9 +4,7 @@
 
 use std::path::PathBuf;
 
-use dailies_core::view_models::{
-    AgentStateView, SessionStatus, SessionView, StateSourceView, TerminalRunView,
-};
+use dailies_core::view_models::{SessionStatus, SessionView, StateSourceView, TerminalRunView};
 
 use crate::home::tilde;
 use crate::terminal::{TerminalId, TerminalKind};
@@ -159,18 +157,14 @@ impl AgentTab {
             let actions = if is_running {
                 vec![AgentAction::Stop]
             } else {
-                let errored = agent
-                    .state
-                    .as_ref()
-                    .is_some_and(|state| state.state == AgentStateView::Error);
                 let start = if agent.resumes {
                     AgentAction::Resume
                 } else {
                     AgentAction::Start
                 };
-                // A resume that fails exits with an error: a fresh conversation is the way
-                // out.
-                if errored && agent.can_start_new_conversation {
+                // Whenever the core offers one: after an error, a normal exit or Stop
+                // agent.
+                if agent.can_start_new_conversation {
                     vec![AgentAction::StartNewConversation, start]
                 } else {
                     vec![start]

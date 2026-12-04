@@ -142,8 +142,33 @@ async fn an_agent_that_exited_with_an_error_offers_a_new_conversation_and_resume
 }
 
 #[glib::async_test]
-async fn an_agent_that_finished_offers_only_resume_agent() {
+async fn an_agent_that_finished_offers_a_new_conversation_beside_resume_agent() {
     let (_core, model) = running(resumable(exited(0), AgentStateView::Done)).await;
+
+    assert_eq!(offered(&model), ["Start new conversation", "Resume agent"]);
+}
+
+#[glib::async_test]
+async fn an_agent_stopped_by_hand_offers_a_new_conversation_beside_resume_agent() {
+    let mut stopped = resumable(
+        TerminalRunView::Exited {
+            code: None,
+            status: "signal 1 (SIGHUP)".to_owned(),
+        },
+        AgentStateView::Done,
+    );
+    // Stopped by Dailies, it has no agent state.
+    stopped.state = None;
+    let (_core, model) = running(stopped).await;
+
+    assert_eq!(offered(&model), ["Start new conversation", "Resume agent"]);
+}
+
+#[glib::async_test]
+async fn no_new_conversation_while_the_core_offers_none() {
+    let mut finished = resumable(exited(0), AgentStateView::Done);
+    finished.can_start_new_conversation = false;
+    let (_core, model) = running(finished).await;
 
     assert_eq!(offered(&model), ["Resume agent"]);
 }
@@ -194,7 +219,11 @@ async fn stop_agent_asks_the_core_and_the_terminal_keeps_its_output() {
     assert_eq!(*core.calls.borrow(), ["stop-agent shop/feat-cart"]);
     let card = card(&model);
     assert_eq!(card.terminal, Some(agent_terminal(0)));
-    assert_eq!(card.actions, [AgentAction::Start]);
+    // It launched, so the core offers a new conversation.
+    assert_eq!(
+        card.actions,
+        [AgentAction::StartNewConversation, AgentAction::Start]
+    );
 }
 
 #[glib::async_test]

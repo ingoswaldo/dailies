@@ -690,6 +690,8 @@ impl FakeCore {
             .find(|session| session.reference() == reference)
             .expect("the core has the session");
         let agent = session.agent.as_mut().expect("the session has an agent");
+        // It has launched once it ran: a new conversation can start while it doesn't run.
+        agent.can_start_new_conversation = !run.is_running();
         agent.run = run;
         agent.state = None;
         answer(Ok(session.clone()))
