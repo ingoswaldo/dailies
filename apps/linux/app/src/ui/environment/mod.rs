@@ -10,7 +10,6 @@ mod environment_tab;
 mod log_console;
 mod process_row;
 mod setup_card;
-mod side_columns;
 
 pub use self::database_card::DatabaseCard;
 pub use self::env_values_card::EnvValuesCard;
@@ -19,4 +18,3 @@ pub use self::environment_tab::EnvironmentTab;
 pub use self::log_console::LogConsole;
 pub use self::process_row::ProcessRow;
 pub use self::setup_card::SetupCard;
-pub use self::side_columns::SideColumns;
