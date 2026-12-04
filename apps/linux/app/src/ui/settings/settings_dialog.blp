@@ -69,6 +69,25 @@ template $DailiesSettingsDialog: Adw.PreferencesDialog {
         ]
       }
 
+      // The session URL port, which saves on Enter or its apply button through the core.
+      Adw.EntryRow port_row {
+        title: "Port";
+        input-purpose: digits;
+        show-apply-button: true;
+      }
+
+      // Why the port typed last wasn't saved.
+      Adw.ActionRow port_problem_row {
+        use-markup: false;
+        visible: false;
+        title: "Dailies couldn't change the port";
+        subtitle-selectable: true;
+
+        styles [
+          "error",
+        ]
+      }
+
       Adw.ActionRow clean_urls_row {
         use-markup: false;
         title: "Clean URLs";

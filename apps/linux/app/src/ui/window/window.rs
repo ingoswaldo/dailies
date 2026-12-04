@@ -3,8 +3,10 @@
 //! session (Ctrl+N), Settings (Ctrl+,), Remove project…, the selected session's Keep, Stop,
 //! Start, Cut and End (Ctrl+Alt+K, S, R, X and E), Open in browser and Open in editor, and
 //! its tabs (Alt+1 to Alt+3) are its actions, so their buttons, menus and shortcuts share
-//! them; its shortcuts come from the app's list of them, which Keyboard Shortcuts, its help
-//! overlay, shows. The application asks before closing it quits (ADR-0016).
+//! them; so are the rows' Open in browser and Home's Open terminal. Its shortcuts come from
+//! the app's list of them, which Keyboard Shortcuts, its help overlay, shows. It reads the
+//! core again whenever it becomes active. The application asks before closing it quits
+//! (ADR-0016).
 
 use adw::prelude::*;
 use adw::subclass::prelude::*;
@@ -101,6 +103,37 @@ mod imp {
                     };
                     if let Some(model) = window.imp().model.get() {
                         model.select(&Selection::Session(session));
+                    }
+                },
+            );
+            // Home's needs-input notice: the session, on its Agent tab.
+            klass.install_action(
+                "win.open-terminal",
+                Some(glib::VariantTy::STRING),
+                |window, _, session| {
+                    if let Some(session) = session.and_then(glib::Variant::get::<String>) {
+                        window.open_terminal(session);
+                    }
+                },
+            );
+            // A session's row in the sidebar or on Home: its session URL, without selecting
+            // it.
+            klass.install_action(
+                "win.open-session-url",
+                Some(glib::VariantTy::STRING),
+                |window, _, session| {
+                    if let Some(session) = session.and_then(glib::Variant::get::<String>) {
+                        window.open_session_url(session);
+                    }
+                },
+            );
+            // A main checkout's row in the sidebar or on Home: its main checkout URL.
+            klass.install_action(
+                "win.open-main-checkout",
+                Some(glib::VariantTy::STRING),
+                |window, _, project| {
+                    if let Some(project) = project.and_then(glib::Variant::get::<String>) {
+                        window.open_main_checkout(project);
                     }
                 },
             );
@@ -209,6 +242,20 @@ glib::wrapper! {
 }
 
 impl DailiesWindow {
+    /// Reads the core again each time the window becomes active, as the macOS window does
+    /// when it becomes key: a main checkout's branch changes outside Dailies.
+    fn refresh_when_active(&self, model: &HostModel) {
+        self.connect_is_active_notify(glib::clone!(
+            #[weak]
+            model,
+            move |window| {
+                if window.is_active() {
+                    model.schedule_refresh();
+                }
+            }
+        ));
+    }
+
     /// The window of `application`, showing `model`.
     pub fn new(application: &impl IsA<gtk::Application>, model: &HostModel) -> Self {
         let window: Self = glib::Object::builder()
@@ -297,6 +344,7 @@ impl DailiesWindow {
             ]
             .map(|handler| (model.clone().upcast(), handler)),
         );
+        window.refresh_when_active(model);
         window.show_screen();
         window.show_add_project();
         window.show_new_session();
@@ -522,13 +570,59 @@ impl DailiesWindow {
         dialog.present(Some(self));
     }
 
-    /// Opens the selected session's session URL in the browser setting's browser; its
-    /// screen shows why the core refused.
+    /// Opens the selected session's URL in the browser setting's browser: its session URL,
+    /// or a single session's main checkout URL. Its screen shows why the core refused.
     fn open_in_browser(&self) {
         let Some(model) = self.imp().model.get().cloned() else {
             return;
         };
         glib::spawn_future_local(async move { model.open_in_browser().await });
+    }
+
+    /// Opens the session URL of the session `reference` names, as its row does, without
+    /// selecting it. Why the core refused shows as a toast unless the session's screen
+    /// shows it already.
+    fn open_session_url(&self, reference: String) {
+        let Some(model) = self.imp().model.get().cloned() else {
+            return;
+        };
+        glib::spawn_future_local(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            async move {
+                let refusal = model.open_session_in_browser(&reference).await;
+                if let Some(refusal) = refusal
+                    && model.selected_session().as_deref() != Some(reference.as_str())
+                {
+                    window.toast(&refusal);
+                }
+            }
+        ));
+    }
+
+    /// Opens the main checkout URL of `project` through the core; a toast says why it
+    /// refused.
+    fn open_main_checkout(&self, project: String) {
+        let Some(model) = self.imp().model.get().cloned() else {
+            return;
+        };
+        glib::spawn_future_local(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            async move {
+                if let Some(refusal) = model.open_main_checkout(&project).await {
+                    window.toast(&refusal);
+                }
+            }
+        ));
+    }
+
+    /// Shows the session `reference` names on its Agent tab, whichever tab it showed last.
+    fn open_terminal(&self, reference: String) {
+        let imp = self.imp();
+        let Some(model) = imp.model.get() else { return };
+        model.select(&Selection::Session(reference));
+        imp.session_screen.show_tab("agent");
     }
 
     /// Opens the selected session's checkout in the editor setting's editor; its screen

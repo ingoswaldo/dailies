@@ -22,6 +22,7 @@ mod host_model;
 mod keep;
 mod logs;
 mod new_session;
+mod preferences;
 mod pull_request;
 mod quit;
 mod remove_project;
@@ -36,12 +37,15 @@ pub use crate::add_project::{
     AddProject, PreviewConfigFile, PreviewFinding, ProjectAdded, ProjectPreview,
 };
 pub use crate::agent_form::{AgentArgument, AgentForm, ArgumentList, PromptChoice, ResumeChoice};
-pub use crate::agent_tab::{AgentAction, AgentCard, AgentTab, ShellCard};
+pub use crate::agent_tab::{
+    AgentAction, AgentCard, AgentTab, SessionSummary, SetupFailure, ShellCard, SummaryDatabase,
+    SummaryProcess,
+};
 pub use crate::agents::{AgentList, AgentRow, Agents};
 pub use crate::changes_tab::{
     BranchCommit, ChangedFile, ChangesKind, ChangesTab, CommitBar, DiffHunk, DiffLine,
     DiffLineKind, DiffPane, DiscardConfirmation, FileAction, FileDiff, FileKind, LineCount,
-    PushButton, Staging, Totals, ViewChoice,
+    PushButton, SplitRow, Staging, Totals, ViewChoice,
 };
 pub use crate::core::{CoreApi, CoreCall, CoreError, HostStart, HostedCore, StartError};
 pub use crate::create_pull_request::CreatePullRequest;
@@ -64,6 +68,7 @@ pub use crate::new_session::{
     AgentChoice, BaseBranch, BranchCheck, DatabaseChoice, NewSession, ProjectChoice,
     SessionCreated, SessionPreview,
 };
+pub use crate::preferences::{DiffLayout, preferences_file};
 pub use crate::pull_request::{CreateOffer, PullRequestBar, PullRequestChip};
 pub use crate::quit::QuitConfirmation;
 pub use crate::remove_project::RemoveProjectAlert;

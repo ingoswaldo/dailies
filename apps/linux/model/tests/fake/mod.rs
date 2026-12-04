@@ -653,6 +653,16 @@ impl FakeCore {
         })
     }
 
+    /// The main checkout URL of `project`, if it has one.
+    fn main_checkout_url(&self, project: &str) -> Option<String> {
+        self.overview
+            .borrow()
+            .projects
+            .iter()
+            .find(|known| known.name == project)
+            .and_then(|known| known.main_checkout.url.clone())
+    }
+
     /// The session `reference` names, as the core has it now.
     pub fn session(&self, reference: &str) -> Option<SessionView> {
         self.sessions
@@ -680,6 +690,8 @@ impl FakeCore {
             .find(|session| session.reference() == reference)
             .expect("the core has the session");
         let agent = session.agent.as_mut().expect("the session has an agent");
+        // It has launched once it ran: a new conversation can start while it doesn't run.
+        agent.can_start_new_conversation = !run.is_running();
         agent.run = run;
         agent.state = None;
         answer(Ok(session.clone()))
@@ -1192,10 +1204,30 @@ impl CoreApi for FakeCore {
         if let Some(refusal) = self.browser_refusal.borrow().clone() {
             return answer(Err(refusal));
         }
-        let url = self.session(reference).and_then(|session| session.url);
+        // A single session opens its project's main checkout URL.
+        let url = self
+            .session(reference)
+            .and_then(|session| match session.mode {
+                SessionModeView::Worktree => session.url,
+                SessionModeView::Single => self.main_checkout_url(&session.project),
+            });
         answer(
             url.map(|url| BrowserOpenedView { url })
                 .ok_or_else(|| invalid(&format!("{reference} has no session URL"))),
+        )
+    }
+
+    fn open_main_checkout(&self, project: &str) -> CoreCall<BrowserOpenedView> {
+        self.calls
+            .borrow_mut()
+            .push(format!("open-main-checkout {project}"));
+        if let Some(refusal) = self.browser_refusal.borrow().clone() {
+            return answer(Err(refusal));
+        }
+        answer(
+            self.main_checkout_url(project)
+                .map(|url| BrowserOpenedView { url })
+                .ok_or_else(|| invalid(&format!("{project} has no main checkout URL"))),
         )
     }
 
@@ -1249,6 +1281,17 @@ impl CoreApi for FakeCore {
                 .expect("the browser is known")
         });
         self.settings.borrow_mut().browser = browser;
+        answer(Ok(self.settings.borrow().clone()))
+    }
+
+    fn set_session_url_port(&self, port: u16) -> CoreCall<SettingsView> {
+        self.calls
+            .borrow_mut()
+            .push(format!("set-session-url-port {port}"));
+        if let Some(refusal) = self.setting_refusal.borrow().clone() {
+            return answer(Err(refusal));
+        }
+        self.settings.borrow_mut().session_url_port = port;
         answer(Ok(self.settings.borrow().clone()))
     }
 

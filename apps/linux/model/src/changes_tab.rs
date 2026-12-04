@@ -5,7 +5,8 @@
 
 use dailies_core::view_models::{
     BranchCommitView, ChangedFileView, ChangesKindView, ChangesView, DiffLineKind as CoreLineKind,
-    DiffView, FileKindView, PushView, SessionModeView, SessionView, StagingView,
+    DiffLineView, DiffView, FileKindView, HunkView, PushView, SessionModeView, SessionView,
+    StagingView,
 };
 
 use crate::core::CoreError;
@@ -409,6 +410,16 @@ pub struct DiffHunk {
     /// `@@ -28,6 +28,16 @@`, then git's function context, if any.
     pub header: String,
     pub lines: Vec<DiffLine>,
+    /// The rows the split layout shows, as the core paired its lines.
+    pub split: Vec<SplitRow>,
+}
+
+/// A row of the split layout: an old line on the left, a new one on the right, or one side
+/// empty for a line only the other side has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SplitRow {
+    pub left: Option<DiffLine>,
+    pub right: Option<DiffLine>,
 }
 
 /// One line of a hunk.
@@ -448,29 +459,49 @@ impl FileDiff {
     fn of(diff: &DiffView) -> Self {
         Self {
             path: diff.file.path.clone(),
-            hunks: diff
-                .hunks
-                .iter()
-                .map(|hunk| DiffHunk {
-                    header: hunk.header.clone(),
-                    lines: hunk
-                        .lines
-                        .iter()
-                        .map(|line| DiffLine {
-                            kind: match line.kind {
-                                CoreLineKind::Context => DiffLineKind::Context,
-                                CoreLineKind::Added => DiffLineKind::Added,
-                                CoreLineKind::Removed => DiffLineKind::Removed,
-                            },
-                            old: line.old,
-                            new: line.new,
-                            text: line.text.clone(),
-                            no_newline: line.no_newline,
-                        })
-                        .collect(),
-                })
-                .collect(),
+            hunks: diff.hunks.iter().map(DiffHunk::of).collect(),
             truncated: diff.truncated,
+        }
+    }
+}
+
+impl DiffHunk {
+    fn of(hunk: &HunkView) -> Self {
+        let lines: Vec<DiffLine> = hunk.lines.iter().map(DiffLine::of).collect();
+        let side = |index: Option<u32>| {
+            index
+                .and_then(|index| usize::try_from(index).ok())
+                .and_then(|index| lines.get(index))
+                .cloned()
+        };
+        let split = hunk
+            .split
+            .iter()
+            .map(|row| SplitRow {
+                left: side(row.left),
+                right: side(row.right),
+            })
+            .collect();
+        Self {
+            header: hunk.header.clone(),
+            lines,
+            split,
+        }
+    }
+}
+
+impl DiffLine {
+    fn of(line: &DiffLineView) -> Self {
+        Self {
+            kind: match line.kind {
+                CoreLineKind::Context => DiffLineKind::Context,
+                CoreLineKind::Added => DiffLineKind::Added,
+                CoreLineKind::Removed => DiffLineKind::Removed,
+            },
+            old: line.old,
+            new: line.new,
+            text: line.text.clone(),
+            no_newline: line.no_newline,
         }
     }
 }

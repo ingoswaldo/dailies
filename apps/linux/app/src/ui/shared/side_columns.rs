@@ -1,5 +1,6 @@
-//! The Environment tab's two columns: its processes and logs, `main`, beside a side column of
-//! cards, `side`, which takes a third of the width, between [`SIDE_MIN`] and [`SIDE_MAX`].
+//! Two columns, as the Environment tab and the Agent tab lay out: their processes and logs or
+//! their terminals, `main`, beside a side column of cards, `side`, which takes a third of the
+//! width, between [`SIDE_MIN`] and [`SIDE_MAX`].
 //! On a window too narrow for both, the side column flows under the main one rather than
 //! squeezing it, and the tab grows taller, which the session screen scrolls. It only lays
 //! out the two children its template gives it, so it has no `.blp` of its own.

@@ -1,6 +1,6 @@
 //! Settings against a fake core, with settings view models built by hand: the browsers and
-//! editors it lists, what choosing one sends the core, the session URLs and why clean URLs
-//! aren't available, and trusting the certificate authority.
+//! editors it lists, what choosing one sends the core, the session URLs and their port, why
+//! clean URLs aren't available, and trusting the certificate authority.
 
 #[allow(
     dead_code,
@@ -247,6 +247,90 @@ async fn a_session_url_port_changed_since_the_host_started_applies_when_dailies_
         domains.session_urls_note.as_deref(),
         Some("Port 8443 from when Dailies next starts.")
     );
+}
+
+#[glib::async_test]
+async fn settings_shows_the_saved_session_url_port() {
+    let (core, model) = running().await;
+    core.settings.borrow_mut().session_url_port = 8443;
+
+    let settings = open(&model).await;
+
+    let domains = settings.domains().expect("the settings were read");
+    assert_eq!(domains.session_url_port, 8443);
+    assert_eq!(settings.port_problem(), None);
+}
+
+#[glib::async_test]
+async fn a_new_port_saves_through_the_core_and_applies_when_dailies_next_starts() {
+    let (core, model) = running().await;
+    let settings = open(&model).await;
+
+    settings.set_session_url_port(" 8443 ").await;
+
+    assert_eq!(*core.calls.borrow(), ["set-session-url-port 8443"]);
+    let domains = settings.domains().expect("the settings were read");
+    assert_eq!(domains.session_url_port, 8443);
+    assert_eq!(
+        domains.session_urls_note.as_deref(),
+        Some("Port 8443 from when Dailies next starts.")
+    );
+    assert_eq!(settings.port_problem(), None);
+}
+
+#[glib::async_test]
+async fn a_port_that_is_not_a_number_asks_for_one_and_sends_nothing() {
+    let (core, model) = running().await;
+    let settings = open(&model).await;
+
+    for typed in ["", "web", "-1", "70000", "84.43"] {
+        settings.set_session_url_port(typed).await;
+
+        assert_eq!(
+            settings.port_problem().as_deref(),
+            Some("Enter a port number."),
+            "{typed:?}"
+        );
+    }
+    assert!(core.calls.borrow().is_empty());
+}
+
+#[glib::async_test]
+async fn the_saved_port_sends_nothing() {
+    let (core, model) = running().await;
+    let settings = open(&model).await;
+
+    settings.set_session_url_port("7443").await;
+
+    assert!(core.calls.borrow().is_empty());
+    assert_eq!(settings.port_problem(), None);
+}
+
+#[glib::async_test]
+async fn a_refused_port_shows_why_until_one_goes_through() {
+    let (core, model) = running().await;
+    let settings = open(&model).await;
+    core.setting_refusal.replace(Some(invalid(
+        "another program listens on 127.0.0.1:8080, so the proxy couldn't when Dailies next \
+         starts; choose another port",
+    )));
+
+    settings.set_session_url_port("8080").await;
+
+    assert_eq!(
+        settings.port_problem().as_deref(),
+        Some(
+            "another program listens on 127.0.0.1:8080, so the proxy couldn't when Dailies \
+             next starts; choose another port"
+        )
+    );
+    let domains = settings.domains().expect("the settings were read");
+    assert_eq!(domains.session_url_port, 7443);
+
+    core.setting_refusal.replace(None);
+    settings.set_session_url_port("8443").await;
+
+    assert_eq!(settings.port_problem(), None);
 }
 
 #[glib::async_test]

@@ -1,7 +1,8 @@
 using Gtk 4.0;
 
 // One row of the sidebar: the brand row, which shows Home; a project's header; its main
-// checkout; or a session, with its row state.
+// checkout; or a session, with its row state. A session's row and the main checkout's open
+// their URL in the browser, when they have one.
 template $DailiesSidebarRow: Gtk.ListBoxRow {
   child: Gtk.Box {
     spacing: 10;
@@ -86,6 +87,20 @@ template $DailiesSidebarRow: Gtk.ListBoxRow {
       styles [
         "caption",
         "dim-label",
+      ]
+    }
+
+    // A session's session URL, or the main checkout URL: opens it without selecting the row.
+    // Its action and target, tooltip and label come from the row's item.
+    Gtk.Button open_button {
+      icon-name: "web-browser-symbolic";
+      visible: false;
+      valign: center;
+
+      styles [
+        "flat",
+        "circular",
+        "row-open-button",
       ]
     }
 

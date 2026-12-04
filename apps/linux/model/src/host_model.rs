@@ -30,6 +30,7 @@ use crate::home::Home;
 use crate::keep::Keep;
 use crate::logs::{LogStream, LogsId};
 use crate::new_session::{Creation, NewSession, SessionCreated};
+use crate::preferences::{self, DiffLayout};
 use crate::pull_request::{PullRequestBar, PullRequestMemory};
 use crate::quit::QuitConfirmation;
 use crate::remove_project::RemoveProjectAlert;
@@ -195,6 +196,8 @@ mod imp {
     use glib::prelude::*;
     use glib::subclass::prelude::*;
 
+    use std::path::PathBuf;
+
     use super::{ChangesRead, Dialog, HostState, QuitState, QuitWhileStarting, Snapshot};
     use crate::add_project::AddProject;
     use crate::agent_tab::{AgentTab, TabMemory};
@@ -206,6 +209,7 @@ mod imp {
     use crate::home::Home;
     use crate::keep::Keep;
     use crate::new_session::NewSession;
+    use crate::preferences::DiffLayout;
     use crate::pull_request::{PullRequestBar, PullRequestMemory};
     use crate::session::{SessionHeader, SessionOutcome};
     use crate::settings::Settings;
@@ -270,6 +274,15 @@ mod imp {
         pub(super) changes_tab: RefCell<Option<ChangesTab>>,
         /// What the model keeps of each session's Changes tab, by `<project>/<slug>`.
         pub(super) changes: RefCell<HashMap<String, ChangesMemory>>,
+        /// How the Changes tab lays out diffs, for every session.
+        #[property(get, builder(DiffLayout::default()))]
+        pub(super) diff_layout: Cell<DiffLayout>,
+        /// Where the app's preferences are kept; `None` keeps them only while it runs.
+        pub(super) preferences: RefCell<Option<PathBuf>>,
+        /// The diff layout still to save, once the save under way is done.
+        pub(super) unsaved_layout: Cell<Option<DiffLayout>>,
+        /// A save of the preferences is under way, off the main thread.
+        pub(super) is_saving_preferences: Cell<bool>,
         /// The changes of the selected session are being read.
         pub(super) is_reading_changes: Cell<bool>,
         /// What to read of them next: asked while they were being read, it is read once
@@ -359,6 +372,10 @@ mod imp {
                 environment_stale: Cell::default(),
                 changes_tab: RefCell::default(),
                 changes: RefCell::default(),
+                diff_layout: Cell::default(),
+                preferences: RefCell::default(),
+                unsaved_layout: Cell::default(),
+                is_saving_preferences: Cell::default(),
                 is_reading_changes: Cell::default(),
                 changes_to_read: Cell::default(),
                 changes_read_scheduled: Cell::default(),
@@ -465,6 +482,47 @@ impl HostModel {
         self.show(snapshot);
         self.set_state(HostState::Running);
         Ok(())
+    }
+
+    /// Keeps the app's preferences in `file` from now on, and reads them from it, off the
+    /// main thread: how the Changes tab lays out diffs.
+    pub async fn remember_preferences_in(&self, file: &Path) {
+        let read = file.to_owned();
+        let layout = gio::spawn_blocking(move || preferences::read_diff_layout(&read))
+            .await
+            .unwrap_or_default();
+        self.imp().preferences.replace(Some(file.to_owned()));
+        if self.imp().diff_layout.replace(layout) != layout {
+            self.notify_diff_layout();
+        }
+    }
+
+    /// Lays out every session's diffs as `layout`, as the Changes tab's switch does, and
+    /// remembers it for the next launch. The file is written off the main thread, one save
+    /// at a time, so the last layout chosen is the one saved.
+    pub async fn set_diff_layout(&self, layout: DiffLayout) {
+        let imp = self.imp();
+        if imp.diff_layout.replace(layout) == layout {
+            return;
+        }
+        self.notify_diff_layout();
+        let Some(file) = imp.preferences.borrow().clone() else {
+            return;
+        };
+        imp.unsaved_layout.set(Some(layout));
+        // The save under way saves this one after its own.
+        if imp.is_saving_preferences.replace(true) {
+            return;
+        }
+        while let Some(layout) = imp.unsaved_layout.take() {
+            let file = file.clone();
+            let saved =
+                gio::spawn_blocking(move || preferences::write_diff_layout(&file, layout)).await;
+            if saved.is_err() {
+                warn!("saving the preferences panicked");
+            }
+        }
+        imp.is_saving_preferences.set(false);
     }
 
     /// Until [`start`](Self::start) has started the host or failed to.
@@ -939,9 +997,10 @@ impl HostModel {
         result.ok().map(|()| header.done(outcome))
     }
 
-    /// Opens the selected worktree session's session URL in the browser setting's browser,
-    /// as its header's URL does. Does nothing when it has none; a refusal shows on the
-    /// header until an open goes through.
+    /// Opens the selected session's URL in the browser setting's browser, as its header's
+    /// URL does: a worktree session's session URL, a single session's project's main
+    /// checkout URL. Does nothing when it has none; a refusal shows on the header until an
+    /// open goes through.
     pub async fn open_in_browser(&self) {
         let Some(header) = self.session_header() else {
             return;
@@ -949,10 +1008,29 @@ impl HostModel {
         if header.url.is_none() {
             return;
         }
-        self.open_outside(&header.session, |core, reference| {
+        self.open_session_in_browser(&header.session).await;
+    }
+
+    /// Opens the session `reference` names in the browser setting's browser, as its row's
+    /// Open in browser does, without selecting it. Why the core refused, which its header
+    /// shows too until an open goes through.
+    pub async fn open_session_in_browser(&self, reference: &str) -> Option<String> {
+        self.open_outside(reference, |core, reference| {
             Box::pin(async move { core.open_session(&reference).await.map(drop) })
         })
-        .await;
+        .await
+    }
+
+    /// Opens the main checkout URL of `project` in the browser setting's browser, as its
+    /// main checkout's rows do. Why the core refused, as no session's header shows it.
+    pub async fn open_main_checkout(&self, project: &str) -> Option<String> {
+        let core = self.imp().core.borrow().clone()?;
+        info!(project, "opening a main checkout URL");
+        let opened = core.open_main_checkout(project).await;
+        opened.err().map(|error| {
+            info!(%error, project, "the core refused to open the main checkout URL");
+            error.to_string()
+        })
     }
 
     /// Opens the selected session's checkout in the editor setting's editor, as its
@@ -969,26 +1047,28 @@ impl HostModel {
     }
 
     /// Has the core open the session `reference` names outside Dailies with `call`, and
-    /// keeps why it refused for the session's header.
+    /// keeps why it refused for the session's header. Why it refused.
     async fn open_outside(
         &self,
         reference: &str,
         call: impl FnOnce(Rc<dyn CoreApi>, String) -> CoreCall<()>,
-    ) {
-        let core = self.imp().core.borrow().clone();
-        let Some(core) = core else { return };
+    ) -> Option<String> {
+        let core = self.imp().core.borrow().clone()?;
         info!(session = %reference, "opening a session outside Dailies");
         let opened = call(core, reference.to_owned()).await;
-        let mut problems = self.imp().open_problems.borrow_mut();
-        match opened {
-            Ok(()) => problems.remove(reference),
-            Err(error) => {
-                info!(%error, session = %reference, "the core refused to open the session");
-                problems.insert(reference.to_owned(), error.to_string())
-            }
-        };
-        drop(problems);
+        let refusal = opened.err().map(|error| {
+            info!(%error, session = %reference, "the core refused to open the session");
+            error.to_string()
+        });
+        {
+            let mut problems = self.imp().open_problems.borrow_mut();
+            match &refusal {
+                None => problems.remove(reference),
+                Some(problem) => problems.insert(reference.to_owned(), problem.clone()),
+            };
+        }
         self.update_header();
+        refusal
     }
 
     /// Shows the selected session's header as the snapshot, its setup and its outcomes now
@@ -1181,7 +1261,14 @@ impl HostModel {
         let imp = self.imp();
         let Some(tab) = self.agent_tab() else { return };
         let Some(card) = &tab.agent else { return };
-        if card.is_busy || !card.actions.contains(&action) {
+        // Start agent anyway, from the Setup failed box, is Start agent.
+        let offers_start_anyway = tab
+            .setup_failure
+            .as_ref()
+            .is_some_and(|failure| failure.offers_start);
+        let is_offered =
+            card.actions.contains(&action) || (offers_start_anyway && action == AgentAction::Start);
+        if card.is_busy || !is_offered {
             return;
         }
         let Some(core) = imp.core.borrow().clone() else {

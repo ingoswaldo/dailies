@@ -1,5 +1,6 @@
 //! A session's row on its project's card: its state's dot, its name, its agent and session
-//! URL, its row state in words and its mode. Activating it shows the session.
+//! URL, its row state in words and its mode. Activating it shows the session; its Open in
+//! browser opens its session URL.
 
 use adw::prelude::*;
 use adw::subclass::prelude::*;
@@ -23,6 +24,8 @@ mod imp {
         pub(super) state: TemplateChild<gtk::Label>,
         #[template_child]
         pub(super) mode: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub(super) open_button: TemplateChild<gtk::Button>,
     }
 
     #[glib::object_subclass]
@@ -66,6 +69,16 @@ impl HomeSessionRow {
         imp.mode.set_label(&session.mode);
         imp.merged.set_visible(session.is_pull_request_merged);
         row.set_action_target_value(Some(&session.session.to_variant()));
+        if let Some(label) = session.open_label() {
+            imp.open_button
+                .set_action_name(Some("win.open-session-url"));
+            imp.open_button
+                .set_action_target_value(Some(&session.session.to_variant()));
+            imp.open_button.set_tooltip_text(Some(&label));
+            imp.open_button
+                .update_property(&[accessible::Property::Label(&label)]);
+            imp.open_button.set_visible(true);
+        }
         row.update_property(&[accessible::Property::Label(&session.accessible_label())]);
         row
     }

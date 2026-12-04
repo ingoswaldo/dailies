@@ -1,4 +1,5 @@
-//! A session whose agent needs input, as Home lists it, with the way to the session.
+//! A session whose agent needs input, as Home lists it, with Open terminal, which shows the
+//! session's agent terminal.
 
 use adw::subclass::prelude::*;
 use dailies_linux_model::HomeNotice;
@@ -45,7 +46,7 @@ glib::wrapper! {
 }
 
 impl NeedsInputNotice {
-    /// The notice of `notice`, whose button shows its session.
+    /// The notice of `notice`, whose button shows its session's Agent tab.
     pub fn new(notice: &HomeNotice) -> Self {
         let widget: Self = glib::Object::new();
         let imp = widget.imp();
@@ -54,7 +55,7 @@ impl NeedsInputNotice {
             .set_action_target_value(Some(&notice.session.to_variant()));
         imp.show_session
             .update_property(&[accessible::Property::Label(&format!(
-                "Show {}",
+                "Open the agent terminal of {}",
                 notice.session
             ))]);
         widget.update_property(&[accessible::Property::Label(&notice.message)]);

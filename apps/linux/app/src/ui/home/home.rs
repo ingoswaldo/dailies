@@ -106,14 +106,15 @@ impl Home {
         for project in &home.projects {
             imp.projects.append(&ProjectCard::new(project));
         }
-        if let Some((kind, session)) = focused {
-            self.focus_session(kind, &session);
+        if let Some((kind, action, target)) = focused {
+            self.focus_session(kind, action.as_deref(), &target);
         }
     }
 
-    /// The kind of the widget with the keyboard focus, when it is one that shows a session
-    /// (a session's row, a notice's button), and the session it shows.
-    fn focused_session(&self) -> Option<(glib::Type, glib::Variant)> {
+    /// The kind of the widget with the keyboard focus, when it is one that acts on a
+    /// session or a project (a session's row or its Open in browser, a notice's button),
+    /// its action and its target.
+    fn focused_session(&self) -> Option<(glib::Type, Option<glib::GString>, glib::Variant)> {
         let focus = self.root()?.focus()?;
         let home: &gtk::Widget = self.upcast_ref();
         let mut widget = Some(focus);
@@ -121,27 +122,28 @@ impl Home {
             if &current == home {
                 return None;
             }
-            let session = current
-                .downcast_ref::<gtk::Actionable>()
-                .and_then(ActionableExt::action_target_value);
-            if let Some(session) = session {
-                return Some((current.type_(), session));
+            if let Some(actionable) = current.downcast_ref::<gtk::Actionable>()
+                && let Some(target) = actionable.action_target_value()
+            {
+                return Some((current.type_(), actionable.action_name(), target));
             }
             widget = current.parent();
         }
         None
     }
 
-    /// Focuses the widget of `kind` that shows `session`, if Home still has one.
-    fn focus_session(&self, kind: glib::Type, session: &glib::Variant) {
+    /// Focuses the widget of `kind` that activates `action` on `target`, if Home still has
+    /// one.
+    fn focus_session(&self, kind: glib::Type, action: Option<&str>, target: &glib::Variant) {
         let mut pending: Vec<gtk::Widget> = self.first_child().into_iter().collect();
         while let Some(widget) = pending.pop() {
             let shows_it = widget.type_() == kind
                 && widget
                     .downcast_ref::<gtk::Actionable>()
-                    .and_then(ActionableExt::action_target_value)
-                    .as_ref()
-                    == Some(session);
+                    .is_some_and(|actionable| {
+                        actionable.action_name().as_deref() == action
+                            && actionable.action_target_value().as_ref() == Some(target)
+                    });
             if shows_it {
                 widget.grab_focus();
                 return;

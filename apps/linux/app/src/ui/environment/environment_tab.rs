@@ -36,8 +36,8 @@ mod imp {
 
     use crate::ui::environment::{
         DatabaseCard, EnvValuesCard, EnvironmentStatusBar, LogConsole, ProcessRow, SetupCard,
-        SideColumns,
     };
+    use crate::ui::shared::SideColumns;
 
     #[derive(Debug, Default, gtk::CompositeTemplate)]
     #[template(resource = "/dev/dailies/Dailies/ui/environment/environment_tab.ui")]

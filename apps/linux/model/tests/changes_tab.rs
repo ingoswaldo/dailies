@@ -1,6 +1,7 @@
 //! The selected session's Changes tab against a fake core, with changes and diffs built by
-//! hand: the files each view lists, the selected file's diff, how the selection follows
-//! the changes as events report them, and opening a file in the editor.
+//! hand: the files each view lists, the selected file's diff and its split rows, the diff
+//! layout and how it is remembered, how the selection follows the changes as events report
+//! them, and opening a file in the editor.
 
 #[allow(
     dead_code,
@@ -8,16 +9,17 @@
 )]
 mod fake;
 
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
 use dailies_core::view_models::{
     BranchCommitView, ChangedFileView, ChangesKindView, DiffLineKind as CoreLineKind, DiffLineView,
-    DiffView, EventView, FileKindView, HunkView, SessionStatus,
+    DiffView, EventView, FileKindView, HunkView, SessionStatus, SplitRowView,
 };
 use dailies_linux_model::{
-    BranchCommit, ChangedFile, ChangesKind, ChangesTab, DiffLine, DiffLineKind, DiffPane, FileKind,
-    HostModel, LineCount, Selection, Totals,
+    BranchCommit, ChangedFile, ChangesKind, ChangesTab, DiffLayout, DiffLine, DiffLineKind,
+    DiffPane, FileKind, HostModel, LineCount, Selection, Totals,
 };
 
 use crate::fake::{FakeCore, invalid, project, single_session, worktree_session};
@@ -320,6 +322,156 @@ async fn the_first_file_is_selected_and_choosing_another_shows_its_diff() {
     // A file the tab doesn't list can't be chosen.
     model.select_changed_file("composer.json").await;
     assert_eq!(tab(&model).selected.as_deref(), Some("README.md"));
+}
+
+#[glib::async_test]
+async fn the_split_view_pairs_lines_as_the_core_does() {
+    let cart = file("app/Cart.php", FileKindView::Modified, 2, 1);
+    let lines = vec![
+        line(CoreLineKind::Context, Some(10), Some(10), "class Cart"),
+        line(CoreLineKind::Removed, Some(11), None, "    $total = 0;"),
+        line(
+            CoreLineKind::Added,
+            None,
+            Some(11),
+            "    $total = $this->sum();",
+        ),
+        line(CoreLineKind::Added, None, Some(12), "    return $total;"),
+    ];
+    let mut split_diff = diff(ChangesKindView::Branch, cart.clone(), lines);
+    split_diff.hunks[0].split = vec![
+        SplitRowView {
+            left: Some(0),
+            right: Some(0),
+        },
+        SplitRowView {
+            left: Some(1),
+            right: Some(2),
+        },
+        SplitRowView {
+            left: None,
+            right: Some(3),
+        },
+    ];
+    // README.md is selected first, so choosing app/Cart.php reads its diff.
+    let readme = file("README.md", FileKindView::Modified, 1, 0);
+    let (core, model) = selected(Vec::new(), vec![readme, cart]).await;
+    core.set_diff(split_diff);
+    model.select_changed_file("app/Cart.php").await;
+
+    let shown = tab(&model);
+    let DiffPane::Lines(diff) = shown.diff else {
+        panic!("the diff of app/Cart.php shows, not {:?}", shown.diff);
+    };
+    let hunk = &diff.hunks[0];
+    let rows: Vec<_> = hunk
+        .split
+        .iter()
+        .map(|row| (text(row.left.as_ref()), text(row.right.as_ref())))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (Some("class Cart"), Some("class Cart")),
+            (Some("    $total = 0;"), Some("    $total = $this->sum();")),
+            (None, Some("    return $total;")),
+        ]
+    );
+    assert_eq!(
+        hunk.split[1].left.as_ref().and_then(|line| line.old),
+        Some(11)
+    );
+    assert_eq!(
+        hunk.split[1].right.as_ref().and_then(|line| line.new),
+        Some(11)
+    );
+}
+
+/// The text of a split row's side, if it has a line.
+fn text(side: Option<&DiffLine>) -> Option<&str> {
+    side.map(|line| line.text.as_str())
+}
+
+/// A preferences file of its own for the test `name`, which doesn't exist yet.
+fn preferences_file(name: &str) -> PathBuf {
+    let folder =
+        std::env::temp_dir().join(format!("dailies-linux-model-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    folder.join("app.ini")
+}
+
+#[glib::async_test]
+async fn the_diff_layout_is_unified_until_split_is_chosen() {
+    let (_core, model) = selected(Vec::new(), Vec::new()).await;
+
+    assert_eq!(model.diff_layout(), DiffLayout::Unified);
+
+    model.set_diff_layout(DiffLayout::Split).await;
+
+    assert_eq!(model.diff_layout(), DiffLayout::Split);
+}
+
+#[glib::async_test]
+async fn the_diff_layout_stays_across_sessions() {
+    let (core, model) = selected(Vec::new(), Vec::new()).await;
+    core.add_session(worktree_session("shop", "fix-tax", SessionStatus::Running));
+    model.refresh().await;
+    model.set_diff_layout(DiffLayout::Split).await;
+
+    model.select(&Selection::Session("shop/fix-tax".to_owned()));
+
+    assert_eq!(model.diff_layout(), DiffLayout::Split);
+}
+
+#[glib::async_test]
+async fn the_diff_layout_is_remembered_across_launches() {
+    let file = preferences_file("diff-layout");
+    let model = HostModel::new();
+    model.remember_preferences_in(&file).await;
+    assert_eq!(model.diff_layout(), DiffLayout::Unified);
+
+    model.set_diff_layout(DiffLayout::Split).await;
+
+    let relaunched = HostModel::new();
+    relaunched.remember_preferences_in(&file).await;
+    assert_eq!(relaunched.diff_layout(), DiffLayout::Split);
+
+    relaunched.set_diff_layout(DiffLayout::Unified).await;
+    let again = HostModel::new();
+    again.remember_preferences_in(&file).await;
+    assert_eq!(again.diff_layout(), DiffLayout::Unified);
+}
+
+#[glib::async_test]
+async fn the_last_of_two_quick_diff_layout_changes_is_the_one_remembered() {
+    let file = preferences_file("quick-changes");
+    let model = HostModel::new();
+    model.remember_preferences_in(&file).await;
+
+    let changes = [DiffLayout::Split, DiffLayout::Unified].map(|layout| {
+        let model = model.clone();
+        glib::spawn_future_local(async move { model.set_diff_layout(layout).await })
+    });
+    for change in changes {
+        change.await.expect("the change finishes");
+    }
+
+    let relaunched = HostModel::new();
+    relaunched.remember_preferences_in(&file).await;
+    assert_eq!(relaunched.diff_layout(), DiffLayout::Unified);
+}
+
+#[glib::async_test]
+async fn an_unreadable_preferences_file_lays_diffs_out_unified() {
+    let file = preferences_file("unreadable");
+    std::fs::create_dir_all(file.parent().expect("the file is in a folder"))
+        .expect("the folder can be made");
+    std::fs::write(&file, "not a key file [").expect("the file can be written");
+
+    let model = HostModel::new();
+    model.remember_preferences_in(&file).await;
+
+    assert_eq!(model.diff_layout(), DiffLayout::Unified);
 }
 
 fn changes_updated(uncommitted: u32, branch: u32) -> EventView {

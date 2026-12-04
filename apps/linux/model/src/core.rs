@@ -184,8 +184,13 @@ pub trait CoreApi {
     fn open_in_editor(&self, reference: &str, path: Option<&str>) -> CoreCall<EditorOpenedView>;
 
     /// Opens the session `reference` names in the browser setting's browser (EN-7): a
-    /// worktree session's session URL, which needs it running.
+    /// worktree session's session URL, which needs it running, or a single session's
+    /// project's main checkout URL.
     fn open_session(&self, reference: &str) -> CoreCall<BrowserOpenedView>;
+
+    /// Opens the main checkout URL of `project` in the browser setting's browser (EN-7).
+    /// Refused when the project has none.
+    fn open_main_checkout(&self, project: &str) -> CoreCall<BrowserOpenedView>;
 
     /// The browser and editor settings, and the editor First detected opens in now.
     fn settings(&self) -> CoreCall<SettingsView>;
@@ -203,6 +208,11 @@ pub trait CoreApi {
 
     /// Sets the editor setting to the known editor `key` names, or to First detected.
     fn set_editor(&self, key: Option<&str>) -> CoreCall<SettingsView>;
+
+    /// Sets the session URL port, the port the proxy listens on from the next time the host
+    /// starts. Refused for a port only an admin can listen on, or one another program
+    /// listens on now.
+    fn set_session_url_port(&self, port: u16) -> CoreCall<SettingsView>;
 
     /// Makes the user's browsers trust the certificate authority, as `dailies trust` does
     /// (EN-6): on Linux in the user's NSS databases, with the command that would trust it
@@ -592,6 +602,11 @@ impl CoreApi for HostedCore {
         on_core!(self, |core| core.open_session(&reference))
     }
 
+    fn open_main_checkout(&self, project: &str) -> CoreCall<BrowserOpenedView> {
+        let project = project.to_owned();
+        on_core!(self, |core| core.open_main_checkout(&project))
+    }
+
     fn settings(&self) -> CoreCall<SettingsView> {
         on_core!(self, |core| core.settings())
     }
@@ -612,6 +627,10 @@ impl CoreApi for HostedCore {
     fn set_editor(&self, key: Option<&str>) -> CoreCall<SettingsView> {
         let key = key.map(str::to_owned);
         on_core!(self, |core| core.set_editor(key.as_deref()))
+    }
+
+    fn set_session_url_port(&self, port: u16) -> CoreCall<SettingsView> {
+        on_core!(self, |core| core.set_session_url_port(port))
     }
 
     fn trust(&self) -> CoreCall<TrustView> {

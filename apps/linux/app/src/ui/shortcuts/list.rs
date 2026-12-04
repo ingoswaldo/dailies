@@ -18,6 +18,9 @@ pub enum Binding {
     WindowCapture,
     /// The Agent tab's, caught on the way down, so they work from inside its terminals.
     AgentTab,
+    /// Each terminal's, caught on the way down, so the terminal never sends them to its
+    /// program.
+    Terminal,
 }
 
 /// A keyboard shortcut: what it does, its keys and the action they activate.
@@ -130,6 +133,27 @@ pub const SHORTCUTS: &[ShortcutGroup] = &[
                 action: "shell.toggle",
                 target: None,
                 binding: Binding::AgentTab,
+            },
+        ],
+    },
+    // The agent's terminal and the session shell, as GNOME's terminals copy and paste:
+    // Ctrl+C stays the program's, which it interrupts.
+    ShortcutGroup {
+        title: "Terminal",
+        shortcuts: &[
+            Shortcut {
+                title: "Copy the selection",
+                accelerator: "<Control><Shift>c",
+                action: "terminal.copy",
+                target: None,
+                binding: Binding::Terminal,
+            },
+            Shortcut {
+                title: "Paste",
+                accelerator: "<Control><Shift>v",
+                action: "terminal.paste",
+                target: None,
+                binding: Binding::Terminal,
             },
         ],
     },
@@ -308,6 +332,13 @@ mod tests {
                 ],
             ),
             (
+                "Terminal",
+                vec![
+                    ("Copy the selection", "Ctrl+Shift+C".into()),
+                    ("Paste", "Ctrl+Shift+V".into()),
+                ],
+            ),
+            (
                 "Tabs",
                 vec![
                     ("Agent", "Alt+1".into()),
@@ -325,6 +356,7 @@ mod tests {
             ("win.keep-session", None),
             ("win.session-tab", Some("changes")),
             ("shell.toggle", None),
+            ("terminal.copy", None),
         ]
         .map(|(action, target)| find(action, target).map(Shortcut::key_shortcuts));
         assert_eq!(
@@ -333,6 +365,7 @@ mod tests {
                 Some("Control+Alt+K".to_owned()),
                 Some("Alt+2".to_owned()),
                 Some("Control+grave".to_owned()),
+                Some("Control+Shift+C".to_owned()),
             ]
         );
     }

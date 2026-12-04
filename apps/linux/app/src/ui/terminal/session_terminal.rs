@@ -9,6 +9,12 @@
 //! it, which crashes the app with a double free on the first key typed. It allocates its
 //! child itself, with no layout manager (as `adw::Bin` has, which never calls
 //! `size_allocate`), so it reads VTE's new grid right after.
+//!
+//! `terminal.copy` (Ctrl+Shift+C) copies the selection, `terminal.paste` (Ctrl+Shift+V)
+//! pastes the clipboard, which VTE sends as typed, and `terminal.select-all` selects it all;
+//! its right-click menu offers the three. The keys are caught before VTE sees them, so its
+//! program never gets them, even with nothing selected to copy. Ctrl+C stays the program's,
+//! and VTE pastes the primary selection on a middle click.
 
 use adw::subclass::prelude::*;
 use dailies_linux_model::{HostModel, TerminalId, TerminalInput, TerminalStream};
@@ -37,10 +43,11 @@ mod imp {
     use adw::prelude::*;
     use adw::subclass::prelude::*;
     use dailies_linux_model::{HostModel, TerminalId, TerminalInput, TerminalStream};
-    use gtk::glib;
+    use gtk::{gio, glib};
     use vte4::prelude::*;
 
     use super::SCROLLBACK;
+    use crate::ui::shortcuts::{self, Binding};
 
     #[derive(Debug, Default)]
     pub struct SessionTerminal {
@@ -68,6 +75,22 @@ mod imp {
         const NAME: &'static str = "DailiesSessionTerminal";
         type Type = super::SessionTerminal;
         type ParentType = gtk::Widget;
+
+        fn class_init(klass: &mut Self::Class) {
+            // Enabled with nothing selected too, so Ctrl+Shift+C never reaches the program.
+            klass.install_action("terminal.copy", None, |terminal, _, _| {
+                let vte = &terminal.imp().vte;
+                if vte.has_selection() {
+                    vte.copy_clipboard_format(vte4::Format::Text);
+                }
+            });
+            klass.install_action("terminal.paste", None, |terminal, _, _| {
+                terminal.imp().vte.paste_clipboard();
+            });
+            klass.install_action("terminal.select-all", None, |terminal, _, _| {
+                terminal.imp().vte.select_all();
+            });
+        }
     }
 
     impl ObjectImpl for SessionTerminal {
@@ -81,6 +104,12 @@ mod imp {
             vte.set_hexpand(true);
             vte.set_vexpand(true);
             vte.add_css_class("session-terminal");
+            let menu = gio::Menu::new();
+            menu.append(Some("Copy"), Some("terminal.copy"));
+            menu.append(Some("Paste"), Some("terminal.paste"));
+            menu.append(Some("Select All"), Some("terminal.select-all"));
+            vte.set_context_menu_model(Some(&menu));
+            obj.add_controller(shortcuts::capture_controller(Binding::Terminal));
             // What the user typed or pasted.
             vte.connect_commit(glib::clone!(
                 #[weak]

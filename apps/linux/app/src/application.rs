@@ -7,7 +7,9 @@
 
 use adw::prelude::*;
 use adw::subclass::prelude::*;
-use dailies_linux_model::{HostStart, QuitConfirmation, QuitState, QuitWhileStarting};
+use dailies_linux_model::{
+    HostStart, QuitConfirmation, QuitState, QuitWhileStarting, preferences_file,
+};
 use gtk::{gio, glib};
 use nix::sys::signal::Signal;
 use tracing::info;
@@ -152,7 +154,8 @@ impl DailiesApplication {
         }
     }
 
-    /// Becomes the host in the background; the window shows it starting meanwhile.
+    /// Reads the app's own preferences, then becomes the host, in the background; the window
+    /// shows it starting meanwhile.
     fn start_host(&self) {
         let Some(start) = self.imp().start.take() else {
             return;
@@ -161,6 +164,10 @@ impl DailiesApplication {
             #[weak(rename_to = app)]
             self,
             async move {
+                app.imp()
+                    .model
+                    .remember_preferences_in(&preferences_file())
+                    .await;
                 app.imp().model.start(start).await;
                 match app.imp().model.take_quit_while_starting() {
                     None => {}

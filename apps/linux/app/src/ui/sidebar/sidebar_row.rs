@@ -1,6 +1,7 @@
 //! One row of the sidebar, showing a [`SidebarItem`]: the brand row, which shows Home, with
 //! the Branch D mark and its Home pill; a project's header, whose context menu offers
-//! Remove project…; its main checkout; or a session, with its row state's dot and words.
+//! Remove project…; its main checkout; or a session, with its row state's dot and words. A
+//! session's row and the main checkout's have Open in browser while they have a URL.
 
 use adw::subclass::prelude::*;
 use dailies_linux_model::{Selection, SidebarItem, SidebarItemKind};
@@ -40,6 +41,8 @@ mod imp {
         pub(super) mode: TemplateChild<gtk::Label>,
         #[template_child]
         pub(super) home_pill: TemplateChild<gtk::Box>,
+        #[template_child]
+        pub(super) open_button: TemplateChild<gtk::Button>,
         pub(super) item: OnceCell<SidebarItem>,
         /// A project's context menu.
         pub(super) menu: OnceCell<gtk::PopoverMenu>,
@@ -106,8 +109,12 @@ impl SidebarRow {
                 imp.title.set_label(&item.title());
                 imp.title.add_css_class("dim-label");
                 row.show_subtitle(Some("Main checkout"));
+                row.show_open(item, "win.open-main-checkout", item.project());
             }
-            SidebarItemKind::Session => row.show_session(item),
+            SidebarItemKind::Session => {
+                row.show_session(item);
+                row.show_open(item, "win.open-session-url", item.session());
+            }
         }
         row.update_property(&[accessible::Property::Label(&item.accessible_label())]);
         imp.item
@@ -154,6 +161,20 @@ impl SidebarRow {
             imp.mode.set_label(&mode);
             imp.mode.set_visible(true);
         }
+    }
+
+    /// Its Open in browser, which activates `action` on `target`, while the item has a URL
+    /// to open.
+    fn show_open(&self, item: &SidebarItem, action: &str, target: Option<String>) {
+        let (Some(label), Some(target)) = (item.open_label(), target) else {
+            return;
+        };
+        let button = &*self.imp().open_button;
+        button.set_action_name(Some(action));
+        button.set_action_target_value(Some(&target.to_variant()));
+        button.set_tooltip_text(Some(&label));
+        button.update_property(&[accessible::Property::Label(&label)]);
+        button.set_visible(true);
     }
 
     /// Remove project… on `project`, from a right-click, a long press, Shift+F10 or the

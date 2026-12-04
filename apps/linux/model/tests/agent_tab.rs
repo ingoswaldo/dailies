@@ -1,6 +1,7 @@
 //! The selected session's Agent tab against a fake core, with agent states built by hand:
 //! which terminal it is attached to, which of Stop agent, Start agent, Resume agent and
-//! Start new conversation it offers, what they ask of the core, and the session shell.
+//! Start new conversation it offers, what they ask of the core, the session shell, a
+//! worktree session's summary and a failed setup's box.
 
 #[allow(
     dead_code,
@@ -12,15 +13,15 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use dailies_core::view_models::{
-    AgentStateView, EventView, SessionAgentView, SessionStatus, SourcedStateView, StateSourceView,
-    TerminalRunView,
+    AgentStateView, EventView, OwnedView, ProcessStateView, ProcessView, SessionAgentView,
+    SessionStatus, SessionView, SourcedStateView, StateSourceView, TerminalRunView,
 };
 use dailies_linux_model::{
-    AgentAction, AgentCard, HostModel, Selection, ShellCard, TerminalId, TerminalInput,
-    TerminalKind,
+    AgentAction, AgentCard, HostModel, Selection, ShellCard, StateColour, TerminalId,
+    TerminalInput, TerminalKind,
 };
 
-use crate::fake::{FakeCore, invalid, project, with_agent, worktree_session};
+use crate::fake::{FakeCore, invalid, project, single_session, with_agent, worktree_session};
 
 /// Long enough for an event to reach the model and its refresh to read the core.
 const SETTLE: Duration = Duration::from_millis(400);
@@ -142,8 +143,33 @@ async fn an_agent_that_exited_with_an_error_offers_a_new_conversation_and_resume
 }
 
 #[glib::async_test]
-async fn an_agent_that_finished_offers_only_resume_agent() {
+async fn an_agent_that_finished_offers_a_new_conversation_beside_resume_agent() {
     let (_core, model) = running(resumable(exited(0), AgentStateView::Done)).await;
+
+    assert_eq!(offered(&model), ["Start new conversation", "Resume agent"]);
+}
+
+#[glib::async_test]
+async fn an_agent_stopped_by_hand_offers_a_new_conversation_beside_resume_agent() {
+    let mut stopped = resumable(
+        TerminalRunView::Exited {
+            code: None,
+            status: "signal 1 (SIGHUP)".to_owned(),
+        },
+        AgentStateView::Done,
+    );
+    // Stopped by Dailies, it has no agent state.
+    stopped.state = None;
+    let (_core, model) = running(stopped).await;
+
+    assert_eq!(offered(&model), ["Start new conversation", "Resume agent"]);
+}
+
+#[glib::async_test]
+async fn no_new_conversation_while_the_core_offers_none() {
+    let mut finished = resumable(exited(0), AgentStateView::Done);
+    finished.can_start_new_conversation = false;
+    let (_core, model) = running(finished).await;
 
     assert_eq!(offered(&model), ["Resume agent"]);
 }
@@ -194,7 +220,11 @@ async fn stop_agent_asks_the_core_and_the_terminal_keeps_its_output() {
     assert_eq!(*core.calls.borrow(), ["stop-agent shop/feat-cart"]);
     let card = card(&model);
     assert_eq!(card.terminal, Some(agent_terminal(0)));
-    assert_eq!(card.actions, [AgentAction::Start]);
+    // It launched, so the core offers a new conversation.
+    assert_eq!(
+        card.actions,
+        [AgentAction::StartNewConversation, AgentAction::Start]
+    );
 }
 
 #[glib::async_test]
@@ -406,4 +436,166 @@ async fn an_action_the_card_doesnt_offer_does_nothing() {
     model.act_on_agent(AgentAction::Resume).await;
 
     assert!(core.calls.borrow().is_empty());
+}
+
+/// The model of `running`, with the session `feat-cart` as `change` makes it.
+async fn running_with(
+    agent: impl Into<Option<SessionAgentView>>,
+    change: impl FnOnce(&mut SessionView),
+) -> (Rc<FakeCore>, HostModel) {
+    let core = FakeCore::new(vec![project("shop", "main", &[])]);
+    let mut session = worktree_session("shop", "feat-cart", SessionStatus::Running);
+    session.agent = agent.into();
+    change(&mut session);
+    core.add_session(session);
+    let model = HostModel::new();
+    model
+        .run(Rc::clone(&core) as _)
+        .await
+        .expect("the model reads the fake core");
+    model.select(&Selection::Session("shop/feat-cart".to_owned()));
+    (core, model)
+}
+
+#[glib::async_test]
+async fn a_worktree_sessions_summary_lists_its_processes_and_its_session_database() {
+    let (_core, model) = running_with(None, |session| {
+        session.processes.push(ProcessView {
+            name: "queue".to_owned(),
+            port: 41001,
+            command: None,
+            state: ProcessStateView::Stopped,
+            pid: None,
+        });
+        session.owned.push(OwnedView {
+            kind: "database".to_owned(),
+            name: "/home/dev/.dailies/databases/shop/feat-cart.sqlite".to_owned(),
+        });
+    })
+    .await;
+
+    let summary = model
+        .agent_tab()
+        .and_then(|tab| tab.summary)
+        .expect("a worktree session has a summary");
+    let processes: Vec<_> = summary
+        .processes
+        .iter()
+        .map(|process| {
+            (
+                process.name.as_str(),
+                process.port,
+                process.state.as_str(),
+                process.colour,
+            )
+        })
+        .collect();
+    assert_eq!(
+        processes,
+        [
+            ("web", 41000, "Running", StateColour::Green),
+            ("queue", 41001, "Stopped", StateColour::Grey),
+        ]
+    );
+    assert_eq!(summary.processes[0].label(), "web, Running, port 41000");
+    let database = summary
+        .database
+        .expect("the session has a session database");
+    assert_eq!(database.name, "feat-cart.sqlite");
+    assert_eq!(
+        database.path,
+        "/home/dev/.dailies/databases/shop/feat-cart.sqlite"
+    );
+}
+
+#[glib::async_test]
+async fn a_summary_without_a_session_database_lists_only_its_processes() {
+    let (_core, model) = running(None).await;
+
+    let summary = model
+        .agent_tab()
+        .and_then(|tab| tab.summary)
+        .expect("a worktree session has a summary");
+    assert_eq!(summary.processes.len(), 1);
+    assert_eq!(summary.database, None);
+}
+
+#[glib::async_test]
+async fn a_single_session_has_no_summary() {
+    let core = FakeCore::new(vec![project("shop", "main", &[])]);
+    core.add_session(single_session("shop", "Claude Code"));
+    let model = HostModel::new();
+    model
+        .run(Rc::clone(&core) as _)
+        .await
+        .expect("the model reads the fake core");
+    model.select(&Selection::Session("shop/claude-code-on-main".to_owned()));
+
+    let tab = model.agent_tab().expect("a session is selected");
+    assert_eq!(tab.summary, None);
+}
+
+/// A worktree session whose setup failed with `composer install exited with 1`.
+fn failed(session: &mut SessionView) {
+    session.status = Some(SessionStatus::Failed);
+    session.problem = Some("composer install exited with 1".to_owned());
+}
+
+#[glib::async_test]
+async fn a_failed_setup_shows_why_and_offers_start_agent_anyway_while_the_agent_hasnt_started() {
+    let (core, model) = running_with(agent(TerminalRunView::NotStarted, None), failed).await;
+
+    let failure = model
+        .agent_tab()
+        .and_then(|tab| tab.setup_failure)
+        .expect("its setup failed");
+    assert_eq!(
+        failure.message.as_deref(),
+        Some("composer install exited with 1")
+    );
+    assert!(failure.offers_start);
+    assert_eq!(failure.problem, None);
+    // Once, in the box: the card offers no Start agent of its own.
+    let card = model
+        .agent_tab()
+        .and_then(|tab| tab.agent)
+        .expect("the session has an agent");
+    assert_eq!(card.actions, []);
+
+    model.act_on_agent(AgentAction::Start).await;
+
+    assert_eq!(*core.calls.borrow(), ["start-agent shop/feat-cart"]);
+    let failure = model
+        .agent_tab()
+        .and_then(|tab| tab.setup_failure)
+        .expect("its setup failed");
+    assert!(!failure.offers_start);
+}
+
+#[glib::async_test]
+async fn a_refused_start_shows_in_the_setup_failed_box() {
+    let (core, model) = running_with(agent(TerminalRunView::NotStarted, None), failed).await;
+    core.agent_refusal
+        .replace(Some(invalid("the worktree is missing")));
+
+    model.act_on_agent(AgentAction::Start).await;
+
+    let tab = model.agent_tab().expect("a session is selected");
+    let failure = tab.setup_failure.expect("its setup failed");
+    assert_eq!(failure.problem.as_deref(), Some("the worktree is missing"));
+    assert!(failure.offers_start);
+    // Once, in the box.
+    assert_eq!(tab.agent.expect("the session has an agent").problem, None);
+}
+
+#[glib::async_test]
+async fn a_session_whose_setup_didnt_fail_has_no_setup_failed_box() {
+    let (_core, model) = running_with(agent(TerminalRunView::NotStarted, None), |session| {
+        session.problem =
+            Some("web crashed (exit status: 1); it starts again on its own".to_owned());
+    })
+    .await;
+
+    let tab = model.agent_tab().expect("a session is selected");
+    assert_eq!(tab.setup_failure, None);
 }

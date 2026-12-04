@@ -1,8 +1,9 @@
 //! Settings: the model's [`Settings`], showing the browser and editor settings with the
-//! apps the core detected, session URLs and why clean URLs aren't available, Trust, and the
-//! agent definitions in an [`AgentsGroup`](super::AgentsGroup).
-//! Choosing an app saves it through the model at once; a picker the core refused goes back
-//! to the setting, with why as its subtitle. Closing it closes the model's Settings.
+//! apps the core detected, session URLs and their port, why clean URLs aren't available,
+//! Trust, and the agent definitions in an [`AgentsGroup`](super::AgentsGroup).
+//! Choosing an app saves it through the model at once, and the port on Enter; a picker the
+//! core refused goes back to the setting, with why as its subtitle, and the port's refusal
+//! shows under it. Closing it closes the model's Settings.
 
 use adw::prelude::*;
 use adw::subclass::prelude::*;
@@ -39,6 +40,10 @@ mod imp {
         pub(super) domains_group: TemplateChild<adw::PreferencesGroup>,
         #[template_child]
         pub(super) session_urls_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        pub(super) port_row: TemplateChild<adw::EntryRow>,
+        #[template_child]
+        pub(super) port_problem_row: TemplateChild<adw::ActionRow>,
         #[template_child]
         pub(super) clean_urls_row: TemplateChild<adw::ActionRow>,
         #[template_child]
@@ -150,6 +155,16 @@ impl SettingsDialog {
                 move |row| dialog.choose(setting, row.selected())
             ));
         }
+        imp.port_row.connect_apply(glib::clone!(
+            #[weak(rename_to = dialog)]
+            self,
+            move |row| dialog.set_port(&row.text())
+        ));
+        settings
+            .bind_property("is-saving", &*imp.port_row, "sensitive")
+            .invert_boolean()
+            .sync_create()
+            .build();
         settings
             .bind_property("is-trusting", &*imp.trust_button, "sensitive")
             .invert_boolean()
@@ -172,6 +187,11 @@ impl SettingsDialog {
                 ),
             );
         }
+        settings.connect_port_problem_notify(glib::clone!(
+            #[weak(rename_to = dialog)]
+            self,
+            move |settings| dialog.show_port_problem(settings)
+        ));
         settings.connect_trust_problem_notify(glib::clone!(
             #[weak(rename_to = dialog)]
             self,
@@ -186,6 +206,7 @@ impl SettingsDialog {
             show(self, settings);
         }
         self.show_trust_problem(settings);
+        self.show_port_problem(settings);
         imp.agents_group.bind(&settings.agents());
     }
 
@@ -221,7 +242,7 @@ impl SettingsDialog {
         self.show_known_apps(settings);
     }
 
-    /// Shows the session URLs, and why clean URLs aren't available.
+    /// Shows the session URLs and their port, and why clean URLs aren't available.
     fn show_domains(&self, settings: &Settings) {
         let imp = self.imp();
         let Some(domains) = settings.domains() else {
@@ -234,6 +255,7 @@ impl SettingsDialog {
             session_urls.push_str(note);
         }
         imp.session_urls_row.set_subtitle(&session_urls);
+        imp.port_row.set_text(&domains.session_url_port.to_string());
         imp.clean_urls_row.set_subtitle(&domains.clean_urls_reason);
         imp.clean_urls_state.set_label(&domains.clean_urls);
     }
@@ -272,6 +294,35 @@ impl SettingsDialog {
             &trusted.message,
             gtk::AccessibleAnnouncementPriority::Medium,
         );
+    }
+
+    /// Saves the session URL port `typed`, as the port row's Enter and apply button do.
+    fn set_port(&self, typed: &str) {
+        let Some(settings) = self.imp().settings.get().cloned() else {
+            return;
+        };
+        let typed = typed.to_owned();
+        glib::spawn_future_local(async move { settings.set_session_url_port(&typed).await });
+    }
+
+    /// Says why the port typed last wasn't saved, under its row.
+    fn show_port_problem(&self, settings: &Settings) {
+        let imp = self.imp();
+        let problem = settings.port_problem();
+        imp.port_problem_row.set_visible(problem.is_some());
+        imp.port_problem_row
+            .set_subtitle(problem.as_deref().unwrap_or_default());
+        if problem.is_some() {
+            imp.port_row.add_css_class("error");
+        } else {
+            imp.port_row.remove_css_class("error");
+        }
+        if let Some(problem) = problem {
+            self.announce(
+                &format!("Dailies couldn't change the port: {problem}"),
+                gtk::AccessibleAnnouncementPriority::High,
+            );
+        }
     }
 
     /// Says why trusting failed, until it goes through.
