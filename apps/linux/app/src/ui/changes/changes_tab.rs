@@ -2,7 +2,8 @@
 //! again each time it changes, which the core's events make it do as the agent edits. Its
 //! rows stay while the view lists the same files, so the row with the focus keeps it
 //! through every update. Choosing a row shows its diff; `changes.open-in-editor` opens the
-//! selected file in the editor.
+//! selected file in the editor. Its Unified / Split buttons lay every session's diffs out,
+//! which the model remembers.
 //!
 //! In the uncommitted view, a row's check box activates `changes.toggle-staged`,
 //! `changes.stage-all` and `changes.unstage-all` move every file, and `changes.discard`
@@ -15,7 +16,7 @@ use std::future::{Future, ready};
 use adw::prelude::*;
 use adw::subclass::prelude::*;
 use dailies_linux_model::{
-    BranchCommit, ChangesKind, ChangesTab as ChangesTabModel, CommitBar, DiffPane,
+    BranchCommit, ChangesKind, ChangesTab as ChangesTabModel, CommitBar, DiffLayout, DiffPane,
     DiscardConfirmation, FileAction, HostModel, PushButton,
 };
 use gtk::glib;
@@ -46,7 +47,7 @@ mod imp {
     use std::cell::{Cell, OnceCell, RefCell};
 
     use adw::subclass::prelude::*;
-    use dailies_linux_model::{BranchCommit, ChangesKind, FileAction, HostModel};
+    use dailies_linux_model::{BranchCommit, ChangesKind, DiffLayout, FileAction, HostModel};
     use gtk::glib;
     use gtk::prelude::*;
 
@@ -66,6 +67,10 @@ mod imp {
         pub(super) uncommitted_button: TemplateChild<gtk::ToggleButton>,
         #[template_child]
         pub(super) branch_button: TemplateChild<gtk::ToggleButton>,
+        #[template_child]
+        pub(super) unified_button: TemplateChild<gtk::ToggleButton>,
+        #[template_child]
+        pub(super) split_button: TemplateChild<gtk::ToggleButton>,
         #[template_child]
         pub(super) totals: TemplateChild<gtk::Box>,
         #[template_child]
@@ -238,6 +243,20 @@ mod imp {
                 self,
                 move |_| imp.obj().send(Sending::Commit)
             ));
+            for (button, layout) in self.layout_buttons() {
+                button.connect_toggled(glib::clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |button| {
+                        if !button.is_active() || imp.is_showing.get() {
+                            return;
+                        }
+                        if let Some(model) = imp.model.get() {
+                            model.set_diff_layout(layout);
+                        }
+                    }
+                ));
+            }
             for (button, view) in self.view_buttons() {
                 button.connect_toggled(glib::clone!(
                     #[weak(rename_to = imp)]
@@ -265,6 +284,14 @@ mod imp {
     impl BinImpl for ChangesTab {}
 
     impl ChangesTab {
+        /// Each diff layout's button, and its layout.
+        pub(super) fn layout_buttons(&self) -> [(&gtk::ToggleButton, DiffLayout); 2] {
+            [
+                (&self.unified_button, DiffLayout::Unified),
+                (&self.split_button, DiffLayout::Split),
+            ]
+        }
+
         /// Each view's button, and its view.
         pub(super) fn view_buttons(&self) -> [(&gtk::ToggleButton, ChangesKind); 2] {
             [
@@ -293,10 +320,28 @@ impl ChangesTab {
             self,
             move |model| tab.show(model.changes_tab().as_ref())
         ));
-        imp.handlers
-            .borrow_mut()
-            .push((model.clone().upcast(), changed));
+        let laid_out = model.connect_diff_layout_notify(glib::clone!(
+            #[weak(rename_to = tab)]
+            self,
+            move |model| tab.show_layout(model.diff_layout())
+        ));
+        imp.handlers.borrow_mut().extend([
+            (model.clone().upcast(), changed),
+            (model.clone().upcast(), laid_out),
+        ]);
+        self.show_layout(model.diff_layout());
         self.show(model.changes_tab().as_ref());
+    }
+
+    /// Lays diffs out as `layout`, and shows which it is.
+    fn show_layout(&self, layout: DiffLayout) {
+        let imp = self.imp();
+        let was_showing = imp.is_showing.replace(true);
+        for (button, shown) in imp.layout_buttons() {
+            button.set_active(shown == layout);
+        }
+        imp.is_showing.set(was_showing);
+        imp.diff_text.set_layout(layout);
     }
 
     /// Shows `tab`; a spinner until the core was read, and on Home.

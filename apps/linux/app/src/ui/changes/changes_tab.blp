@@ -2,7 +2,8 @@ using Gtk 4.0;
 using Adw 1;
 
 // A session's Changes tab (the prototype's screens 03 and 06): a bar with Uncommitted and
-// Branch vs its base for a worktree session, the view's totals and whether it is live,
+// Branch vs its base for a worktree session, the view's totals, whether it is live and the
+// Unified / Split diff layout,
 // over the view's files beside the selected file's diff, over the commit bar. In the
 // uncommitted view the files can be staged, unstaged and discarded. A spinner until the
 // core was read.
@@ -90,6 +91,38 @@ template $DailiesChangesTab: Adw.Bin {
                 "dim-label",
                 "caption",
               ]
+            }
+          }
+
+          // How diffs are laid out, for every session, remembered across launches.
+          Gtk.Box layout {
+            valign: center;
+
+            accessibility {
+              label: "Diff layout";
+            }
+
+            styles [
+              "linked",
+            ]
+
+            Gtk.ToggleButton unified_button {
+              icon-name: "view-continuous-symbolic";
+              tooltip-text: "Unified: old and new lines in one column";
+
+              accessibility {
+                label: "Unified";
+              }
+            }
+
+            Gtk.ToggleButton split_button {
+              icon-name: "view-dual-symbolic";
+              tooltip-text: "Split: old lines on the left, new on the right";
+              group: unified_button;
+
+              accessibility {
+                label: "Split";
+              }
             }
           }
         }

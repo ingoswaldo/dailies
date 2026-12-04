@@ -452,3 +452,8 @@ diff-text .diff-lines text selection {
   font-family: monospace;
   color: @dailies_text_muted;
 }
+
+/* The split diff: the old side's and the new side's lines, under each hunk's header. */
+diff-text .split-side {
+  border-left: 1px solid @dailies_line_default;
+}

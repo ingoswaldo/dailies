@@ -7,7 +7,9 @@
 
 use adw::prelude::*;
 use adw::subclass::prelude::*;
-use dailies_linux_model::{HostStart, QuitConfirmation, QuitState, QuitWhileStarting};
+use dailies_linux_model::{
+    HostStart, QuitConfirmation, QuitState, QuitWhileStarting, preferences_file,
+};
 use gtk::{gio, glib};
 use nix::sys::signal::Signal;
 use tracing::info;
@@ -152,11 +154,15 @@ impl DailiesApplication {
         }
     }
 
-    /// Becomes the host in the background; the window shows it starting meanwhile.
+    /// Becomes the host in the background; the window shows it starting meanwhile. The
+    /// app's own preferences are read first, so the window opens with them.
     fn start_host(&self) {
         let Some(start) = self.imp().start.take() else {
             return;
         };
+        self.imp()
+            .model
+            .remember_preferences_in(&preferences_file());
         glib::spawn_future_local(glib::clone!(
             #[weak(rename_to = app)]
             self,
