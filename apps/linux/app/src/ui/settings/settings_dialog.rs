@@ -296,7 +296,6 @@ impl SettingsDialog {
         );
     }
 
-    /// Says why trusting failed, until it goes through.
     /// Saves the session URL port `typed`, as the port row's Enter and apply button do.
     fn set_port(&self, typed: &str) {
         let Some(settings) = self.imp().settings.get().cloned() else {
@@ -326,6 +325,7 @@ impl SettingsDialog {
         }
     }
 
+    /// Says why trusting failed, until it goes through.
     fn show_trust_problem(&self, settings: &Settings) {
         let imp = self.imp();
         let problem = settings.trust_problem();
