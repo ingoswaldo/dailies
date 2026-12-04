@@ -939,9 +939,10 @@ impl HostModel {
         result.ok().map(|()| header.done(outcome))
     }
 
-    /// Opens the selected worktree session's session URL in the browser setting's browser,
-    /// as its header's URL does. Does nothing when it has none; a refusal shows on the
-    /// header until an open goes through.
+    /// Opens the selected session's URL in the browser setting's browser, as its header's
+    /// URL does: a worktree session's session URL, a single session's project's main
+    /// checkout URL. Does nothing when it has none; a refusal shows on the header until an
+    /// open goes through.
     pub async fn open_in_browser(&self) {
         let Some(header) = self.session_header() else {
             return;
@@ -949,10 +950,29 @@ impl HostModel {
         if header.url.is_none() {
             return;
         }
-        self.open_outside(&header.session, |core, reference| {
+        self.open_session_in_browser(&header.session).await;
+    }
+
+    /// Opens the session `reference` names in the browser setting's browser, as its row's
+    /// Open in browser does, without selecting it. Why the core refused, which its header
+    /// shows too until an open goes through.
+    pub async fn open_session_in_browser(&self, reference: &str) -> Option<String> {
+        self.open_outside(reference, |core, reference| {
             Box::pin(async move { core.open_session(&reference).await.map(drop) })
         })
-        .await;
+        .await
+    }
+
+    /// Opens the main checkout URL of `project` in the browser setting's browser, as its
+    /// main checkout's rows do. Why the core refused, as no session's header shows it.
+    pub async fn open_main_checkout(&self, project: &str) -> Option<String> {
+        let core = self.imp().core.borrow().clone()?;
+        info!(project, "opening a main checkout URL");
+        let opened = core.open_main_checkout(project).await;
+        opened.err().map(|error| {
+            info!(%error, project, "the core refused to open the main checkout URL");
+            error.to_string()
+        })
     }
 
     /// Opens the selected session's checkout in the editor setting's editor, as its
@@ -969,26 +989,28 @@ impl HostModel {
     }
 
     /// Has the core open the session `reference` names outside Dailies with `call`, and
-    /// keeps why it refused for the session's header.
+    /// keeps why it refused for the session's header. Why it refused.
     async fn open_outside(
         &self,
         reference: &str,
         call: impl FnOnce(Rc<dyn CoreApi>, String) -> CoreCall<()>,
-    ) {
-        let core = self.imp().core.borrow().clone();
-        let Some(core) = core else { return };
+    ) -> Option<String> {
+        let core = self.imp().core.borrow().clone()?;
         info!(session = %reference, "opening a session outside Dailies");
         let opened = call(core, reference.to_owned()).await;
-        let mut problems = self.imp().open_problems.borrow_mut();
-        match opened {
-            Ok(()) => problems.remove(reference),
-            Err(error) => {
-                info!(%error, session = %reference, "the core refused to open the session");
-                problems.insert(reference.to_owned(), error.to_string())
-            }
-        };
-        drop(problems);
+        let refusal = opened.err().map(|error| {
+            info!(%error, session = %reference, "the core refused to open the session");
+            error.to_string()
+        });
+        {
+            let mut problems = self.imp().open_problems.borrow_mut();
+            match &refusal {
+                None => problems.remove(reference),
+                Some(problem) => problems.insert(reference.to_owned(), problem.clone()),
+            };
+        }
         self.update_header();
+        refusal
     }
 
     /// Shows the selected session's header as the snapshot, its setup and its outcomes now

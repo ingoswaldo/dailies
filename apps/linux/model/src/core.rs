@@ -184,8 +184,13 @@ pub trait CoreApi {
     fn open_in_editor(&self, reference: &str, path: Option<&str>) -> CoreCall<EditorOpenedView>;
 
     /// Opens the session `reference` names in the browser setting's browser (EN-7): a
-    /// worktree session's session URL, which needs it running.
+    /// worktree session's session URL, which needs it running, or a single session's
+    /// project's main checkout URL.
     fn open_session(&self, reference: &str) -> CoreCall<BrowserOpenedView>;
+
+    /// Opens the main checkout URL of `project` in the browser setting's browser (EN-7).
+    /// Refused when the project has none.
+    fn open_main_checkout(&self, project: &str) -> CoreCall<BrowserOpenedView>;
 
     /// The browser and editor settings, and the editor First detected opens in now.
     fn settings(&self) -> CoreCall<SettingsView>;
@@ -590,6 +595,11 @@ impl CoreApi for HostedCore {
     fn open_session(&self, reference: &str) -> CoreCall<BrowserOpenedView> {
         let reference = reference.to_owned();
         on_core!(self, |core| core.open_session(&reference))
+    }
+
+    fn open_main_checkout(&self, project: &str) -> CoreCall<BrowserOpenedView> {
+        let project = project.to_owned();
+        on_core!(self, |core| core.open_main_checkout(&project))
     }
 
     fn settings(&self) -> CoreCall<SettingsView> {

@@ -10,7 +10,7 @@ use dailies_core::view_models::{
 
 use crate::home::{capitalised, tilde};
 use crate::host_model::Snapshot;
-use crate::state::StateColour;
+use crate::state::{StateColour, without_scheme};
 
 /// What the user can choose for a session: a session outcome, or Start, which brings a
 /// stopped worktree session's environment back.
@@ -127,9 +127,12 @@ pub struct SessionHeader {
     /// It is a worktree session, with an environment of its own and so an Environment
     /// tab; a single session has neither.
     pub has_environment: bool,
-    /// A worktree session's session URL, without its scheme, which opens in the browser
-    /// setting's browser: `feat-cart.shop.localhost:7443`.
+    /// What its Open in browser opens in the browser setting's browser: a worktree
+    /// session's session URL without its scheme, `feat-cart.shop.localhost:7443`, or a
+    /// single session's project's main checkout URL.
     pub url: Option<String>,
+    /// Its URL is its project's main checkout URL, a single session's, not a session URL.
+    pub is_main_checkout_url: bool,
     /// What Open in editor opens: the worktree, or a single session's main checkout.
     pub editor_tooltip: String,
     /// Why the core refused to open it in the browser or the editor, until an open goes
@@ -189,11 +192,16 @@ impl SessionHeader {
                 .collect(),
             outcome_problem: outcome_problem.map(str::to_owned),
             has_environment: session.mode == SessionModeView::Worktree,
-            url: session
-                .url
-                .as_deref()
-                .filter(|_| session.mode == SessionModeView::Worktree)
-                .map(|url| without_scheme(url).to_owned()),
+            url: match session.mode {
+                SessionModeView::Worktree => session
+                    .url
+                    .as_deref()
+                    .map(|url| without_scheme(url).to_owned()),
+                SessionModeView::Single => snapshot
+                    .project(&session.project)
+                    .and_then(|project| project.main_checkout.url.clone()),
+            },
+            is_main_checkout_url: session.mode == SessionModeView::Single,
             editor_tooltip: match session.mode {
                 SessionModeView::Worktree => "Open the worktree in your editor",
                 SessionModeView::Single => "Open the main checkout in your editor",
@@ -325,9 +333,4 @@ fn running_agent(session: &SessionView) -> Option<&str> {
 
 fn is_running(run: &TerminalRunView) -> bool {
     matches!(run, TerminalRunView::Running { .. })
-}
-
-/// `https://feat-cart.shop.localhost:7443` → `feat-cart.shop.localhost:7443`.
-fn without_scheme(url: &str) -> &str {
-    url.split_once("://").map_or(url, |(_, rest)| rest)
 }

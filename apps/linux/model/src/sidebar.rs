@@ -1,10 +1,12 @@
 //! The sidebar's rows, as the model lists them from the overview: Home, then each project
 //! with its main checkout and its sessions. Add project and Settings are the window's own.
 
-use dailies_core::view_models::{OverviewView, SessionRowView};
+use dailies_core::view_models::{OverviewView, ProjectOverviewView, SessionRowView};
 
 use crate::host_model::Selection;
-use crate::state::{StateColour, session_label};
+use crate::state::{
+    StateColour, main_checkout_open_label, session_label, session_open_label, without_scheme,
+};
 
 /// What a sidebar row stands for.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, glib::Enum)]
@@ -58,6 +60,13 @@ mod imp {
         /// A session's pull request is merged: it is ready to Keep.
         #[property(get, construct_only)]
         is_pull_request_merged: Cell<bool>,
+        /// The project of a main checkout's or a session's row.
+        #[property(get, construct_only, nullable)]
+        project: RefCell<Option<String>>,
+        /// What the row's Open in browser opens: a session's session URL, without its
+        /// scheme, or the project's main checkout URL; `None` when it has none.
+        #[property(get, construct_only, nullable)]
+        url: RefCell<Option<String>>,
     }
 
     #[glib::object_subclass]
@@ -89,6 +98,16 @@ impl SidebarItem {
     /// Whether selecting it shows a screen: Home's row and sessions' rows.
     pub fn is_selectable(&self) -> bool {
         self.selection().is_some()
+    }
+
+    /// What a screen reader reads for the row's Open in browser, while it has a URL to
+    /// open.
+    pub fn open_label(&self) -> Option<String> {
+        let url = self.url()?;
+        Some(match self.kind() {
+            SidebarItemKind::MainCheckout => main_checkout_open_label(&url),
+            _ => session_open_label(&url),
+        })
     }
 
     /// What a screen reader reads for the row: what it is, then, for a session, its row
@@ -125,6 +144,8 @@ pub(crate) struct Row {
     state_colour: StateColour,
     mode: Option<String>,
     is_pull_request_merged: bool,
+    project: Option<String>,
+    url: Option<String>,
 }
 
 impl Row {
@@ -138,11 +159,27 @@ impl Row {
             state_colour: StateColour::default(),
             mode: None,
             is_pull_request_merged: false,
+            project: None,
+            url: None,
         }
     }
 
-    fn session(row: &SessionRowView) -> Self {
+    fn main_checkout(project: &ProjectOverviewView) -> Self {
         Self {
+            project: Some(project.name.clone()),
+            url: project.main_checkout.url.clone(),
+            ..Self::new(
+                SidebarItemKind::MainCheckout,
+                &project.main_checkout.label,
+                None,
+            )
+        }
+    }
+
+    fn session(project: &str, row: &SessionRowView) -> Self {
+        Self {
+            project: Some(project.to_owned()),
+            url: row.url.as_deref().map(without_scheme).map(str::to_owned),
             session: Some(row.session.clone()),
             state: Some(row.state.label.clone()),
             state_colour: row.state.colour.into(),
@@ -163,6 +200,8 @@ impl Row {
             .property("state-colour", self.state_colour)
             .property("mode", &self.mode)
             .property("is-pull-request-merged", self.is_pull_request_merged)
+            .property("project", &self.project)
+            .property("url", &self.url)
             .build()
     }
 }
@@ -176,12 +215,13 @@ pub(crate) fn rows(overview: &OverviewView) -> Vec<Row> {
             &project.name,
             project.preset.as_deref(),
         ));
-        rows.push(Row::new(
-            SidebarItemKind::MainCheckout,
-            &project.main_checkout.label,
-            None,
-        ));
-        rows.extend(project.sessions.iter().map(Row::session));
+        rows.push(Row::main_checkout(project));
+        rows.extend(
+            project
+                .sessions
+                .iter()
+                .map(|row| Row::session(&project.name, row)),
+        );
     }
     rows
 }

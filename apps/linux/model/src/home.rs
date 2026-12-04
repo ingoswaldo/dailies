@@ -7,7 +7,9 @@ use dailies_core::view_models::{
     MainCheckoutView, NeedsInputView, OverviewView, ProjectOverviewView, SessionRowView,
 };
 
-use crate::state::{StateColour, session_label};
+use crate::state::{
+    StateColour, main_checkout_open_label, session_label, session_open_label, without_scheme,
+};
 
 /// What Home shows.
 #[derive(Debug, Clone, PartialEq, Eq, glib::Boxed)]
@@ -97,6 +99,11 @@ pub struct HomeMainCheckout {
 }
 
 impl HomeMainCheckout {
+    /// What a screen reader reads for its Open in browser, while it has a URL to open.
+    pub fn open_label(&self) -> Option<String> {
+        self.url.as_deref().map(main_checkout_open_label)
+    }
+
     fn of(main_checkout: &MainCheckoutView) -> Self {
         Self {
             branch: main_checkout.branch.clone(),
@@ -121,6 +128,9 @@ pub struct HomeSession {
     pub colour: StateColour,
     /// Its pull request is merged: it is ready to Keep.
     pub is_pull_request_merged: bool,
+    /// Its session URL without the scheme, which its Open in browser opens; `None` until
+    /// it has one.
+    pub url: Option<String>,
 }
 
 impl HomeSession {
@@ -137,6 +147,11 @@ impl HomeSession {
         )
     }
 
+    /// What a screen reader reads for its Open in browser, while it has a URL to open.
+    pub fn open_label(&self) -> Option<String> {
+        self.url.as_deref().map(session_open_label)
+    }
+
     fn of(row: &SessionRowView) -> Self {
         let url = row.url.as_deref().map(without_scheme);
         Self {
@@ -151,6 +166,7 @@ impl HomeSession {
             state: row.state.label.clone(),
             colour: row.state.colour.into(),
             is_pull_request_merged: row.is_pull_request_merged,
+            url: url.map(str::to_owned),
         }
     }
 }
@@ -177,9 +193,4 @@ pub(crate) fn tilde(path: &Path, home: &Path) -> String {
         }
         _ => path.display().to_string(),
     }
-}
-
-/// `https://checkout.shop.localhost:7443` → `checkout.shop.localhost:7443`.
-fn without_scheme(url: &str) -> &str {
-    url.split_once("://").map_or(url, |(_, rest)| rest)
 }
