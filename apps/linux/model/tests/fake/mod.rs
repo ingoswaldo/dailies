@@ -1284,6 +1284,17 @@ impl CoreApi for FakeCore {
         answer(Ok(self.settings.borrow().clone()))
     }
 
+    fn set_session_url_port(&self, port: u16) -> CoreCall<SettingsView> {
+        self.calls
+            .borrow_mut()
+            .push(format!("set-session-url-port {port}"));
+        if let Some(refusal) = self.setting_refusal.borrow().clone() {
+            return answer(Err(refusal));
+        }
+        self.settings.borrow_mut().session_url_port = port;
+        answer(Ok(self.settings.borrow().clone()))
+    }
+
     fn set_editor(&self, key: Option<&str>) -> CoreCall<SettingsView> {
         self.calls
             .borrow_mut()

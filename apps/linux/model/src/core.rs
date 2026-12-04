@@ -209,6 +209,11 @@ pub trait CoreApi {
     /// Sets the editor setting to the known editor `key` names, or to First detected.
     fn set_editor(&self, key: Option<&str>) -> CoreCall<SettingsView>;
 
+    /// Sets the session URL port, the port the proxy listens on from the next time the host
+    /// starts. Refused for a port only an admin can listen on, or one another program
+    /// listens on now.
+    fn set_session_url_port(&self, port: u16) -> CoreCall<SettingsView>;
+
     /// Makes the user's browsers trust the certificate authority, as `dailies trust` does
     /// (EN-6): on Linux in the user's NSS databases, with the command that would trust it
     /// system-wide.
@@ -622,6 +627,10 @@ impl CoreApi for HostedCore {
     fn set_editor(&self, key: Option<&str>) -> CoreCall<SettingsView> {
         let key = key.map(str::to_owned);
         on_core!(self, |core| core.set_editor(key.as_deref()))
+    }
+
+    fn set_session_url_port(&self, port: u16) -> CoreCall<SettingsView> {
+        on_core!(self, |core| core.set_session_url_port(port))
     }
 
     fn trust(&self) -> CoreCall<TrustView> {

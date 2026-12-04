@@ -1,11 +1,11 @@
 //! [`Settings`]: the Settings dialog, as macOS's Settings › Browser, General, Domains &
 //! HTTPS and Agents (EN-6, EN-7, RV-3, AG-1, AG-3). It reads the browser and editor settings
 //! and the known apps the core detected each time it opens, never by polling, and saves a
-//! choice as soon as it is made; the core is the only validator. Clean URLs are macOS only
-//! for now: it says so, and that session URLs keep the proxy's port. Trust trusts the
-//! certificate authority as `dailies trust` does, and shows where the core trusted it and
-//! the command that would trust it system-wide. Its [`Agents`] lists the agent definitions
-//! and adds, edits and removes custom ones.
+//! choice as soon as it is made, and the session URL port once it is entered; the core is
+//! the only validator. Clean URLs are macOS only for now: it says so, and that session URLs
+//! keep the proxy's port. Trust trusts the certificate authority as `dailies trust` does,
+//! and shows where the core trusted it and the command that would trust it system-wide. Its
+//! [`Agents`] lists the agent definitions and adds, edits and removes custom ones.
 
 use std::rc::Rc;
 
@@ -35,6 +35,9 @@ pub struct KnownApps {
 pub struct Domains {
     /// Every session URL's form now: `https://<session>.<project>.localhost:7443`.
     pub session_urls: String,
+    /// The session URL port, which the proxy listens on from the next time the host
+    /// starts.
+    pub session_url_port: u16,
     /// When the session URL port changed since the host started: from when it applies.
     pub session_urls_note: Option<String>,
     /// That clean URLs can't be turned on here.
@@ -48,6 +51,7 @@ impl Domains {
         let port = settings.proxy_port;
         Self {
             session_urls: format!("https://<session>.<project>.localhost:{port}"),
+            session_url_port: settings.session_url_port,
             session_urls_note: (settings.session_url_port != port).then(|| {
                 format!(
                     "Port {} from when Dailies next starts.",
@@ -278,6 +282,9 @@ mod imp {
         /// A choice is being saved: the pickers wait for it.
         #[property(get)]
         pub(super) is_saving: Cell<bool>,
+        /// Why the session URL port typed last wasn't saved, until one is.
+        #[property(get, nullable)]
+        pub(super) port_problem: RefCell<Option<String>>,
         /// Settings › Agents: the agent definitions, and the form open on one.
         #[property(get)]
         pub(super) agents: OnceCell<Agents>,
@@ -384,6 +391,49 @@ impl Settings {
         self.notify_known_apps();
         if is_saved {
             self.load().await;
+        }
+    }
+
+    /// Sets the session URL port to the port `typed`, as its row does on Enter, then reads
+    /// the settings again. Not a port number, it says so; the core refuses the rest, which
+    /// shows under the row until a port goes through. The saved port sends nothing.
+    pub async fn set_session_url_port(&self, typed: &str) {
+        let core = self.imp().core.borrow().clone();
+        let Some(core) = core else { return };
+        if self.is_saving() {
+            return;
+        }
+        let Ok(port) = typed.trim().parse::<u16>() else {
+            self.set_port_problem(Some("Enter a port number.".to_owned()));
+            return;
+        };
+        if self
+            .domains()
+            .is_some_and(|domains| domains.session_url_port == port)
+        {
+            self.set_port_problem(None);
+            return;
+        }
+        self.set_saving(true);
+        info!(port, "changing the session URL port");
+        let saved = core.set_session_url_port(port).await;
+        self.set_saving(false);
+        match saved {
+            Ok(_) => {
+                self.set_port_problem(None);
+                self.load().await;
+            }
+            Err(error) => {
+                info!(%error, port, "the core refused the session URL port");
+                self.set_port_problem(Some(error.to_string()));
+            }
+        }
+    }
+
+    fn set_port_problem(&self, problem: Option<String>) {
+        if *self.imp().port_problem.borrow() != problem {
+            self.imp().port_problem.replace(problem);
+            self.notify_port_problem();
         }
     }
 
