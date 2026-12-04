@@ -97,6 +97,8 @@ public enum ColorToken: String, CaseIterable, Sendable {
     case signalDanger = "signal.danger"
     /// Danger button text.
     case signalDangerText = "signal.danger-text"
+    /// Text on a danger fill: dark on the dark mode's light red, white on the light mode's deep red.
+    case signalOnFill = "signal.on-fill"
     /// Blue state dot, e.g. an agent working.
     case stateBlueDot = "state.blue.dot"
     /// Blue state label.
@@ -223,6 +225,7 @@ public enum ColorToken: String, CaseIterable, Sendable {
         case .signalSuccess: Modes(0x46D39A, 0x178A5C)
         case .signalDanger: Modes(0xFF8A8A, 0xC93338)
         case .signalDangerText: Modes(0xFF9A9A, 0xC4363B)
+        case .signalOnFill: Modes(0x1A1204, 0xFFFFFF)
         case .stateBlueDot: ColorToken.signalInfo.modes
         case .stateBlueText: ColorToken.signalInfoText.modes
         case .stateAmberDot: Modes(0xF2A93B, 0xE39A22)
