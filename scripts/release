@@ -1,0 +1,416 @@
+#!/usr/bin/env bash
+# Builds, packages and publishes a Dailies release (#35, ADR-0018). The release workflow
+# (.github/workflows/release.yml) runs one step of it per call, so the maintainer can run
+# the same steps locally with the same environment variables. Everything goes into
+# target/dist, the release's assets, flat:
+#
+#   Dailies-<version>.zip                    the universal macOS app, the CLI inside it
+#   dailies-<version>-linux-x86_64.tar.gz    the Linux app and CLI, built on Ubuntu 24.04
+#   dailies-<version>-source.tar.gz          the source, which the Homebrew formula builds
+#   install.sh                               packaging/install.sh, knowing its version
+#   SHA256SUMS                               every asset's checksum, which install.sh checks
+#
+#   scripts/release version <tag>     fail unless the tag is v<workspace version>
+#   scripts/release secrets           fail unless the release secrets are all set
+#   scripts/release macos [--signed]  build, sign, verify and zip Dailies.app (macOS)
+#   scripts/release linux             build, check and pack the Linux tarball (Linux)
+#   scripts/release source            pack the source of HEAD
+#   scripts/release installer         write install.sh with the workspace version
+#   scripts/release checksums         write SHA256SUMS for what target/dist holds
+#   scripts/release cask <dir>        render the cask into <dir>/Casks/dailies.rb
+#   scripts/release formula <dir>     render the formula into <dir>/Formula/dailies.rb
+#   scripts/release publish <tag>     create the GitHub release, or replace its assets
+#   scripts/release tap               push the cask and formula to ingoswaldo/homebrew-tap
+#
+# Environment:
+#
+#   DAILIES_SIGNING_CERTIFICATE           the code-signing certificate, a base64 .p12
+#                                         (scripts/make-signing-certificate). Without it,
+#                                         `macos` signs ad hoc; `--signed` requires it.
+#   DAILIES_SIGNING_CERTIFICATE_PASSWORD  the .p12's password
+#   DAILIES_TAP_DEPLOY_KEY                the private SSH key that writes to the tap
+#   DAILIES_RELEASES_URL                  where the cask and formula download from;
+#                                         https://github.com/ingoswaldo/dailies/releases
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+dist=target/dist
+repository=ingoswaldo/dailies
+tap=ingoswaldo/homebrew-tap
+releases_url=${DAILIES_RELEASES_URL:-https://github.com/$repository/releases}
+app_id=dev.dailies.Dailies
+
+die() {
+  echo "scripts/release: $*" >&2
+  exit 1
+}
+
+usage() {
+  echo "scripts/release: $1 (see the comment at the top of scripts/release)" >&2
+  exit 2
+}
+
+step() { echo "==> $*" >&2; }
+
+# The single version: the tag, the app bundle and `dailies --version` all take it from here.
+workspace_version() {
+  local version
+  version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+  [ -n "$version" ] || die "no version in Cargo.toml's [workspace.package]"
+  echo "$version"
+}
+
+sha256() {
+  if command -v sha256sum >/dev/null; then
+    sha256sum "$1" | cut -d' ' -f1
+  else
+    shasum -a 256 "$1" | cut -d' ' -f1
+  fi
+}
+
+check_version() {
+  local tag=$1 version
+  version=$(workspace_version)
+  case "$tag" in
+    v[0-9]*.[0-9]*.[0-9]*) ;;
+    *) die "the tag '$tag' isn't vX.Y.Z" ;;
+  esac
+  if [ "${tag#v}" != "$version" ]; then
+    die "the tag $tag doesn't match the workspace version $version (Cargo.toml); release v$version, or bump the version first"
+  fi
+  echo "release $tag of version $version" >&2
+}
+
+check_secrets() {
+  local missing=() name
+  for name in DAILIES_SIGNING_CERTIFICATE DAILIES_SIGNING_CERTIFICATE_PASSWORD DAILIES_TAP_DEPLOY_KEY; do
+    if [ -z "${!name-}" ]; then missing+=("$name"); fi
+  done
+  if [ "${#missing[@]}" -ne 0 ]; then
+    die "missing secrets: ${missing[*]}. A release is never signed ad hoc; add them as docs/releasing.md says"
+  fi
+}
+
+# The macOS app ---------------------------------------------------------------------------
+
+# Imports the certificate into a keychain of its own, which build_macos deletes when the
+# script exits, and sets `identity` to its SHA-1 for codesign.
+signing_keychain=""
+import_certificate() {
+  local work=$1 password=${DAILIES_SIGNING_CERTIFICATE_PASSWORD-}
+  signing_keychain="$work/signing.keychain-db"
+  local keychain_password line
+  keychain_password=$(openssl rand -hex 24)
+  printf '%s' "$DAILIES_SIGNING_CERTIFICATE" | base64 --decode >"$work/certificate.p12"
+  security create-keychain -p "$keychain_password" "$signing_keychain"
+  security set-keychain-settings -lut 3600 "$signing_keychain"
+  security unlock-keychain -p "$keychain_password" "$signing_keychain"
+  security import "$work/certificate.p12" -k "$signing_keychain" -P "$password" \
+    -T /usr/bin/codesign >/dev/null
+  rm -f "$work/certificate.p12"
+  # codesign reads the key without asking.
+  security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" \
+    "$signing_keychain" >/dev/null
+  # codesign finds the certificate only in a keychain on the search list.
+  local existing=()
+  while IFS= read -r line; do
+    line=${line#"${line%%[![:space:]]*}"}
+    line=${line#\"}
+    existing+=("${line%\"}")
+  done < <(security list-keychains -d user)
+  security list-keychains -d user -s "$signing_keychain" ${existing[@]+"${existing[@]}"}
+  # Self-signed, so not trusted for code signing: list it without -v.
+  identity=$(security find-identity -p codesigning "$signing_keychain" |
+    sed -n 's/^ *1) \([0-9A-F]\{40\}\) .*/\1/p')
+  [ -n "$identity" ] || die "the certificate has no code-signing identity"
+}
+
+remove_keychain() {
+  if [ -n "$signing_keychain" ] && [ -e "$signing_keychain" ]; then
+    security delete-keychain "$signing_keychain" || true
+  fi
+}
+
+# `sign <identity> <path> [codesign options...]`
+sign() {
+  local identity=$1 path=$2
+  shift 2
+  local keychain=()
+  if [ -n "$signing_keychain" ]; then keychain=(--keychain "$signing_keychain"); fi
+  codesign --force --options runtime --timestamp=none --sign "$identity" \
+    ${keychain[@]+"${keychain[@]}"} "$@" "$path"
+}
+
+is_mach_o() { case "$(file -b "$1")" in Mach-O*) true ;; *) false ;; esac; }
+
+# Signs the bundle from the inside out: every Mach-O file but the main executable, then
+# every nested code bundle, deepest first, then the app with its entitlements. Whatever
+# executable the bundle gains later is signed with no change here.
+sign_app() {
+  local identity=$1 app=$2 main=$2/Contents/MacOS/Dailies path
+  while IFS= read -r path; do
+    if [ "$path" != "$main" ] && [ -f "$path" ] && is_mach_o "$path"; then
+      sign "$identity" "$path"
+    fi
+  done < <(find "$app/Contents" -type f | awk -F/ '{ print NF "\t" $0 }' | sort -rn | cut -f2-)
+  while IFS= read -r path; do
+    sign "$identity" "$path"
+  done < <(find "$app/Contents" -mindepth 1 -type d \
+    \( -name '*.framework' -o -name '*.app' -o -name '*.xpc' -o -name '*.appex' \) |
+    awk -F/ '{ print NF "\t" $0 }' | sort -rn | cut -f2-)
+  sign "$identity" "$app" --entitlements apps/macos/Support/Dailies.entitlements
+}
+
+verify_app() {
+  local app=$1 version=$2 executable archs bundled
+  step "verifying $app"
+  codesign --verify --deep --strict --verbose=2 "$app"
+  for executable in MacOS/Dailies MacOS/DailiesCleanURLs Helpers/dailies; do
+    archs=$(lipo -archs "$app/Contents/$executable")
+    case " $archs " in
+      *" x86_64 "*" arm64 "* | *" arm64 "*" x86_64 "*) ;;
+      *) die "$executable isn't universal: lipo -archs says '$archs'" ;;
+    esac
+  done
+  bundled=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
+  [ "$bundled" = "$version" ] || die "CFBundleShortVersionString is $bundled, not $version"
+  bundled=$("$app/Contents/Helpers/dailies" --version)
+  [ "$bundled" = "dailies $version" ] || die "the bundled CLI says '$bundled', not 'dailies $version'"
+}
+
+build_macos() {
+  local signed=$1 version work identity=- app products target
+  [ "$(uname -s)" = Darwin ] || die "builds the macOS app on macOS only"
+  version=$(workspace_version)
+  work=$(mktemp -d)
+  # shellcheck disable=SC2064 # expand now: the paths are fixed
+  trap "remove_keychain; rm -rf '$work'" EXIT
+
+  if [ -n "${DAILIES_SIGNING_CERTIFICATE-}" ]; then
+    step "importing the signing certificate into a temporary keychain"
+    import_certificate "$work"
+  elif [ "$signed" = true ]; then
+    die "--signed needs DAILIES_SIGNING_CERTIFICATE and its password; a release is never signed ad hoc"
+  fi
+
+  step "building the core (scripts/build-apple)"
+  scripts/build-apple
+  step "building the app, universal"
+  swift build -c release --arch arm64 --arch x86_64 --package-path apps/macos
+  products=$(swift build -c release --arch arm64 --arch x86_64 --package-path apps/macos --show-bin-path)
+  step "building the dailies CLI, universal"
+  local clis=()
+  for target in aarch64-apple-darwin x86_64-apple-darwin; do
+    MACOSX_DEPLOYMENT_TARGET=14.0 cargo build -p dailies-cli --release --locked --target "$target"
+    clis+=("target/$target/release/dailies")
+  done
+
+  step "assembling Dailies.app"
+  app="$work/Dailies.app"
+  mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources" \
+    "$app/Contents/Library/LaunchAgents"
+  sed "s/@VERSION@/$version/g" apps/macos/Support/Info.plist >"$app/Contents/Info.plist"
+  plutil -lint "$app/Contents/Info.plist" >/dev/null
+  printf 'APPL????' >"$app/Contents/PkgInfo"
+  cp "$products/Dailies" "$products/DailiesCleanURLs" "$app/Contents/MacOS/"
+  # Contents/Helpers, not MacOS: on a case-insensitive volume `dailies` is `Dailies`.
+  lipo -create "${clis[@]}" -output "$app/Contents/Helpers/dailies"
+  cp apps/macos/Support/LaunchAgents/*.plist "$app/Contents/Library/LaunchAgents/"
+  cp apps/macos/Sources/DailiesDesign/Resources/AppIcon.icns "$app/Contents/Resources/"
+  # SwiftPM's resource bundles; the app and SwiftTerm look for them in Contents/Resources.
+  local bundle
+  for bundle in "$products"/*.bundle; do
+    cp -R "$bundle" "$app/Contents/Resources/"
+  done
+
+  if [ "$identity" = - ]; then
+    step "signing ad hoc"
+  else
+    step "signing with the Dailies certificate"
+  fi
+  sign_app "$identity" "$app"
+  verify_app "$app" "$version"
+
+  step "packaging"
+  mkdir -p "$dist"
+  rm -f "$dist/Dailies-$version.zip"
+  # ditto keeps the signature's extended attributes and the bundle's symlinks.
+  ditto -c -k --keepParent "$app" "$dist/Dailies-$version.zip"
+  echo "$dist/Dailies-$version.zip" >&2
+}
+
+# The Linux app ---------------------------------------------------------------------------
+
+build_linux() {
+  local version arch name stage
+  [ "$(uname -s)" = Linux ] || die "builds the Linux app on Linux only"
+  version=$(workspace_version)
+  arch=$(uname -m)
+  [ "$arch" = x86_64 ] || die "Linux releases are x86_64 only, not $arch"
+  name="dailies-$version-linux-$arch"
+  step "building the app and the dailies CLI (release)"
+  cargo build -p dailies-linux -p dailies-cli --release --locked
+  stage=$(mktemp -d)
+  # shellcheck disable=SC2064 # expand now: the path is fixed
+  trap "rm -rf '$stage'" EXIT
+  local root="$stage/$name"
+  mkdir -p "$root/bin" "$root/share/applications" "$root/share/icons"
+  cp target/release/dailies target/release/dailies-linux "$root/bin/"
+  cp "apps/linux/app/data/$app_id.desktop" "$root/share/applications/"
+  cp -R apps/linux/app/data/icons/hicolor "$root/share/icons/"
+  cp LICENSE "$root/"
+
+  step "checking the build"
+  local said
+  said=$("$root/bin/dailies" --version)
+  [ "$said" = "dailies $version" ] || die "the CLI says '$said', not 'dailies $version'"
+  local missing
+  missing=$(ldd "$root/bin/dailies-linux" | awk '/not found/ { print $1 }')
+  [ -z "$missing" ] || die "the app links libraries this system lacks: $missing"
+
+
+  step "packaging"
+  mkdir -p "$dist"
+  tar -C "$stage" -czf "$dist/$name.tar.gz" "$name"
+  echo "$dist/$name.tar.gz" >&2
+}
+
+# Release assets --------------------------------------------------------------------------
+
+pack_source() {
+  local version
+  version=$(workspace_version)
+  mkdir -p "$dist"
+  git archive --format=tar.gz --prefix="dailies-$version/" -o "$dist/dailies-$version-source.tar.gz" HEAD
+  echo "$dist/dailies-$version-source.tar.gz" >&2
+}
+
+write_installer() {
+  local version
+  version=$(workspace_version)
+  mkdir -p "$dist"
+  sed "s/^default_version=\"\"$/default_version=\"$version\"/" packaging/install.sh >"$dist/install.sh"
+  grep -q "^default_version=\"$version\"$" "$dist/install.sh" || die "packaging/install.sh has no default_version=\"\" line to fill"
+  chmod 755 "$dist/install.sh"
+}
+
+write_checksums() {
+  local file sums=()
+  [ -d "$dist" ] || die "nothing in $dist"
+  for file in "$dist"/*; do
+    [ "$(basename "$file")" = SHA256SUMS ] && continue
+    [ -f "$file" ] || continue
+    sums+=("$(sha256 "$file")  $(basename "$file")")
+  done
+  [ "${#sums[@]}" -ne 0 ] || die "nothing in $dist"
+  printf '%s\n' "${sums[@]}" >"$dist/SHA256SUMS"
+  cat "$dist/SHA256SUMS" >&2
+}
+
+# `render <template> <output> <asset>`: the template with the version, the asset's
+# checksum and the releases URL filled in.
+render() {
+  local template=$1 output=$2 asset version
+  version=$(workspace_version)
+  asset="$dist/${3//@VERSION@/$version}"
+  [ -f "$asset" ] || die "no $asset: build it first"
+  mkdir -p "$(dirname "$output")"
+  sed -e "s|@VERSION@|$version|g" -e "s|@SHA256@|$(sha256 "$asset")|g" \
+    -e "s|@RELEASES_URL@|$releases_url|g" "$template" >"$output"
+  echo "$output" >&2
+}
+
+publish() {
+  local tag=$1
+  check_version "$tag"
+  [ -f "$dist/SHA256SUMS" ] || die "no $dist/SHA256SUMS: run checksums first"
+  if gh release view "$tag" --repo "$repository" >/dev/null 2>&1; then
+    step "release $tag exists: replacing its assets"
+  else
+    step "creating release $tag"
+    gh release create "$tag" --repo "$repository" --verify-tag --generate-notes --title "$tag"
+  fi
+  gh release upload "$tag" --repo "$repository" --clobber "$dist"/*
+}
+
+update_tap() {
+  local version work
+  [ -n "${DAILIES_TAP_DEPLOY_KEY-}" ] || die "no DAILIES_TAP_DEPLOY_KEY"
+  version=$(workspace_version)
+  work=$(mktemp -d)
+  # shellcheck disable=SC2064 # expand now: the path is fixed
+  trap "rm -rf '$work'" EXIT
+  printf '%s\n' "$DAILIES_TAP_DEPLOY_KEY" >"$work/key"
+  chmod 600 "$work/key"
+  # GitHub's published host key, so the push can't go anywhere else.
+  echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" \
+    >"$work/known_hosts"
+  export GIT_SSH_COMMAND="ssh -i '$work/key' -o IdentitiesOnly=yes -o UserKnownHostsFile='$work/known_hosts' -o StrictHostKeyChecking=yes"
+  git clone --depth 1 "git@github.com:$tap.git" "$work/tap"
+  render packaging/homebrew/Casks/dailies.rb "$work/tap/Casks/dailies.rb" "Dailies-@VERSION@.zip"
+  render packaging/homebrew/Formula/dailies.rb "$work/tap/Formula/dailies.rb" "dailies-@VERSION@-source.tar.gz"
+  git -C "$work/tap" add Casks/dailies.rb Formula/dailies.rb
+  if git -C "$work/tap" diff --cached --quiet; then
+    step "the tap already has dailies $version"
+    return
+  fi
+  git -C "$work/tap" -c user.name="github-actions[bot]" \
+    -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+    commit -m "dailies $version"
+  git -C "$work/tap" push origin HEAD
+  step "the tap has dailies $version"
+}
+
+[ "$#" -ge 1 ] || usage "expected a step"
+command=$1
+shift
+case "$command" in
+  version)
+    [ "$#" -eq 1 ] || usage "version takes the tag"
+    check_version "$1"
+    ;;
+  secrets)
+    [ "$#" -eq 0 ] || usage "secrets takes nothing"
+    check_secrets
+    ;;
+  macos)
+    case "$*" in
+      "") build_macos false ;;
+      --signed) build_macos true ;;
+      *) usage "macos takes only --signed" ;;
+    esac
+    ;;
+  linux)
+    [ "$#" -eq 0 ] || usage "linux takes nothing"
+    build_linux
+    ;;
+  source)
+    [ "$#" -eq 0 ] || usage "source takes nothing"
+    pack_source
+    ;;
+  installer)
+    [ "$#" -eq 0 ] || usage "installer takes nothing"
+    write_installer
+    ;;
+  checksums)
+    [ "$#" -eq 0 ] || usage "checksums takes nothing"
+    write_checksums
+    ;;
+  cask)
+    [ "$#" -eq 1 ] || usage "cask takes the directory to render into"
+    render packaging/homebrew/Casks/dailies.rb "$1/Casks/dailies.rb" "Dailies-@VERSION@.zip"
+    ;;
+  formula)
+    [ "$#" -eq 1 ] || usage "formula takes the directory to render into"
+    render packaging/homebrew/Formula/dailies.rb "$1/Formula/dailies.rb" "dailies-@VERSION@-source.tar.gz"
+    ;;
+  publish)
+    [ "$#" -eq 1 ] || usage "publish takes the tag"
+    publish "$1"
+    ;;
+  tap)
+    [ "$#" -eq 0 ] || usage "tap takes nothing"
+    update_tap
+    ;;
+  *) usage "unknown step '$command'" ;;
+esac
