@@ -1,11 +1,13 @@
 using Gtk 4.0;
 using Adw 1;
 
-// A session's screen: its name, its row state and agent, a worktree session's session URL,
-// which opens in the browser setting's browser, Open in editor, then Keep, Stop, Start, Cut or
-// End, as the session offers them, its pull request in a pull-request project, and its tabs; its setup
-// progress while setup runs, why it is failing; then the tab chosen, Agent, Changes or Environment (Alt+1, Alt+2, Alt+3), which
-// takes the height left. A short window scrolls rather than squeezing a terminal below its minimum.
+// A session's screen: where it sits, its name, its mode, row state and agent, its session URL or
+// a single session's main checkout URL, which opens in the browser setting's browser, Open in
+// editor, then Keep, Stop, Start, Cut or End, as the session offers them, its pull request in a
+// pull-request project, and its tabs; a single session's info bar, its setup progress while setup
+// runs, why it is failing; then the tab chosen, Agent, Changes or Environment (Alt+1, Alt+2,
+// Alt+3), which takes the height left. A short window scrolls rather than squeezing a terminal
+// below its minimum.
 template $DailiesSessionScreen: Adw.Bin {
   child: Gtk.ScrolledWindow {
     hscrollbar-policy: never;
@@ -26,6 +28,19 @@ template $DailiesSessionScreen: Adw.Bin {
           spacing: 6;
           hexpand: true;
 
+          // Where it sits: its project, its mode and its base branch, or the main checkout's
+          // branch, in monospace.
+          Gtk.Label crumb {
+            xalign: 0;
+            wrap: true;
+            use-markup: true;
+
+            styles [
+              "caption",
+              "dim-label",
+            ]
+          }
+
           Gtk.Label name {
             xalign: 0;
             wrap: true;
@@ -39,6 +54,16 @@ template $DailiesSessionScreen: Adw.Bin {
 
           Gtk.Box state_line {
             spacing: 8;
+
+            // Worktree or Single.
+            Gtk.Label mode {
+              valign: center;
+
+              styles [
+                "caption",
+                "mode-badge",
+              ]
+            }
 
             Gtk.Box dot {
               valign: center;
@@ -128,8 +153,9 @@ template $DailiesSessionScreen: Adw.Bin {
         }
       }
 
-      // A worktree session's session URL, which opens in the browser setting's browser, and
-      // its checkout, which opens in the editor setting's editor.
+      // A worktree session's session URL, or a single session's main checkout URL, which opens
+      // in the browser setting's browser, and its checkout, which opens in the editor
+      // setting's editor.
       Gtk.Box {
         spacing: 8;
 
@@ -137,7 +163,7 @@ template $DailiesSessionScreen: Adw.Bin {
           label: "Open the session";
         }
 
-        // A worktree session's session URL: opens it in the browser setting's browser.
+        // Its session URL or main checkout URL: opens it in the browser setting's browser.
         Gtk.Button url_button {
           action-name: "win.open-in-browser";
           visible: false;
@@ -151,7 +177,8 @@ template $DailiesSessionScreen: Adw.Bin {
           child: Gtk.Box {
             spacing: 6;
 
-            Gtk.Image {
+            // A lock for a session URL, a house for the main checkout URL.
+            Gtk.Image url_icon {
               icon-name: "channel-secure-symbolic";
               accessible-role: presentation;
 
@@ -278,6 +305,34 @@ template $DailiesSessionScreen: Adw.Bin {
         halign: start;
       }
 
+      // A single session's info bar: no environment of its own, and what End does.
+      Gtk.Box info {
+        spacing: 10;
+        visible: false;
+
+        styles [
+          "card",
+          "session-info",
+        ]
+
+        Gtk.Image {
+          icon-name: "security-high-symbolic";
+          valign: start;
+          accessible-role: presentation;
+
+          styles [
+            "secure",
+          ]
+        }
+
+        Gtk.Label info_text {
+          xalign: 0;
+          wrap: true;
+          hexpand: true;
+          selectable: true;
+        }
+      }
+
       // While setup runs: the setup step the core last reported.
       Gtk.Box setup {
         spacing: 10;
@@ -303,7 +358,8 @@ template $DailiesSessionScreen: Adw.Bin {
         }
       }
 
-      // Why setup failed, why it is broken, or which of its processes crashed.
+      // Why it is broken, or which of its processes crashed. Why setup failed shows on the
+      // Agent tab.
       Gtk.Label problem {
         visible: false;
         xalign: 0;

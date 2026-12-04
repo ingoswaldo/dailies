@@ -406,6 +406,23 @@ diff-text .diff-lines text selection {
   font-size: 0.85em;
 }
 
+/* A session's mode in its header, as the macOS badge: Worktree or Single. */
+.mode-badge {
+  color: @dailies_text_muted;
+  border: 1px solid @dailies_line_default;
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+
+/* A single session's info bar: no environment of its own, and what End does. */
+.session-info {
+  padding: 10px 14px;
+}
+
+.session-info .secure {
+  color: @dailies_signal_success;
+}
+
 /* A sidebar row's Open in browser stays small beside the row's text. */
 .row-open-button {
   min-width: 24px;

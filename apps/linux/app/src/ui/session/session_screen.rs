@@ -1,5 +1,6 @@
 //! A session's screen: the model's [`SessionHeader`] of the selected session, shown again
-//! each time it changes, and its [`PullRequestBar`] in a `pull-request` project, whose
+//! each time it changes, with where it sits, its mode and a single session's info bar, and
+//! its [`PullRequestBar`] in a `pull-request` project, whose
 //! Create pull request… opens the model's Create pull request, over its Agent, Changes and
 //! Environment tabs. Its session URL, Open in editor and outcome buttons activate the
 //! window's actions, which the window enables as the header allows.
@@ -37,7 +38,11 @@ mod imp {
     #[template(resource = "/dev/dailies/Dailies/ui/session/session_screen.ui")]
     pub struct SessionScreen {
         #[template_child]
+        pub(super) crumb: TemplateChild<gtk::Label>,
+        #[template_child]
         pub(super) name: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub(super) mode: TemplateChild<gtk::Label>,
         #[template_child]
         pub(super) dot: TemplateChild<gtk::Box>,
         #[template_child]
@@ -46,6 +51,8 @@ mod imp {
         pub(super) detail: TemplateChild<gtk::Label>,
         #[template_child]
         pub(super) url_button: TemplateChild<gtk::Button>,
+        #[template_child]
+        pub(super) url_icon: TemplateChild<gtk::Image>,
         #[template_child]
         pub(super) url_label: TemplateChild<gtk::Label>,
         #[template_child]
@@ -62,6 +69,10 @@ mod imp {
         pub(super) cut_button: TemplateChild<gtk::Button>,
         #[template_child]
         pub(super) end_button: TemplateChild<gtk::Button>,
+        #[template_child]
+        pub(super) info: TemplateChild<gtk::Box>,
+        #[template_child]
+        pub(super) info_text: TemplateChild<gtk::Label>,
         #[template_child]
         pub(super) setup: TemplateChild<gtk::Box>,
         #[template_child]
@@ -219,7 +230,14 @@ impl SessionScreen {
     fn show(&self, header: Option<&SessionHeader>) {
         let Some(header) = header else { return };
         let imp = self.imp();
+        let crumb = glib::markup_escape_text(&header.crumb);
+        let crumb = match &header.crumb_branch {
+            Some(branch) => format!("{crumb} <tt>{}</tt>", glib::markup_escape_text(branch)),
+            None => crumb.to_string(),
+        };
+        imp.crumb.set_markup(&crumb);
         imp.name.set_label(&header.name);
+        imp.mode.set_label(&header.mode);
         let colour = state::colour_class(header.state_colour);
         imp.dot.set_css_classes(&["state-dot", colour]);
         imp.state.set_css_classes(&["state-text", colour]);
@@ -231,6 +249,9 @@ impl SessionScreen {
         imp.setup_spinner.set_spinning(setup.is_some());
         imp.setup_text.set_label(setup.unwrap_or_default());
         text::show(&imp.problem, header.problem.as_deref());
+        imp.info.set_visible(header.info.is_some());
+        imp.info_text
+            .set_label(header.info.as_deref().unwrap_or_default());
         self.show_open(header);
         let was = imp.outcome_problem.label();
         text::show(&imp.outcome_problem, header.outcome_problem.as_deref());
@@ -258,15 +279,29 @@ impl SessionScreen {
         }
     }
 
-    /// Shows the session URL and Open in editor, and why the core refused to open it.
+    /// Shows the session URL or the main checkout URL and Open in editor, and why the core
+    /// refused to open it.
     fn show_open(&self, header: &SessionHeader) {
         let imp = self.imp();
         imp.url_button.set_visible(header.url.is_some());
         if let Some(url) = &header.url {
             imp.url_label.set_label(url);
+            let (icon, kind) = if header.is_main_checkout_url {
+                ("go-home-symbolic", "main checkout URL")
+            } else {
+                ("channel-secure-symbolic", "session URL")
+            };
+            imp.url_icon.set_icon_name(Some(icon));
+            if header.is_main_checkout_url {
+                imp.url_icon.remove_css_class("secure");
+            } else {
+                imp.url_icon.add_css_class("secure");
+            }
+            imp.url_button
+                .set_tooltip_text(Some(&format!("Open the {kind} in your browser")));
             imp.url_button
                 .update_property(&[accessible::Property::Label(&format!(
-                    "Open the session URL {url} in your browser"
+                    "Open the {kind} {url} in your browser"
                 ))]);
         }
         imp.editor_button
