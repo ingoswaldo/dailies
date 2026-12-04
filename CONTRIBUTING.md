@@ -4,7 +4,7 @@ Thanks for helping. Dailies is maintained by one person, so small, focused chang
 
 ## Before you start
 
-- **Bugs and ideas**: open an [issue](https://github.com/ingoswaldo/dailies/issues) first, so we can agree on the change before you write it. New issues get the `needs-triage` label; `ready-for-human` and `ready-for-agent` mark issues that are specified and ready to work on.
+- **Bugs and ideas**: open an [issue](https://github.com/ingoswaldo/dailies/issues/new/choose) first, with the **Bug report** or **Feature request** form, so we can agree on the change before you write it. New issues get the `needs-triage` label; when triaging, the maintainer adds `macos`, `linux` or `cli` for the part of Dailies an issue affects, and `ready-for-human` or `ready-for-agent` once the issue is specified and ready to work on.
 - **Vulnerabilities**: never in a public issue. Follow the [security policy](SECURITY.md).
 - **Scope and design**: read the [requirements](docs/requirements/requirements.md) and the [architecture](docs/requirements/architecture.md). Use the terms in the [glossary](GLOSSARY.md), and check the [decision records](docs/adr/) before changing an area one covers.
 
