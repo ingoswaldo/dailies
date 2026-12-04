@@ -1,4 +1,3 @@
-#if DEBUG
 import DailiesBindings
 import DailiesModel
 
@@ -445,4 +444,3 @@ enum PreviewData {
             authority: CertificateAuthorityView(certificate: "/Users/me/.dailies/ca/ca.crt", trusted: true))
     }
 }
-#endif
