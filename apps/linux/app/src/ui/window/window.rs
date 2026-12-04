@@ -3,9 +3,9 @@
 //! session (Ctrl+N), Settings (Ctrl+,), Remove project…, the selected session's Keep, Stop,
 //! Start, Cut and End (Ctrl+Alt+K, S, R, X and E), Open in browser and Open in editor, and
 //! its tabs (Alt+1 to Alt+3) are its actions, so their buttons, menus and shortcuts share
-//! them; so are the rows' Open in browser. Its shortcuts come from the app's list of them,
-//! which Keyboard Shortcuts, its help overlay, shows. The application asks before closing it
-//! quits (ADR-0016).
+//! them; so are the rows' Open in browser and Home's Open terminal. Its shortcuts come from
+//! the app's list of them, which Keyboard Shortcuts, its help overlay, shows. The
+//! application asks before closing it quits (ADR-0016).
 
 use adw::prelude::*;
 use adw::subclass::prelude::*;
@@ -102,6 +102,16 @@ mod imp {
                     };
                     if let Some(model) = window.imp().model.get() {
                         model.select(&Selection::Session(session));
+                    }
+                },
+            );
+            // Home's needs-input notice: the session, on its Agent tab.
+            klass.install_action(
+                "win.open-terminal",
+                Some(glib::VariantTy::STRING),
+                |window, _, session| {
+                    if let Some(session) = session.and_then(glib::Variant::get::<String>) {
+                        window.open_terminal(session);
                     }
                 },
             );
@@ -589,6 +599,14 @@ impl DailiesWindow {
                 }
             }
         ));
+    }
+
+    /// Shows the session `reference` names on its Agent tab, whichever tab it showed last.
+    fn open_terminal(&self, reference: String) {
+        let imp = self.imp();
+        let Some(model) = imp.model.get() else { return };
+        model.select(&Selection::Session(reference));
+        imp.session_screen.show_tab("agent");
     }
 
     /// Opens the selected session's checkout in the editor setting's editor; its screen

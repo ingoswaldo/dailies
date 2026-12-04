@@ -40,9 +40,10 @@ template $DailiesNeedsInputNotice: Gtk.Box {
     }
   }
 
+  // Shows the session on its Agent tab, whichever tab it showed last.
   Gtk.Button show_session {
-    label: "Show session";
-    action-name: "win.show-session";
+    label: "Open terminal";
+    action-name: "win.open-terminal";
     valign: center;
 
     styles [
