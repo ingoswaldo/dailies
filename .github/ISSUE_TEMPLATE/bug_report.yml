@@ -1,0 +1,124 @@
+name: Bug report
+description: Something in Dailies doesn't work as it should.
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. The more of this you fill in, the faster it can be reproduced and fixed.
+
+        A vulnerability goes to the [security policy](https://github.com/ingoswaldo/dailies/security/policy), never to a public issue.
+
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      description: Which part of Dailies is affected?
+      options:
+        - macOS app
+        - Linux app
+        - dailies CLI
+        - Both apps
+        - Not sure
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Dailies version
+      description: |
+        The output of `dailies --version`, and the commit you built from: `git rev-parse --short HEAD` in your clone.
+      placeholder: dailies 0.1.0, commit 5523400
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: OS and version
+      placeholder: macOS 15.2, Ubuntu 24.04
+    validations:
+      required: true
+
+  - type: dropdown
+    id: architecture
+    attributes:
+      label: Architecture
+      options:
+        - Apple Silicon
+        - Intel Mac
+        - x86_64
+        - arm64
+
+  - type: input
+    id: desktop
+    attributes:
+      label: Desktop
+      description: On Linux, the desktop environment, and whether it runs on Wayland or X11.
+      placeholder: GNOME 46 on Wayland
+
+  - type: textarea
+    id: project-setup
+    attributes:
+      label: Project setup
+      description: The project's framework, its database, and the tools it runs with.
+      placeholder: |
+        Laravel 12, MySQL on Sail
+        Laravel 11, SQLite, Herd
+
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Agent
+      description: The coding agent the session ran, if the bug involves one.
+      options:
+        - Claude Code
+        - Codex
+        - Gemini CLI
+        - OpenCode
+        - Other
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Add a Laravel project
+        2. Create a worktree session
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and screenshots
+      description: |
+        - A worktree session's process logs: `dailies logs <project>/<session>`.
+        - The Linux app's own log: quit the app and run `dailies-linux` from a terminal; it logs there. `RUST_LOG=debug dailies-linux` logs more. Run from a terminal, the app takes that terminal's environment instead of reading your login shell's, so say whether the bug still happens there.
+        - The macOS app's own log: Console.app, searching for the process `Dailies`, or `log show --last 30m --predicate 'process == "Dailies"'`.
+
+        **Remove secrets before you paste**, such as `.env` values, passwords and tokens.
+
+  - type: checkboxes
+    id: searched
+    attributes:
+      label: Existing issues
+      options:
+        - label: I searched the existing issues and this bug isn't there.
+          required: true
