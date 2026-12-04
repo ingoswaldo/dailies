@@ -218,8 +218,14 @@ impl AgentTab {
         });
         let agent = session.agent.as_ref().map(|agent| {
             let is_running = agent.run.is_running();
+            let offers_start_anyway = setup_failure
+                .as_ref()
+                .is_some_and(|failure| failure.offers_start);
             let actions = if is_running {
                 vec![AgentAction::Stop]
+            } else if offers_start_anyway {
+                // The Setup failed box offers Start agent anyway instead.
+                Vec::new()
             } else {
                 let start = if agent.resumes {
                     AgentAction::Resume

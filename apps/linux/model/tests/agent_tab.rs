@@ -555,6 +555,12 @@ async fn a_failed_setup_shows_why_and_offers_start_agent_anyway_while_the_agent_
     );
     assert!(failure.offers_start);
     assert_eq!(failure.problem, None);
+    // Once, in the box: the card offers no Start agent of its own.
+    let card = model
+        .agent_tab()
+        .and_then(|tab| tab.agent)
+        .expect("the session has an agent");
+    assert_eq!(card.actions, []);
 
     model.act_on_agent(AgentAction::Start).await;
 

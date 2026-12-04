@@ -119,6 +119,10 @@ mod imp {
                     tab.act(action);
                 }
             });
+            // The Setup failed box's Start agent anyway.
+            klass.install_action("agent.start-anyway", None, |tab, _, _| {
+                tab.act(AgentAction::Start);
+            });
             klass.install_action("agent.new-conversation", None, |tab, _, _| {
                 tab.act(AgentAction::StartNewConversation);
             });
@@ -265,7 +269,12 @@ impl AgentTab {
             offered(AgentAction::StartNewConversation),
         );
         show_action(&imp.start_button, card.start_action());
-        for action in ["agent.stop", "agent.start", "agent.new-conversation"] {
+        for action in [
+            "agent.stop",
+            "agent.start",
+            "agent.start-anyway",
+            "agent.new-conversation",
+        ] {
             self.action_set_enabled(action, !card.is_busy);
         }
         let was = imp.agent_problem.label();

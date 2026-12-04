@@ -1236,7 +1236,14 @@ impl HostModel {
         let imp = self.imp();
         let Some(tab) = self.agent_tab() else { return };
         let Some(card) = &tab.agent else { return };
-        if card.is_busy || !card.actions.contains(&action) {
+        // Start agent anyway, from the Setup failed box, is Start agent.
+        let offers_start_anyway = tab
+            .setup_failure
+            .as_ref()
+            .is_some_and(|failure| failure.offers_start);
+        let is_offered =
+            card.actions.contains(&action) || (offers_start_anyway && action == AgentAction::Start);
+        if card.is_busy || !is_offered {
             return;
         }
         let Some(core) = imp.core.borrow().clone() else {

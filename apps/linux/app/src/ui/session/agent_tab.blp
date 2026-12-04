@@ -16,7 +16,7 @@ template $DailiesAgentTab: Adw.Bin {
       spacing: 12;
 
       // Why a worktree session's setup failed, and Start agent anyway while its agent hasn't
-      // started, which does what the agent card's Start agent does.
+      // started, in place of the agent card's Start agent.
       Gtk.Box setup_failed {
         spacing: 12;
         visible: false;
@@ -62,7 +62,7 @@ template $DailiesAgentTab: Adw.Bin {
 
         Gtk.Button start_anyway_button {
           label: "Start agent anyway";
-          action-name: "agent.start";
+          action-name: "agent.start-anyway";
           valign: center;
           visible: false;
         }
