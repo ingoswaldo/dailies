@@ -1,5 +1,6 @@
-//! The selected session's header: its name and row state, its setup progress while its
-//! setup runs, its session URL and Open in editor, and the session outcomes it offers
+//! The selected session's header: where it sits, its name, mode and row state, its setup
+//! progress while its setup runs, its session URL or a single session's main checkout URL
+//! and Open in editor, a single session's info bar, and the session outcomes it offers
 //! (SE-8), worded as the macOS app's. Stop and End ask first with an
 //! [`OutcomeConfirmation`]; Start doesn't.
 
@@ -110,13 +111,24 @@ pub struct SessionHeader {
     /// `<project>/<slug>`.
     pub session: String,
     pub name: String,
+    /// Where it sits, over its name, before the branch it names: `shop / worktree session ·
+    /// base branch`, or `shop / single session · in the main checkout on`.
+    pub crumb: String,
+    /// The branch the crumb ends with, in monospace: a worktree session's base branch, or
+    /// the main checkout's branch a single session works on.
+    pub crumb_branch: Option<String>,
+    /// `Worktree` or `Single`.
+    pub mode: String,
     /// Its row state, as the core words its session status and its agent state.
     pub state: String,
     pub state_colour: StateColour,
     /// What its row says of its agent.
     pub detail: String,
-    /// Why setup failed, why it is broken, or which of its processes crashed.
+    /// Why it is broken, or which of its processes crashed. Why setup failed shows on its
+    /// Agent tab instead.
     pub problem: Option<String>,
+    /// A single session's info bar: what it is, and what End does.
+    pub info: Option<String>,
     /// While its setup runs: the setup step the core last reported, and that its agent
     /// waits for it.
     pub setup: Option<String>,
@@ -177,13 +189,47 @@ impl SessionHeader {
                 .unwrap_or_default();
             format!("Setting up the environment: {step}{agent}")
         });
+        let (crumb, crumb_branch, mode) = match session.mode {
+            SessionModeView::Worktree => match &session.base_branch {
+                Some(base) => (
+                    format!("{} / worktree session \u{b7} base branch", session.project),
+                    Some(base.clone()),
+                    "Worktree",
+                ),
+                None => (
+                    format!("{} / worktree session", session.project),
+                    None,
+                    "Worktree",
+                ),
+            },
+            SessionModeView::Single => (
+                format!(
+                    "{} / single session \u{b7} in the main checkout on",
+                    session.project
+                ),
+                Some(session.branch.clone()),
+                "Single",
+            ),
+        };
+        let info = session.main_checkout.as_deref().map(|main_checkout| {
+            format!(
+                "No environment of its own: the agent works in {}, which you run yourself. \
+                 End stops the agent and leaves the main checkout exactly as it is.",
+                tilde(main_checkout, &glib::home_dir())
+            )
+        });
+        let has_failed_setup = session.status == Some(SessionStatus::Failed);
         Some(Self {
             session: reference.to_owned(),
             name: session.name.clone(),
+            crumb,
+            crumb_branch,
+            mode: mode.to_owned(),
             state: row.map(|row| row.state.label.clone()).unwrap_or_default(),
             state_colour: row.map(|row| row.state.colour.into()).unwrap_or_default(),
             detail: row.map(|row| row.detail.clone()).unwrap_or_default(),
-            problem: session.problem.clone(),
+            problem: session.problem.clone().filter(|_| !has_failed_setup),
+            info: info.filter(|_| session.mode == SessionModeView::Single),
             setup,
             outcomes: session
                 .outcomes

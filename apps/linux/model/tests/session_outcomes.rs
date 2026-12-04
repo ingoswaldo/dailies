@@ -1,6 +1,7 @@
 //! The selected session's header against a fake core, with sessions and events built by
-//! hand: the outcomes it offers, what Stop and End ask first, what Stop, Start and End do,
-//! and the setup progress the core's events report.
+//! hand: where the session sits and its mode, the outcomes it offers, what Stop and End ask
+//! first, what Stop, Start and End do, the setup progress the core's events report, and a
+//! single session's info bar.
 
 #[allow(
     dead_code,
@@ -303,4 +304,64 @@ async fn a_session_being_set_up_shows_the_setup_step_the_core_reports() {
     assert_eq!(header.setup, None);
     assert_eq!(header.state, "Running");
     assert!(outcomes(&model)[1].starts_with("Stop\u{2026}"));
+}
+
+#[glib::async_test]
+async fn a_worktree_sessions_header_says_where_it_sits_and_its_mode() {
+    let (_core, model) = running("shop/feat-cart").await;
+
+    let header = header(&model);
+    assert_eq!(header.crumb, "shop / worktree session \u{b7} base branch");
+    assert_eq!(header.crumb_branch.as_deref(), Some("main"));
+    assert_eq!(header.mode, "Worktree");
+    assert_eq!(header.detail, "Claude Code");
+    assert_eq!(header.info, None);
+}
+
+#[glib::async_test]
+async fn a_single_sessions_header_names_the_main_checkouts_branch() {
+    let (_core, model) = running("shop/claude-code-on-main").await;
+
+    let header = header(&model);
+    assert_eq!(
+        header.crumb,
+        "shop / single session \u{b7} in the main checkout on"
+    );
+    assert_eq!(header.crumb_branch.as_deref(), Some("main"));
+    assert_eq!(header.mode, "Single");
+}
+
+#[glib::async_test]
+async fn a_single_session_says_it_has_no_environment_of_its_own_and_what_end_does() {
+    let (_core, model) = running("shop/claude-code-on-main").await;
+
+    assert_eq!(
+        header(&model).info.as_deref(),
+        Some(
+            "No environment of its own: the agent works in /code/shop, which you run \
+             yourself. End stops the agent and leaves the main checkout exactly as it is."
+        )
+    );
+}
+
+#[glib::async_test]
+async fn a_failed_setup_shows_on_the_agent_tab_not_the_header() {
+    let (core, model) = running("shop/feat-cart").await;
+    let mut failed = worktree_session("shop", "feat-search", SessionStatus::Failed);
+    failed.problem = Some("composer install exited with 1".to_owned());
+    core.add_session(failed);
+    let mut broken = worktree_session("shop", "fix-tax", SessionStatus::Running);
+    broken.problem = Some("web crashed (exit status: 1); it starts again on its own".to_owned());
+    core.add_session(broken);
+    model.refresh().await;
+
+    model.select(&Selection::Session("shop/feat-search".to_owned()));
+    assert_eq!(header(&model).problem, None);
+
+    // Other problems keep showing on the header.
+    model.select(&Selection::Session("shop/fix-tax".to_owned()));
+    assert_eq!(
+        header(&model).problem.as_deref(),
+        Some("web crashed (exit status: 1); it starts again on its own")
+    );
 }
