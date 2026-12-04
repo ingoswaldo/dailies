@@ -406,7 +406,7 @@ async fn the_diff_layout_is_unified_until_split_is_chosen() {
 
     assert_eq!(model.diff_layout(), DiffLayout::Unified);
 
-    model.set_diff_layout(DiffLayout::Split);
+    model.set_diff_layout(DiffLayout::Split).await;
 
     assert_eq!(model.diff_layout(), DiffLayout::Split);
 }
@@ -416,7 +416,7 @@ async fn the_diff_layout_stays_across_sessions() {
     let (core, model) = selected(Vec::new(), Vec::new()).await;
     core.add_session(worktree_session("shop", "fix-tax", SessionStatus::Running));
     model.refresh().await;
-    model.set_diff_layout(DiffLayout::Split);
+    model.set_diff_layout(DiffLayout::Split).await;
 
     model.select(&Selection::Session("shop/fix-tax".to_owned()));
 
@@ -427,19 +427,38 @@ async fn the_diff_layout_stays_across_sessions() {
 async fn the_diff_layout_is_remembered_across_launches() {
     let file = preferences_file("diff-layout");
     let model = HostModel::new();
-    model.remember_preferences_in(&file);
+    model.remember_preferences_in(&file).await;
     assert_eq!(model.diff_layout(), DiffLayout::Unified);
 
-    model.set_diff_layout(DiffLayout::Split);
+    model.set_diff_layout(DiffLayout::Split).await;
 
     let relaunched = HostModel::new();
-    relaunched.remember_preferences_in(&file);
+    relaunched.remember_preferences_in(&file).await;
     assert_eq!(relaunched.diff_layout(), DiffLayout::Split);
 
-    relaunched.set_diff_layout(DiffLayout::Unified);
+    relaunched.set_diff_layout(DiffLayout::Unified).await;
     let again = HostModel::new();
-    again.remember_preferences_in(&file);
+    again.remember_preferences_in(&file).await;
     assert_eq!(again.diff_layout(), DiffLayout::Unified);
+}
+
+#[glib::async_test]
+async fn the_last_of_two_quick_diff_layout_changes_is_the_one_remembered() {
+    let file = preferences_file("quick-changes");
+    let model = HostModel::new();
+    model.remember_preferences_in(&file).await;
+
+    let changes = [DiffLayout::Split, DiffLayout::Unified].map(|layout| {
+        let model = model.clone();
+        glib::spawn_future_local(async move { model.set_diff_layout(layout).await })
+    });
+    for change in changes {
+        change.await.expect("the change finishes");
+    }
+
+    let relaunched = HostModel::new();
+    relaunched.remember_preferences_in(&file).await;
+    assert_eq!(relaunched.diff_layout(), DiffLayout::Unified);
 }
 
 #[glib::async_test]
@@ -450,7 +469,7 @@ async fn an_unreadable_preferences_file_lays_diffs_out_unified() {
     std::fs::write(&file, "not a key file [").expect("the file can be written");
 
     let model = HostModel::new();
-    model.remember_preferences_in(&file);
+    model.remember_preferences_in(&file).await;
 
     assert_eq!(model.diff_layout(), DiffLayout::Unified);
 }

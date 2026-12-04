@@ -154,19 +154,20 @@ impl DailiesApplication {
         }
     }
 
-    /// Becomes the host in the background; the window shows it starting meanwhile. The
-    /// app's own preferences are read first, so the window opens with them.
+    /// Reads the app's own preferences, then becomes the host, in the background; the window
+    /// shows it starting meanwhile.
     fn start_host(&self) {
         let Some(start) = self.imp().start.take() else {
             return;
         };
-        self.imp()
-            .model
-            .remember_preferences_in(&preferences_file());
         glib::spawn_future_local(glib::clone!(
             #[weak(rename_to = app)]
             self,
             async move {
+                app.imp()
+                    .model
+                    .remember_preferences_in(&preferences_file())
+                    .await;
                 app.imp().model.start(start).await;
                 match app.imp().model.take_quit_while_starting() {
                     None => {}

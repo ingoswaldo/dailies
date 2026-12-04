@@ -279,6 +279,10 @@ mod imp {
         pub(super) diff_layout: Cell<DiffLayout>,
         /// Where the app's preferences are kept; `None` keeps them only while it runs.
         pub(super) preferences: RefCell<Option<PathBuf>>,
+        /// The diff layout still to save, once the save under way is done.
+        pub(super) unsaved_layout: Cell<Option<DiffLayout>>,
+        /// A save of the preferences is under way, off the main thread.
+        pub(super) is_saving_preferences: Cell<bool>,
         /// The changes of the selected session are being read.
         pub(super) is_reading_changes: Cell<bool>,
         /// What to read of them next: asked while they were being read, it is read once
@@ -370,6 +374,8 @@ mod imp {
                 changes: RefCell::default(),
                 diff_layout: Cell::default(),
                 preferences: RefCell::default(),
+                unsaved_layout: Cell::default(),
+                is_saving_preferences: Cell::default(),
                 is_reading_changes: Cell::default(),
                 changes_to_read: Cell::default(),
                 changes_read_scheduled: Cell::default(),
@@ -478,10 +484,13 @@ impl HostModel {
         Ok(())
     }
 
-    /// Keeps the app's preferences in `file` from now on, and reads them from it: how the
-    /// Changes tab lays out diffs.
-    pub fn remember_preferences_in(&self, file: &Path) {
-        let layout = preferences::read_diff_layout(file);
+    /// Keeps the app's preferences in `file` from now on, and reads them from it, off the
+    /// main thread: how the Changes tab lays out diffs.
+    pub async fn remember_preferences_in(&self, file: &Path) {
+        let read = file.to_owned();
+        let layout = gio::spawn_blocking(move || preferences::read_diff_layout(&read))
+            .await
+            .unwrap_or_default();
         self.imp().preferences.replace(Some(file.to_owned()));
         if self.imp().diff_layout.replace(layout) != layout {
             self.notify_diff_layout();
@@ -489,15 +498,31 @@ impl HostModel {
     }
 
     /// Lays out every session's diffs as `layout`, as the Changes tab's switch does, and
-    /// remembers it for the next launch.
-    pub fn set_diff_layout(&self, layout: DiffLayout) {
-        if self.imp().diff_layout.replace(layout) == layout {
+    /// remembers it for the next launch. The file is written off the main thread, one save
+    /// at a time, so the last layout chosen is the one saved.
+    pub async fn set_diff_layout(&self, layout: DiffLayout) {
+        let imp = self.imp();
+        if imp.diff_layout.replace(layout) == layout {
             return;
         }
         self.notify_diff_layout();
-        if let Some(file) = self.imp().preferences.borrow().as_deref() {
-            preferences::write_diff_layout(file, layout);
+        let Some(file) = imp.preferences.borrow().clone() else {
+            return;
+        };
+        imp.unsaved_layout.set(Some(layout));
+        // The save under way saves this one after its own.
+        if imp.is_saving_preferences.replace(true) {
+            return;
         }
+        while let Some(layout) = imp.unsaved_layout.take() {
+            let file = file.clone();
+            let saved =
+                gio::spawn_blocking(move || preferences::write_diff_layout(&file, layout)).await;
+            if saved.is_err() {
+                warn!("saving the preferences panicked");
+            }
+        }
+        imp.is_saving_preferences.set(false);
     }
 
     /// Until [`start`](Self::start) has started the host or failed to.

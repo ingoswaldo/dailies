@@ -251,9 +251,9 @@ mod imp {
                         if !button.is_active() || imp.is_showing.get() {
                             return;
                         }
-                        if let Some(model) = imp.model.get() {
-                            model.set_diff_layout(layout);
-                        }
+                        imp.obj().with_model(move |model| async move {
+                            model.set_diff_layout(layout).await;
+                        });
                     }
                 ));
             }
