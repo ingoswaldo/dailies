@@ -63,6 +63,8 @@ Dailies uses Git Flow ([ADR-0009](docs/adr/0009-git-flow-with-merge-commits.md))
 
 Pull requests merge as merge commits, so each commit stays in the history. The maintainer merges them.
 
+Releases publish themselves when the maintainer pushes a `vX.Y.Z` tag: [docs/releasing.md](docs/releasing.md) covers the release workflow, its secrets and its one-time setup.
+
 ## Working with coding agents
 
 Agents are welcome here. Claude Code, Codex and Gemini CLI read their instructions from [`CLAUDE.md`](CLAUDE.md), [`AGENTS.md`](AGENTS.md) and [`GEMINI.md`](GEMINI.md), which all point to [`.ai/rules`](.ai/rules/index.md): the branching, commit, verification and review rules, and the project skills in `.ai/skills`. You are responsible for every line you submit, whoever wrote it.

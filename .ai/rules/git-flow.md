@@ -17,10 +17,10 @@ Classic Git Flow, with every merge going through a pull request. Why: [ADR-0009]
 
 ## Who does what
 
-You create the branch, commit (`commit-atomic` skill), push, and open the PR. The maintainer merges PRs. Once they merge a release or hotfix PR, you tag it and publish the GitHub release.
+You create the branch, commit (`commit-atomic` skill), push, and open the PR. The maintainer merges PRs. Once they merge a release or hotfix PR, you push its tag, which publishes the release.
 
 - Commit only on `feature/`, `bugfix/`, `release/` and `hotfix/` branches. GitHub can't protect branches on this repo, so this rule is the only guard for `main` and `develop`.
-- Leave every PR for the maintainer to merge; `gh pr merge` is theirs. Run `git tag` and `gh release` only for a release or hotfix PR they have merged.
+- Leave every PR for the maintainer to merge; `gh pr merge` is theirs. Run `git tag` only for a release or hotfix PR they have merged. Never run `gh release create` or upload release assets yourself.
 - Create `release/` and `hotfix/` branches only when asked.
 - Use plain `git` and `gh`. The `git flow` CLI's `finish` merges and tags locally, skipping the PR.
 
@@ -50,12 +50,14 @@ PRs merge as merge commits, so each atomic commit survives. Squash and rebase me
 
 1. `git switch -c release/vX.Y.Z develop`, then commit the version bump and any release-only fixes there.
 2. Open a PR from `release/vX.Y.Z` into `main`.
-3. Once the maintainer merges it, tag `main` and publish the release. Merging alone publishes nothing: GitHub shows a release only after these run.
+3. Once the maintainer merges it, tag `main` and push the tag. The push runs the release workflow (`.github/workflows/release.yml`, [ADR-0018](../../docs/adr/0018-free-releases-without-the-apple-developer-program.md)), which builds, signs and publishes the GitHub release with generated notes, then updates the Homebrew tap. Watch it and report how it ended:
 
    ```bash
    git fetch origin && git tag vX.Y.Z origin/main && git push origin vX.Y.Z
-   gh release create vX.Y.Z --verify-tag --generate-notes --title vX.Y.Z
+   gh run watch "$(gh run list --workflow release.yml --branch vX.Y.Z --limit 1 --json databaseId --jq '.[0].databaseId')" --exit-status
    ```
+
+   If it fails, report why, from `gh run view --log-failed`. Never publish a release by hand: fix the cause on a branch, or ask the maintainer to rerun the workflow. A rerun for the same tag replaces the release's assets.
 4. Back-merge: point the release branch at `main` and open a PR from it into `develop`:
 
    ```bash
@@ -68,7 +70,7 @@ PRs merge as merge commits, so each atomic commit survives. Squash and rebase me
 
 ## Hotfix (only when asked)
 
-Same steps as a release, but branch from `main`: `git switch -c hotfix/vX.Y.Z main`.
+Same steps as a release, including pushing the tag and watching the release workflow, but branch from `main`: `git switch -c hotfix/vX.Y.Z main`.
 
 ## Versions
 

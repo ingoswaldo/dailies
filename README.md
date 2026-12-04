@@ -10,7 +10,7 @@ Dailies is a macOS app that turns every coding-agent session into a running copy
 
 It works with the agents you already use (Claude Code, Codex, Gemini CLI, OpenCode, or any CLI agent) and alongside the tools you already run (Sail, Valet, Herd, Docker). It is free and open source, with no account, no telemetry and no backend.
 
-> **Status:** early development. The macOS MVP is the first application; there is no signed download yet, so [build it from source](#build-from-source).
+> **Status:** early development. The macOS MVP is the first application, and a Linux app follows it. [Install](#install) a release, or [build it from source](#build-from-source).
 
 ## The problem
 
@@ -47,6 +47,38 @@ Everything Dailies writes lives in `~/.dailies`. The same core runs from the [`d
 - **M5, Windows**: a Windows app.
 
 The full scope is in the [requirements](docs/requirements/requirements.md#11-milestones).
+
+## Install
+
+On macOS 14 or later, with [Homebrew](https://brew.sh):
+
+```bash
+brew install --cask ingoswaldo/tap/dailies
+```
+
+On Linux, Homebrew builds it from source:
+
+```bash
+brew install ingoswaldo/tap/dailies
+```
+
+Either way, you can also tap first and use the short name: `brew tap ingoswaldo/tap`, then `brew install --cask dailies` on macOS or `brew install dailies` on Linux. `brew upgrade` picks up new releases.
+
+### Without Homebrew
+
+One command installs the latest release on macOS or Linux (x86_64, Ubuntu 24.04 or newer), and upgrades it when you run it again:
+
+```bash
+curl -fsSL https://github.com/ingoswaldo/dailies/releases/latest/download/install.sh | bash
+```
+
+On macOS it puts Dailies in `/Applications`. On Linux it puts the app and `dailies` in `~/.local/bin` and adds Dailies to the application menu, installing GTK 4, libadwaita and VTE with `sudo apt-get` if they're missing. Either way, the `dailies` command line goes in `~/.local/bin`. Add `| bash -s -- --version 0.2.0` to install a given release, or `| bash -s -- --uninstall` to remove it. Uninstalling never touches `~/.dailies`, where your sessions' worktrees and databases live.
+
+Dailies is signed with its own certificate but not notarized by Apple ([why](docs/adr/0018-free-releases-without-the-apple-developer-program.md)). Homebrew and the script remove the quarantine flag for you. If you download `Dailies-X.Y.Z.zip` from the [releases](https://github.com/ingoswaldo/dailies/releases) with a browser instead, macOS blocks it the first time you open it. Allow it once in System Settings › Privacy & Security › Open Anyway, or run:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Dailies.app
+```
 
 ## Build from source
 
