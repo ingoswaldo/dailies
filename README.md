@@ -6,11 +6,11 @@
 
 <p align="center"><strong>Watch every agent's work run before it makes the cut.</strong></p>
 
-Dailies is a macOS app that turns every coding-agent session into a running copy of your full-stack web app. You open it in your own browser, judge it, and keep or cut it. In film, "dailies" are the raw footage reviewed each day to decide what makes the cut.
+Dailies is a desktop app for macOS and Linux that turns every coding-agent session into a running copy of your full-stack web app. You open it in your own browser, judge it, and keep or cut it. In film, "dailies" are the raw footage reviewed each day to decide what makes the cut.
 
 It works with the agents you already use (Claude Code, Codex, Gemini CLI, OpenCode, or any CLI agent) and alongside the tools you already run (Sail, Valet, Herd, Docker). It is free and open source, with no account, no telemetry and no backend.
 
-> **Status:** early development. The macOS MVP is the first application, and a Linux app follows it. [Install](#install) a release, or [build it from source](#build-from-source).
+> **Status:** early development. Dailies has two MVPs, one for macOS and one for Linux; Linux is tested on Ubuntu 24.04 with GNOME. [Install](#install) a release, or [build it from source](#build-from-source).
 
 ## The problem
 
@@ -24,7 +24,7 @@ Agents write code faster than you can run and judge it. Trying an agent's branch
 
 So most branches get judged by reading a diff, not by using the app.
 
-## What the macOS MVP does
+## What the MVP does
 
 Each **worktree session**, an agent or you working on its own branch in its own git worktree, becomes a complete, running copy of your app. A **single session** lets an agent work in your main checkout, which keeps running however you run it today. The MVP supports Laravel projects first.
 
@@ -35,13 +35,18 @@ Each **worktree session**, an agent or you working on its own branch in its own 
 - **Changes**: live diffs of what the agent changed, with staging, commit, and push.
 - **Keep, Cut, Stop, End**: keep a session by merging its branch, or through a pull request on GitHub or GitLab; cut it to remove everything Dailies created; stop it to free its resources and start it again later.
 - **Open anywhere**: in your browser, your editor, or a shell inside the session.
-- **Clean URLs** (opt-in): session URLs without a port, which Safari, Node and PHP resolve too.
+- **Clean URLs** (opt-in, macOS only): session URLs without a port, which Safari, Node and PHP resolve too.
 
 Everything Dailies writes lives in `~/.dailies`. The same core runs from the [`dailies` command line](docs/cli.md).
 
+**On Linux**, Dailies differs from macOS in three ways:
+
+- No clean URLs: session URLs keep the port, such as `https://feat-x.shop.localhost:7443`.
+- Closing the window quits Dailies, which stops every session's environment; it asks first while any is running.
+- The certificate authority is trusted in your own NSS databases, which Chrome, Chromium and Firefox read, without `sudo`.
+
 ## What's next
 
-- **M1.2, Linux**: a GTK app with the macOS app's features.
 - **M2, any stack**: Rails, Node and Django presets, PostgreSQL and MariaDB, idle auto-stop.
 - **M3, agents and compare**: the same prompt to several agents, side-by-side compare, review comments sent back to the agent.
 - **M5, Windows**: a Windows app.
