@@ -15,16 +15,15 @@ cask "dailies" do
     strategy :github_latest
   end
 
-  depends_on macos: ">= :sonoma"
+  depends_on macos: :sonoma
 
   app "Dailies.app"
   binary "#{appdir}/Dailies.app/Contents/Helpers/dailies"
 
   # Signed with Dailies' own certificate, not notarized: without the quarantine flag macOS
   # opens it with no Gatekeeper prompt. The sha256 above has already checked the download.
-  postflight do
-    system_command "/usr/bin/xattr",
-                   args: ["-dr", "com.apple.quarantine", "#{appdir}/Dailies.app"]
+  postflight_steps do
+    run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{appdir}}/Dailies.app"]
   end
 
   # Homebrew runs `uninstall` on every upgrade too, so it only quits the app: clean URLs

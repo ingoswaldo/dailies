@@ -78,6 +78,8 @@ jobs:
       - name: Check the cask
         run: |
           brew tap-new --no-git dailies/check >/dev/null
+          # Homebrew loads casks and formulae only from taps it trusts.
+          brew trust dailies/check
           tap=$(brew --repository dailies/check)
           scripts/release cask "$tap"
           brew style --cask dailies/check/dailies
@@ -138,6 +140,8 @@ jobs:
       - name: Check the formula
         run: |
           brew tap-new --no-git dailies/check >/dev/null
+          # Homebrew loads casks and formulae only from taps it trusts.
+          brew trust dailies/check
           tap=$(brew --repository dailies/check)
           scripts/release formula "$tap"
           brew style dailies/check/dailies

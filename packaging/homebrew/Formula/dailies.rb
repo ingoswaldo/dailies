@@ -24,8 +24,8 @@ class Dailies < Formula
   depends_on "vte3"
 
   def install
-    system "cargo", "build", "--release", "--locked", "-p", "dailies-cli", "-p", "dailies-linux"
-    bin.install "target/release/dailies", "target/release/dailies-linux"
+    system "cargo", "install", *std_cargo_args(path: "crates/dailies-cli")
+    system "cargo", "install", *std_cargo_args(path: "apps/linux/app")
 
     app_id = "dev.dailies.Dailies"
     desktop = File.read("apps/linux/app/data/#{app_id}.desktop")
