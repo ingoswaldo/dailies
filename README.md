@@ -87,7 +87,13 @@ xattr -dr com.apple.quarantine /Applications/Dailies.app
 
 ## Build from source
 
-You need macOS 14 or later, Xcode with its command-line tools, and Rust 1.96 or later ([rustup](https://rustup.rs)).
+### macOS
+
+You need:
+
+- macOS 14 or later
+- Xcode with its command-line tools
+- Rust 1.96 or later, from [rustup](https://rustup.rs)
 
 ```bash
 git clone https://github.com/ingoswaldo/dailies.git
@@ -97,11 +103,69 @@ swift build --package-path apps/macos
 apps/macos/.build/debug/Dailies
 ```
 
-On Linux, the app is in early development. On Ubuntu 24.04, `scripts/install-linux` builds it and installs it for your user, without `sudo`: the app and `dailies` in `~/.local/bin`, and Dailies in the application menu. It names the system packages the build needs if any are missing. Run it again to upgrade.
+### Linux
 
-Session URLs are HTTPS, with certificates from a local certificate authority Dailies creates. Trust it once so browsers accept them: Install certificate in Settings › Domains & HTTPS, or `dailies trust` from the command line.
+Tested on Ubuntu 24.04 with GNOME. Other distributions may work, with their own package names. You need:
 
-To use Dailies from a terminal instead, see [the command line](docs/cli.md).
+- GTK 4.14 or later
+- libadwaita 1.5 or later
+- VTE for GTK 4, 0.76 or later
+- blueprint-compiler 0.12 or later
+- build-essential and pkg-config
+- Rust 1.96 or later, from [rustup](https://rustup.rs)
+
+On Ubuntu 24.04:
+
+```bash
+sudo apt install build-essential pkg-config libgtk-4-dev libadwaita-1-dev \
+  libvte-2.91-gtk4-dev blueprint-compiler
+```
+
+Then build and install Dailies for your user, without `sudo`:
+
+```bash
+git clone https://github.com/ingoswaldo/dailies.git
+cd dailies
+scripts/install-linux
+```
+
+`scripts/install-linux` checks for the packages above and for Rust, and names any that are missing. It installs:
+
+- the app, `dailies-linux`, and the command line, `dailies`, in `~/.local/bin`
+- the `.desktop` entry in `~/.local/share/applications`, so Dailies shows in the application menu
+- the icons in `~/.local/share/icons/hicolor`
+
+The applications and icons folders are under `XDG_DATA_HOME` instead when you set it. To upgrade, `git pull` and run `scripts/install-linux` again; it replaces Dailies in place, even while it runs.
+
+## Trust the certificate authority
+
+Session URLs are HTTPS, with certificates from a local certificate authority Dailies creates. Trust it once so browsers accept them:
+
+- **macOS**: Install certificate in Settings › Domains & HTTPS. It adds the certificate authority to your login keychain and asks for your password.
+- **Linux**: Trust in Settings › Certificate Authority. It adds the certificate authority to your NSS databases: the shared one Chrome and Chromium read, and each Firefox profile's. It needs `certutil` (`sudo apt install libnss3-tools` on Ubuntu), and shows the command that trusts it system-wide too, for tools that don't read those databases.
+
+`dailies trust` does the same from [the command line](docs/cli.md) while Dailies runs, and `dailies trust --remove` undoes it. Every install above puts `dailies` on your `PATH` except the macOS source build; build it there as [its guide](docs/cli.md) says.
+
+## Uninstall
+
+If you trusted the certificate authority, undo that first, while Dailies runs: `dailies trust --remove`. On macOS you can instead delete Dailies Development CA in Keychain Access.
+
+Then remove Dailies the way you installed it:
+
+- **Homebrew**: `brew uninstall dailies` on Linux. On macOS, `brew uninstall --cask dailies`, or `brew uninstall --zap --cask dailies` if you turned clean URLs on: it also removes their background item and `/etc/resolver/localhost`.
+- **The install script**: `curl -fsSL https://github.com/ingoswaldo/dailies/releases/latest/download/install.sh | bash -s -- --uninstall`. On macOS it turns clean URLs off too.
+- **From source on macOS**: if you turned clean URLs on, turn them off first in Settings › Domains & HTTPS; otherwise remove `/etc/resolver/localhost` by hand, [as the command line guide shows](docs/cli.md), or `*.localhost` lookups take 30 seconds to fail on macOS 14 and 15. Then delete the `dailies` folder you cloned: everything the build made is inside it.
+- **From source on Linux**: delete what `scripts/install-linux` installed:
+
+  ```bash
+  rm ~/.local/bin/dailies ~/.local/bin/dailies-linux
+  rm ~/.local/share/applications/dev.dailies.Dailies.desktop
+  rm ~/.local/share/icons/hicolor/*/apps/dev.dailies.Dailies.*
+  ```
+
+  With `XDG_DATA_HOME` set, the last two are under it instead of `~/.local/share`.
+
+None of these touch `~/.dailies`. `rm -rf ~/.dailies` removes Dailies' data too: its store of projects and sessions, the session worktrees and the certificate authority. To also remove what Dailies made outside it, such as worktree sessions' branches and session databases on a MySQL server, cut those sessions first.
 
 ## Documentation
 
