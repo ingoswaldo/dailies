@@ -173,32 +173,6 @@ fn a_process_whose_command_is_missing_is_warned_about_at_create_and_shown_as_cra
 }
 
 #[test]
-fn a_session_on_a_branch_that_already_exists_is_refused_and_nothing_is_adopted() {
-    let sandbox = Sandbox::new();
-    let repo = sandbox.repo("existing");
-    git(&repo, &["branch", "feat-x"]);
-    let _serve = sandbox.serve();
-    assert_success(&sandbox.dailies(&["project", "add", repo.to_str().unwrap()]));
-
-    let created = sandbox.dailies(&["session", "create", "existing", "feat-x"]);
-
-    assert!(!created.status.success());
-    assert!(
-        stderr(&created).contains("the branch feat-x already exists"),
-        "{}",
-        stderr(&created)
-    );
-    assert_eq!(
-        stdout(&sandbox.dailies(&["session", "list"])),
-        "No sessions.\n"
-    );
-    assert_eq!(
-        git(&repo, &["branch", "--format=%(refname:short)"]),
-        "feat-x\nmain\n"
-    );
-}
-
-#[test]
 fn a_failed_setup_is_listed_and_cutting_it_removes_what_was_created_and_nothing_else() {
     let sandbox = Sandbox::new();
     let repo = sandbox.repo("halfway");
@@ -217,7 +191,10 @@ fn a_failed_setup_is_listed_and_cutting_it_removes_what_was_created_and_nothing_
     assert!(!created.status.success());
     assert!(stderr(&created).contains("boom"), "{}", stderr(&created));
     let listed = stdout(&sandbox.dailies(&["session", "list"]));
-    assert!(listed.contains("halfway/feat-x  failed"), "{listed}");
+    assert!(
+        listed.contains("halfway/feat-x  worktree  failed"),
+        "{listed}"
+    );
     assert!(listed.contains("boom"), "{listed}");
 
     assert_success(&sandbox.dailies(&["session", "cut", "halfway/feat-x", "--yes"]));
@@ -282,7 +259,10 @@ fn cut_asks_with_the_unmerged_commit_subjects_and_the_uncommitted_file_paths() {
 
     assert!(!declined.status.success());
     let asked = stderr(&declined);
-    assert!(asked.contains("1 commit main doesn't have"), "{asked}");
+    assert!(
+        asked.contains("1 commit that neither main nor any remote branch has"),
+        "{asked}"
+    );
     assert!(asked.contains(" add the cart\n"), "{asked}");
     assert!(asked.contains("uncommitted changes to 2 files"), "{asked}");
     assert!(asked.contains("    README.md\n"), "{asked}");

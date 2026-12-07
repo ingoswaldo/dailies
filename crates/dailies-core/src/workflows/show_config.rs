@@ -2,6 +2,8 @@
 //! of its main checkout over their stack preset. Only reads, so it runs beside other
 //! workflows.
 
+use std::path::Path;
+
 use dailies_domain::config::FILE;
 use dailies_domain::config::merge::Config;
 use dailies_domain::naming::ProjectName;
@@ -31,19 +33,27 @@ pub(crate) async fn run(core: &Core, name: &ProjectName) -> Result<Shown, ApiErr
     let config = config::load(main_checkout, main_checkout)
         .await
         .map_err(|error| config_failed(&error))?;
-    let is_file_uncommitted = config::has_file(main_checkout)
-        .await
-        .map_err(|error| config_failed(&error))?
-        && !git::is_committed(main_checkout, FILE)
-            .await
-            .map_err(|error| ApiError::failed("git failed", &error))?;
+    let is_file_uncommitted = is_file_uncommitted(core, main_checkout).await?;
     Ok(Shown {
         config,
         is_file_uncommitted,
     })
 }
 
-fn config_failed(error: &ConfigError) -> ApiError {
+/// Whether `main_checkout` has a `.dailies.toml` its branch hasn't committed.
+pub(crate) async fn is_file_uncommitted(
+    core: &Core,
+    main_checkout: &Path,
+) -> Result<bool, ApiError> {
+    Ok(config::has_file(main_checkout)
+        .await
+        .map_err(|error| config_failed(&error))?
+        && !git::is_committed(&core.host_env, main_checkout, FILE)
+            .await
+            .map_err(|error| ApiError::failed("git failed", &error))?)
+}
+
+pub(crate) fn config_failed(error: &ConfigError) -> ApiError {
     match error {
         ConfigError::Invalid { .. } => ApiError::invalid(Chain(error).to_string()),
         ConfigError::Read { .. } => ApiError::failed("could not read the config", error),

@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Runs scripts/install-linux into a temporary home and checks what it installed: the app
+# and the `dailies` CLI in ~/.local/bin, the .desktop entry (desktop-file-validate passes)
+# and the app icon at every hicolor size. Running it again upgrades in place, and without
+# the build packages it names them and installs nothing. Builds the debug profile, as CI's
+# other Linux steps do. Needs what install-linux needs, plus desktop-file-validate
+# (desktop-file-utils) and `file`.
+#
+#   scripts/smoke-linux-install
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+for tool in desktop-file-validate file; do
+  if ! command -v "$tool" >/dev/null; then
+    echo "scripts/smoke-linux-install: no $tool" >&2
+    exit 2
+  fi
+done
+
+work=$(mktemp -d)
+serve_pid=""
+cleanup() {
+  if [ -n "$serve_pid" ]; then kill -KILL "$serve_pid" 2>/dev/null || true; fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+fail() {
+  echo "scripts/smoke-linux-install: $*" >&2
+  if [ -f "$work/install.log" ]; then sed 's/^/  install-linux: /' "$work/install.log" >&2; fi
+  exit 1
+}
+
+app_id=dev.dailies.Dailies
+sizes=(16 24 32 48 64 128 256 512)
+
+# `wait_for <seconds> <command...>`: runs the command every 0.1 s until it succeeds.
+wait_for() {
+  local tries=$(($1 * 10))
+  shift
+  until "$@" >/dev/null 2>&1; do
+    tries=$((tries - 1))
+    if [ "$tries" -le 0 ]; then return 1; fi
+    sleep 0.1
+  done
+}
+
+# The toolchain stays where it is while HOME moves.
+export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+
+# `install_into <home> [VAR=value...]`: runs install-linux with that home, as a fresh
+# desktop session has it: no XDG_DATA_HOME, so the data goes in ~/.local/share.
+install_into() {
+  local home=$1
+  shift
+  mkdir -p "$home"
+  env -u XDG_DATA_HOME HOME="$home" "$@" scripts/install-linux --debug >"$work/install.log" 2>&1
+}
+
+echo "==> without the build packages, it names them and installs nothing" >&2
+mkdir "$work/no-pkg-config"
+if install_into "$work/bare" PKG_CONFIG_LIBDIR="$work/no-pkg-config"; then
+  fail "it installed without GTK's development packages"
+fi
+for package in libgtk-4-dev libadwaita-1-dev libvte-2.91-gtk4-dev; do
+  grep -q "$package" "$work/install.log" || fail "it didn't name $package"
+done
+if [ -n "$(ls -A "$work/bare")" ]; then fail "it wrote to the home it refused to install into"; fi
+
+echo "==> installing into a fresh home" >&2
+# A space in it, which the .desktop entry's Exec has to quote.
+home="$work/a home"
+bin="$home/.local/bin"
+install_into "$home" || fail "it failed"
+target=$(cargo metadata --format-version 1 --no-deps | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
+for binary in dailies dailies-linux; do
+  [ -x "$bin/$binary" ] || fail "no $binary in ~/.local/bin"
+  cmp -s "$bin/$binary" "$target/debug/$binary" || fail "~/.local/bin/$binary isn't the one it built"
+done
+"$bin/dailies" --version | grep -q '^dailies ' || fail "the installed dailies doesn't run"
+
+desktop="$home/.local/share/applications/$app_id.desktop"
+[ -f "$desktop" ] || fail "no .desktop entry in ~/.local/share/applications"
+desktop-file-validate "$desktop" || fail "the .desktop entry isn't valid"
+grep -qx "Exec=\"$bin/dailies-linux\"" "$desktop" || fail "the .desktop entry doesn't start the installed app"
+grep -qx "Icon=$app_id" "$desktop" || fail "the .desktop entry doesn't name the app's icon"
+
+icons="$home/.local/share/icons/hicolor"
+for pixels in "${sizes[@]}"; do
+  icon="$icons/${pixels}x$pixels/apps/$app_id.png"
+  [ -f "$icon" ] || fail "no ${pixels} px icon"
+  file "$icon" | grep -q "PNG image data, $pixels x $pixels," || fail "the ${pixels} px icon isn't a ${pixels} px PNG"
+done
+file "$icons/scalable/apps/$app_id.svg" | grep -q "SVG" || fail "no scalable icon"
+
+# A running binary can't be written over (ETXTBSY), only replaced, so the installed
+# dailies runs as a host meanwhile; the app it installed is swapped for an older one.
+echo "==> installing again while the installed dailies runs, over an older app" >&2
+printf '#!/bin/sh\necho old\n' >"$bin/dailies-linux"
+export DAILIES_HOME="$work/dailies-home"
+"$bin/dailies" serve --proxy-port 0 --http-port 0 >"$work/serve.log" 2>&1 &
+serve_pid=$!
+wait_for 30 "$bin/dailies" session list || fail "the installed dailies serve didn't start"
+install_into "$home" || fail "it failed to install over the running version"
+for binary in dailies dailies-linux; do
+  cmp -s "$bin/$binary" "$target/debug/$binary" || fail "it didn't upgrade ~/.local/bin/$binary"
+done
+# The two binaries, the .desktop entry, and an icon at each size and a scalable one.
+installed=$((2 + 1 + ${#sizes[@]} + 1))
+[ "$(find "$home" -type f | wc -l)" -eq "$installed" ] || fail "it left other files behind: $(find "$home" -type f)"
+desktop-file-validate "$desktop" || fail "the upgraded .desktop entry isn't valid"
+kill -TERM "$serve_pid"
+wait "$serve_pid" || true
+serve_pid=""
+
+echo "==> ok" >&2

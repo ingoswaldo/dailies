@@ -5,6 +5,8 @@
 //! Dailies crate, so every rule here can be tested without a file system, a network or a
 //! runtime.
 
+pub mod agent;
+pub mod changes;
 pub mod checkout_path;
 pub mod config;
 pub mod database;
@@ -15,5 +17,9 @@ mod hash;
 pub mod naming;
 pub mod policies;
 pub mod project;
+pub mod pull_request;
 pub mod session;
 pub mod session_url;
+pub mod settings;
+pub mod shell;
+pub mod terminal;

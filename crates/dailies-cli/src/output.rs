@@ -24,3 +24,40 @@ pub(crate) fn confirm(question: &str) -> io::Result<bool> {
     let answer = answer.trim();
     Ok(answer.eq_ignore_ascii_case("y") || answer.eq_ignore_ascii_case("yes"))
 }
+
+/// `header` and `rows` as lines of left-aligned columns two spaces apart, the header first.
+pub(crate) fn table<const N: usize>(header: [&str; N], rows: &[[String; N]]) -> Vec<String> {
+    let header = header.map(str::to_owned);
+    let widths: Vec<usize> = (0..N)
+        .map(|column| {
+            rows.iter()
+                .chain([&header])
+                .map(|row| row[column].len())
+                .max()
+                .unwrap_or_default()
+        })
+        .collect();
+    [&header]
+        .into_iter()
+        .chain(rows)
+        .map(|row| {
+            row.iter()
+                .zip(&widths)
+                .map(|(cell, width)| format!("{cell:<width$}"))
+                .collect::<Vec<_>>()
+                .join("  ")
+                .trim_end()
+                .to_owned()
+        })
+        .collect()
+}
+
+/// `path`, with the user's home folder written `~`.
+pub(crate) fn shown_path(path: &std::path::Path) -> String {
+    if let Some(home) = std::env::home_dir()
+        && let Ok(inside) = path.strip_prefix(&home)
+    {
+        return format!("~/{}", inside.display());
+    }
+    path.display().to_string()
+}

@@ -1,0 +1,434 @@
+using Gtk 4.0;
+using Adw 1;
+
+// A session's screen: where it sits, its name, its mode, row state and agent, its session URL or
+// a single session's main checkout URL, which opens in the browser setting's browser, Open in
+// editor, then Keep, Stop, Start, Cut or End, as the session offers them, its pull request in a
+// pull-request project, and its tabs; a single session's info bar, its setup progress while setup
+// runs, why it is failing; then the tab chosen, Agent, Changes or Environment (Alt+1, Alt+2,
+// Alt+3), which takes the height left. A short window scrolls rather than squeezing a terminal
+// below its minimum.
+template $DailiesSessionScreen: Adw.Bin {
+  child: Gtk.ScrolledWindow {
+    hscrollbar-policy: never;
+
+    child: Gtk.Box {
+      orientation: vertical;
+      spacing: 18;
+      margin-top: 28;
+      margin-bottom: 24;
+      margin-start: 24;
+      margin-end: 24;
+
+      Gtk.Box {
+        spacing: 16;
+
+        Gtk.Box {
+          orientation: vertical;
+          spacing: 6;
+          hexpand: true;
+
+          // Where it sits: its project, its mode and its base branch, or the main checkout's
+          // branch, in monospace.
+          Gtk.Label crumb {
+            xalign: 0;
+            wrap: true;
+            use-markup: true;
+
+            styles [
+              "caption",
+              "dim-label",
+            ]
+          }
+
+          Gtk.Label name {
+            xalign: 0;
+            wrap: true;
+            selectable: true;
+            accessible-role: heading;
+
+            styles [
+              "title-1",
+            ]
+          }
+
+          Gtk.Box state_line {
+            spacing: 8;
+
+            // Worktree or Single.
+            Gtk.Label mode {
+              valign: center;
+
+              styles [
+                "caption",
+                "mode-badge",
+              ]
+            }
+
+            Gtk.Box dot {
+              valign: center;
+              accessible-role: presentation;
+
+              styles [
+                "state-dot",
+              ]
+            }
+
+            Gtk.Label state {
+              xalign: 0;
+
+              styles [
+                "state-text",
+              ]
+            }
+
+            Gtk.Label detail {
+              xalign: 0;
+              ellipsize: end;
+
+              styles [
+                "dim-label",
+              ]
+            }
+          }
+        }
+
+        // Only the outcomes the session offers show; their actions say whether they can
+        // be chosen now.
+        Gtk.Box outcomes {
+          spacing: 8;
+          valign: center;
+
+          accessibility {
+            label: "Session actions";
+          }
+
+          Gtk.Button keep_button {
+            action-name: "win.keep-session";
+            visible: false;
+
+            styles [
+              "pill",
+            ]
+          }
+
+          Gtk.Button stop_button {
+            action-name: "win.stop-session";
+            visible: false;
+
+            styles [
+              "pill",
+            ]
+          }
+
+          Gtk.Button start_button {
+            action-name: "win.start-session";
+            visible: false;
+
+            styles [
+              "pill",
+              "suggested-action",
+            ]
+          }
+
+          Gtk.Button cut_button {
+            action-name: "win.cut-session";
+            visible: false;
+
+            styles [
+              "pill",
+              "destructive-action",
+            ]
+          }
+
+          Gtk.Button end_button {
+            action-name: "win.end-session";
+            visible: false;
+
+            styles [
+              "pill",
+              "destructive-action",
+            ]
+          }
+        }
+      }
+
+      // A worktree session's session URL, or a single session's main checkout URL, which opens
+      // in the browser setting's browser, and its checkout, which opens in the editor
+      // setting's editor.
+      Gtk.Box {
+        spacing: 8;
+
+        accessibility {
+          label: "Open the session";
+        }
+
+        // Its session URL or main checkout URL: opens it in the browser setting's browser.
+        Gtk.Button url_button {
+          action-name: "win.open-in-browser";
+          visible: false;
+          tooltip-text: "Open in your browser";
+
+          styles [
+            "pill",
+            "url-chip",
+          ]
+
+          child: Gtk.Box {
+            spacing: 6;
+
+            // A lock for a session URL, a house for the main checkout URL.
+            Gtk.Image url_icon {
+              icon-name: "channel-secure-symbolic";
+              accessible-role: presentation;
+
+              styles [
+                "secure",
+              ]
+            }
+
+            Gtk.Label url_label {
+              ellipsize: middle;
+
+              styles [
+                "numeric",
+              ]
+            }
+          };
+        }
+
+        // A worktree session's worktree, or a single session's main checkout.
+        Gtk.Button editor_button {
+          label: "Open in editor";
+          action-name: "win.open-in-editor";
+
+          styles [
+            "pill",
+          ]
+        }
+      }
+
+      // In a pull-request project: the session's pull request, which opens on the code
+      // host, Create pull request… when the core proposes one, and Refresh, which reads it
+      // again. Dailies never polls the code host.
+      Gtk.Box pull_request {
+        orientation: vertical;
+        spacing: 6;
+        visible: false;
+
+        Gtk.Box {
+          spacing: 10;
+
+          Gtk.Button pull_request_chip {
+            visible: false;
+            clicked => $open_pull_request() swapped;
+
+            styles [
+              "pill",
+              "pull-request-chip",
+            ]
+
+            child: Gtk.Box {
+              spacing: 6;
+
+              Gtk.Box pull_request_dot {
+                valign: center;
+                accessible-role: presentation;
+
+                styles [
+                  "state-dot",
+                ]
+              }
+
+              Gtk.Label pull_request_label {
+                styles [
+                  "numeric",
+                ]
+              }
+            };
+          }
+
+          Gtk.Button create_pull_request {
+            label: "Create pull request…";
+            visible: false;
+            valign: center;
+            clicked => $create_pull_request() swapped;
+
+            styles [
+              "pill",
+            ]
+          }
+
+          Gtk.Button refresh_pull_request {
+            icon-name: "view-refresh-symbolic";
+            tooltip-text: "Ask the code host for the pull request again";
+            valign: center;
+            clicked => $refresh_pull_request() swapped;
+
+            accessibility {
+              label: "Refresh the pull request";
+            }
+
+            styles [
+              "flat",
+              "circular",
+            ]
+          }
+
+          Gtk.Spinner pull_request_reading {
+            visible: false;
+            valign: center;
+
+            accessibility {
+              label: "Reading the pull request";
+            }
+          }
+        }
+
+        Gtk.Label pull_request_problem {
+          visible: false;
+          xalign: 0;
+          wrap: true;
+          selectable: true;
+
+          styles [
+            "caption",
+            "dim-label",
+          ]
+        }
+      }
+
+      // A single session has no environment of its own: no Environment tab.
+      Adw.ViewSwitcher tab_switcher {
+        stack: tabs;
+        policy: wide;
+        halign: start;
+      }
+
+      // A single session's info bar: no environment of its own, and what End does.
+      Gtk.Box info {
+        spacing: 10;
+        visible: false;
+
+        styles [
+          "card",
+          "session-info",
+        ]
+
+        Gtk.Image {
+          icon-name: "security-high-symbolic";
+          valign: start;
+          accessible-role: presentation;
+
+          styles [
+            "secure",
+          ]
+        }
+
+        Gtk.Label info_text {
+          xalign: 0;
+          wrap: true;
+          hexpand: true;
+          selectable: true;
+        }
+      }
+
+      // While setup runs: the setup step the core last reported.
+      Gtk.Box setup {
+        spacing: 10;
+        visible: false;
+
+        styles [
+          "card",
+          "session-setup",
+        ]
+
+        Gtk.Spinner setup_spinner {
+          valign: center;
+
+          accessibility {
+            label: "Setting up";
+          }
+        }
+
+        Gtk.Label setup_text {
+          xalign: 0;
+          wrap: true;
+          hexpand: true;
+        }
+      }
+
+      // Why it is broken, or which of its processes crashed. Why setup failed shows on the
+      // Agent tab.
+      Gtk.Label problem {
+        visible: false;
+        xalign: 0;
+        wrap: true;
+        selectable: true;
+
+        styles [
+          "error",
+        ]
+      }
+
+      // Why the core refused to open the session in the browser or the editor.
+      Gtk.Label open_problem {
+        visible: false;
+        xalign: 0;
+        wrap: true;
+        selectable: true;
+
+        styles [
+          "error",
+        ]
+      }
+
+      // Why the core refused the outcome last chosen.
+      Gtk.Label outcome_problem {
+        visible: false;
+        xalign: 0;
+        wrap: true;
+        selectable: true;
+
+        styles [
+          "error",
+        ]
+      }
+
+      Adw.ViewStack tabs {
+        vexpand: true;
+        vhomogeneous: false;
+
+        Adw.ViewStackPage {
+          name: "agent";
+          title: "Agent";
+          icon-name: "utilities-terminal-symbolic";
+
+          child: $DailiesAgentTab agent_tab {
+            vexpand: true;
+          };
+        }
+
+        Adw.ViewStackPage changes_page {
+          name: "changes";
+          title: "Changes";
+          icon-name: "document-edit-symbolic";
+
+          child: $DailiesChangesTab changes_tab {
+            vexpand: true;
+          };
+        }
+
+        Adw.ViewStackPage environment_page {
+          name: "environment";
+          title: "Environment";
+          icon-name: "network-server-symbolic";
+
+          child: $DailiesEnvironmentTab environment_tab {
+            vexpand: true;
+          };
+        }
+      }
+    };
+  };
+}

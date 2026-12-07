@@ -1,8 +1,10 @@
 //! The host (ADR-0001): the one process that runs the core. It holds the host lock, opens
-//! the store, restores the sessions that were running when the last host stopped (SE-7),
-//! and runs the proxy and the control endpoint until it is told to stop.
+//! the store, watches each session's checkout for its changes (RV-1), restores the sessions
+//! that were running when the last host stopped (SE-7), and runs the proxy and the control endpoint until it is told to stop.
 
+pub(crate) mod env;
 pub(crate) mod lock;
+mod login_shell;
 
 use std::error::Error;
 use std::io;
@@ -14,19 +16,24 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
+use self::env::HostEnv;
 use self::lock::{HostInfo, HostLock, LockError};
-use crate::DailiesHome;
+pub use self::login_shell::LoginShell;
 use crate::app::Core;
+use crate::clean_urls::{CleanUrls, CleanUrlsOptions};
 use crate::procs;
 use crate::proxy::auth::Token;
 use crate::proxy::ca::{Authority, Certificates};
 use crate::proxy::control::ControlServer;
 use crate::proxy::{Proxy, Redirect, Routes};
-use crate::store::{SharedStore, Store, StoreError};
-use crate::workflows::restore;
+use crate::session_events;
+use crate::store::{Settings, SharedStore, Store, StoreError};
+use crate::workflows::{changes, restore};
+use crate::{DailiesHome, HomeError};
 
-/// The port the proxy serves session URLs on over HTTPS, unless told otherwise (EN-6).
-pub const DEFAULT_PROXY_PORT: u16 = 7443;
+/// The port the proxy serves session URLs on over HTTPS, unless the session URL port setting
+/// or `--proxy-port` says otherwise (EN-6).
+pub const DEFAULT_PROXY_PORT: u16 = dailies_domain::settings::DEFAULT_SESSION_URL_PORT;
 
 /// The port whose plain HTTP redirects to the proxy, unless told otherwise (EN-6).
 pub const DEFAULT_HTTP_PORT: u16 = 7080;
@@ -34,12 +41,21 @@ pub const DEFAULT_HTTP_PORT: u16 = 7080;
 /// How to run a host.
 #[derive(Debug, Clone)]
 pub struct HostOptions {
-    pub home: DailiesHome,
-    /// The proxy's HTTPS port on 127.0.0.1, the port in every session URL; 0 picks a free
-    /// one.
-    pub proxy_port: u16,
+    /// `None` for `$DAILIES_HOME` from the host's variables, or `~/.dailies` (see
+    /// [`DailiesHome::from_env`]).
+    pub home: Option<DailiesHome>,
+    /// The proxy's HTTPS port on 127.0.0.1, the port in every session URL while clean URLs
+    /// are off; 0 picks a free one. `None` for the session URL port setting.
+    pub proxy_port: Option<u16>,
     /// The port on 127.0.0.1 whose plain HTTP redirects to the proxy; 0 picks a free one.
     pub http_port: u16,
+    /// The login shell whose variables the host starts every program with, read once as it
+    /// starts, `DAILIES_HOME` included; the app's. `None` keeps the variables the host
+    /// inherited, as `dailies serve` does. A shell that fails or doesn't answer in time
+    /// leaves the inherited ones, with a warning.
+    pub login_shell: Option<LoginShell>,
+    /// Where clean URLs meet the system: [`CleanUrlsOptions::system`] but in tests.
+    pub clean_urls: CleanUrlsOptions,
 }
 
 /// A running host.
@@ -64,19 +80,34 @@ impl Host {
             home,
             proxy_port,
             http_port,
+            login_shell,
+            clean_urls,
         } = options;
+        let host_env = match login_shell {
+            Some(shell) => login_shell_env(&shell).await,
+            None => HostEnv::inherited(),
+        };
+        let home = match home {
+            Some(home) => home,
+            None => DailiesHome::from_vars(|name| host_env.var(name)).map_err(HostError::NoHome)?,
+        };
         let Prepared {
             home,
             mut lock,
             token,
             store,
             authority,
+            settings,
         } = tokio::task::spawn_blocking(move || prepare(&home))
             .await
             .map_err(|error| HostError::Prepare(io::Error::other(error)))??;
 
         let routes = Routes::default();
         let certificates = Certificates::new(authority, home.certs_dir());
+        certificates
+            .serve_probe()
+            .map_err(|error| HostError::CertificateAuthority(Box::new(error)))?;
+        let proxy_port = proxy_port.unwrap_or(settings.session_url_port);
         let proxy = Proxy::bind(proxy_port, routes.clone(), &certificates)
             .await
             .map_err(|source| HostError::Bind {
@@ -85,7 +116,8 @@ impl Host {
                 source,
             })?;
         let proxy_addr = proxy.local_addr();
-        let redirect = Redirect::bind(http_port, routes.clone(), proxy_addr.port())
+        let clean_urls = CleanUrls::new(clean_urls, proxy_addr.port(), settings.resolver_port);
+        let redirect = Redirect::bind(http_port, routes.clone(), clean_urls.shared_url_port())
             .await
             .map_err(|source| HostError::Bind {
                 what: "HTTP redirect",
@@ -93,16 +125,8 @@ impl Host {
                 source,
             })?;
         let http_addr = redirect.local_addr();
-        let core = Arc::new(Core::new(
-            home,
-            SharedStore::new(store),
-            routes,
-            certificates,
-            proxy_addr.port(),
-        ));
-
         // On a free port; clients find it in the lock file.
-        let control = ControlServer::bind(token, Arc::clone(&core))
+        let control = ControlServer::bind(token)
             .await
             .map_err(|source| HostError::Bind {
                 what: "control endpoint",
@@ -110,6 +134,19 @@ impl Host {
                 source,
             })?;
         let control_addr = control.local_addr();
+        let store = SharedStore::new(store);
+        let core = Arc::new_cyclic(|this| {
+            Core::new(
+                home,
+                store,
+                routes,
+                certificates,
+                clean_urls,
+                control_addr,
+                host_env,
+                this.clone(),
+            )
+        });
 
         lock.publish(&HostInfo {
             pid: std::process::id(),
@@ -117,12 +154,20 @@ impl Host {
             proxy: proxy_addr,
         })
         .map_err(HostError::Prepare)?;
+        let watching = Arc::clone(&core);
         let tasks = vec![
             tokio::spawn(proxy.run()),
             tokio::spawn(redirect.run()),
-            tokio::spawn(control.run()),
+            tokio::spawn(control.run(Arc::clone(&core))),
+            tokio::spawn(session_events::watch(Arc::clone(&core))),
+            // Beside restoring, so neither waits for the other.
+            tokio::spawn(async move { changes::watch_all(&watching).await }),
         ];
         info!(proxy = %proxy_addr, http = %http_addr, control = %control_addr, "the Dailies host is running");
+        if settings.clean_urls {
+            // Before the sessions are restored, so their URLs follow what is found.
+            core.resume_clean_urls().await;
+        }
         // In the background, so the host answers, and can stop, while sessions start.
         let restoring = Arc::clone(&core);
         let restore = tokio::spawn(async move { restore::run(&restoring).await });
@@ -139,6 +184,11 @@ impl Host {
 
     pub fn core(&self) -> &Core {
         &self.core
+    }
+
+    /// `$DAILIES_HOME`, canonical.
+    pub fn home(&self) -> &DailiesHome {
+        &self.core.home
     }
 
     /// Where the proxy serves HTTPS.
@@ -175,6 +225,24 @@ impl Host {
         self.core.stop().await;
         self.restored().await;
         info!("the Dailies host stopped");
+    }
+}
+
+/// The variables `shell` sets, or the inherited ones, with a warning, when it can't say.
+async fn login_shell_env(shell: &LoginShell) -> HostEnv {
+    match shell.vars().await {
+        Ok(vars) => {
+            info!(shell = %shell.program().display(), "running with the login shell's environment");
+            HostEnv::resolved(vars)
+        }
+        Err(error) => {
+            warn!(
+                shell = %shell.program().display(),
+                error = %crate::api::Chain(&error),
+                "could not read the login shell's environment; running with the inherited one"
+            );
+            HostEnv::inherited()
+        }
     }
 }
 
@@ -217,6 +285,7 @@ struct Prepared {
     token: Token,
     store: Store,
     authority: Authority,
+    settings: Settings,
 }
 
 /// The blocking part of starting: creates `$DAILIES_HOME`, takes the lock, loads the
@@ -261,12 +330,14 @@ fn prepare(home: &DailiesHome) -> Result<Prepared, HostError> {
             "marked sessions whose setup was interrupted as failed"
         );
     }
+    let settings = store.settings()?;
     Ok(Prepared {
         home,
         lock,
         token,
         store,
         authority,
+        settings,
     })
 }
 
@@ -274,10 +345,13 @@ fn prepare(home: &DailiesHome) -> Result<Prepared, HostError> {
 #[derive(Debug, thiserror::Error)]
 pub enum HostError {
     #[error(
-        "another Dailies host is already running{}; stop it before starting a new one",
+        "another Dailies host is already running{}; quit the Dailies app or stop `dailies \
+         serve` before starting a new one",
         pid.map(|pid| format!(" (pid {pid})")).unwrap_or_default()
     )]
     AlreadyRunning { pid: Option<u32> },
+    #[error("could not work out the Dailies home")]
+    NoHome(#[source] HomeError),
     #[error("could not prepare {}", path.display())]
     Home {
         path: PathBuf,

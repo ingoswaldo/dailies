@@ -8,7 +8,7 @@
 use std::convert::Infallible;
 use std::fmt::Display;
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -47,7 +47,8 @@ pub(super) type ProxyBody = BoxBody<Bytes, hyper::Error>;
 
 /// The proxy, bound to its loopback port and ready to [`run`](Self::run).
 pub(crate) struct Proxy {
-    listener: TcpListener,
+    /// On `127.0.0.1`, then on `[::1]` when that could be bound too.
+    listeners: Vec<TcpListener>,
     addr: SocketAddr,
     routes: Routes,
     tls: TlsAcceptor,
@@ -63,8 +64,10 @@ impl std::fmt::Debug for Proxy {
 }
 
 impl Proxy {
-    /// Binds `127.0.0.1:<port>`; port 0 picks a free one. Never another address (NF-7).
-    /// Serves the certificates in `certificates`, as they are issued and removed.
+    /// Binds `127.0.0.1:<port>`; port 0 picks a free one. Then the same port on `[::1]`,
+    /// which macOS 26 resolves `*.localhost` to as well (ADR-0014), unless it can't, as
+    /// where IPv6 is off. Never another address (NF-7). Serves the certificates in
+    /// `certificates`, as they are issued and removed.
     pub(crate) async fn bind(
         port: u16,
         routes: Routes,
@@ -73,8 +76,13 @@ impl Proxy {
         let tls = TlsAcceptor::from(certificates.server_config().map_err(io::Error::other)?);
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
         let addr = listener.local_addr()?;
+        let mut listeners = vec![listener];
+        match TcpListener::bind((Ipv6Addr::LOCALHOST, addr.port())).await {
+            Ok(listener) => listeners.push(listener),
+            Err(error) => debug!(%error, port = addr.port(), "the proxy doesn't listen on [::1]"),
+        }
         Ok(Self {
-            listener,
+            listeners,
             addr,
             routes,
             tls,
@@ -85,45 +93,54 @@ impl Proxy {
         self.addr
     }
 
-    /// Serves connections until the task running it is aborted.
+    /// Serves connections on every address until the task running it is aborted.
     pub(crate) async fn run(self) {
-        loop {
-            let (stream, client) = match self.listener.accept().await {
-                Ok(accepted) => accepted,
-                Err(error) => {
-                    // Usually out of file descriptors; give connections time to close.
-                    warn!(%error, "the proxy could not accept a connection");
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                    continue;
+        let mut serving = tokio::task::JoinSet::new();
+        for listener in self.listeners {
+            serving.spawn(serve(listener, self.routes.clone(), self.tls.clone()));
+        }
+        // Aborting this task drops the set, which aborts each address's task.
+        while serving.join_next().await.is_some() {}
+    }
+}
+
+/// Serves connections on `listener` until the task running it is aborted.
+async fn serve(listener: TcpListener, routes: Routes, tls: TlsAcceptor) {
+    loop {
+        let (stream, client) = match listener.accept().await {
+            Ok(accepted) => accepted,
+            Err(error) => {
+                // Usually out of file descriptors; give connections time to close.
+                warn!(%error, "the proxy could not accept a connection");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+        };
+        let routes = routes.clone();
+        let tls = tls.clone();
+        tokio::spawn(async move {
+            let stream = match tokio::time::timeout(HANDSHAKE_TIMEOUT, tls.accept(stream)).await {
+                Ok(Ok(stream)) => stream,
+                Ok(Err(error)) => {
+                    debug!(%error, "a TLS handshake with the proxy failed");
+                    return;
+                }
+                Err(_) => {
+                    debug!("a client took too long to finish its TLS handshake");
+                    return;
                 }
             };
-            let routes = self.routes.clone();
-            let tls = self.tls.clone();
-            tokio::spawn(async move {
-                let stream = match tokio::time::timeout(HANDSHAKE_TIMEOUT, tls.accept(stream)).await
-                {
-                    Ok(Ok(stream)) => stream,
-                    Ok(Err(error)) => {
-                        debug!(%error, "a TLS handshake with the proxy failed");
-                        return;
-                    }
-                    Err(_) => {
-                        debug!("a client took too long to finish its TLS handshake");
-                        return;
-                    }
-                };
-                let service = service_fn(move |request| {
-                    let routes = routes.clone();
-                    async move { Ok::<_, Infallible>(forward(request, client, &routes).await) }
-                });
-                let connection = hyper::server::conn::http1::Builder::new()
-                    .serve_connection(TokioIo::new(stream), service)
-                    .with_upgrades();
-                if let Err(error) = connection.await {
-                    debug!(%error, "a proxy connection ended with an error");
-                }
+            let service = service_fn(move |request| {
+                let routes = routes.clone();
+                async move { Ok::<_, Infallible>(forward(request, client, &routes).await) }
             });
-        }
+            let connection = hyper::server::conn::http1::Builder::new()
+                .serve_connection(TokioIo::new(stream), service)
+                .with_upgrades();
+            if let Err(error) = connection.await {
+                debug!(%error, "a proxy connection ended with an error");
+            }
+        });
     }
 }
 

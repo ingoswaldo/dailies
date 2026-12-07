@@ -1,7 +1,7 @@
 //! MySQL session databases on shared services (EN-3, ADR-0007, NF-6): a worktree session
 //! gets a clone of the main checkout's database or an empty one on the same server, made
-//! with an admin login and SQL alone; the app user gets access to it; and cutting drops
-//! only a database Dailies recorded as its own.
+//! with an admin login and SQL alone; the app user gets access to it; and cutting or
+//! keeping drops only a database Dailies recorded as its own, never the main checkout's.
 //!
 //! These tests need a MySQL server: set `DAILIES_TEST_MYSQL_URL` to an admin login on one,
 //! such as `mysql://root:password@127.0.0.1:3306` (CI runs a MySQL 8.4 container). Without
@@ -18,7 +18,8 @@ mod support;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use dailies_core::api::{BeforeDelete, ErrorKind};
+use dailies_core::api::{BeforeDelete, ErrorKind, KeepChoices, SessionChoices};
+use dailies_core::view_models::KeepOutcomeView;
 use sqlx::mysql::{MySqlConnectOptions, MySqlConnection, MySqlRow};
 use sqlx::{AssertSqlSafe, Connection, Executor, Row};
 use support::{TestHost, project, write};
@@ -389,7 +390,7 @@ async fn a_server_that_isnt_running_stops_setup_and_says_the_shared_services_are
 
     let error = host
         .core()
-        .create_session("down", "feat-x")
+        .create_session("down", "feat-x", &SessionChoices::default())
         .await
         .unwrap_err();
 
@@ -420,7 +421,7 @@ async fn a_cloned_session_database_keeps_rows_indexes_auto_increment_and_foreign
 
     let session = host
         .core()
-        .create_session(&shop.name, "feat-x")
+        .create_session(&shop.name, "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -493,7 +494,7 @@ async fn a_cloned_session_databases_views_triggers_and_routines_work_on_its_own_
     let shop = MysqlProject::new(&host, &server, "clone", "", SHOP).await;
 
     host.core()
-        .create_session(&shop.name, "feat-x")
+        .create_session(&shop.name, "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -563,13 +564,13 @@ async fn the_app_user_can_use_the_session_database_and_main_stays_as_it_was() {
 
     let session = host
         .core()
-        .create_session(&shop.name, "feat-x")
+        .create_session(&shop.name, "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
     let database = shop.session_database("feat-x");
     assert_eq!(
-        std::fs::read_to_string(session.worktree.join(".env")).unwrap(),
+        std::fs::read_to_string(session.worktree.as_deref().unwrap().join(".env")).unwrap(),
         format!(
             "APP_NAME=shop\nDB_CONNECTION=mysql\nDB_HOST={}\nDB_PORT={}\nDB_DATABASE={database}\n\
              DB_USERNAME={}\nDB_PASSWORD={}\n",
@@ -619,7 +620,7 @@ async fn an_empty_session_database_has_no_tables_and_after_runs_once_the_env_nam
 
     let session = host
         .core()
-        .create_session(&shop.name, "feat-x")
+        .create_session(&shop.name, "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -633,7 +634,8 @@ async fn an_empty_session_database_has_no_tables_and_after_runs_once_the_env_nam
         .await,
         ["0"]
     );
-    let after = std::fs::read_to_string(session.worktree.join("after.env")).unwrap();
+    let after =
+        std::fs::read_to_string(session.worktree.as_deref().unwrap().join("after.env")).unwrap();
     assert!(
         after.contains(&format!("DB_DATABASE={database}\n")),
         "{after}"
@@ -654,17 +656,22 @@ async fn a_shared_session_uses_the_main_database_owns_none_and_cut_leaves_it() {
 
     let session = host
         .core()
-        .create_session(&shop.name, "feat-x")
+        .create_session(&shop.name, "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
-    let env = std::fs::read_to_string(session.worktree.join(".env")).unwrap();
+    let env = std::fs::read_to_string(session.worktree.as_deref().unwrap().join(".env")).unwrap();
     assert!(
         env.contains(&format!("DB_DATABASE={}\n", shop.main)),
         "{env}"
     );
     assert!(
-        !session.worktree.join("after.env").exists(),
+        !session
+            .worktree
+            .as_deref()
+            .unwrap()
+            .join("after.env")
+            .exists(),
         "after ran against main's database"
     );
     assert!(!server.has_database(&shop.session_database("feat-x")).await);
@@ -701,11 +708,11 @@ async fn a_sail_container_host_is_reached_on_loopback_at_the_forwarded_port() {
 
     let session = host
         .core()
-        .create_session(&shop.name, "feat-x")
+        .create_session(&shop.name, "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
-    let env = std::fs::read_to_string(session.worktree.join(".env")).unwrap();
+    let env = std::fs::read_to_string(session.worktree.as_deref().unwrap().join(".env")).unwrap();
     assert!(
         env.contains(&format!("DB_HOST=127.0.0.1\nDB_PORT={}\n", server.port)),
         "{env}"
@@ -721,7 +728,7 @@ async fn cutting_drops_the_session_database_and_leaves_main() {
     let host = TestHost::start().await;
     let shop = MysqlProject::new(&host, &server, "clone", "", SHOP).await;
     host.core()
-        .create_session(&shop.name, "feat-x")
+        .create_session(&shop.name, "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     let before = checksums(&shop, &shop.main).await;
@@ -740,6 +747,61 @@ async fn cutting_drops_the_session_database_and_leaves_main() {
         cut.removed
     );
     assert!(!server.has_database(&shop.session_database("feat-x")).await);
+    assert_eq!(checksums(&shop, &shop.main).await, before);
+}
+
+#[tokio::test]
+async fn keeping_drops_the_session_database_and_never_the_main_checkouts() {
+    let Some(server) = Server::from_env() else {
+        return;
+    };
+    let host = TestHost::start().await;
+    let shop = MysqlProject::new(&host, &server, "clone", "", SHOP).await;
+    host.core()
+        .create_session(&shop.name, "feat-x", &SessionChoices::default())
+        .await
+        .unwrap();
+    let before = checksums(&shop, &shop.main).await;
+    // A record that names the main checkout's database, whatever wrote it.
+    let main_record = format!("mysql://{}:{}/{}", server.host, server.port, shop.main);
+    rusqlite::Connection::open(host.home().join("dailies.db"))
+        .unwrap()
+        .execute(
+            "INSERT INTO owned_resources (session_id, kind, name)
+                 SELECT id, 'database', ?1 FROM sessions WHERE slug = 'feat-x'",
+            [&main_record],
+        )
+        .unwrap();
+
+    let outcome = host
+        .core()
+        .keep_session(&format!("{}/feat-x", shop.name), &KeepChoices::default())
+        .await
+        .unwrap();
+
+    let KeepOutcomeView::Kept(kept) = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert!(
+        kept.removed
+            .iter()
+            .any(|owned| owned.kind == "database" && owned.name == shop.record("feat-x")),
+        "{:?}",
+        kept.removed
+    );
+    assert!(!server.has_database(&shop.session_database("feat-x")).await);
+    let failed: Vec<&str> = kept
+        .failed
+        .iter()
+        .map(|f| f.resource.name.as_str())
+        .collect();
+    assert_eq!(failed, [main_record.as_str()]);
+    assert!(
+        kept.failed[0].problem.contains("main checkout's"),
+        "{}",
+        kept.failed[0].problem
+    );
+    assert!(server.has_database(&shop.main).await);
     assert_eq!(checksums(&shop, &shop.main).await, before);
 }
 
@@ -766,7 +828,7 @@ async fn cutting_never_drops_a_database_that_has_no_ownership_record() {
 
     let error = host
         .core()
-        .create_session(&shop.name, "feat-x")
+        .create_session(&shop.name, "feat-x", &SessionChoices::default())
         .await
         .unwrap_err();
     host.core()
@@ -784,4 +846,111 @@ async fn cutting_never_drops_a_database_that_has_no_ownership_record() {
         .await,
         ["notes"]
     );
+}
+
+#[tokio::test]
+async fn the_environment_view_shows_a_cloned_mysql_database_and_no_step_shows_its_password() {
+    let Some(server) = Server::from_env() else {
+        return;
+    };
+    let host = TestHost::start().await;
+    let shop = MysqlProject::new(&host, &server, "clone", KEEP_ENV, SHOP).await;
+    host.core()
+        .create_session(&shop.name, "feat-x", &SessionChoices::default())
+        .await
+        .unwrap();
+
+    let view = host
+        .core()
+        .environment(&format!("{}/feat-x", shop.name))
+        .await
+        .unwrap();
+
+    let database = view.database.unwrap();
+    assert_eq!(
+        database.engine,
+        Some(dailies_core::view_models::DatabaseEngine::Mysql)
+    );
+    assert_eq!(
+        database.name.as_deref(),
+        Some(shop.session_database("feat-x").as_str())
+    );
+    assert_eq!(
+        database.server,
+        Some(format!("{}:{}", server.host, server.port))
+    );
+    assert_eq!(
+        database.mode,
+        Some(dailies_core::view_models::DatabaseModeView::Clone)
+    );
+    assert_eq!(database.source.as_deref(), Some(shop.main.as_str()));
+    assert_eq!(database.after.as_deref(), Some("cp .env after.env"));
+    assert!(database.is_owned);
+    for step in &view.setup_steps {
+        assert!(!step.label.contains(&server.password), "{step:?}");
+        assert!(!step.detail.contains(&server.password), "{step:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_mysql_connection_url_reads_back_and_connects_as_the_app_user() {
+    let Some(server) = Server::from_env() else {
+        return;
+    };
+    let host = TestHost::start().await;
+    let shop = MysqlProject::new(&host, &server, "empty", "", SHOP).await;
+    host.core()
+        .create_session(&shop.name, "feat-x", &SessionChoices::default())
+        .await
+        .unwrap();
+
+    let text = host
+        .core()
+        .database_url(&format!("{}/feat-x", shop.name))
+        .await
+        .unwrap();
+
+    let url = url::Url::parse(&text).unwrap();
+    assert_eq!(url.scheme(), "mysql");
+    assert_eq!(url.username(), shop.app_user);
+    assert_eq!(url.host_str(), Some(server.host.as_str()));
+    assert_eq!(url.port(), Some(server.port));
+    assert_eq!(url.path(), format!("/{}", shop.session_database("feat-x")));
+    let options: MySqlConnectOptions = text.parse().unwrap();
+    let mut connection = MySqlConnection::connect_with(&options).await.unwrap();
+    assert_eq!(
+        column(&mut connection, "SELECT DATABASE()").await,
+        [shop.session_database("feat-x")]
+    );
+}
+
+#[tokio::test]
+async fn a_shared_mysql_session_names_the_main_database_and_has_no_connection_url() {
+    let Some(server) = Server::from_env() else {
+        return;
+    };
+    let host = TestHost::start().await;
+    let shop = MysqlProject::new(&host, &server, "shared", "", SHOP).await;
+    host.core()
+        .create_session(&shop.name, "feat-x", &SessionChoices::default())
+        .await
+        .unwrap();
+    let session = format!("{}/feat-x", shop.name);
+
+    let database = host
+        .core()
+        .environment(&session)
+        .await
+        .unwrap()
+        .database
+        .unwrap();
+    let refused = host.core().database_url(&session).await.unwrap_err();
+
+    assert_eq!(
+        database.mode,
+        Some(dailies_core::view_models::DatabaseModeView::Shared)
+    );
+    assert_eq!(database.name.as_deref(), Some(shop.main.as_str()));
+    assert!(!database.is_owned);
+    assert_eq!(refused.kind, ErrorKind::Invalid, "{refused:?}");
 }

@@ -5,7 +5,7 @@ mod support;
 
 use std::fs;
 
-use dailies_core::api::{BeforeDelete, ErrorKind};
+use dailies_core::api::{BeforeDelete, ErrorKind, ProjectChoices, SessionChoices};
 use dailies_core::view_models::{ListingView, LossView, LossesView};
 use support::{TestHost, git};
 
@@ -23,8 +23,8 @@ fn work(losses: &LossesView) -> (Vec<String>, Vec<String>) {
     let mut files = Vec::new();
     for loss in &losses.losses {
         match loss {
-            LossView::Branch { unmerged, .. } => {
-                subjects.extend(listed(unmerged).iter().map(|commit| commit.subject.clone()));
+            LossView::Branch { lost, .. } => {
+                subjects.extend(listed(lost).iter().map(|commit| commit.subject.clone()));
             }
             LossView::Worktree { uncommitted, .. } => {
                 files.extend(listed(uncommitted).iter().cloned());
@@ -41,13 +41,16 @@ fn work(losses: &LossesView) -> (Vec<String>, Vec<String>) {
 async fn the_loss_list_names_the_unmerged_commits_and_the_uncommitted_files() {
     let host = TestHost::start().await;
     let repo = host.repo("losses");
-    host.core().add_project(&repo).await.unwrap();
-    let session = host
-        .core()
-        .create_session("losses", "feat-x")
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
         .await
         .unwrap();
-    let worktree = &session.worktree;
+    let session = host
+        .core()
+        .create_session("losses", "feat-x", &SessionChoices::default())
+        .await
+        .unwrap();
+    let worktree = session.worktree.as_deref().unwrap();
     fs::write(worktree.join("cart.txt"), "a cart\n").unwrap();
     support::commit_all(worktree, "add the cart");
     fs::write(worktree.join("checkout.txt"), "a checkout\n").unwrap();
@@ -104,14 +107,21 @@ fn kinds(losses: &LossesView) -> Vec<&'static str> {
 async fn a_branch_without_an_ownership_record_is_neither_listed_nor_removed() {
     let host = TestHost::start().await;
     let repo = host.repo("unrecorded");
-    host.core().add_project(&repo).await.unwrap();
-    let session = host
-        .core()
-        .create_session("unrecorded", "feat-x")
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
         .await
         .unwrap();
-    fs::write(session.worktree.join("cart.txt"), "a cart\n").unwrap();
-    support::commit_all(&session.worktree, "add the cart");
+    let session = host
+        .core()
+        .create_session("unrecorded", "feat-x", &SessionChoices::default())
+        .await
+        .unwrap();
+    fs::write(
+        session.worktree.as_deref().unwrap().join("cart.txt"),
+        "a cart\n",
+    )
+    .unwrap();
+    support::commit_all(session.worktree.as_deref().unwrap(), "add the cart");
     // As if the host had stopped between creating the branch and recording it.
     rusqlite::Connection::open(host.home().join("dailies.db"))
         .unwrap()
@@ -141,9 +151,12 @@ async fn a_half_created_session_lists_and_cuts_only_what_its_setup_made() {
     let host = TestHost::start().await;
     let repo = host.repo("half");
     support::commit_config(&repo, "[processes]\nweb = \"exit 3\"\n");
-    host.core().add_project(&repo).await.unwrap();
     host.core()
-        .create_session("half", "feat-x")
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
+    host.core()
+        .create_session("half", "feat-x", &SessionChoices::default())
         .await
         .unwrap_err();
 
@@ -174,13 +187,16 @@ async fn the_loss_list_of_a_session_that_does_not_exist_is_refused() {
 async fn a_worktree_git_cannot_read_is_listed_as_unknown_and_the_session_can_still_be_cut() {
     let host = TestHost::start().await;
     let repo = host.repo("unreadable");
-    host.core().add_project(&repo).await.unwrap();
-    let session = host
-        .core()
-        .create_session("unreadable", "feat-x")
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
         .await
         .unwrap();
-    fs::remove_file(session.worktree.join(".git")).unwrap();
+    let session = host
+        .core()
+        .create_session("unreadable", "feat-x", &SessionChoices::default())
+        .await
+        .unwrap();
+    fs::remove_file(session.worktree.as_deref().unwrap().join(".git")).unwrap();
 
     let losses = host.core().cut_losses("unreadable/feat-x").await.unwrap();
 

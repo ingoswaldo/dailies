@@ -1,0 +1,118 @@
+using Gtk 4.0;
+using Adw 1;
+
+// The main window: the sidebar beside what is selected in it, with the main menu at the
+// end of the sidebar's header bar, as GNOME apps have it. Closing it asks before it quits
+// Dailies (ADR-0016).
+template $DailiesWindow: Adw.ApplicationWindow {
+  title: "Dailies";
+  default-width: 1100;
+  default-height: 720;
+  width-request: 360;
+  height-request: 294;
+
+  Adw.Breakpoint {
+    condition ("max-width: 600sp")
+
+    setters {
+      split_view.collapsed: true;
+    }
+  }
+
+  content: Adw.ToastOverlay toasts {
+    child: Adw.NavigationSplitView split_view {
+      sidebar: Adw.NavigationPage {
+        title: "Dailies";
+        tag: "sidebar";
+
+        child: Adw.ToolbarView {
+          [top]
+          Adw.HeaderBar {
+            [end]
+            Gtk.MenuButton {
+              primary: true;
+              icon-name: "open-menu-symbolic";
+              tooltip-text: "Main Menu";
+              menu-model: main_menu;
+
+              accessibility {
+                label: "Main Menu";
+              }
+            }
+          }
+
+          content: $DailiesSidebar sidebar {};
+        };
+      };
+
+      content: Adw.NavigationPage content_page {
+        title: "Home";
+        tag: "content";
+
+        child: Adw.ToolbarView {
+          [top]
+          Adw.HeaderBar {}
+
+          content: Gtk.Stack screens {
+            transition-type: crossfade;
+
+            Gtk.StackPage {
+              name: "starting";
+
+              child: Adw.StatusPage {
+                title: "Starting Dailies…";
+                description: "Bringing back your sessions' environments.";
+
+                child: Gtk.Spinner {
+                  spinning: true;
+                  halign: center;
+                  width-request: 32;
+                  height-request: 32;
+                };
+              };
+            }
+
+            Gtk.StackPage {
+              name: "problem";
+
+              child: Adw.StatusPage problem_page {
+                icon-name: "dialog-warning-symbolic";
+              };
+            }
+
+            Gtk.StackPage {
+              name: "home";
+              child: $DailiesHome home {};
+            }
+
+            Gtk.StackPage {
+              name: "session";
+              child: $DailiesSessionScreen session_screen {};
+            }
+          };
+        };
+      };
+    };
+  };
+}
+
+menu main_menu {
+  section {
+    item {
+      label: "_Keyboard Shortcuts";
+      action: "win.show-help-overlay";
+    }
+
+    item {
+      label: "_About Dailies";
+      action: "app.about";
+    }
+  }
+
+  section {
+    item {
+      label: "_Quit";
+      action: "app.quit";
+    }
+  }
+}

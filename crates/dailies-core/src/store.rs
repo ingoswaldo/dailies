@@ -1,19 +1,28 @@
-//! SQLite persistence for projects, sessions, owned resources and port allocations
-//! (architecture §4.9). The host opens the store at `$DAILIES_HOME/dailies.db`.
+//! SQLite persistence for projects, sessions, owned resources, port allocations, custom
+//! agent definitions and the settings (architecture §4.9). The host opens the store at
+//! `$DAILIES_HOME/dailies.db`.
 
+mod agents;
+mod environments;
 mod migrations;
 mod ownership;
 mod ports;
 mod projects;
 mod sessions;
+mod settings;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use rusqlite::Connection;
 
+pub(crate) use environments::{DatabaseDetails, EnvironmentRecord, StepOutcome, StepRow};
 pub(crate) use projects::ProjectRow;
-pub(crate) use sessions::{NewSession, SessionRecord, SessionRow};
+pub(crate) use sessions::{
+    Merged, NewSession, NewSingleSession, SessionAgent, SessionEntry, SessionRecord, SessionRow,
+    SingleRow,
+};
+pub(crate) use settings::Settings;
 
 /// An open store. Calls are synchronous; async code goes through [`SharedStore`].
 #[derive(Debug)]

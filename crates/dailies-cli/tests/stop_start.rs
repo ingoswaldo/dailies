@@ -100,7 +100,7 @@ fn stop_and_start_say_what_they_did_and_keep_the_ports() {
     assert_success(&started);
     let started = stdout(&started);
     assert!(
-        started.starts_with("Started stopping/feat-x\n  status    running\n"),
+        started.starts_with("Started stopping/feat-x\n  mode      worktree\n  status    running\n"),
         "{started}"
     );
     let port_line = |printed: &str| {

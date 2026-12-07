@@ -1,0 +1,512 @@
+using Gtk 4.0;
+using Adw 1;
+
+// A session's Changes tab (the prototype's screens 03 and 06): a bar with Uncommitted and
+// Branch vs its base for a worktree session, the view's totals, whether it is live and the
+// Unified / Split diff layout,
+// over the view's files beside the selected file's diff, over the commit bar. In the
+// uncommitted view the files can be staged, unstaged and discarded. A spinner until the
+// core was read.
+template $DailiesChangesTab: Adw.Bin {
+  child: Gtk.Stack pages {
+    vhomogeneous: false;
+
+    Gtk.StackPage {
+      name: "reading";
+
+      child: Gtk.Spinner reading {
+        halign: center;
+        valign: start;
+        margin-top: 48;
+        width-request: 32;
+        height-request: 32;
+
+        accessibility {
+          label: "Reading the changes";
+        }
+      };
+    }
+
+    Gtk.StackPage {
+      name: "tab";
+
+      child: Gtk.Box {
+        orientation: vertical;
+        spacing: 12;
+
+        Gtk.Box {
+          spacing: 16;
+
+          // A single session has only its uncommitted changes: no switcher.
+          Gtk.Box views {
+            accessibility {
+              label: "Changes to show";
+            }
+
+            styles [
+              "linked",
+            ]
+
+            Gtk.ToggleButton uncommitted_button {}
+
+            Gtk.ToggleButton branch_button {
+              group: uncommitted_button;
+            }
+          }
+
+          Gtk.Box totals {
+            spacing: 6;
+            valign: center;
+
+            $DailiesLineCounts totals_counts {}
+
+            Gtk.Label totals_scope {
+              styles [
+                "dim-label",
+              ]
+            }
+          }
+
+          Gtk.Box {
+            hexpand: true;
+          }
+
+          Gtk.Box live {
+            spacing: 6;
+            valign: center;
+
+            Gtk.Box {
+              valign: center;
+              accessible-role: presentation;
+
+              styles [
+                "live-dot",
+              ]
+            }
+
+            Gtk.Label {
+              label: "Live — updates as the agent edits";
+
+              styles [
+                "dim-label",
+                "caption",
+              ]
+            }
+          }
+
+          // How diffs are laid out, for every session, remembered across launches.
+          Gtk.Box layout {
+            valign: center;
+
+            accessibility {
+              label: "Diff layout";
+            }
+
+            styles [
+              "linked",
+            ]
+
+            Gtk.ToggleButton unified_button {
+              icon-name: "view-continuous-symbolic";
+              tooltip-text: "Unified: old and new lines in one column";
+
+              accessibility {
+                label: "Unified";
+              }
+            }
+
+            Gtk.ToggleButton split_button {
+              icon-name: "view-dual-symbolic";
+              tooltip-text: "Split: old lines on the left, new on the right";
+              group: unified_button;
+
+              accessibility {
+                label: "Split";
+              }
+            }
+          }
+        }
+
+        // Why the core couldn't be read again; the files read last stay.
+        Gtk.Label read_problem {
+          visible: false;
+          xalign: 0;
+          wrap: true;
+          selectable: true;
+
+          styles [
+            "error",
+          ]
+        }
+
+        // Why the core couldn't open the file last chosen in the editor.
+        Gtk.Label open_problem {
+          visible: false;
+          xalign: 0;
+          wrap: true;
+          selectable: true;
+
+          styles [
+            "error",
+          ]
+        }
+
+        // Why the core refused the last staging, unstaging or discarding.
+        Gtk.Label action_problem {
+          visible: false;
+          xalign: 0;
+          wrap: true;
+          selectable: true;
+
+          styles [
+            "error",
+          ]
+        }
+
+        // Instead of the files: why the view can't be read.
+        Gtk.Label problem {
+          visible: false;
+          xalign: 0;
+          yalign: 0;
+          wrap: true;
+          selectable: true;
+
+          styles [
+            "dim-label",
+          ]
+        }
+
+        Gtk.Box body {
+          spacing: 16;
+          vexpand: true;
+          height-request: 320;
+
+          Gtk.Box {
+            orientation: vertical;
+            spacing: 16;
+            width-request: 320;
+
+            Gtk.Box {
+              orientation: vertical;
+              vexpand: true;
+              overflow: hidden;
+
+              styles [
+                "card",
+              ]
+
+              Gtk.Box {
+                spacing: 6;
+
+                styles [
+                  "changed-files-head",
+                ]
+
+                Gtk.Label file_count {
+                  xalign: 0;
+                  hexpand: true;
+
+                  styles [
+                    "dim-label",
+                  ]
+                }
+
+                // The uncommitted view only, while there is something to move.
+                Gtk.Button unstage_all_button {
+                  label: "Unstage all";
+                  action-name: "changes.unstage-all";
+                  valign: center;
+                }
+
+                Gtk.Button stage_all_button {
+                  label: "Stage all";
+                  action-name: "changes.stage-all";
+                  valign: center;
+                }
+              }
+
+              Gtk.ScrolledWindow files_scroll {
+                hscrollbar-policy: never;
+                vexpand: true;
+
+                // Choosing a row, with the arrow keys or Enter, shows its diff.
+                child: Gtk.ListBox files {
+                  selection-mode: browse;
+
+                  accessibility {
+                    label: "Changed files";
+                  }
+
+                  styles [
+                    "changed-file-list",
+                  ]
+                };
+              }
+
+              Gtk.Label empty_notice {
+                visible: false;
+                xalign: 0;
+                yalign: 0;
+                wrap: true;
+                vexpand: true;
+
+                styles [
+                  "dim-label",
+                  "changed-files-empty",
+                ]
+              }
+            }
+
+            // The branch view only: the commits its base branch doesn't have.
+            Gtk.Box commits {
+              orientation: vertical;
+              spacing: 8;
+
+              styles [
+                "card",
+                "branch-commits",
+              ]
+
+              Gtk.Label commits_title {
+                xalign: 0;
+                accessible-role: heading;
+
+                styles [
+                  "dim-label",
+                  "caption-heading",
+                ]
+              }
+
+              Gtk.Label commits_empty {
+                label: "No commits yet: the branch is where its base branch was.";
+                xalign: 0;
+                wrap: true;
+
+                styles [
+                  "dim-label",
+                  "caption",
+                ]
+              }
+
+              // A long branch scrolls inside the card.
+              Gtk.ScrolledWindow commits_scroll {
+                hscrollbar-policy: never;
+                propagate-natural-height: true;
+                max-content-height: 220;
+
+                child: Gtk.ListBox commits_list {
+                  selection-mode: none;
+
+                  accessibility {
+                    label: "Commits on this branch";
+                  }
+
+                  styles [
+                    "commit-list",
+                  ]
+                };
+              }
+            }
+          }
+
+          Gtk.Box {
+            orientation: vertical;
+            hexpand: true;
+            overflow: hidden;
+
+            styles [
+              "terminal-card",
+            ]
+
+            Gtk.Box diff_head {
+              spacing: 12;
+
+              styles [
+                "diff-head",
+              ]
+
+              Gtk.Label diff_path {
+                xalign: 0;
+                hexpand: true;
+                ellipsize: middle;
+                selectable: true;
+                accessible-role: heading;
+
+                styles [
+                  "monospace",
+                ]
+              }
+
+              $DailiesLineCounts diff_counts {}
+
+              Gtk.Button open_button {
+                label: "Open in editor";
+                action-name: "changes.open-in-editor";
+                valign: center;
+
+                styles [
+                  "flat",
+                ]
+              }
+
+              // The uncommitted view only; asks first.
+              Gtk.Button discard_button {
+                label: "Discard file";
+                action-name: "changes.discard";
+                valign: center;
+                tooltip-text: "Discard this file's changes, which can't be undone";
+
+                styles [
+                  "flat",
+                  "error",
+                ]
+              }
+            }
+
+            Gtk.Stack diff_pages {
+              vexpand: true;
+
+              Gtk.StackPage {
+                name: "message";
+
+                child: Gtk.Box {
+                  orientation: vertical;
+                  spacing: 4;
+
+                  styles [
+                    "diff-message",
+                  ]
+
+                  Gtk.Label diff_title {
+                    xalign: 0;
+
+                    styles [
+                      "heading",
+                    ]
+                  }
+
+                  Gtk.Label diff_detail {
+                    xalign: 0;
+                    wrap: true;
+                    selectable: true;
+
+                    styles [
+                      "dim-label",
+                    ]
+                  }
+                };
+              }
+
+              Gtk.StackPage {
+                name: "reading";
+
+                child: Gtk.Spinner diff_reading {
+                  halign: center;
+                  valign: start;
+                  margin-top: 32;
+
+                  accessibility {
+                    label: "Reading the diff";
+                  }
+                };
+              }
+
+              Gtk.StackPage {
+                name: "lines";
+
+                child: $DailiesDiffText diff_text {};
+              }
+            }
+          }
+        }
+
+        // Under the uncommitted changes: the message, Commit and Commit & push. In either
+        // view: Push while the branch has something to push. Why the last commit or push
+        // failed shows above it, as does why Dailies won't push.
+        Gtk.Box commit_bar {
+          orientation: vertical;
+          spacing: 8;
+
+          styles [
+            "commit-bar",
+          ]
+
+          Gtk.ScrolledWindow commit_failure_scroll {
+            visible: false;
+            hscrollbar-policy: never;
+            propagate-natural-height: true;
+            max-content-height: 140;
+
+            styles [
+              "commit-failure",
+            ]
+
+            child: Gtk.Label commit_failure {
+              xalign: 0;
+              wrap: true;
+              wrap-mode: word_char;
+              selectable: true;
+
+              styles [
+                "monospace",
+                "error",
+              ]
+            };
+          }
+
+          Gtk.Label push_refused {
+            visible: false;
+            xalign: 0;
+            wrap: true;
+            selectable: true;
+
+            styles [
+              "dim-label",
+            ]
+          }
+
+          Gtk.Box {
+            spacing: 10;
+
+            Gtk.Box commit_form {
+              spacing: 10;
+              hexpand: true;
+
+              // Enter commits.
+              Gtk.Entry message {
+                hexpand: true;
+                placeholder-text: "Commit message";
+
+                accessibility {
+                  label: "Commit message";
+                }
+              }
+
+              Gtk.Button commit_button {
+                action-name: "changes.commit";
+              }
+
+              Gtk.Button commit_and_push_button {
+                label: "Commit & push";
+                action-name: "changes.commit-and-push";
+              }
+            }
+
+            // Keeps Push at the end when the branch view has no commit form.
+            Gtk.Box push_spacer {
+              hexpand: true;
+            }
+
+            Gtk.Button push_button {
+              action-name: "changes.push";
+
+              styles [
+                "suggested-action",
+              ]
+            }
+          }
+        }
+      };
+    }
+  };
+}

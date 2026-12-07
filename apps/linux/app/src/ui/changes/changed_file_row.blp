@@ -1,0 +1,42 @@
+using Gtk 4.0;
+
+// One file of the Changes tab: in the uncommitted view, a check box that stages or
+// unstages it, mixed while it is partly staged; the letter of its kind of change, in that
+// kind's colour, its path (cut in the middle, all of it and where it was renamed from in
+// its tooltip), and its line counts or that it is binary. Choosing the row shows its diff.
+template $DailiesChangedFileRow: Gtk.ListBoxRow {
+  child: Gtk.Box {
+    spacing: 8;
+
+    styles [
+      "changed-file-row",
+    ]
+
+    Gtk.CheckButton staged {
+      visible: false;
+      valign: center;
+    }
+
+    Gtk.Label letter {
+      width-chars: 1;
+      accessible-role: presentation;
+
+      styles [
+        "monospace",
+        "file-kind",
+      ]
+    }
+
+    Gtk.Label path {
+      xalign: 0;
+      hexpand: true;
+      ellipsize: middle;
+
+      styles [
+        "monospace",
+      ]
+    }
+
+    $DailiesLineCounts counts {}
+  };
+}

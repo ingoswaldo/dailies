@@ -6,7 +6,7 @@ mod support;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
-use dailies_core::api::BeforeDelete;
+use dailies_core::api::{BeforeDelete, ProjectChoices, SessionChoices};
 use dailies_core::host::Host;
 use support::TestHost;
 
@@ -58,18 +58,21 @@ async fn a_session_url_gets_a_certificate_and_key_its_processes_can_use() {
         &repo,
         "worker = \"echo '{{tls.cert}} {{tls.key}}' > tls.txt; exec sleep 60\"\n",
     );
-    host.core().add_project(&repo).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
 
     let session = host
         .core()
-        .create_session("tls-files", "feat-x")
+        .create_session("tls-files", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
     let certs = host.home().join("certs");
     let certificate = certs.join("feat-x.tls-files.localhost.crt");
     let key = certs.join("feat-x.tls-files.localhost.key");
-    let used = support::wait_for_file(&session.worktree.join("tls.txt")).await;
+    let used = support::wait_for_file(&session.worktree.as_deref().unwrap().join("tls.txt")).await;
     assert_eq!(
         used.trim(),
         format!("{} {}", certificate.display(), key.display())
@@ -92,9 +95,12 @@ async fn cutting_a_session_removes_its_certificate_and_key() {
     let host = TestHost::start().await;
     let repo = host.repo("tls-cut");
     support::add_php_app(&repo, "");
-    host.core().add_project(&repo).await.unwrap();
     host.core()
-        .create_session("tls-cut", "feat-x")
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
+    host.core()
+        .create_session("tls-cut", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     let certs = host.home().join("certs");
@@ -123,10 +129,13 @@ async fn plain_http_to_a_session_host_redirects_to_the_same_path_on_its_session_
     let host = TestHost::start().await;
     let repo = host.repo("redirect");
     support::add_php_app(&repo, "");
-    host.core().add_project(&repo).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let session = host
         .core()
-        .create_session("redirect", "feat-x")
+        .create_session("redirect", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     let http_port = host.host.http_addr().port();

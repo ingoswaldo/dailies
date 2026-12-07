@@ -1,8 +1,9 @@
 //! One process of an environment (EN-5, EN-9): an actor that runs it, starts it again
 //! when it crashes, after a wait that grows with each crash in a row, restarts it when asked,
 //! keeps its output and stops it. A crash that starting it again can't help, such as a
-//! command that wasn't found, leaves it down until it is restarted. It reports each start,
-//! crash and stop as an event and as a line in the process's logs.
+//! command that wasn't found, leaves it down until it is restarted. Stopped by hand, it stays
+//! down, and never starts again on its own, until it is started or restarted. It reports each
+//! start, crash and stop as an event and as a line in the process's logs.
 //!
 //! Each run of the process goes through `sh -c` in a process group of its own, so stopping
 //! it also stops whatever it started (`php -S` workers, `npm run dev` children). The group is
@@ -30,6 +31,7 @@ use tracing::{debug, info, warn};
 
 use super::logs::{EnvironmentLogs, LineSource, LogBuffer};
 use crate::events::EventBus;
+use crate::host::env::HostEnv;
 
 /// Longer lines are cut, so a process that never writes a newline can't fill the memory.
 const MAX_LINE_BYTES: usize = 16 * 1024;
@@ -39,8 +41,8 @@ const STOP_GRACE: Duration = Duration::from_secs(5);
 /// How long to keep reading a run's output after it exits, for lines still in the pipe.
 const OUTPUT_GRACE: Duration = Duration::from_secs(1);
 
-/// Restart requests a process holds before asking for more waits.
-const RESTART_QUEUE: usize = 4;
+/// Requests a process holds before asking for more waits.
+const COMMAND_QUEUE: usize = 4;
 
 /// What a process tells about itself, and to whom: the session it belongs to, the event bus
 /// and its environment's logs.
@@ -65,6 +67,12 @@ struct Status {
     /// Its last crash, until it is restarted. It still counts once a run after it has lasted
     /// [`STABLE_RUN`]; [`Process::crash`] leaves it out then.
     crash: Option<Crash>,
+    /// How many times in a row it has crashed.
+    crashes: u32,
+    /// When it starts again after its last crash, while it waits to.
+    restart_at: Option<Instant>,
+    /// It was stopped by hand, and stays down until it is started.
+    stopped: bool,
 }
 
 /// A crash a process hasn't got over yet.
@@ -76,39 +84,83 @@ pub(crate) struct Crash {
     pub(crate) gave_up: bool,
 }
 
-/// The answer to a restart request: the new run's pid, or why it couldn't start.
+/// The answer to a restart or start request: the run's pid, or why it couldn't start.
 type RestartReply = oneshot::Sender<Result<u32, Arc<io::Error>>>;
+
+/// What a process is asked to do, besides stopping for good.
+#[derive(Debug)]
+enum Request {
+    /// Stop the run in progress, if any, and start it again at once.
+    Restart(RestartReply),
+    /// Start it if it is down; a running process stays as it is.
+    Start(RestartReply),
+    /// Stop it and keep it down until it is started; answered once it is down.
+    Stop(oneshot::Sender<()>),
+}
+
+/// Where one process of an environment is (the glossary's process state).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ProcessState {
+    Running {
+        pid: u32,
+    },
+    /// It crashed and starts again on its own after `restart_in`.
+    Crashed {
+        status: String,
+        crashes: u32,
+        restart_in: Duration,
+        last_line: Option<String>,
+    },
+    /// It crashed in a way starting it again can't help, such as a command that wasn't
+    /// found, so it stays down until it is started.
+    GaveUp {
+        status: String,
+        last_line: Option<String>,
+    },
+    /// Stopped by hand, or between a stop and the start of a restart.
+    Stopped,
+}
 
 /// A process of an environment. Dropping it stops the process in the background;
 /// [`stop`](Self::stop) also waits until it has exited.
 #[derive(Debug)]
 pub(crate) struct Process {
     name: ProcessName,
+    /// What it runs, with its placeholders filled in.
+    command: String,
     port: u16,
     logs: EnvironmentLogs,
     status: watch::Receiver<Status>,
-    restarts: mpsc::Sender<RestartReply>,
+    commands: mpsc::Sender<Request>,
     stop: Option<oneshot::Sender<()>>,
     supervisor: JoinHandle<()>,
+    /// The variables each run starts with, shared with its supervisor.
+    variables: Variables,
 }
 
+/// The variables a process's runs start with. Changing them changes the next run only.
+type Variables = Arc<Mutex<BTreeMap<String, String>>>;
+
 impl Process {
-    /// Runs `command` with `sh -c` in `dir`, with `variables` added to the environment it
-    /// inherits, and keeps it running. Fails only when the first run can't start.
+    /// Runs `command` with `sh -c` in `dir`, with `variables` added to the host's, and
+    /// keeps it running. Fails only when the first run can't start.
     pub(crate) fn spawn(
         name: ProcessName,
         command: &str,
         dir: &Path,
         port: u16,
         variables: &BTreeMap<String, String>,
+        host_env: &HostEnv,
         owner: Owner,
     ) -> io::Result<Self> {
         let logs = owner.logs.clone();
+        let variables: Variables = Arc::new(Mutex::new(variables.clone()));
         let launch = Launch {
             name: name.clone(),
             command: command.to_owned(),
             dir: dir.to_owned(),
-            variables: variables.clone(),
+            variables: Arc::clone(&variables),
+            host_env: host_env.clone(),
             owner,
         };
         // Commands can carry secrets (`API_KEY=… php …`), so only debug logs show them.
@@ -120,24 +172,36 @@ impl Process {
             started: Some(first.started),
             ..Status::default()
         });
-        let (restarts, restart_requests) = mpsc::channel(RESTART_QUEUE);
+        let (commands, requests) = mpsc::channel(COMMAND_QUEUE);
         let (stop, stop_requested) = oneshot::channel();
+        let command = launch.command.clone();
         let supervisor = tokio::spawn(supervise(
             launch,
             first,
             status_sender,
-            restart_requests,
+            requests,
             stop_requested,
         ));
         Ok(Self {
             name,
+            command,
             port,
             logs,
             status,
-            restarts,
+            commands,
             stop: Some(stop),
             supervisor,
+            variables,
         })
+    }
+
+    /// Sets `variables` for the process's next runs, keeping the others it has: the run in
+    /// progress keeps what it started with.
+    pub(crate) fn set_variables(&self, variables: &BTreeMap<String, String>) {
+        self.variables
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend(variables.clone());
     }
 
     pub(crate) fn name(&self) -> &ProcessName {
@@ -148,13 +212,44 @@ impl Process {
         self.port
     }
 
+    /// What it runs, with its placeholders filled in.
+    pub(crate) fn command(&self) -> &str {
+        &self.command
+    }
+
+    /// Where the process is now.
+    pub(crate) fn state(&self) -> ProcessState {
+        let status = self.status.borrow();
+        if let Some(pid) = status.pid {
+            return ProcessState::Running { pid };
+        }
+        if status.stopped {
+            return ProcessState::Stopped;
+        }
+        let Some(crash) = status.crash.clone() else {
+            return ProcessState::Stopped;
+        };
+        let last_line = self.output_tail(1).pop();
+        if crash.gave_up {
+            return ProcessState::GaveUp {
+                status: crash.status,
+                last_line,
+            };
+        }
+        ProcessState::Crashed {
+            status: crash.status,
+            crashes: status.crashes,
+            restart_in: status
+                .restart_at
+                .map(|at| at.saturating_duration_since(Instant::now()))
+                .unwrap_or_default(),
+            last_line,
+        }
+    }
+
     /// The id of the process while it runs.
     pub(crate) fn pid(&self) -> Option<u32> {
         self.status.borrow().pid
-    }
-
-    pub(crate) fn is_running(&self) -> bool {
-        self.pid().is_some()
     }
 
     /// The process's last crash, while it is down after it or hasn't run for
@@ -185,11 +280,12 @@ impl Process {
         self.logs.output_tail(&self.name, count)
     }
 
-    /// What restarts the process, which can be held without holding the process.
-    pub(crate) fn restarter(&self) -> Restarter {
-        Restarter {
+    /// What restarts, starts and stops the process, which can be held without holding the
+    /// process.
+    pub(crate) fn control(&self) -> Control {
+        Control {
             name: self.name.clone(),
-            requests: self.restarts.clone(),
+            requests: self.commands.clone(),
         }
     }
 
@@ -205,20 +301,45 @@ impl Process {
     }
 }
 
-/// Restarts one process: stops the run in progress, or skips the wait after a crash, and
-/// starts it again at once.
+/// Restarts, starts or stops one process, on its own.
 #[derive(Debug, Clone)]
-pub(crate) struct Restarter {
+pub(crate) struct Control {
     name: ProcessName,
-    requests: mpsc::Sender<RestartReply>,
+    requests: mpsc::Sender<Request>,
 }
 
-impl Restarter {
-    /// Restarts the process and returns the new run's pid.
+impl Control {
+    /// Restarts the process: stops the run in progress, or skips the wait after a crash, and
+    /// starts it again at once, even when it was stopped by hand. Returns the new run's pid.
     pub(crate) async fn restart(self) -> Result<u32, RestartError> {
+        self.run(Request::Restart).await
+    }
+
+    /// Starts the process when it is down: stopped by hand, given up on, or waiting to start
+    /// again after a crash. A running process stays as it is. Returns its run's pid.
+    pub(crate) async fn start(self) -> Result<u32, RestartError> {
+        self.run(Request::Start).await
+    }
+
+    /// Stops the process the way a stop always does, and keeps it down until it is started
+    /// or restarted. Returns once it is down.
+    pub(crate) async fn stop(self) -> Result<(), RestartError> {
         let (reply, answer) = oneshot::channel();
         let gone = || RestartError::Stopped(self.name.clone());
-        self.requests.send(reply).await.map_err(|_| gone())?;
+        self.requests
+            .send(Request::Stop(reply))
+            .await
+            .map_err(|_| gone())?;
+        answer.await.map_err(|_| gone())
+    }
+
+    async fn run(self, command: fn(RestartReply) -> Request) -> Result<u32, RestartError> {
+        let (reply, answer) = oneshot::channel();
+        let gone = || RestartError::Stopped(self.name.clone());
+        self.requests
+            .send(command(reply))
+            .await
+            .map_err(|_| gone())?;
         answer
             .await
             .map_err(|_| gone())?
@@ -247,7 +368,8 @@ struct Launch {
     name: ProcessName,
     command: String,
     dir: PathBuf,
-    variables: BTreeMap<String, String>,
+    variables: Variables,
+    host_env: HostEnv,
     owner: Owner,
 }
 
@@ -264,8 +386,13 @@ struct Running {
 impl Launch {
     /// Starts a run, with its output going to the process's logs.
     fn start(&self) -> io::Result<Running> {
-        let mut child = shell(&self.command, &self.dir)
-            .envs(&self.variables)
+        let variables = self
+            .variables
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let mut child = shell(&self.host_env, &self.command, &self.dir)
+            .envs(&variables)
             .spawn()?;
         let pid = child.id().expect("a child that was just spawned has an id");
         let group = group_of(&child);
@@ -329,12 +456,12 @@ impl Launch {
             session = %self.owner.session,
             process = %self.name,
             status,
-            path = std::env::var("PATH").unwrap_or_default(),
+            path = %self.host_env.path().to_string_lossy(),
             "a process's command wasn't found; it won't start again until it is restarted"
         );
         self.note(format!(
             "crashed ({status}): its command wasn't found, so it won't start again on its own; \
-             once the command is on the PATH `dailies serve` runs with, `dailies session \
+             once the command is on the PATH the Dailies host runs with, `dailies session \
              restart {} {}` starts it",
             self.owner.session, self.name
         ));
@@ -368,27 +495,37 @@ enum Woke {
         ran: Duration,
         hopeless: bool,
     },
-    /// It was asked to stop, and has.
+    /// It was asked to stop for good, and has.
     Stopped(String),
+    /// It was asked to stop until it is started, and has.
+    StoppedByHand(String, oneshot::Sender<()>),
     /// It was asked to restart, and has stopped.
     Restart(String, RestartReply),
 }
 
+/// What a process that is down does next.
+enum Next {
+    /// Starts again, answering `reply` when it was asked to.
+    Start(Option<RestartReply>),
+    /// Stops for good.
+    End,
+}
+
 /// Owns the process's runs until it is told to stop: starts it again after each crash,
-/// after [`restart_delay`], unless starting it again can't help, and at once when asked to
-/// restart.
+/// after [`restart_delay`], unless starting it again can't help, at once when asked to
+/// restart or start, and never while it is stopped by hand.
 async fn supervise(
     launch: Launch,
     first: Running,
     status: watch::Sender<Status>,
-    mut restarts: mpsc::Receiver<RestartReply>,
+    mut commands: mpsc::Receiver<Request>,
     mut stop: oneshot::Receiver<()>,
 ) {
     let mut crashes: u32 = 0;
     let mut run: Result<Running, Arc<io::Error>> = Ok(first);
     loop {
         let woke = match &mut run {
-            Ok(running) => watch_run(running, &mut stop, &mut restarts).await,
+            Ok(running) => watch_run(running, &mut stop, &mut commands).await,
             Err(error) => Woke::Crashed {
                 status: format!("could not start: {error}"),
                 ran: Duration::ZERO,
@@ -396,16 +533,17 @@ async fn supervise(
             },
         };
         let exit = match &woke {
-            Woke::Crashed { status, .. } | Woke::Stopped(status) | Woke::Restart(status, _) => {
-                status.clone()
-            }
+            Woke::Crashed { status, .. }
+            | Woke::Stopped(status)
+            | Woke::StoppedByHand(status, _)
+            | Woke::Restart(status, _) => status.clone(),
         };
         let crash = match &woke {
             Woke::Crashed { hopeless, .. } => Some(Crash {
                 status: exit.clone(),
                 gave_up: *hopeless,
             }),
-            Woke::Stopped(_) | Woke::Restart(..) => None,
+            Woke::Stopped(_) | Woke::StoppedByHand(..) | Woke::Restart(..) => None,
         };
         status.send_modify(|status| {
             status.pid = None;
@@ -414,15 +552,18 @@ async fn supervise(
             status.last_exit = Some(exit);
             status.crash = crash;
         });
-        let reply = match woke {
+        let next = match woke {
             Woke::Stopped(exit) => {
                 launch.stopped(&exit);
                 return;
             }
             Woke::Restart(exit, reply) => {
                 launch.stopped(&exit);
-                crashes = 0;
-                Some(reply)
+                Next::Start(Some(reply))
+            }
+            Woke::StoppedByHand(exit, done) => {
+                stop_by_hand(&launch, &status, &exit, done);
+                stay_down(&launch, &status, None, &mut stop, &mut commands).await
             }
             Woke::Crashed {
                 status: exit,
@@ -438,29 +579,37 @@ async fn supervise(
                     Some(wait) => launch.crashed(&exit, crashes, wait),
                     None => launch.gave_up(&exit),
                 }
-                tokio::select! {
-                    () = sleep_for(wait) => None,
-                    // Asked to stop, or the `Process` was dropped.
-                    _ = &mut stop => return,
-                    Some(reply) = restarts.recv() => {
-                        crashes = 0;
-                        Some(reply)
-                    }
-                }
+                status.send_modify(|status| {
+                    status.crashes = crashes;
+                    status.restart_at = wait.map(|wait| Instant::now() + wait);
+                });
+                stay_down(&launch, &status, wait, &mut stop, &mut commands).await
             }
         };
+        let reply = match next {
+            Next::Start(reply) => reply,
+            Next::End => return,
+        };
+        if reply.is_some() {
+            // Asked to: whatever crashed before is the past.
+            crashes = 0;
+        }
         run = launch.start().map_err(Arc::new);
         launch.started_again(&run);
-        if let Ok(running) = &run {
-            status.send_modify(|status| {
+        status.send_modify(|status| {
+            status.restart_at = None;
+            status.stopped = false;
+            if reply.is_some() {
+                status.crashes = 0;
+            }
+            if let Ok(running) = &run {
                 status.pid = Some(running.pid);
                 status.started = Some(running.started);
-                // Asked to restart: whatever crashed before is the past.
                 if reply.is_some() {
                     status.crash = None;
                 }
-            });
-        }
+            }
+        });
         if let Some(reply) = reply {
             // Fails only when whoever asked stopped waiting for the answer.
             let _ = reply.send(match &run {
@@ -471,26 +620,96 @@ async fn supervise(
     }
 }
 
-/// Waits until `running` exits on its own, or stops it when asked to stop or restart.
+/// Records that the process, which is down now, was stopped by hand, and says so.
+fn stop_by_hand(
+    launch: &Launch,
+    status: &watch::Sender<Status>,
+    exit: &str,
+    done: oneshot::Sender<()>,
+) {
+    status.send_modify(|status| {
+        status.stopped = true;
+        status.crash = None;
+        status.crashes = 0;
+        status.restart_at = None;
+    });
+    launch.stopped(exit);
+    // Fails only when whoever asked stopped waiting for the answer.
+    let _ = done.send(());
+}
+
+/// Keeps the process down until `wait` has passed, when there is one, or it is asked to
+/// start or restart, or to stop for good. Asked to stop by hand, it waits for no time any
+/// more.
+async fn stay_down(
+    launch: &Launch,
+    status: &watch::Sender<Status>,
+    mut wait: Option<Duration>,
+    stop: &mut oneshot::Receiver<()>,
+    commands: &mut mpsc::Receiver<Request>,
+) -> Next {
+    let started = tokio::time::Instant::now();
+    loop {
+        let left = wait.map(|wait| wait.saturating_sub(started.elapsed()));
+        tokio::select! {
+            () = sleep_for(left) => return Next::Start(None),
+            // Asked to stop, or the `Process` was dropped.
+            _ = &mut *stop => return Next::End,
+            command = commands.recv() => match command {
+                Some(Request::Restart(reply) | Request::Start(reply)) => {
+                    return Next::Start(Some(reply));
+                }
+                Some(Request::Stop(done)) => {
+                    if status.borrow().stopped {
+                        let _ = done.send(());
+                    } else {
+                        let exit = status.borrow().last_exit.clone().unwrap_or_default();
+                        stop_by_hand(launch, status, &exit, done);
+                    }
+                    wait = None;
+                }
+                // Every `Process` handle is gone: so is whoever could start it.
+                None => return Next::End,
+            },
+        }
+    }
+}
+
+/// Waits until `running` exits on its own, or stops it when asked to stop or restart. A
+/// request to start it is answered at once: it runs.
 async fn watch_run(
     running: &mut Running,
     stop: &mut oneshot::Receiver<()>,
-    restarts: &mut mpsc::Receiver<RestartReply>,
+    commands: &mut mpsc::Receiver<Request>,
 ) -> Woke {
-    tokio::select! {
-        exit = running.child.wait() => {
-            // The leader is gone; anything it left in its group would otherwise run on
-            // unowned.
-            end_group(&mut running.group);
-            finish_reading(&mut running.readers).await;
-            let hopeless = exit
-                .as_ref()
-                .is_ok_and(|exit| !is_worth_restarting(exit.code()));
-            Woke::Crashed { status: describe(exit), ran: running.started.elapsed(), hopeless }
+    loop {
+        tokio::select! {
+            exit = running.child.wait() => {
+                // The leader is gone; anything it left in its group would otherwise run on
+                // unowned.
+                end_group(&mut running.group);
+                finish_reading(&mut running.readers).await;
+                let hopeless = exit
+                    .as_ref()
+                    .is_ok_and(|exit| !is_worth_restarting(exit.code()));
+                return Woke::Crashed {
+                    status: describe(exit),
+                    ran: running.started.elapsed(),
+                    hopeless,
+                };
+            }
+            // Asked to stop, or the `Process` was dropped.
+            _ = &mut *stop => return Woke::Stopped(stop_run(running).await),
+            Some(command) = commands.recv() => match command {
+                Request::Restart(reply) => return Woke::Restart(stop_run(running).await, reply),
+                Request::Stop(done) => {
+                    return Woke::StoppedByHand(stop_run(running).await, done);
+                }
+                Request::Start(reply) => {
+                    let _ = reply.send(Ok(running.pid));
+                }
+            },
         }
-        // Asked to stop, or the `Process` was dropped.
-        _ = stop => Woke::Stopped(stop_run(running).await),
-        Some(reply) = restarts.recv() => Woke::Restart(stop_run(running).await, reply),
     }
 }
 
@@ -544,11 +763,11 @@ fn wait_text(wait: Duration) -> String {
     }
 }
 
-/// `sh -c command` in `dir`, in a process group of its own, with no input and its output
-/// piped. Killed when dropped: a backstop for when the host's runtime goes away without
-/// stopping it.
-pub(super) fn shell(command: &str, dir: &Path) -> Command {
-    let mut shell = Command::new("/bin/sh");
+/// `sh -c command` in `dir` with the host's variables, in a process group of its own, with
+/// no input and its output piped. Killed when dropped: a backstop for when the host's
+/// runtime goes away without stopping it.
+pub(super) fn shell(host_env: &HostEnv, command: &str, dir: &Path) -> Command {
+    let mut shell = host_env.command("/bin/sh");
     shell
         .arg("-c")
         .arg(command)

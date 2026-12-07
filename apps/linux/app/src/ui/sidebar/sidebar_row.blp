@@ -1,0 +1,129 @@
+using Gtk 4.0;
+
+// One row of the sidebar: the brand row, which shows Home; a project's header; its main
+// checkout; or a session, with its row state. A session's row and the main checkout's open
+// their URL in the browser, when they have one.
+template $DailiesSidebarRow: Gtk.ListBoxRow {
+  child: Gtk.Box {
+    spacing: 10;
+    margin-top: 6;
+    margin-bottom: 6;
+    margin-start: 6;
+    margin-end: 6;
+
+    // The brand row's mark.
+    $DailiesLogoMark logo {
+      visible: false;
+      width-request: 22;
+      height-request: 22;
+      valign: center;
+    }
+
+    // A session's row state, by colour; its label says it in words.
+    Gtk.Box dot {
+      visible: false;
+      valign: center;
+      halign: center;
+
+      styles [
+        "state-dot",
+      ]
+    }
+
+    Gtk.Box {
+      orientation: vertical;
+      spacing: 2;
+      hexpand: true;
+      valign: center;
+
+      Gtk.Label title {
+        xalign: 0;
+        ellipsize: end;
+      }
+
+      Gtk.Box details {
+        spacing: 6;
+        visible: false;
+
+        Gtk.Label state {
+          xalign: 0;
+          ellipsize: end;
+          visible: false;
+
+          styles [
+            "caption",
+            "state-text",
+          ]
+        }
+
+        Gtk.Label subtitle {
+          xalign: 0;
+          ellipsize: end;
+          visible: false;
+
+          styles [
+            "caption",
+            "dim-label",
+          ]
+        }
+      }
+    }
+
+    Gtk.Image merged {
+      icon-name: "emblem-ok-symbolic";
+      tooltip-text: "Its pull request is merged: ready to Keep";
+      visible: false;
+      valign: center;
+
+      styles [
+        "pull-request-merged",
+      ]
+    }
+
+    Gtk.Label mode {
+      visible: false;
+      valign: center;
+
+      styles [
+        "caption",
+        "dim-label",
+      ]
+    }
+
+    // A session's session URL, or the main checkout URL: opens it without selecting the row.
+    // Its action and target, tooltip and label come from the row's item.
+    Gtk.Button open_button {
+      icon-name: "web-browser-symbolic";
+      visible: false;
+      valign: center;
+
+      styles [
+        "flat",
+        "circular",
+        "row-open-button",
+      ]
+    }
+
+    // Shows on hover and while Home is open (rules.css). Decorative: the row's label says
+    // Home.
+    Gtk.Box home_pill {
+      visible: false;
+      valign: center;
+      spacing: 4;
+      accessible-role: presentation;
+
+      styles [
+        "home-pill",
+      ]
+
+      Gtk.Image {
+        icon-name: "go-home-symbolic";
+        pixel-size: 12;
+      }
+
+      Gtk.Label {
+        label: "Home";
+      }
+    }
+  };
+}

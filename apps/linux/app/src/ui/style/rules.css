@@ -1,0 +1,513 @@
+/* The app's own rules, which build.rs appends to style.css after the colour tokens
+   (ADR-0011): every colour here is a token's named colour, so style-dark.css, which names
+   them again with their dark values, turns them dark. */
+
+/* libadwaita's widgets, where it colours them with tints of the text colour rather than
+   its named colours (which build.rs sets from the tokens). These rules outrank all of
+   libadwaita's, whatever their selectors, so each one leaves out what libadwaita draws
+   differently on purpose: flat buttons, icon buttons in toolbars, a split button's or a
+   paned's separator. */
+
+/* Separators in a box, and the edges of cards and boxed lists, as the macOS cards'. */
+box > separator:not(.spacer) {
+  background-color: @dailies_line_default;
+}
+
+.card,
+list.boxed-list,
+list.content {
+  box-shadow: 0 0 0 1px @dailies_line_default;
+}
+
+/* Text fields, as the macOS fields: on the window's surface, inside a strong line. */
+entry:not(.flat),
+spinbutton:not(.flat) {
+  background-color: @dailies_surface_app;
+  box-shadow: inset 0 0 0 1px @dailies_line_strong;
+}
+
+/* Sidebar rows, as the macOS sidebar's: hovered, then selected. */
+.navigation-sidebar > row:hover {
+  background-color: @dailies_surface_hover;
+}
+
+.navigation-sidebar > row:selected {
+  background-color: @dailies_surface_selected;
+  color: @dailies_text_selected;
+}
+
+/* Buttons that hold text, as the macOS secondary button, filled because they have no
+   border; the checked one of a pair, as the macOS segmented control's selected button. */
+button.text-button:not(.flat):not(.suggested-action):not(.destructive-action):not(.opaque) {
+  background-color: @dailies_surface_hover;
+  color: @dailies_text_primary;
+}
+
+button.text-button:not(.flat):not(.suggested-action):not(.destructive-action):not(.opaque):hover,
+button.text-button:not(.flat):not(.suggested-action):not(.destructive-action):not(.opaque):active {
+  background-color: @dailies_surface_selected;
+}
+
+button.text-button:not(.flat):not(.suggested-action):not(.destructive-action):not(.opaque):checked {
+  background-color: @dailies_surface_segment_selected;
+  color: @dailies_text_selected;
+}
+
+/* Primary buttons on hover, as the macOS primary button. */
+button.suggested-action:hover {
+  background-color: @dailies_accent_fill_hover;
+  background-image: none;
+}
+
+/* Selected text everywhere, as in the macOS logs and diff. */
+selection,
+selection:focus-within {
+  background-color: @dailies_surface_selected;
+  color: @dailies_text_selected;
+}
+
+/* The Branch D mark, in the logo's amber. */
+dailies-logo-mark {
+  color: @dailies_accent_logo;
+}
+
+/* The brand row: the mark and "Dailies", and the Home pill, which shows while the pointer
+   or the keyboard focus is on the row, and while Home is open. */
+.brand-row .brand-name {
+  font-weight: 800;
+  font-size: 1.15em;
+}
+
+.home-pill {
+  color: @dailies_accent_text;
+  background-color: @dailies_accent_wash;
+  border-radius: 999px;
+  padding: 2px 8px 2px 6px;
+  font-size: 0.85em;
+  font-weight: bold;
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+
+.brand-row:hover .home-pill,
+.brand-row:focus-visible .home-pill,
+.brand-row:selected .home-pill {
+  opacity: 1;
+}
+
+/* A session's row state: its dot and its words, in the colour the core picked. */
+.state-dot {
+  min-width: 8px;
+  min-height: 8px;
+  border-radius: 999px;
+}
+
+.state-dot.red { background-color: @dailies_state_red_dot; }
+.state-dot.amber { background-color: @dailies_state_amber_dot; }
+.state-dot.green { background-color: @dailies_state_green_dot; }
+.state-dot.blue { background-color: @dailies_state_blue_dot; }
+.state-dot.grey { background-color: @dailies_state_grey_dot; }
+
+.state-text.red { color: @dailies_state_red_text; }
+.state-text.amber { color: @dailies_state_amber_text; }
+.state-text.green { color: @dailies_state_green_text; }
+.state-text.blue { color: @dailies_state_blue_text; }
+.state-text.grey { color: @dailies_state_grey_text; }
+
+.pull-request-merged {
+  color: @dailies_state_blue_dot;
+}
+
+/* Home's notice of a session whose agent needs input. */
+.needs-input-notice {
+  background-color: @dailies_box_warning_background;
+  border: 1px solid @dailies_box_warning_border;
+  border-radius: 12px;
+  padding: 12px 16px;
+  color: @dailies_box_warning_text;
+}
+
+.needs-input-notice .notice-message {
+  color: @dailies_text_primary;
+  font-weight: bold;
+}
+
+.main-checkout-problem {
+  color: @dailies_signal_danger;
+}
+
+/* New session's warning while another single session works in the main checkout. */
+.single-warning {
+  background-color: @dailies_box_warning_background;
+  border: 1px solid @dailies_box_warning_border;
+  border-radius: 12px;
+  padding: 12px 16px;
+  color: @dailies_box_warning_text;
+}
+
+/* What happens once New session creates the session: a dashed strip under the form. */
+.session-flow {
+  border: 1px dashed @dailies_line_stronger;
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+
+/* A session's setup progress on its screen. */
+.session-setup {
+  padding: 12px 16px;
+}
+
+/* The Agent tab's cards, the agent's terminal and the session shell, in the terminal's
+   colours (the prototype's .term). VTE draws its own background, in the same token. */
+.terminal-card {
+  background-color: @dailies_surface_terminal;
+  border: 1px solid @dailies_line_default;
+  border-radius: 10px;
+}
+
+.terminal-head {
+  padding: 6px 8px 6px 14px;
+  border-bottom: 1px solid @dailies_line_terminal;
+  color: @dailies_text_muted;
+  font-size: 0.9em;
+}
+
+.terminal-problem {
+  padding: 8px 14px;
+  border-bottom: 1px solid @dailies_line_terminal;
+}
+
+.session-terminal {
+  padding: 12px 16px;
+}
+
+/* The collapsed shell: one line, whose state is green while the shell runs. */
+.shell-bar {
+  padding: 8px 14px;
+  color: @dailies_text_muted;
+  font-size: 0.9em;
+  font-weight: normal;
+}
+
+.shell-bar .running {
+  color: @dailies_signal_success;
+}
+
+/* The Environment tab's status bar, and why a crashing, broken or failed environment is
+   so, as the macOS app's danger text. */
+.environment-status {
+  padding: 12px 16px;
+}
+
+.environment-problem {
+  color: @dailies_signal_danger_text;
+}
+
+/* The Environment tab's processes: a head, then one row per process, its state dot and
+   words in its process state's colour (.state-dot and .state-text above). */
+.processes-head {
+  padding: 12px 16px;
+  border-bottom: 1px solid @dailies_line_default;
+}
+
+.process-list {
+  background-color: transparent;
+}
+
+.process-list > row {
+  border-bottom: 1px solid @dailies_line_row;
+}
+
+.process-list > row:last-child {
+  border-bottom: none;
+}
+
+.process-list > row:selected {
+  background-color: @dailies_surface_raised;
+}
+
+.process-row {
+  padding: 6px 8px 6px 16px;
+  min-height: 40px;
+}
+
+/* Why a process is down on its own, as the macOS app's danger text. */
+.process-note {
+  color: @dailies_signal_danger_text;
+}
+
+.processes-empty {
+  padding: 16px;
+}
+
+/* The Environment tab's Database card, and the badge that says Dailies created its
+   database, in the success box's colours. */
+.database-card {
+  padding: 16px;
+}
+
+/* The Environment tab's Env values and Setup cards: keys in the highlight colour, the main
+   checkout's values, durations and what a step did faint, and a failed step's error in the
+   danger text colour. */
+.env-values-card,
+.setup-card {
+  padding: 16px;
+}
+
+.env-key {
+  color: @dailies_text_highlight;
+}
+
+.env-main-checkout,
+.setup-faint {
+  color: @dailies_text_faint;
+}
+
+.setup-error {
+  color: @dailies_signal_danger_text;
+}
+
+.database-owned {
+  background-color: @dailies_box_success_background;
+  border: 1px solid @dailies_box_success_border;
+  color: @dailies_box_success_text;
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 0.85em;
+}
+
+/* The logs of the process chosen, in the terminal's colours, under a .terminal-head. */
+log-console .log-text,
+log-console .log-text text {
+  background-color: @dailies_surface_terminal;
+  color: @dailies_text_code;
+}
+
+log-console .log-text {
+  padding: 10px 14px;
+}
+
+.logs-notice {
+  padding: 14px;
+}
+
+/* The Changes tab: a bar with the views, the totals and the live dot, over the files beside
+   the selected file's diff, which is drawn in the terminal's colours (.terminal-card). */
+.live-dot {
+  min-width: 6px;
+  min-height: 6px;
+  border-radius: 999px;
+  background-color: @dailies_signal_info;
+}
+
+line-counts .count-added,
+.file-kind.added {
+  color: @dailies_signal_success;
+}
+
+line-counts .count-removed,
+.file-kind.deleted {
+  color: @dailies_signal_danger;
+}
+
+.file-kind.modified {
+  color: @dailies_signal_info_text;
+}
+
+.file-kind {
+  font-weight: bold;
+}
+
+.changed-files-head {
+  padding: 12px 16px;
+  border-bottom: 1px solid @dailies_line_default;
+}
+
+.changed-file-list {
+  background-color: transparent;
+}
+
+.changed-file-list > row:selected {
+  background-color: @dailies_surface_selected_accent;
+}
+
+.changed-file-row {
+  padding: 6px 12px;
+  min-height: 22px;
+}
+
+.changed-files-empty {
+  padding: 16px;
+}
+
+.diff-head {
+  padding: 6px 8px 6px 14px;
+  min-height: 38px;
+  background-color: @dailies_surface_sidebar;
+  border-bottom: 1px solid @dailies_line_terminal;
+}
+
+.diff-message {
+  padding: 20px 16px;
+}
+
+diff-text .diff-lines,
+diff-text .diff-lines text {
+  background-color: @dailies_surface_terminal;
+}
+
+diff-text .diff-lines {
+  padding: 6px 0;
+}
+
+/* The branch view's commits, under its files: each hash in the highlight colour. */
+.branch-commits {
+  padding: 12px;
+}
+
+.commit-list {
+  background-color: transparent;
+}
+
+.commit-list > row {
+  padding: 4px 0;
+}
+
+.commit-id {
+  color: @dailies_text_highlight;
+}
+
+/* The commit bar at the foot of the Changes tab, on the sidebar's surface, with why the last
+   commit or push failed in a box above it. */
+.commit-bar {
+  padding: 12px 16px;
+  border-radius: 12px;
+  background-color: @dailies_surface_sidebar;
+  border: 1px solid @dailies_line_default;
+}
+
+.commit-failure {
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid @dailies_signal_danger;
+}
+
+/* Keep's and Cut's boxes: what keeping or cutting did, a conflict, a failing hook or a
+   refusal, and what to confirm or know. */
+.keep-box,
+.cut-box {
+  border-radius: 12px;
+  padding: 12px 16px;
+}
+
+.keep-box.success,
+.cut-box.success {
+  background-color: @dailies_box_success_background;
+  border: 1px solid @dailies_box_success_border;
+  color: @dailies_box_success_text;
+}
+
+.keep-box.error,
+.cut-box.error {
+  background-color: @dailies_box_error_background;
+  border: 1px solid @dailies_box_error_border;
+  color: @dailies_box_error_text;
+}
+
+.keep-box.warning,
+.cut-box.warning {
+  background-color: @dailies_box_warning_background;
+  border: 1px solid @dailies_box_warning_border;
+  color: @dailies_box_warning_text;
+}
+
+/* A precondition's mark in Keep: passed or failed. */
+.keep-success-text,
+.keep-mark.success {
+  color: @dailies_signal_success;
+}
+
+.keep-mark.error {
+  color: @dailies_signal_danger;
+}
+
+/* A command the main checkout may need, in Keep's summary. */
+.monospace-title .title {
+  font-family: monospace;
+}
+
+/* What git couldn't list of a loss in Cut: the cut loses it all the same. */
+.cut-warning-text {
+  color: @dailies_box_warning_text;
+}
+
+/* A worktree session's session URL in its header: the lock says it is HTTPS. */
+.url-chip .secure {
+  color: @dailies_state_green_text;
+}
+
+/* The command that trusts the certificate authority system-wide, to copy and run. */
+.system-command .subtitle {
+  font-family: monospace;
+}
+
+/* Settings › Agents: whether an agent definition is built in or custom. */
+.agent-origin {
+  color: @dailies_text_muted;
+  border: 1px solid @dailies_line_default;
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 0.85em;
+}
+
+/* A session's mode in its header, as the macOS badge: Worktree or Single. */
+.mode-badge {
+  color: @dailies_text_muted;
+  border: 1px solid @dailies_line_default;
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+
+/* A single session's info bar: no environment of its own, and what End does. */
+.session-info {
+  padding: 10px 14px;
+}
+
+.session-info .secure {
+  color: @dailies_signal_success;
+}
+
+/* A sidebar row's Open in browser stays small beside the row's text. */
+.row-open-button {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+}
+
+/* A failed setup's box on the Agent tab, as the macOS error box. */
+.setup-failed {
+  background-color: @dailies_box_error_background;
+  border: 1px solid @dailies_box_error_border;
+  color: @dailies_box_error_text;
+  border-radius: 12px;
+  padding: 10px 14px;
+}
+
+.setup-failed .setup-failed-message {
+  font-family: monospace;
+}
+
+/* A worktree session's summary beside its terminals. */
+.session-summary {
+  padding: 16px;
+}
+
+.session-summary .summary-port {
+  font-family: monospace;
+  color: @dailies_text_muted;
+}
+
+/* The split diff: the old side's and the new side's lines, under each hunk's header. */
+diff-text .split-side {
+  border-left: 1px solid @dailies_line_default;
+}

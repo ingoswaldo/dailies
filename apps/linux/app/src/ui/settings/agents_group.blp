@@ -1,0 +1,65 @@
+using Gtk 4.0;
+using Adw 1;
+
+// Settings › Agents: every agent definition the core lists, built in first then custom, with
+// its command line and whether it was detected. Rescan lists them again; Add custom agent
+// opens the agent form, as does a custom agent's row.
+template $DailiesAgentsGroup: Adw.PreferencesGroup {
+  title: "Agents";
+  description: "Found on your PATH or in the folders agent installers use. Each runs in its own terminal with its own login, so Dailies never sees an API key.";
+
+  header-suffix: Gtk.Box {
+    spacing: 6;
+    valign: center;
+
+    Gtk.Spinner loading {
+      visible: false;
+
+      accessibility {
+        label: "Looking for the agents";
+      }
+    }
+
+    Gtk.Button rescan_button {
+      label: "Rescan";
+      tooltip-text: "Look for the agents again";
+      clicked => $rescan() swapped;
+
+      styles [
+        "flat",
+      ]
+    }
+
+    Gtk.Button {
+      label: "Add custom agent";
+      clicked => $add() swapped;
+    }
+  };
+
+  // Why the core couldn't list the agents.
+  Adw.ActionRow problem_row {
+    use-markup: false;
+    visible: false;
+    title: "Dailies couldn't list the agents";
+    subtitle-selectable: true;
+
+    styles [
+      "error",
+    ]
+  }
+
+  // A custom agent's row opens its edit form; a built-in one can't be activated.
+  Gtk.ListBox list {
+    selection-mode: none;
+    visible: false;
+    row-activated => $edit() swapped;
+
+    accessibility {
+      label: "Agents";
+    }
+
+    styles [
+      "boxed-list",
+    ]
+  }
+}

@@ -19,22 +19,24 @@ use tracing::debug;
 
 use super::logs::LogBuffer;
 use super::process::{group_of, keep_in, read_lines, shell, signal_group};
+use crate::host::env::HostEnv;
 
 /// How long the output of a command that has exited gets to be read to its end. Ending its
 /// process group closes it, unless something the command started left the group.
 const OUTPUT_GRACE: Duration = Duration::from_secs(1);
 
-/// Runs `command` with `sh -c` in `dir`, with `variables` added to its environment, until
+/// Runs `command` with `sh -c` in `dir`, with `variables` added to the host's, until
 /// it exits, handing each line it writes to stdout or stderr to `output` as it comes. Fails
 /// unless the command exits with status 0, with the last `kept` lines it wrote.
 pub(crate) async fn run_to_end(
+    host_env: &HostEnv,
     command: &str,
     dir: &Path,
     variables: &BTreeMap<String, String>,
     kept: usize,
     output: impl Fn(&str) + Send + Sync + 'static,
 ) -> Result<(), CommandError> {
-    let mut child = shell(command, dir)
+    let mut child = shell(host_env, command, dir)
         .envs(variables)
         .spawn()
         .map_err(CommandError::Spawn)?;
@@ -86,10 +88,11 @@ pub(crate) struct Captured {
     pub(crate) stderr: String,
 }
 
-/// Runs `command` with `sh -c` in `dir` until it exits, and returns what it wrote: for a
-/// command whose output is its result, such as `php artisan dev:list --json`.
-pub(crate) async fn capture(command: &str, dir: &Path) -> io::Result<Captured> {
-    let child = shell(command, dir).spawn()?;
+/// Runs `command` with `sh -c` in `dir`, with the host's variables, until it exits, and
+/// returns what it wrote: for a command whose output is its result, such as `php artisan
+/// dev:list --json`.
+pub(crate) async fn capture(host_env: &HostEnv, command: &str, dir: &Path) -> io::Result<Captured> {
+    let child = shell(host_env, command, dir).spawn()?;
     let mut group = Group(group_of(&child));
     let output = child.wait_with_output().await;
     group.end();

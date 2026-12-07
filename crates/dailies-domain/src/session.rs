@@ -29,6 +29,34 @@ impl SessionMode {
     }
 }
 
+impl FromStr for SessionMode {
+    type Err = UnknownSessionMode;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text {
+            "worktree" => Ok(Self::Worktree),
+            "single" => Ok(Self::Single),
+            _ => Err(UnknownSessionMode(text.to_owned())),
+        }
+    }
+}
+
+/// Text that names neither session mode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownSessionMode(String);
+
+impl fmt::Display for UnknownSessionMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "there is no session mode `{}`; the session modes are: worktree, single",
+            self.0
+        )
+    }
+}
+
+impl Error for UnknownSessionMode {}
+
 /// How far a worktree session's setup got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SetupState {
@@ -37,6 +65,27 @@ pub enum SetupState {
     /// Every setup step finished.
     Ready,
     /// A setup step failed. The resources created before it stay until the session is cut.
+    Failed,
+}
+
+/// Where a worktree session is in its life.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SessionStatus {
+    /// Setup is still running.
+    Creating,
+    /// Set up, with its processes started.
+    Running,
+    /// Set up and started, but at least one of its processes crashed and hasn't run for 10
+    /// seconds since, or was given up on as starting it again can't help.
+    Crashing,
+    /// Set up, but its environment has no processes: its config names none.
+    NoProcesses,
+    /// Set up, but its environment isn't up: the user stopped it, or the host hasn't
+    /// restored it yet.
+    Stopped,
+    /// Set up, but its environment can't start, as when its worktree was deleted by hand.
+    Broken,
+    /// Setup failed.
     Failed,
 }
 

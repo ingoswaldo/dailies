@@ -1,0 +1,53 @@
+using Gtk 4.0;
+
+// A session whose agent needs input, with the way to it.
+template $DailiesNeedsInputNotice: Gtk.Box {
+  spacing: 12;
+  accessible-role: group;
+
+  styles [
+    "needs-input-notice",
+  ]
+
+  Gtk.Box {
+    valign: center;
+
+    styles [
+      "state-dot",
+      "amber",
+    ]
+  }
+
+  Gtk.Box {
+    orientation: vertical;
+    spacing: 4;
+    hexpand: true;
+    valign: center;
+
+    Gtk.Label message {
+      xalign: 0;
+      wrap: true;
+
+      styles [
+        "notice-message",
+      ]
+    }
+
+    Gtk.Label {
+      label: "Answer it in the session's agent terminal.";
+      xalign: 0;
+      wrap: true;
+    }
+  }
+
+  // Shows the session on its Agent tab, whichever tab it showed last.
+  Gtk.Button show_session {
+    label: "Open terminal";
+    action-name: "win.open-terminal";
+    valign: center;
+
+    styles [
+      "suggested-action",
+    ]
+  }
+}

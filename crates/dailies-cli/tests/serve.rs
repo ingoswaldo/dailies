@@ -21,17 +21,21 @@ fn a_second_serve_refuses_to_start_while_the_first_runs() {
         message.contains(&format!("pid {}", first.pid())),
         "{message}"
     );
+    assert!(
+        message.contains("quit the Dailies app or stop `dailies serve`"),
+        "{message}"
+    );
 }
 
 #[test]
-fn commands_say_to_run_serve_first_when_no_host_runs() {
+fn commands_say_to_open_the_app_or_run_serve_when_no_host_runs() {
     let sandbox = Sandbox::new();
 
     let listed = sandbox.dailies(&["session", "list"]);
 
     assert!(!listed.status.success());
     assert!(
-        stderr(&listed).contains("run `dailies serve` first"),
+        stderr(&listed).contains("open the Dailies app or run `dailies serve`"),
         "{}",
         stderr(&listed)
     );

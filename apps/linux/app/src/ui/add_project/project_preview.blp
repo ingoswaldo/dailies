@@ -1,0 +1,139 @@
+using Gtk 4.0;
+
+// The core's project preview of a folder: what Dailies detected in it, the .dailies.toml
+// adding writes or finds, and the effective config that results.
+template $DailiesProjectPreview: Gtk.Box {
+  orientation: vertical;
+  spacing: 18;
+
+  Gtk.Box findings_section {
+    orientation: vertical;
+    spacing: 6;
+
+    Gtk.Label findings_heading {
+      label: "Detected";
+      xalign: 0;
+      accessible-role: heading;
+
+      styles [
+        "heading",
+      ]
+    }
+
+    Gtk.ListBox findings {
+      selection-mode: none;
+
+      accessibility {
+        labelled-by: findings_heading;
+      }
+
+      styles [
+        "boxed-list",
+      ]
+    }
+  }
+
+  Gtk.Box config_file_section {
+    orientation: vertical;
+    spacing: 6;
+
+    Gtk.Label config_file_heading {
+      xalign: 0;
+      accessible-role: heading;
+
+      styles [
+        "heading",
+      ]
+    }
+
+    Gtk.ScrolledWindow {
+      propagate-natural-height: true;
+      max-content-height: 240;
+
+      styles [
+        "card",
+      ]
+
+      child: Gtk.Label config_file_text {
+        xalign: 0;
+        yalign: 0;
+        selectable: true;
+        margin-top: 12;
+        margin-bottom: 12;
+        margin-start: 14;
+        margin-end: 14;
+
+        accessibility {
+          labelled-by: config_file_heading;
+        }
+
+        styles [
+          "monospace",
+        ]
+      };
+    }
+
+    Gtk.Label config_file_note {
+      xalign: 0;
+      wrap: true;
+
+      styles [
+        "caption",
+        "dim-label",
+      ]
+    }
+  }
+
+  Gtk.Box {
+    orientation: vertical;
+    spacing: 6;
+
+    Gtk.Label effective_config_heading {
+      label: "Effective config · read-only";
+      xalign: 0;
+      accessible-role: heading;
+
+      styles [
+        "heading",
+      ]
+    }
+
+    Gtk.ScrolledWindow {
+      propagate-natural-height: true;
+      max-content-height: 320;
+
+      styles [
+        "card",
+      ]
+
+      child: Gtk.Label effective_config {
+        xalign: 0;
+        yalign: 0;
+        selectable: true;
+        margin-top: 12;
+        margin-bottom: 12;
+        margin-start: 14;
+        margin-end: 14;
+
+        accessibility {
+          labelled-by: effective_config_heading;
+        }
+
+        styles [
+          "monospace",
+        ]
+      };
+    }
+
+    Gtk.Label {
+      label: "Same as dailies config show. To change a value, set it in .dailies.toml.";
+      xalign: 0;
+      wrap: true;
+
+      styles [
+        "caption",
+        "dim-label",
+      ]
+    }
+  }
+}

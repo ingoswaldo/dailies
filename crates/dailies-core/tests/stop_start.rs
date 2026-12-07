@@ -8,28 +8,20 @@
 
 mod support;
 
+use dailies_core::api::{ProjectChoices, SessionChoices};
 use std::time::Duration;
 
 use dailies_core::host::{Host, HostOptions};
-use dailies_core::view_models::{SessionStatus, SessionView};
-use support::{TestHost, commit_config, pid_of};
+use dailies_core::view_models::{SessionOutcomeView, SessionStatus, SessionView};
+use support::{TestHost, commit_config, free_port, pid_of};
 
 /// How to run a host on `home` whose proxy port is `proxy_port`, so the session URLs of
 /// one host and the next are comparable.
 fn options_with_proxy_port(home: &std::path::Path, proxy_port: u16) -> HostOptions {
     HostOptions {
-        proxy_port,
+        proxy_port: Some(proxy_port),
         ..support::options(home)
     }
-}
-
-/// A port nothing listens on right now.
-fn free_port() -> u16 {
-    std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
 }
 
 /// Stops `host` and starts a new one on its home with the same proxy port, then waits
@@ -69,7 +61,10 @@ async fn worker_project(host: &TestHost, name: &str) {
         &repo,
         "[processes]\nworker = \"echo $$ $PORT >> worker.txt; exec sleep 60\"\n",
     );
-    host.core().add_project(&repo).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
 }
 
 /// Waits up to five seconds for the process `pid` to be gone.
@@ -86,7 +81,7 @@ async fn assert_gone(pid: i32) {
 /// The lines of `worker.txt` in `session`'s worktree once it has `count` of them: one
 /// `<pid> <port>` per start of the worker.
 async fn worker_runs(session: &SessionView, count: usize) -> Vec<String> {
-    let file = session.worktree.join("worker.txt");
+    let file = session.worktree.as_deref().unwrap().join("worker.txt");
     for _ in 0..200 {
         let runs: Vec<String> = std::fs::read_to_string(&file)
             .unwrap_or_default()
@@ -108,21 +103,62 @@ async fn worker_runs(session: &SessionView, count: usize) -> Vec<String> {
 async fn stopping_a_session_stops_its_processes_and_keeps_everything_else() {
     let host = TestHost::start().await;
     worker_project(&host, "stop").await;
-    let created = host.core().create_session("stop", "feat-x").await.unwrap();
+    let created = host
+        .core()
+        .create_session("stop", "feat-x", &SessionChoices::default())
+        .await
+        .unwrap();
     let worker = pid_of(&created, "worker");
 
     let stopped = host.core().stop_session("stop/feat-x").await.unwrap();
 
     assert_gone(worker).await;
-    assert_eq!(stopped.status, SessionStatus::Stopped);
-    assert!(!stopped.processes[0].running);
+    assert_eq!(stopped.status, Some(SessionStatus::Stopped));
+    assert!(!stopped.processes[0].is_running());
     assert_eq!(stopped.processes[0].port, created.processes[0].port);
     assert_eq!(stopped.owned, created.owned);
-    assert!(created.worktree.is_dir());
+    assert!(created.worktree.as_deref().unwrap().is_dir());
     assert_eq!(
         host.core().session("stop/feat-x").await.unwrap(),
         stopped,
         "the session is still there, stopped"
+    );
+}
+
+/// The outcomes `session` offers, each with whether it can be chosen now.
+fn outcomes(session: &SessionView) -> Vec<(SessionOutcomeView, bool)> {
+    session
+        .outcomes
+        .iter()
+        .map(|offered| (offered.outcome, offered.disabled.is_none()))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_running_session_offers_stop_and_a_stopped_one_start_besides_keep_and_cut() {
+    use SessionOutcomeView::{Cut, Keep, Start, Stop};
+    let host = TestHost::start().await;
+    worker_project(&host, "offers").await;
+    let created = host
+        .core()
+        .create_session("offers", "feat-x", &SessionChoices::default())
+        .await
+        .unwrap();
+
+    let stopped = host.core().stop_session("offers/feat-x").await.unwrap();
+
+    assert_eq!(
+        outcomes(&created),
+        [(Keep, true), (Stop, true), (Cut, true)]
+    );
+    assert_eq!(
+        outcomes(&stopped),
+        [(Keep, true), (Start, true), (Cut, true)]
+    );
+    assert_eq!(
+        host.core().sessions().await.unwrap()[0].outcomes,
+        stopped.outcomes,
+        "every session lists them"
     );
 }
 
@@ -136,21 +172,29 @@ async fn starting_a_stopped_session_runs_its_before_start_hooks_and_its_processe
         "[processes]\nworker = \"echo $$ $PORT >> worker.txt; exec sleep 60\"\n\
          [hooks]\nbefore_start = [\"echo before_start $DAILIES_PORT_WORKER >> hooks.log\"]\n",
     );
-    host.core().add_project(&repo).await.unwrap();
-    let created = host.core().create_session("start", "feat-x").await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
+    let created = host
+        .core()
+        .create_session("start", "feat-x", &SessionChoices::default())
+        .await
+        .unwrap();
     let port = created.processes[0].port;
     worker_runs(&created, 1).await;
     host.core().stop_session("start/feat-x").await.unwrap();
 
     let started = host.core().start_session("start/feat-x").await.unwrap();
 
-    assert_eq!(started.status, SessionStatus::Running);
-    assert!(started.processes[0].running);
+    assert_eq!(started.status, Some(SessionStatus::Running));
+    assert!(started.processes[0].is_running());
     assert_eq!(started.processes[0].port, port);
     assert_ne!(pid_of(&started, "worker"), pid_of(&created, "worker"));
     let runs = worker_runs(&started, 2).await;
     assert_eq!(runs[1], format!("{} {port}", pid_of(&started, "worker")));
-    let hooks = std::fs::read_to_string(started.worktree.join("hooks.log")).unwrap();
+    let hooks =
+        std::fs::read_to_string(started.worktree.as_deref().unwrap().join("hooks.log")).unwrap();
     assert_eq!(
         hooks,
         format!("before_start {port}\nbefore_start {port}\n"),
@@ -163,10 +207,13 @@ async fn the_session_url_stops_serving_while_stopped_and_serves_again_once_start
     let host = TestHost::start().await;
     let repo = host.repo("routed");
     support::add_php_app(&repo, "");
-    host.core().add_project(&repo).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let created = host
         .core()
-        .create_session("routed", "feat-x")
+        .create_session("routed", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -193,10 +240,13 @@ async fn a_new_host_brings_back_the_sessions_that_were_running_on_the_same_ports
         &repo,
         "worker = \"echo $$ $PORT >> worker.txt; exec sleep 60\"\n",
     );
-    host.core().add_project(&repo).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let created = host
         .core()
-        .create_session("restored", "feat-x")
+        .create_session("restored", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     worker_runs(&created, 1).await;
@@ -204,13 +254,13 @@ async fn a_new_host_brings_back_the_sessions_that_were_running_on_the_same_ports
     let host = restart_host(host).await;
 
     let restored = host.core().session("restored/feat-x").await.unwrap();
-    assert_eq!(restored.status, SessionStatus::Running);
+    assert_eq!(restored.status, Some(SessionStatus::Running));
     assert_eq!(restored.url, created.url);
     let ports = |session: &SessionView| {
         session
             .processes
             .iter()
-            .map(|process| (process.name.clone(), process.port, process.running))
+            .map(|process| (process.name.clone(), process.port, process.is_running()))
             .collect::<Vec<_>>()
     };
     assert_eq!(ports(&restored), ports(&created));
@@ -231,7 +281,7 @@ async fn a_session_stopped_before_the_host_stopped_stays_stopped() {
     let host = TestHost::start().await;
     worker_project(&host, "kept-stopped").await;
     host.core()
-        .create_session("kept-stopped", "feat-x")
+        .create_session("kept-stopped", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     host.core()
@@ -242,8 +292,8 @@ async fn a_session_stopped_before_the_host_stopped_stays_stopped() {
     let host = restart_host(host).await;
 
     let session = host.core().session("kept-stopped/feat-x").await.unwrap();
-    assert_eq!(session.status, SessionStatus::Stopped);
-    assert!(!session.processes[0].running);
+    assert_eq!(session.status, Some(SessionStatus::Stopped));
+    assert!(!session.processes[0].is_running());
 }
 
 #[tokio::test]
@@ -252,12 +302,12 @@ async fn a_session_whose_worktree_was_deleted_by_hand_is_broken_after_a_restore(
     worker_project(&host, "deleted").await;
     let created = host
         .core()
-        .create_session("deleted", "feat-x")
+        .create_session("deleted", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     let TestHost { host, dir } = host;
     host.shutdown().await;
-    std::fs::remove_dir_all(&created.worktree).unwrap();
+    std::fs::remove_dir_all(created.worktree.as_deref().unwrap()).unwrap();
 
     let mut host = Host::start(support::options(&dir.path().join("home")))
         .await
@@ -266,12 +316,12 @@ async fn a_session_whose_worktree_was_deleted_by_hand_is_broken_after_a_restore(
     let host = TestHost { host, dir };
 
     let session = host.core().session("deleted/feat-x").await.unwrap();
-    assert_eq!(session.status, SessionStatus::Broken);
+    assert_eq!(session.status, Some(SessionStatus::Broken));
     let problem = session.problem.unwrap();
     assert!(
         problem.contains(&format!(
             "its worktree {} is gone",
-            created.worktree.display()
+            created.worktree.as_deref().unwrap().display()
         )),
         "{problem}"
     );
@@ -283,7 +333,7 @@ async fn stopping_the_host_stops_the_processes_it_restored() {
     let host = TestHost::start().await;
     worker_project(&host, "restored-stops").await;
     host.core()
-        .create_session("restored-stops", "feat-x")
+        .create_session("restored-stops", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     let host = restart_host(host).await;
@@ -304,19 +354,22 @@ async fn stopping_the_host_while_it_restores_a_session_does_not_wait_for_it() {
         "[processes]\nworker = \"exec sleep 60\"\n\
          [hooks]\nbefore_start = [\"if [ -f slow ]; then echo x > waiting; sleep 60; fi\"]\n",
     );
-    host.core().add_project(&repo).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let created = host
         .core()
-        .create_session("slow-restore", "feat-x")
+        .create_session("slow-restore", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     let TestHost { host, dir } = host;
     host.shutdown().await;
-    std::fs::write(created.worktree.join("slow"), "").unwrap();
+    std::fs::write(created.worktree.as_deref().unwrap().join("slow"), "").unwrap();
     let host = Host::start(support::options(&dir.path().join("home")))
         .await
         .unwrap();
-    support::wait_for_file(&created.worktree.join("waiting")).await;
+    support::wait_for_file(&created.worktree.as_deref().unwrap().join("waiting")).await;
     let started = std::time::Instant::now();
 
     host.shutdown().await;
@@ -337,38 +390,41 @@ async fn a_session_stopped_while_the_host_restores_another_stays_stopped() {
          [hooks]\nbefore_start = [\"if [ -f slow ]; then echo x > waiting; fi; \
          while [ -f slow ]; do sleep 0.05; done\"]\n",
     );
-    host.core().add_project(&slow).await.unwrap();
+    host.core()
+        .add_project(&slow, ProjectChoices::default())
+        .await
+        .unwrap();
     let slow = host
         .core()
-        .create_session("a-slow", "feat-x")
+        .create_session("a-slow", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     worker_project(&host, "b-stopped").await;
     host.core()
-        .create_session("b-stopped", "feat-x")
+        .create_session("b-stopped", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     let TestHost { host, dir } = host;
     host.shutdown().await;
-    std::fs::write(slow.worktree.join("slow"), "").unwrap();
+    std::fs::write(slow.worktree.as_deref().unwrap().join("slow"), "").unwrap();
     let mut host = Host::start(support::options(&dir.path().join("home")))
         .await
         .unwrap();
-    support::wait_for_file(&slow.worktree.join("waiting")).await;
+    support::wait_for_file(&slow.worktree.as_deref().unwrap().join("waiting")).await;
 
     // The stop waits behind the restore of a-slow; a-slow's hook ends once it waits.
     let release = async {
         tokio::time::sleep(Duration::from_millis(200)).await;
-        std::fs::remove_file(slow.worktree.join("slow")).unwrap();
+        std::fs::remove_file(slow.worktree.as_deref().unwrap().join("slow")).unwrap();
     };
     let (stopped, ()) = tokio::join!(host.core().stop_session("b-stopped/feat-x"), release);
     stopped.unwrap();
     host.restored().await;
 
     let session = host.core().session("b-stopped/feat-x").await.unwrap();
-    assert_eq!(session.status, SessionStatus::Stopped);
+    assert_eq!(session.status, Some(SessionStatus::Stopped));
     let session = host.core().session("a-slow/feat-x").await.unwrap();
-    assert_eq!(session.status, SessionStatus::Running);
+    assert_eq!(session.status, Some(SessionStatus::Running));
 }
 
 #[tokio::test]
@@ -381,17 +437,20 @@ async fn a_start_whose_web_process_fails_leaves_the_session_url_without_a_route(
         "[processes]\n\
          web = \"if [ -f fail ]; then exit 1; fi; exec php -S 127.0.0.1:{{ports.web}} -t public\"\n",
     );
-    host.core().add_project(&repo).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let created = host
         .core()
-        .create_session("failed-start", "feat-x")
+        .create_session("failed-start", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     host.core()
         .stop_session("failed-start/feat-x")
         .await
         .unwrap();
-    std::fs::write(created.worktree.join("fail"), "").unwrap();
+    std::fs::write(created.worktree.as_deref().unwrap().join("fail"), "").unwrap();
 
     let started = host.core().start_session("failed-start/feat-x").await;
 
@@ -405,5 +464,5 @@ async fn a_start_whose_web_process_fails_leaves_the_session_url_without_a_route(
     let response = host.get("feat-x.failed-start.localhost").await;
     assert!(response.starts_with("HTTP/1.1 404"), "{response}");
     let session = host.core().session("failed-start/feat-x").await.unwrap();
-    assert_eq!(session.status, SessionStatus::Stopped);
+    assert_eq!(session.status, Some(SessionStatus::Stopped));
 }

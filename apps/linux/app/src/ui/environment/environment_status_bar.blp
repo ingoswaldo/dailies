@@ -1,0 +1,87 @@
+using Gtk 4.0;
+
+// The Environment tab's status bar, as the macOS app's: the environment's status dot and
+// headline over where its config and processes come from (cut at the end, all of it in its
+// tooltip), beside the buttons its status allows, over why a crashing, broken or failed
+// environment is so. The buttons activate the tab's `environment.*` actions.
+template $DailiesEnvironmentStatusBar: Gtk.Box {
+  orientation: vertical;
+  spacing: 8;
+
+  styles [
+    "card",
+    "environment-status",
+  ]
+
+  Gtk.Box {
+    spacing: 14;
+
+    Gtk.Box {
+      orientation: vertical;
+      spacing: 2;
+      hexpand: true;
+      valign: center;
+
+      Gtk.Box {
+        spacing: 8;
+
+        Gtk.Box dot {
+          valign: center;
+          accessible-role: presentation;
+
+          styles [
+            "state-dot",
+          ]
+        }
+
+        Gtk.Label headline {
+          xalign: 0;
+          wrap: true;
+        }
+      }
+
+      Gtk.Label origin {
+        xalign: 0;
+        ellipsize: end;
+        margin-start: 16;
+
+        styles [
+          "dim-label",
+          "caption",
+        ]
+      }
+    }
+
+    Gtk.Box {
+      spacing: 8;
+      valign: center;
+
+      Gtk.Button restart_all_button {
+        action-name: "environment.restart-all";
+        visible: false;
+      }
+
+      Gtk.Button stop_button {
+        action-name: "environment.stop";
+        visible: false;
+      }
+
+      Gtk.Button start_button {
+        action-name: "environment.start";
+        visible: false;
+      }
+    }
+  }
+
+  Gtk.Label problem {
+    visible: false;
+    xalign: 0;
+    wrap: true;
+    selectable: true;
+
+    styles [
+      "monospace",
+      "environment-problem",
+    ]
+  }
+}

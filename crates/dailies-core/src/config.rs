@@ -14,6 +14,16 @@ use dailies_domain::config::{FILE, LOCAL_FILE};
 /// `main_checkout` (which may be the same folder). A missing file sets nothing.
 pub(crate) async fn load(checkout: &Path, main_checkout: &Path) -> Result<Config, ConfigError> {
     let file = read_layer(&checkout.join(FILE)).await?;
+    load_over(file, checkout, main_checkout).await
+}
+
+/// The effective config of `checkout` if its `.dailies.toml` set what `file` sets, such as
+/// the draft Add project would write.
+pub(crate) async fn load_over(
+    file: Layer,
+    checkout: &Path,
+    main_checkout: &Path,
+) -> Result<Config, ConfigError> {
     let local = read_layer(&main_checkout.join(LOCAL_FILE)).await?;
     let top_level = file_names(checkout).await?;
     Ok(Config::merge(file, local, |name| top_level.contains(name)))
@@ -37,24 +47,34 @@ pub(crate) async fn has_file(checkout: &Path) -> Result<bool, ConfigError> {
 }
 
 async fn read_layer(path: &Path) -> Result<Layer, ConfigError> {
-    let text = match tokio::fs::read_to_string(path).await {
-        Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Layer::default()),
-        Err(source) => {
-            return Err(ConfigError::Read {
-                path: path.to_owned(),
-                source,
-            });
-        }
-    };
-    Layer::parse(&text).map_err(|source| ConfigError::Invalid {
+    match read_text(path).await? {
+        Some(text) => parse_layer(path, &text),
+        None => Ok(Layer::default()),
+    }
+}
+
+/// The text of the config file at `path`, or `None` when there is none.
+pub(crate) async fn read_text(path: &Path) -> Result<Option<String>, ConfigError> {
+    match tokio::fs::read_to_string(path).await {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(ConfigError::Read {
+            path: path.to_owned(),
+            source,
+        }),
+    }
+}
+
+/// Parses `text`, the config file at `path`.
+pub(crate) fn parse_layer(path: &Path, text: &str) -> Result<Layer, ConfigError> {
+    Layer::parse(text).map_err(|source| ConfigError::Invalid {
         path: path.to_owned(),
         source,
     })
 }
 
 /// The names in the top folder of `checkout`, which presets look at (lockfiles, say).
-async fn file_names(checkout: &Path) -> Result<HashSet<String>, ConfigError> {
+pub(crate) async fn file_names(checkout: &Path) -> Result<HashSet<String>, ConfigError> {
     let read_failed = |source| ConfigError::Read {
         path: checkout.to_owned(),
         source,

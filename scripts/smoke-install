@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Runs the release's install.sh (packaging/install.sh) against the release this system's
+# `scripts/release macos` or `scripts/release linux` built into target/dist, served from a
+# file:// URL, into a temporary home. Checks that it installs piped into bash as
+# `curl … | bash` runs it, upgrades, refuses a download that doesn't match its checksum,
+# a version that doesn't exist and a Dailies Homebrew installed, and that --uninstall
+# removes what it installed and leaves ~/.dailies. On Linux it needs GTK 4, libadwaita and
+# VTE installed: the script installs them with apt otherwise.
+#
+#   scripts/smoke-install
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+dist=target/dist
+version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+app_id=dev.dailies.Dailies
+case "$(uname -s)" in
+  Darwin) asset="Dailies-$version.zip" ;;
+  Linux) asset="dailies-$version-linux-$(uname -m).tar.gz" ;;
+  *) echo "scripts/smoke-install: macOS or Linux only" >&2 && exit 2 ;;
+esac
+if [ ! -f "$dist/$asset" ]; then
+  echo "scripts/smoke-install: no $dist/$asset; run scripts/release $(uname -s | tr '[:upper:]' '[:lower:]' | sed 's/darwin/macos/') first" >&2
+  exit 2
+fi
+
+work=$(mktemp -d)
+work=$(cd "$work" && pwd -P)
+trap 'rm -rf "$work"' EXIT
+
+fail() {
+  echo "scripts/smoke-install: $*" >&2
+  if [ -f "$work/install.log" ]; then sed 's/^/  install.sh: /' "$work/install.log" >&2; fi
+  exit 1
+}
+
+sha256() {
+  if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
+
+# `release <dir>`: a release of this version at <dir>/download/v<version>, as GitHub
+# serves it, holding the asset and its SHA256SUMS.
+release() {
+  local dir="$1/download/v$version"
+  mkdir -p "$dir"
+  cp "$dist/$asset" "$dir/"
+  echo "$(sha256 "$dir/$asset")  $asset" >"$dir/SHA256SUMS"
+}
+
+scripts/release installer >/dev/null 2>&1
+installer="$dist/install.sh"
+release "$work/releases"
+
+home="$work/home"
+mkdir -p "$home/.dailies"
+echo keep >"$home/.dailies/dailies.db"
+applications="$work/Applications"
+bin="$home/.local/bin"
+
+# `run_installer [VAR=value...] -- [options...]`: install.sh piped into bash, with the
+# temporary home and releases.
+run_installer() {
+  local vars=()
+  while [ "$1" != -- ]; do
+    vars+=("$1")
+    shift
+  done
+  shift
+  env -u XDG_DATA_HOME HOME="$home" DAILIES_RELEASES_URL="file://$work/releases" \
+    DAILIES_APPLICATIONS_DIR="$applications" ${vars[@]+"${vars[@]}"} \
+    bash -s -- "$@" <"$installer" >"$work/install.log" 2>&1
+}
+
+check_installed() {
+  local said
+  if [ "$(uname -s)" = Darwin ]; then
+    [ -d "$applications/Dailies.app" ] || fail "no Dailies.app in the applications folder"
+    codesign --verify --deep --strict "$applications/Dailies.app" || fail "the installed app's signature doesn't verify"
+    [ "$(readlink "$bin/dailies")" = "$applications/Dailies.app/Contents/Helpers/dailies" ] ||
+      fail "\$HOME/.local/bin/dailies doesn't link the app's CLI"
+  else
+    [ -x "$bin/dailies-linux" ] || fail "no dailies-linux in ~/.local/bin"
+    local desktop="$home/.local/share/applications/$app_id.desktop"
+    grep -qx "Exec=\"$bin/dailies-linux\"" "$desktop" || fail "the .desktop entry doesn't start the installed app"
+    [ -f "$home/.local/share/icons/hicolor/512x512/apps/$app_id.png" ] || fail "no app icon"
+  fi
+  said=$("$bin/dailies" --version) || fail "the installed dailies doesn't run"
+  [ "$said" = "dailies $version" ] || fail "the installed dailies says '$said'"
+}
+
+echo "==> --help" >&2
+run_installer -- --help || fail "--help failed"
+grep -q -- "--uninstall" "$work/install.log" || fail "--help doesn't mention --uninstall"
+
+echo "==> installing, piped into bash" >&2
+run_installer -- || fail "it failed to install"
+check_installed
+
+echo "==> installing again, as an upgrade" >&2
+run_installer -- --version "$version" || fail "it failed to install over itself"
+check_installed
+
+echo "==> a version with no release" >&2
+if run_installer -- --version 0.0.1; then fail "it installed a version that has no release"; fi
+grep -q "no release 0.0.1" "$work/install.log" || fail "it didn't say there's no release 0.0.1"
+
+echo "==> a download that doesn't match its checksum" >&2
+release "$work/tampered"
+echo "0000000000000000000000000000000000000000000000000000000000000000  $asset" \
+  >"$work/tampered/download/v$version/SHA256SUMS"
+before=$(find "$home" -type f -exec ls -l {} + | sort)
+if run_installer DAILIES_RELEASES_URL="file://$work/tampered" --; then
+  fail "it installed a download that doesn't match its checksum"
+fi
+grep -q "doesn't match its checksum" "$work/install.log" || fail "it didn't name the checksum"
+[ "$(find "$home" -type f -exec ls -l {} + | sort)" = "$before" ] || fail "it changed the install anyway"
+
+echo "==> a Dailies Homebrew installed" >&2
+mkdir -p "$work/brew/bin" "$work/brew/Caskroom/dailies" "$work/brew/Cellar/dailies"
+# A brew that only knows its prefix.
+# shellcheck disable=SC2016 # $1 is the fake brew's own argument
+printf '#!/bin/sh\n[ "$1" = --prefix ] && echo "%s"\n' "$work/brew" >"$work/brew/bin/brew"
+chmod +x "$work/brew/bin/brew"
+if run_installer PATH="$work/brew/bin:$PATH" --; then fail "it installed over Homebrew's Dailies"; fi
+grep -q "run: brew upgrade" "$work/install.log" || fail "it didn't say to use brew upgrade"
+if run_installer PATH="$work/brew/bin:$PATH" -- --uninstall; then fail "it uninstalled Homebrew's Dailies"; fi
+grep -q "run: brew uninstall" "$work/install.log" || fail "it didn't say to use brew uninstall"
+check_installed
+
+echo "==> --uninstall" >&2
+run_installer -- --uninstall || fail "it failed to uninstall"
+[ ! -e "$bin/dailies" ] && [ ! -L "$bin/dailies" ] || fail "it left ~/.local/bin/dailies"
+if [ "$(uname -s)" = Darwin ]; then
+  [ ! -e "$applications/Dailies.app" ] || fail "it left Dailies.app"
+else
+  [ ! -e "$bin/dailies-linux" ] || fail "it left dailies-linux"
+  [ -z "$(find "$home/.local/share" -type f -name "$app_id.*")" ] || fail "it left the .desktop entry or icons"
+fi
+[ "$(cat "$home/.dailies/dailies.db")" = keep ] || fail "it touched ~/.dailies"
+
+echo "==> ok" >&2

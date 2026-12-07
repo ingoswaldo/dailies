@@ -32,7 +32,8 @@ impl ProjectName {
 impl FromStr for ProjectName {
     type Err = NameError;
 
-    /// Parses a name Dailies gave a project earlier.
+    /// Parses a project name: one Dailies gave earlier, or one the user typed when adding a
+    /// project. Either way it must already be a slug.
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         check_slug(text, "project name").map(Self)
     }
@@ -53,7 +54,13 @@ impl SessionSlug {
     /// The slug for a new session on `branch`. `is_taken` says whether another session of
     /// the project already uses a slug.
     pub fn for_branch(branch: &str, is_taken: impl Fn(&str) -> bool) -> Self {
-        Self(unique_slug(branch, "session", is_taken))
+        Self::for_name(branch, is_taken)
+    }
+
+    /// The slug for a new session named `name`, such as a single session's
+    /// `Claude Code on main`: the same rules as [`for_branch`](Self::for_branch).
+    pub fn for_name(name: &str, is_taken: impl Fn(&str) -> bool) -> Self {
+        Self(unique_slug(name, "session", is_taken))
     }
 
     pub fn as_str(&self) -> &str {
@@ -162,7 +169,7 @@ impl fmt::Display for NameError {
 impl Error for NameError {}
 
 /// `text` if slugging would leave it as it is.
-fn check_slug(text: &str, what: &'static str) -> Result<String, NameError> {
+pub(crate) fn check_slug(text: &str, what: &'static str) -> Result<String, NameError> {
     if !text.is_empty() && text.len() <= MAX_SLUG_LEN && slugify(text) == text {
         Ok(text.to_owned())
     } else {
@@ -176,7 +183,7 @@ fn check_slug(text: &str, what: &'static str) -> Result<String, NameError> {
 /// The slug of `text`, at most [`MAX_SLUG_LEN`] characters and not taken. A slug that had to
 /// be cut, was taken, or had nothing left (then it starts from `fallback`) gets a `-xxxx`
 /// suffix derived from `text`, so the same `text` gets the same slug again.
-fn unique_slug(text: &str, fallback: &str, is_taken: impl Fn(&str) -> bool) -> String {
+pub(crate) fn unique_slug(text: &str, fallback: &str, is_taken: impl Fn(&str) -> bool) -> String {
     let slug = slugify(text);
     if !slug.is_empty() && slug.len() <= MAX_SLUG_LEN && !is_taken(&slug) {
         return slug;
@@ -359,6 +366,16 @@ mod tests {
     }
 
     #[test]
+    fn a_name_the_user_typed_is_a_project_name_when_it_is_already_a_slug() {
+        for text in ["shop", "my-shop", "shop2", "a", &"a".repeat(MAX_SLUG_LEN)] {
+            let name: ProjectName = text.parse().unwrap();
+            assert_eq!(name.as_str(), text);
+        }
+        assert!("a".repeat(MAX_SLUG_LEN + 1).parse::<ProjectName>().is_err());
+        assert!("My Shop".parse::<ProjectName>().is_err());
+    }
+
+    #[test]
     fn a_session_reference_needs_both_parts() {
         for text in ["fixture", "fixture/", "/feat-x", "fixture/feat-x/more"] {
             assert!(text.parse::<SessionRef>().is_err(), "{text:?} parsed");
@@ -400,5 +417,21 @@ mod tests {
 
         assert!(!slug.as_str().contains("--"), "{slug}");
         assert!(slug.as_str().len() <= 40, "{slug}");
+    }
+
+    #[test]
+    fn a_single_session_slug_is_its_name_slugged() {
+        let slug = SessionSlug::for_name("Claude Code on main", none_taken);
+
+        assert_eq!(slug.as_str(), "claude-code-on-main");
+    }
+
+    #[test]
+    fn a_single_session_name_another_session_uses_gets_a_suffix() {
+        let slug =
+            SessionSlug::for_name("Claude Code on main", |slug| slug == "claude-code-on-main");
+
+        assert!(slug.as_str().starts_with("claude-code-on-main-"), "{slug}");
+        assert!(has_suffix(slug.as_str()), "{slug}");
     }
 }

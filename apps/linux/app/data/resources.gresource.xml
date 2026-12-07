@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Bundled by build.rs. ui/ holds the .ui files compiled from src/ui's Blueprint templates;
+     style.css and style-dark.css are made from design/color.tokens.json, and style.css
+     ends with src/ui/style/rules.css. GTK looks for the app's icon in icons/ too, so About
+     Dailies shows it before scripts/install-linux installs it. -->
+<gresources>
+  <gresource prefix="/dev/dailies/Dailies">
+    <file>style.css</file>
+    <file>style-dark.css</file>
+    <file alias="icons/scalable/apps/dev.dailies.Dailies.svg">icons/hicolor/scalable/apps/dev.dailies.Dailies.svg</file>
+    <file>ui/add_project/add_project_dialog.ui</file>
+    <file>ui/add_project/project_preview.ui</file>
+    <file>ui/changes/changed_file_row.ui</file>
+    <file>ui/changes/changes_tab.ui</file>
+    <file>ui/cut/cut_dialog.ui</file>
+    <file>ui/environment/database_card.ui</file>
+    <file>ui/environment/env_values_card.ui</file>
+    <file>ui/environment/environment_status_bar.ui</file>
+    <file>ui/environment/environment_tab.ui</file>
+    <file>ui/environment/process_row.ui</file>
+    <file>ui/environment/setup_card.ui</file>
+    <file>ui/home/home.ui</file>
+    <file>ui/home/home_session_row.ui</file>
+    <file>ui/home/needs_input_notice.ui</file>
+    <file>ui/home/project_card.ui</file>
+    <file>ui/keep/keep_dialog.ui</file>
+    <file>ui/new_session/new_session_dialog.ui</file>
+    <file>ui/session/agent_tab.ui</file>
+    <file>ui/session/create_pull_request_dialog.ui</file>
+    <file>ui/session/session_screen.ui</file>
+    <file>ui/session/session_summary_card.ui</file>
+    <file>ui/settings/agent_definition_row.ui</file>
+    <file>ui/settings/agent_form_dialog.ui</file>
+    <file>ui/settings/agents_group.ui</file>
+    <file>ui/settings/argument_row.ui</file>
+    <file>ui/settings/settings_dialog.ui</file>
+    <file>ui/sidebar/sidebar.ui</file>
+    <file>ui/sidebar/sidebar_row.ui</file>
+    <file>ui/window/window.ui</file>
+  </gresource>
+</gresources>

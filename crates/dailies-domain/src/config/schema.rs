@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 
+use indexmap::IndexMap;
 use serde::Deserialize;
 use serde::de::{self, Deserializer, MapAccess, Visitor};
 
@@ -15,6 +16,7 @@ use crate::checkout_path::CheckoutPath;
 use crate::database::DatabaseMode;
 use crate::env_file::EnvKey;
 use crate::environment::{ProcessName, ProcessSourceKind};
+use crate::pull_request::LandingMode;
 use crate::session::SessionMode;
 
 /// What one config source sets: a stack preset, `.dailies.toml` or `.dailies.local.toml`.
@@ -27,6 +29,8 @@ pub struct Layer {
     pub default_mode: Option<SessionMode>,
     /// The branch a worktree session starts from (SE-11).
     pub base_branch: Option<BaseBranch>,
+    /// How worktree sessions reach their base branch (RV-5, RV-9).
+    pub landing: Option<LandingMode>,
     #[serde(default)]
     pub copy: CopyTable,
     #[serde(default)]
@@ -102,7 +106,7 @@ pub struct EnvTable {
     pub file: Option<CheckoutPath>,
     /// `[env.set]`: the values rewritten in the session's env file, by key.
     #[serde(default)]
-    pub set: BTreeMap<EnvKey, Template>,
+    pub set: IndexMap<EnvKey, Template>,
 }
 
 /// `[database]`: the session database (EN-3).

@@ -1,20 +1,25 @@
-//! Stop and start a worktree session (SE-8, EN-9). Stopping ends its processes and takes
-//! its route out of the proxy, keeping its worktree, branch, session database, ports and
-//! session URL. Starting runs its `before_start` hooks and its processes again with the
-//! config its worktree has now, each process on the port it had.
+//! Stop and start a worktree session (SE-8, EN-9). Stopping ends its agent, its session
+//! shell and its processes and takes its route out of the proxy, keeping its worktree,
+//! branch, session database, ports and session URL. Starting runs its `before_start` hooks and its processes
+//! again with the config its worktree has now, each process on the port it had, but not its
+//! agent or its shell. Stopping only its environment, from the Environment tab, leaves its
+//! agent and its shell running.
+
+use std::collections::BTreeMap;
 
 use dailies_domain::environment::LifecycleHook;
 use dailies_domain::naming::SessionRef;
 use dailies_domain::session::{ResourceKind, SessionId, SetupState};
 use tracing::info;
 
-use crate::api::{ApiError, ErrorKind};
+use crate::api::{ApiError, ErrorKind, WorktreeCall};
 use crate::app::Core;
 use crate::procs::ProcessGroup;
-use crate::store::{SessionRecord, SessionRow, StoreError};
+use crate::store::{SessionEntry, SessionRecord, SessionRow, StoreError};
+use crate::workflows::changes;
 use crate::workflows::create_worktree::{
-    SetupError, allocate_ports, default_routed_process, launch, list_specs, load_config,
-    prepare_route,
+    EnvFile, Pass, SetupError, allocate_ports, default_routed_process, launch, list_specs,
+    load_config, prepare_route, record_listing, rewrite_env_file,
 };
 use crate::workflows::hooks;
 use crate::workflows::values::SessionValues;
@@ -23,7 +28,7 @@ use crate::workflows::values::SessionValues;
 /// changes nothing.
 pub(crate) async fn start(core: &Core, reference: &SessionRef) -> Result<SessionRecord, ApiError> {
     let _workflow = core.begin_workflow().await?;
-    let record = core.record(reference).await?;
+    let record = core.record_for(reference, WorktreeCall::Start).await?;
     refuse_unless_set_up(reference, record.row.setup)?;
     start_now(core, reference, record).await
 }
@@ -34,10 +39,8 @@ pub(crate) async fn start(core: &Core, reference: &SessionRef) -> Result<Session
 pub(crate) async fn restore(core: &Core, reference: &SessionRef) -> Result<bool, ApiError> {
     let _workflow = core.begin_workflow().await?;
     let lookup = reference.clone();
-    let Some(record) = core
-        .store
-        .run(move |store| store.session_record(&lookup))
-        .await?
+    let Some(SessionEntry::Worktree(record)) =
+        core.store.run(move |store| store.session(&lookup)).await?
     else {
         return Ok(false);
     };
@@ -68,6 +71,8 @@ async fn start_now(
         core.store
             .run(move |store| store.set_broken(id, Some(&recorded)))
             .await?;
+        changes::stop_watching(core, id);
+        core.refresh_status(reference).await;
         return Err(ApiError::new(
             ErrorKind::Failed,
             format!("starting {reference} failed: {broken}"),
@@ -82,12 +87,24 @@ async fn start_now(
         return Err(error.into());
     }
     core.environments().insert(session.id, processes);
+    // A session that was broken is no longer, so its worktree is watched again.
+    if !core.watches.is_watching(session.id) {
+        let started = SessionRow {
+            broken: None,
+            ..session.clone()
+        };
+        changes::start_watching(core, changes::Checkout::of_worktree(&started)).await;
+    }
     info!(session = %reference, "started a worktree session");
     // Read again: a process that had no port yet has one now.
-    core.record(reference).await
+    let record = core.record(reference).await?;
+    core.publish_status(&record);
+    Ok(record)
 }
 
-/// Runs the session's `before_start` hooks, then its processes, and routes its session URL.
+/// Rewrites the env file's values built from the session URL or the proxy port, since
+/// clean URLs or the session URL port may have changed since it last started (EN-6), then
+/// runs the session's `before_start` hooks, then its processes, and routes its session URL.
 async fn bring_up(
     core: &Core,
     reference: &SessionRef,
@@ -95,12 +112,14 @@ async fn bring_up(
 ) -> Result<ProcessGroup, SetupError> {
     let session = &record.row;
     let config = load_config(session).await?;
-    let specs = list_specs(core, session, reference, config.processes).await?;
+    let listing = list_specs(core, session, reference, config.processes).await?;
+    let specs = listing.specs;
     let routed = config
         .proxy
         .process
         .map_or_else(default_routed_process, |process| process.value);
     let ports = allocate_ports(core, session, &specs).await?;
+    record_listing(core, session.id, &listing.source, &specs).await?;
     let host = session.host();
     let tls = if !specs.iter().any(|spec| spec.name == routed) {
         None
@@ -123,11 +142,18 @@ async fn bring_up(
         home: &core.home,
         session,
         host: &host,
-        proxy_port: core.proxy_port,
+        url_port: core.url_port(),
         ports: &ports,
         tls: tls.as_ref(),
         database: session.database.as_deref(),
     };
+    rewrite_env_file(
+        reference,
+        &EnvFile::of(config.env),
+        &values,
+        Pass::UrlValues,
+    )
+    .await?;
     hooks::run(
         core,
         reference,
@@ -139,21 +165,82 @@ async fn bring_up(
     launch(core, reference, &specs, &routed, &values).await
 }
 
-/// Stops the session `reference` names and returns it. Stopping a session that isn't
-/// running changes nothing.
-pub(crate) async fn stop(core: &Core, reference: &SessionRef) -> Result<SessionRecord, ApiError> {
+/// Rewrites the env file's values built from the session URL or the proxy port, as a start
+/// does, for the running session `record` whose processes are about to start again, and
+/// returns the `DAILIES_*` variables they should start with now (EN-6).
+pub(crate) async fn refresh_url_values(
+    core: &Core,
+    reference: &SessionRef,
+    record: &SessionRecord,
+) -> Result<BTreeMap<String, String>, SetupError> {
+    let session = &record.row;
+    let config = load_config(session).await?;
+    let host = session.host();
+    let tls = record
+        .owned
+        .iter()
+        .any(|resource| resource.kind == ResourceKind::Route)
+        .then(|| core.certificates.files(host.as_str()));
+    let values = SessionValues {
+        home: &core.home,
+        session,
+        host: &host,
+        url_port: core.url_port(),
+        ports: &record.ports,
+        tls: tls.as_ref(),
+        database: session.database.as_deref(),
+    };
+    rewrite_env_file(
+        reference,
+        &EnvFile::of(config.env),
+        &values,
+        Pass::UrlValues,
+    )
+    .await?;
+    Ok(values.variables()?)
+}
+
+/// What a stop stops.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stopping {
+    /// The session: its agent, then its environment.
+    Session,
+    /// Only its environment: its processes and route. Its agent keeps running.
+    Environment,
+}
+
+/// Stops the session `reference` names, or only its environment, as `what` says, and
+/// returns it. Stopping a session that isn't running changes nothing.
+pub(crate) async fn stop(
+    core: &Core,
+    reference: &SessionRef,
+    what: Stopping,
+) -> Result<SessionRecord, ApiError> {
     let _workflow = core.begin_workflow().await?;
-    let record = core.record(reference).await?;
+    let record = core.record_for(reference, WorktreeCall::Stop).await?;
     let session = &record.row;
     refuse_unless_set_up(reference, session.setup)?;
+    if what == Stopping::Session {
+        tokio::join!(
+            core.stop_agent_of(session.id),
+            core.end_shell_of(session.id)
+        );
+    }
     core.routes.remove(session.host().as_str());
     let processes = core.environments().remove(&session.id);
     if let Some(processes) = processes {
         processes.stop().await;
     }
     record_stopped(core, session.id).await?;
-    info!(session = %reference, "stopped a worktree session");
-    core.record(reference).await
+    match what {
+        Stopping::Session => info!(session = %reference, "stopped a worktree session"),
+        Stopping::Environment => {
+            info!(session = %reference, "stopped a worktree session's environment");
+        }
+    }
+    let record = core.record(reference).await?;
+    core.publish_status(&record);
+    Ok(record)
 }
 
 /// Only a session whose setup finished has an environment to stop or start.

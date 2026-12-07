@@ -1,0 +1,54 @@
+using Gtk 4.0;
+
+// The Environment tab's Setup card, as the macOS app's: each step of the session's setup,
+// done, running or failed with its error, with what it did and how long it took, then how
+// long setup took in all, or that the session was set up before steps were recorded. Its
+// rows are made in setup_card.rs.
+template $DailiesSetupCard: Gtk.Box {
+  orientation: vertical;
+  spacing: 12;
+
+  accessibility {
+    label: "Setup";
+  }
+
+  styles [
+    "card",
+    "setup-card",
+  ]
+
+  Gtk.Label {
+    label: "Setup";
+    xalign: 0;
+    accessible-role: heading;
+
+    styles [
+      "heading",
+    ]
+  }
+
+  Gtk.Box steps {
+    orientation: vertical;
+    spacing: 8;
+    visible: false;
+  }
+
+  Gtk.Label notice {
+    visible: false;
+    xalign: 0;
+    wrap: true;
+
+    styles [
+      "dim-label",
+    ]
+  }
+
+  Gtk.Label ready_in {
+    visible: false;
+    xalign: 0;
+
+    styles [
+      "setup-faint",
+    ]
+  }
+}

@@ -5,10 +5,12 @@
 //! their own crates once they settle (architecture §8). [`api`] is the only way shells and
 //! the CLI reach the core; the CLI does so through the host's control endpoint.
 
+mod agent_states;
 pub mod api;
 mod app;
-mod browser;
+pub mod clean_urls;
 pub mod client;
+mod code_host;
 mod config;
 mod db;
 mod env;
@@ -16,10 +18,14 @@ mod events;
 mod git;
 mod home;
 pub mod host;
+mod platform;
 mod procs;
 mod proxy;
+pub mod relay;
+mod session_events;
 mod store;
 pub mod view_models;
+mod watch;
 mod workflows;
 
 pub use home::{DailiesHome, HomeError};

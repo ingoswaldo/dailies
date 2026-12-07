@@ -1,0 +1,193 @@
+#!/usr/bin/env bash
+# Runs the Linux app on a temporary DAILIES_HOME and checks that it starts, shows its window
+# and is the host (ADR-0016): the CLI creates a session on it, starting the app again hands
+# over to the first without a second host, and `dailies serve` refuses to be one. Closing
+# the window asks first, as the main menu's Quit does: cancelling keeps the session
+# running, confirming stops its process with SIGTERM and frees the host lock. Opening it
+# again restores the session, and SIGTERM quits it without asking. Needs a display, a D-Bus
+# session bus and xdotool, so CI runs it as
+# `dbus-run-session -- xvfb-run -a scripts/smoke-linux-app`. Uses the host's default ports,
+# so nothing else may listen on them.
+#
+#   scripts/smoke-linux-app
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+  echo "scripts/smoke-linux-app: no display; run it under xvfb-run" >&2
+  exit 2
+fi
+if ! command -v xdotool >/dev/null; then
+  echo "scripts/smoke-linux-app: no xdotool, which presses the window's keys" >&2
+  exit 2
+fi
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+  echo "scripts/smoke-linux-app: no D-Bus session bus; run it under dbus-run-session" >&2
+  exit 2
+fi
+echo "==> building the app and the dailies CLI" >&2
+cargo build -p dailies-linux -p dailies-cli --locked --quiet
+target=$(cargo metadata --format-version 1 --no-deps | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
+app="$target/debug/dailies-linux"
+dailies="$target/debug/dailies"
+
+work=$(mktemp -d)
+work=$(cd "$work" && pwd -P)
+export DAILIES_HOME="$work/home"
+repo="$work/smoke"
+stopped="$work/stopped-by-sigterm"
+app_pid=""
+
+cleanup() {
+  if [ -n "$app_pid" ]; then kill -KILL "$app_pid" 2>/dev/null || true; fi
+  pkill -KILL -f dailies-smoke-worker 2>/dev/null || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+fail() {
+  echo "scripts/smoke-linux-app: $*" >&2
+  for log in "$work"/*.log; do
+    if [ -f "$log" ]; then sed "s/^/  $(basename "$log" .log): /" "$log" >&2; fi
+  done
+  exit 1
+}
+
+# `wait_for <seconds> <command...>`: runs the command every 0.1 s until it succeeds.
+wait_for() {
+  local tries=$(($1 * 10))
+  shift
+  until "$@" >/dev/null 2>&1; do
+    tries=$((tries - 1))
+    if [ "$tries" -le 0 ]; then return 1; fi
+    sleep 0.1
+  done
+}
+
+worker_running() { pgrep -f dailies-smoke-worker; }
+app_exited() { ! kill -0 "$app_pid"; }
+hosts_started() { grep -c "the Dailies host is running" "$work/app.log" || true; }
+
+# Started as from the desktop: stdin isn't a terminal, so the host reads the login
+# shell's variables.
+start_app() {
+  : >"$work/app.log"
+  "$app" </dev/null >>"$work/app.log" 2>&1 &
+  app_pid=$!
+  wait_for 60 "$dailies" session list || fail "the app didn't become the host"
+  wait_for 30 grep -q "the Dailies window is shown" "$work/app.log" || fail "the app showed no window"
+}
+
+asked() { [ "$(grep -c "asking before quitting" "$work/app.log")" -ge "$1" ]; }
+
+# `press <keys...>`: presses keys in the app's window.
+press() {
+  local window
+  window=$(xdotool search --name '^Dailies$' | head -1)
+  [ -n "$window" ] || fail "no Dailies window to press keys in"
+  xdotool key --window "$window" "$@"
+}
+
+# Checks that the app exited cleanly within 30 s of being asked to quit, how it was asked,
+# and that its session's process stopped with SIGTERM.
+check_quit() {
+  wait_for 30 app_exited || fail "the app didn't quit within 30 s of $1"
+  local status=0
+  wait "$app_pid" || status=$?
+  app_pid=""
+  [ "$status" -eq 0 ] || fail "the app exited with status $status"
+  [ -f "$stopped" ] || fail "the session's process wasn't stopped by SIGTERM (it ignored it)"
+  if worker_running >/dev/null; then fail "the session's process outlived the app"; fi
+}
+
+# Quits the app with SIGTERM, which doesn't ask.
+quit_app() {
+  rm -f "$stopped"
+  kill -TERM "$app_pid"
+  check_quit SIGTERM
+}
+
+echo "==> making a project whose process notes the SIGTERM that stops it" >&2
+mkdir -p "$repo"
+cat >"$repo/dailies-smoke-worker.sh" <<EOF
+# A shell can't trap a signal it started with ignored, so no note means SIGTERM was ignored.
+trap 'touch "$stopped"; exit 0' TERM
+while true; do sleep 1; done
+EOF
+# exec: Ubuntu's sh (dash) doesn't exec the command `sh -c` runs, and the core kills what
+# is left of the group once the shell it started exits, before a child shell's trap runs.
+printf '[processes]\nworker = "exec sh dailies-smoke-worker.sh"\n' >"$repo/.dailies.toml"
+git_quiet=(-c user.name=Smoke -c user.email=smoke@dailies.invalid)
+git -C "$repo" init --quiet --initial-branch=main
+git -C "$repo" add --all
+git -C "$repo" "${git_quiet[@]}" commit --quiet --message "smoke project"
+
+echo "==> starting the app" >&2
+start_app
+"$dailies" project add "$repo" >/dev/null
+"$dailies" session create smoke feat-x >/dev/null
+wait_for 10 worker_running || fail "the session's process didn't start"
+wait_for 10 grep -q "the host lists" "$work/app.log" || fail "the app didn't list the sessions"
+
+echo "==> starting the app a second time" >&2
+second=0
+timeout 30 "$app" </dev/null >"$work/second.log" 2>&1 || second=$?
+[ "$second" -eq 0 ] || fail "the second app exited with status $second"
+if grep -q "the Dailies host is running\|another Dailies host" "$work/second.log"; then
+  fail "the second app tried to be the host instead of handing over to the first"
+fi
+[ "$(hosts_started)" -eq 1 ] || fail "the first app started its host again"
+kill -0 "$app_pid" || fail "the first app quit when the second started"
+
+echo "==> starting dailies serve as a second host" >&2
+if refused=$("$dailies" serve --proxy-port 0 --http-port 0 2>&1); then
+  fail "dailies serve started while the app is the host"
+fi
+case "$refused" in
+  *"another Dailies host is already running"*) ;;
+  *) fail "unexpected answer from a second host: $refused" ;;
+esac
+
+echo "==> closing the window, which asks, and cancelling" >&2
+press ctrl+w
+wait_for 10 asked 1 || fail "closing the window didn't ask before quitting"
+sleep 0.5
+press Escape
+sleep 1
+kill -0 "$app_pid" || fail "cancelling the quit quit the app"
+worker_running >/dev/null || fail "cancelling the quit stopped the session's process"
+"$dailies" session list >/dev/null || fail "cancelling the quit stopped the host"
+
+echo "==> choosing Quit in the main menu, which asks, and cancelling" >&2
+# F10 opens the main menu; Up wraps round to its last item, Quit.
+press F10
+sleep 0.5
+press Up Return
+wait_for 10 asked 2 || fail "the main menu's Quit didn't ask before quitting"
+sleep 0.5
+press Escape
+sleep 1
+kill -0 "$app_pid" || fail "cancelling the quit quit the app"
+
+echo "==> quitting with Ctrl+Q, and confirming" >&2
+rm -f "$stopped"
+press ctrl+q
+wait_for 10 asked 3 || fail "Ctrl+Q didn't ask before quitting"
+sleep 0.5
+# Cancel has the focus; Tab moves it to Quit.
+press Tab Return
+check_quit "confirming the quit"
+if listed=$("$dailies" session list 2>&1); then
+  fail "the host lock is still held after the app quit: $listed"
+fi
+case "$listed" in
+  *"open the Dailies app or run \`dailies serve\`"*) ;;
+  *) fail "unexpected answer once the app quit: $listed" ;;
+esac
+
+echo "==> opening it again, and quitting it with SIGTERM" >&2
+start_app
+wait_for 30 worker_running || fail "the app didn't restore the session's process"
+quit_app
+
+echo "==> ok" >&2

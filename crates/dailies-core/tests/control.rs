@@ -2,6 +2,7 @@
 
 mod support;
 
+use dailies_core::api::ProjectChoices;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -70,13 +71,13 @@ async fn a_client_reaches_the_api_of_the_running_host() {
     let project = tokio::task::spawn_blocking(move || {
         ControlClient::connect(&home)
             .unwrap()
-            .add_project(&repo)
+            .add_project(&repo, ProjectChoices::default())
             .unwrap()
     })
     .await
     .unwrap();
 
-    assert_eq!(project.name, "shop");
+    assert_eq!(project.project.name, "shop");
 }
 
 #[tokio::test]
@@ -87,7 +88,9 @@ async fn a_client_says_to_start_the_host_when_none_has_run() {
 
     assert!(matches!(error, ClientError::NoHost), "{error:?}");
     assert!(
-        error.to_string().contains("run `dailies serve` first"),
+        error
+            .to_string()
+            .contains("open the Dailies app or run `dailies serve`"),
         "{error}"
     );
 }

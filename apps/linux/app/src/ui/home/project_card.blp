@@ -1,0 +1,117 @@
+using Gtk 4.0;
+using Adw 1;
+
+// A project's card: its name, where it is and what Dailies knows of it, then its main
+// checkout and its sessions.
+template $DailiesProjectCard: Gtk.Box {
+  orientation: vertical;
+  spacing: 6;
+
+  Gtk.Box {
+    spacing: 10;
+
+    Gtk.Label name {
+      xalign: 0;
+      ellipsize: end;
+      accessible-role: heading;
+
+      styles [
+        "title-3",
+      ]
+    }
+
+    Gtk.Label path {
+      xalign: 0;
+      hexpand: true;
+      ellipsize: middle;
+
+      styles [
+        "monospace",
+        "caption",
+        "dim-label",
+      ]
+    }
+
+    // A session of this project: its action target is the project's name.
+    Gtk.Button new_session {
+      label: "New session";
+      action-name: "win.new-session-in";
+      valign: center;
+
+      styles [
+        "flat",
+      ]
+    }
+
+    // Always shown, so the keyboard and touch reach it; Dailies forgets the project and
+    // deletes nothing, so not a trash can. Its action target is the project's name.
+    Gtk.Button remove {
+      icon-name: "list-remove-symbolic";
+      tooltip-text: "Remove project…";
+      action-name: "win.remove-project";
+      valign: center;
+
+      styles [
+        "flat",
+      ]
+    }
+  }
+
+  // Its preset, its database and where its processes come from.
+  Gtk.Label chips {
+    xalign: 0;
+    wrap: true;
+    visible: false;
+
+    styles [
+      "caption",
+      "dim-label",
+    ]
+  }
+
+  Gtk.ListBox rows {
+    selection-mode: none;
+    margin-top: 6;
+
+    styles [
+      "boxed-list",
+    ]
+
+    // Not selectable: Dailies doesn't run the main checkout (ADR-0004).
+    Adw.ActionRow main_checkout {
+      title: "Main checkout";
+      use-markup: false;
+      activatable: false;
+
+      [prefix]
+      Gtk.Image main_checkout_icon {
+        icon-name: "go-home-symbolic";
+      }
+
+      // Its main checkout URL, when it has one: opens it through the core. Its action, set
+      // with its target, its tooltip and its label come from the project.
+      [suffix]
+      Gtk.Button main_checkout_open {
+        icon-name: "web-browser-symbolic";
+        visible: false;
+        valign: center;
+
+        styles [
+          "flat",
+          "circular",
+        ]
+      }
+
+      [suffix]
+      Gtk.Label {
+        label: "Run by you";
+        valign: center;
+
+        styles [
+          "caption",
+          "dim-label",
+        ]
+      }
+    }
+  }
+}

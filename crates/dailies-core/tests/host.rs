@@ -2,6 +2,7 @@
 
 mod support;
 
+use dailies_core::api::{ProjectChoices, SessionChoices};
 use std::time::{Duration, Instant};
 
 use dailies_core::DailiesHome;
@@ -49,17 +50,21 @@ async fn stopping_the_host_stops_every_session_process() {
         &repo,
         "[processes]\nworker = \"echo $$ > worker.pid; exec sleep 60\"\n",
     );
-    host.core().add_project(&repo).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let session = host
         .core()
-        .create_session("host-stops", "feat-x")
+        .create_session("host-stops", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
-    let worker: i32 = support::wait_for_file(&session.worktree.join("worker.pid"))
-        .await
-        .trim()
-        .parse()
-        .unwrap();
+    let worker: i32 =
+        support::wait_for_file(&session.worktree.as_deref().unwrap().join("worker.pid"))
+            .await
+            .trim()
+            .parse()
+            .unwrap();
 
     host.host.shutdown().await;
 
@@ -77,13 +82,18 @@ async fn stopping_the_host_during_a_setup_stops_the_processes_it_started() {
         &repo,
         "[processes]\nweb = \"exec sleep 60\"\nworker = \"echo $$ > worker.pid; exec sleep 60\"\n",
     );
-    host.core().add_project(&repo).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let home = DailiesHome::new(host.home());
     // As `dailies session create` would: the setup waits for web, which never listens.
     let create = tokio::task::spawn_blocking(move || {
-        ControlClient::connect(&home)
-            .unwrap()
-            .create_session("stop-during-setup", "feat-x")
+        ControlClient::connect(&home).unwrap().create_session(
+            "stop-during-setup",
+            "feat-x",
+            &SessionChoices::default(),
+        )
     });
     let worktree = host.home().join("worktrees/stop-during-setup/feat-x");
     let worker: i32 = support::wait_for_file(&worktree.join("worker.pid"))

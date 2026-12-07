@@ -1,10 +1,13 @@
 name: CI
 
+# Each job runs only when the change touches what it checks (ADR-0015). A pull request run
+# already tests the branch merged into its base, so pushes to develop don't run CI again.
+# Run it by hand (workflow_dispatch) to run every job.
 on:
   pull_request:
   push:
-    # develop: Git Flow merges land there (ADR-0009), so check the merged result too.
-    branches: [main, develop]
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,8 +21,61 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      rust: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.rust == 'true' }}
+      app: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.app == 'true' }}
+      linux: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.linux == 'true' }}
+    steps:
+      # Pushes compare commits with git, so they need the repository; pull requests ask the API.
+      - uses: actions/checkout@v7
+        if: github.event_name == 'push'
+      - uses: dorny/paths-filter@v4
+        id: filter
+        if: github.event_name != 'workflow_dispatch'
+        with:
+          filters: |
+            rust:
+              - 'crates/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'clippy.toml'
+              - 'scripts/check'
+              - '.github/workflows/ci.yml'
+            # The app links dailies-ffi, which pulls in every crate except dailies-cli.
+            app:
+              - 'crates/!(dailies-cli)/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'apps/macos/**'
+              - 'scripts/build-apple'
+              - 'scripts/smoke-macos-app'
+              - '.github/workflows/ci.yml'
+            # The Linux app links dailies-core; its launch and install tests also build
+            # dailies-cli.
+            linux:
+              - 'apps/linux/**'
+              - 'crates/!(dailies-ffi)/**'
+              - 'design/color.tokens.json'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'clippy.toml'
+              - 'scripts/check'
+              - 'scripts/smoke-linux-app'
+              - 'scripts/install-linux'
+              - 'scripts/smoke-linux-install'
+              - '.github/workflows/ci.yml'
+
   check:
     name: Check (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -59,15 +115,72 @@ jobs:
           done
           echo "DAILIES_TEST_MYSQL_URL=mysql://root:password@127.0.0.1:33306" >> "$GITHUB_ENV"
       # scripts/check holds the commands, so CI and local runs can't drift apart.
+      # Formatting is the same on every OS, so only the cheaper Linux runner checks it.
       - name: Format
+        if: runner.os == 'Linux'
         run: scripts/check fmt
       - name: Clippy
         run: scripts/check clippy
       - name: Test
         run: scripts/check test
 
+  macos-app:
+    name: macOS app
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      # Debug: the release profile's fat LTO makes this job much slower and checks nothing
+      # more about whether the app builds.
+      - name: Build the XCFramework and Swift bindings
+        run: scripts/build-apple --debug
+      - name: Build the app
+        run: swift build --package-path apps/macos
+      - name: Test the app
+        run: swift test --package-path apps/macos
+      - name: Run the app as the host
+        run: scripts/smoke-macos-app
+
+  linux-app:
+    name: Linux app
+    needs: changes
+    if: needs.changes.outputs.linux == 'true'
+    # The app's floor (ADR-0017): GTK 4.14, libadwaita 1.5, VTE 0.76, blueprint-compiler 0.12.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install GTK, libadwaita, VTE and Blueprint
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libgtk-4-dev libadwaita-1-dev \
+            libvte-2.91-gtk4-dev blueprint-compiler dbus xvfb xauth xdotool \
+            desktop-file-utils file
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: scripts/check fmt
+      - name: Lint and test the app
+        run: scripts/check linux
+      # A display for GTK, a session bus for its single instance, xdotool for its keys.
+      - name: Run the app as the host
+        run: dbus-run-session -- xvfb-run --auto-servernum scripts/smoke-linux-app
+      # Into a temporary home, with the debug build the step above made.
+      - name: Install the app
+        run: scripts/smoke-linux-install
+
   msrv:
     name: MSRV
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -85,5 +198,8 @@ jobs:
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
       - uses: Swatinem/rust-cache@v2
+      # Without the Linux app's crates, which need GTK's development packages (ADR-0017).
       - name: Check
-        run: cargo check --workspace --all-targets --locked
+        run: |
+          cargo check --workspace --exclude dailies-linux-model --exclude dailies-linux \
+            --all-targets --all-features --locked

@@ -6,6 +6,7 @@ pub(crate) mod auth;
 pub(crate) mod ca;
 pub(crate) mod control;
 mod redirect;
+pub(crate) mod resolver;
 mod routes;
 mod server;
 

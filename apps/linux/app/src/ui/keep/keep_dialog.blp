@@ -1,0 +1,634 @@
+using Gtk 4.0;
+using Adw 1;
+
+// Keep: what keeping merges and where, or in a pull-request project that it merges nothing
+// and whether the pull request is merged; why Keep can't run yet; the clean-up to tick;
+// then what keeping did. Only the parts the core's Keep check calls for show. Escape or
+// Cancel closes it without changing anything; Enter keeps.
+template $DailiesKeepDialog: Adw.Dialog {
+  title: "Keep";
+  content-width: 640;
+  content-height: 760;
+  default-widget: keep_button;
+
+  child: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {
+      show-start-title-buttons: false;
+      show-end-title-buttons: false;
+
+      [start]
+      Gtk.Button cancel_button {
+        label: "Cancel";
+        clicked => $cancel() swapped;
+      }
+
+      [end]
+      Gtk.Button keep_button {
+        label: "Keep";
+        sensitive: false;
+        clicked => $keep() swapped;
+
+        styles [
+          "suggested-action",
+        ]
+      }
+
+      [end]
+      Gtk.Button done_button {
+        label: "Done";
+        visible: false;
+        clicked => $cancel() swapped;
+
+        styles [
+          "suggested-action",
+        ]
+      }
+
+      [end]
+      Gtk.Button check_again_button {
+        label: "Check again";
+        visible: false;
+        tooltip-text: "Read the Keep check again, as when the main checkout or the pull request changed";
+        clicked => $check_again() swapped;
+      }
+
+      [end]
+      Gtk.Spinner working {
+        visible: false;
+
+        accessibility {
+          label: "Working";
+        }
+      }
+    }
+
+    content: Gtk.Stack pages {
+      transition-type: crossfade;
+
+      Gtk.StackPage {
+        name: "checking";
+
+        child: Adw.StatusPage {
+          title: "Reading the Keep check…";
+
+          child: Gtk.Spinner {
+            spinning: true;
+            halign: center;
+            width-request: 32;
+            height-request: 32;
+          };
+        };
+      }
+
+      // The Keep check couldn't be read.
+      Gtk.StackPage {
+        name: "check-problem";
+
+        child: Adw.StatusPage check_problem {
+          icon-name: "dialog-warning-symbolic";
+          title: "Dailies couldn't read the Keep check";
+        };
+      }
+
+      Gtk.StackPage {
+        name: "form";
+
+        child: Gtk.ScrolledWindow {
+          hscrollbar-policy: never;
+          propagate-natural-height: true;
+
+          child: Adw.Clamp {
+            maximum-size: 600;
+
+            child: Gtk.Box {
+              orientation: vertical;
+              spacing: 16;
+              margin-top: 12;
+              margin-bottom: 24;
+              margin-start: 18;
+              margin-end: 18;
+
+              Gtk.Label subtitle {
+                xalign: 0;
+                wrap: true;
+                selectable: true;
+
+                styles [
+                  "dim-label",
+                ]
+              }
+
+              // Why keeping, ending a single session or asking the agent failed.
+              Gtk.Label problem {
+                visible: false;
+                xalign: 0;
+                wrap: true;
+                selectable: true;
+
+                styles [
+                  "keep-box",
+                  "error",
+                ]
+              }
+
+              // Merging conflicts: nothing changed.
+              Gtk.Box conflict {
+                orientation: vertical;
+                spacing: 10;
+                visible: false;
+
+                styles [
+                  "keep-box",
+                  "error",
+                ]
+
+                Gtk.Label {
+                  label: "Nothing changed: merging conflicts in";
+                  xalign: 0;
+
+                  styles [
+                    "heading",
+                  ]
+                }
+
+                Gtk.Label conflict_files {
+                  xalign: 0;
+                  wrap: true;
+                  selectable: true;
+
+                  styles [
+                    "monospace",
+                  ]
+                }
+
+                Gtk.Label conflict_asked {
+                  visible: false;
+                  xalign: 0;
+                  wrap: true;
+
+                  styles [
+                    "keep-success-text",
+                  ]
+                }
+
+                Gtk.Button ask_agent_button {
+                  label: "Ask the agent to rebase";
+                  halign: start;
+                  visible: false;
+                  clicked => $ask_agent() swapped;
+                }
+
+                // Its agent isn't running: the request, for the user to send it.
+                Gtk.Box rebase_request_box {
+                  orientation: vertical;
+                  spacing: 6;
+                  visible: false;
+
+                  Gtk.Label {
+                    label: "Its agent isn't running. Send it this yourself:";
+                    xalign: 0;
+                  }
+
+                  Gtk.Box {
+                    spacing: 10;
+
+                    Gtk.Label rebase_request {
+                      xalign: 0;
+                      hexpand: true;
+                      wrap: true;
+                      selectable: true;
+
+                      styles [
+                        "monospace",
+                      ]
+                    }
+
+                    Gtk.Button copy_request_button {
+                      label: "Copy";
+                      valign: start;
+                      clicked => $copy_request() swapped;
+
+                      accessibility {
+                        label: "Copy the rebase request";
+                      }
+                    }
+                  }
+                }
+              }
+
+              // A before_delete hook failed after the merge.
+              Gtk.Box hook_failure {
+                orientation: vertical;
+                spacing: 10;
+                visible: false;
+
+                styles [
+                  "keep-box",
+                  "error",
+                ]
+
+                Gtk.Label {
+                  label: "The merge is done, but a before_delete hook failed, so nothing was removed:";
+                  xalign: 0;
+                  wrap: true;
+
+                  styles [
+                    "heading",
+                  ]
+                }
+
+                Gtk.Label hook_output {
+                  xalign: 0;
+                  wrap: true;
+                  selectable: true;
+
+                  styles [
+                    "monospace",
+                  ]
+                }
+
+                Gtk.Button skip_hooks_button {
+                  label: "Clean up without the hooks";
+                  halign: start;
+                  clicked => $keep_without_hooks() swapped;
+                }
+              }
+
+              // Why Keep can't run yet. Nothing has changed.
+              Gtk.Label refused_banner {
+                visible: false;
+                xalign: 0;
+                wrap: true;
+
+                styles [
+                  "keep-box",
+                  "error",
+                ]
+              }
+
+              Gtk.Label blocked {
+                visible: false;
+                xalign: 0;
+                wrap: true;
+                selectable: true;
+
+                styles [
+                  "keep-box",
+                  "error",
+                ]
+              }
+
+              // Keep merges the branch.
+              Gtk.Box merge_section {
+                orientation: vertical;
+                spacing: 16;
+                visible: false;
+
+                Gtk.Label nothing_to_merge {
+                  label: "The branch has nothing to merge, so keeping it only cleans up.";
+                  visible: false;
+                  xalign: 0;
+                  wrap: true;
+
+                  styles [
+                    "dim-label",
+                  ]
+                }
+
+                Gtk.ListBox strategy_list {
+                  selection-mode: none;
+
+                  accessibility {
+                    label: "Strategy";
+                  }
+
+                  styles [
+                    "boxed-list",
+                  ]
+
+                  Adw.ActionRow squash_row {
+                    title: "Squash";
+                    subtitle: "Default: one commit with the squash message";
+                    activatable-widget: squash_check;
+
+                    [prefix]
+                    Gtk.CheckButton squash_check {
+                      valign: center;
+
+                      accessibility {
+                        labelled-by: squash_row;
+                      }
+                    }
+                  }
+
+                  Adw.ActionRow merge_row {
+                    title: "Merge commit";
+                    activatable-widget: merge_check;
+
+                    [prefix]
+                    Gtk.CheckButton merge_check {
+                      valign: center;
+                      group: squash_check;
+
+                      accessibility {
+                        labelled-by: merge_row;
+                      }
+                    }
+                  }
+
+                  Adw.ActionRow rebase_row {
+                    title: "Rebase";
+                    subtitle: "Replays the branch's commits onto the base branch";
+                    activatable-widget: rebase_check;
+
+                    [prefix]
+                    Gtk.CheckButton rebase_check {
+                      valign: center;
+                      group: squash_check;
+
+                      accessibility {
+                        labelled-by: rebase_row;
+                      }
+                    }
+                  }
+                }
+
+                Gtk.Box squash_section {
+                  orientation: vertical;
+                  spacing: 6;
+
+                  Gtk.Label squash_heading {
+                    label: "Squash message";
+                    xalign: 0;
+                    accessible-role: heading;
+
+                    styles [
+                      "heading",
+                    ]
+                  }
+
+                  Gtk.ScrolledWindow {
+                    hscrollbar-policy: never;
+                    min-content-height: 64;
+                    max-content-height: 160;
+                    propagate-natural-height: true;
+
+                    styles [
+                      "card",
+                    ]
+
+                    child: Gtk.TextView squash_message {
+                      wrap-mode: word_char;
+                      accepts-tab: false;
+                      top-margin: 10;
+                      bottom-margin: 10;
+                      left-margin: 12;
+                      right-margin: 12;
+
+                      accessibility {
+                        labelled-by: squash_heading;
+                      }
+                    };
+                  }
+                }
+
+                // The session's uncommitted files: Keep commits them first.
+                Gtk.Box uncommitted_section {
+                  orientation: vertical;
+                  spacing: 6;
+                  visible: false;
+
+                  Gtk.Label uncommitted_heading {
+                    xalign: 0;
+                    wrap: true;
+                    accessible-role: heading;
+
+                    styles [
+                      "heading",
+                    ]
+                  }
+
+                  Gtk.ListBox {
+                    selection-mode: none;
+
+                    styles [
+                      "boxed-list",
+                    ]
+
+                    Adw.EntryRow commit_message {
+                      title: "What these changes do";
+                      activates-default: true;
+
+                      accessibility {
+                        described-by: uncommitted_heading;
+                      }
+                    }
+                  }
+                }
+              }
+
+              // A pull-request project: the pull request is merged.
+              Gtk.Label landed_merged {
+                visible: false;
+                xalign: 0;
+                wrap: true;
+
+                styles [
+                  "keep-box",
+                  "success",
+                ]
+              }
+
+              // A pull-request project whose code host can't be asked: the user confirms.
+              Gtk.Box landed_confirm {
+                orientation: vertical;
+                spacing: 10;
+                visible: false;
+
+                styles [
+                  "keep-box",
+                  "warning",
+                ]
+
+                Gtk.Label confirm_reason {
+                  xalign: 0;
+                  wrap: true;
+                }
+
+                Gtk.CheckButton confirm_merged {}
+              }
+
+              // Where the merge runs, and what the main checkout must be there.
+              Gtk.Box place_section {
+                orientation: vertical;
+                spacing: 8;
+                visible: false;
+
+                Gtk.Label place_label {
+                  xalign: 0;
+                  wrap: true;
+
+                  styles [
+                    "heading",
+                    "dim-label",
+                  ]
+                }
+
+                Gtk.ListBox preconditions {
+                  selection-mode: none;
+
+                  accessibility {
+                    label: "The main checkout";
+                  }
+
+                  styles [
+                    "boxed-list",
+                  ]
+                }
+              }
+
+              Gtk.Label refused_note {
+                visible: false;
+                xalign: 0;
+                wrap: true;
+
+                styles [
+                  "dim-label",
+                ]
+              }
+
+              Gtk.Box cleanup_section {
+                orientation: vertical;
+                spacing: 6;
+                visible: false;
+
+                Gtk.Label cleanup_heading {
+                  label: "Then clean up";
+                  xalign: 0;
+                  accessible-role: heading;
+
+                  styles [
+                    "heading",
+                  ]
+                }
+
+                Gtk.ListBox cleanup {
+                  selection-mode: none;
+
+                  accessibility {
+                    labelled-by: cleanup_heading;
+                  }
+
+                  styles [
+                    "boxed-list",
+                  ]
+                }
+              }
+
+              Gtk.Label footnote {
+                visible: false;
+                xalign: 0;
+                wrap: true;
+
+                styles [
+                  "dim-label",
+                ]
+              }
+            };
+          };
+        };
+      }
+
+      // What keeping did.
+      Gtk.StackPage {
+        name: "kept";
+
+        child: Gtk.ScrolledWindow {
+          hscrollbar-policy: never;
+          propagate-natural-height: true;
+
+          child: Adw.Clamp {
+            maximum-size: 600;
+
+            child: Gtk.Box {
+              orientation: vertical;
+              spacing: 16;
+              margin-top: 12;
+              margin-bottom: 24;
+              margin-start: 18;
+              margin-end: 18;
+
+              Gtk.Label kept_subtitle {
+                xalign: 0;
+                wrap: true;
+                selectable: true;
+
+                styles [
+                  "dim-label",
+                ]
+              }
+
+              Gtk.Label kept_removed {
+                xalign: 0;
+                wrap: true;
+
+                styles [
+                  "keep-box",
+                  "success",
+                ]
+              }
+
+              Gtk.Label kept_left {
+                visible: false;
+                xalign: 0;
+                wrap: true;
+                selectable: true;
+
+                styles [
+                  "dim-label",
+                ]
+              }
+
+              Gtk.Label kept_failed {
+                visible: false;
+                xalign: 0;
+                wrap: true;
+                selectable: true;
+
+                styles [
+                  "keep-box",
+                  "error",
+                ]
+              }
+
+              // What the main checkout may need. Dailies runs none of it.
+              Gtk.Label kept_reminder {
+                xalign: 0;
+                wrap: true;
+
+                styles [
+                  "keep-box",
+                  "warning",
+                ]
+              }
+
+              Gtk.ListBox kept_commands {
+                selection-mode: none;
+                visible: false;
+
+                accessibility {
+                  label: "Commands the main checkout may need";
+                }
+
+                styles [
+                  "boxed-list",
+                ]
+              }
+            };
+          };
+        };
+      }
+    };
+  };
+}

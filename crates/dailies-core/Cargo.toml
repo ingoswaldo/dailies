@@ -9,12 +9,15 @@ publish.workspace = true
 
 [dependencies]
 bytes.workspace = true
+dailies-agents.workspace = true
 dailies-domain.workspace = true
 getrandom.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
+indexmap.workspace = true
 nix.workspace = true
+notify.workspace = true
 rcgen.workspace = true
 reflink-copy.workspace = true
 ring.workspace = true
@@ -30,6 +33,9 @@ tokio.workspace = true
 tokio-rustls.workspace = true
 toml.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+url.workspace = true
 
 [lints]
 workspace = true

@@ -11,11 +11,16 @@
     reason = "test helpers panic and print like tests do; clippy counts only #[test] code"
 )]
 
+use dailies_core::api::{ProjectChoices, SessionChoices};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use std::io;
+use std::net::{IpAddr, Ipv4Addr};
+
 use dailies_core::DailiesHome;
+use dailies_core::clean_urls::CleanUrlsOptions;
 use dailies_core::host::{Host, HostOptions};
 use tempfile::TempDir;
 
@@ -26,13 +31,66 @@ pub struct TestHost {
     pub dir: TempDir,
 }
 
-/// How to run a host on `home` with every port picked free, so tests can run side by side.
+/// How to run a host on `home` with every port picked free, so tests can run side by side,
+/// and clean URLs kept away from the system ([`clean_urls_options`]).
 pub fn options(home: &Path) -> HostOptions {
     HostOptions {
-        home: DailiesHome::new(home),
-        proxy_port: 0,
+        home: Some(DailiesHome::new(home)),
+        proxy_port: Some(0),
         http_port: 0,
+        login_shell: None,
+        clean_urls: clean_urls_options(home, free_port()),
     }
+}
+
+/// Clean URLs kept away from the system: "port 443" is `https_port`, the resolver listens
+/// on a free port, the resolver file and the relay's home pointer are next to `home`, every
+/// name resolves to 127.0.0.1 as macOS resolves `*.localhost` once the setup is done, and
+/// there is no Valet or Herd.
+pub fn clean_urls_options(home: &Path, https_port: u16) -> CleanUrlsOptions {
+    let beside = home.parent().unwrap_or(home);
+    CleanUrlsOptions {
+        https_port,
+        resolver_port: Some(0),
+        resolver_file: beside.join("resolver/localhost"),
+        lookup: resolves_to_loopback,
+        web_server_configs: Vec::new(),
+        home_pointer: beside.join("clean-urls-home"),
+    }
+}
+
+/// A lookup that answers every name with 127.0.0.1. A `Lookup` returns a `Result`.
+#[expect(clippy::unnecessary_wraps, reason = "it has a lookup's signature")]
+pub fn resolves_to_loopback(_: &str) -> io::Result<Vec<IpAddr>> {
+    Ok(vec![IpAddr::V4(Ipv4Addr::LOCALHOST)])
+}
+
+/// A lookup that finds no name.
+pub fn resolves_nothing(name: &str) -> io::Result<Vec<IpAddr>> {
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        format!("{name} doesn't resolve"),
+    ))
+}
+
+/// A port nothing listens on right now.
+pub fn free_port() -> u16 {
+    std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+/// The clean URLs relay on a free port, passing connections to the host running on `home`,
+/// as Dailies' `LaunchAgent` does from port 443. Returns its port; it stops with the test's
+/// runtime.
+pub fn start_relay(home: &Path) -> u16 {
+    let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let home = DailiesHome::new(home);
+    tokio::spawn(async move { dailies_core::relay::run(vec![listener], home).await });
+    port
 }
 
 impl TestHost {
@@ -42,6 +100,51 @@ impl TestHost {
             .await
             .unwrap();
         Self { host, dir }
+    }
+
+    /// Shuts the host down and starts a new one on the same `DAILIES_HOME`, so it reopens
+    /// the store.
+    pub async fn restart(self) -> Self {
+        let Self { host, dir } = self;
+        host.shutdown().await;
+        let host = Host::start(options(&dir.path().join("home")))
+            .await
+            .unwrap();
+        Self { host, dir }
+    }
+
+    /// A host whose login shell sets `$BROWSER` to a script that writes the URL it gets to
+    /// a file, so opening in the browser with System default opens nothing real. Returns
+    /// the host and that file, which exists only once something opened.
+    pub async fn with_recording_browser() -> (Self, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let opened = dir.path().join("opened.txt");
+        let browser = dir.path().join("browser");
+        fs::write(
+            &browser,
+            format!("#!/bin/sh\necho \"$1\" >> '{}'\n", opened.display()),
+        )
+        .unwrap();
+        let shell = dir.path().join("login-shell");
+        fs::write(
+            &shell,
+            format!(
+                "#!/bin/sh\nexport BROWSER='{}'\nshift\nexec /bin/sh \"$@\"\n",
+                browser.display()
+            ),
+        )
+        .unwrap();
+        for script in [&browser, &shell] {
+            fs::set_permissions(script, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let host = Host::start(HostOptions {
+            login_shell: Some(dailies_core::host::LoginShell::new(shell)),
+            ..options(&dir.path().join("home"))
+        })
+        .await
+        .unwrap();
+        (Self { host, dir }, opened)
     }
 
     pub fn core(&self) -> &dailies_core::api::Core {
@@ -70,11 +173,22 @@ impl TestHost {
     }
 
     /// [`get`](Self::get), but a failed connection or TLS handshake is returned.
-    pub async fn try_get(&self, host: &str) -> std::io::Result<String> {
+    pub async fn try_get(&self, host: &str) -> io::Result<String> {
         self.try_get_path(host, "/").await
     }
 
-    async fn try_get_path(&self, host: &str, path: &str) -> std::io::Result<String> {
+    async fn try_get_path(&self, host: &str, path: &str) -> io::Result<String> {
+        self.try_get_at(self.host.proxy_addr(), host, path).await
+    }
+
+    /// `GET <path>` as [`get_path`](Self::get_path) does, but connecting to `addr`, such as
+    /// a clean URLs relay, rather than to the proxy itself.
+    pub async fn try_get_at(
+        &self,
+        addr: std::net::SocketAddr,
+        host: &str,
+        path: &str,
+    ) -> io::Result<String> {
         use std::sync::Arc;
 
         use rustls::pki_types::pem::PemObject;
@@ -93,7 +207,7 @@ impl TestHost {
         .with_no_client_auth();
         // The name in the handshake has no port, as a browser sends it.
         let name = host.split(':').next().unwrap().to_owned();
-        let tcp = tokio::net::TcpStream::connect(self.host.proxy_addr()).await?;
+        let tcp = tokio::net::TcpStream::connect(addr).await?;
         let mut stream = tokio_rustls::TlsConnector::from(Arc::new(config))
             .connect(ServerName::try_from(name).unwrap(), tcp)
             .await?;
@@ -163,7 +277,7 @@ pub async fn send_raw(addr: std::net::SocketAddr, request: &str) -> String {
 /// This machine's address on its default route, if it has one that isn't loopback.
 /// Connecting a UDP socket sends nothing; it only picks the address a packet would leave
 /// from.
-pub fn non_loopback_address() -> Option<std::net::IpAddr> {
+pub fn non_loopback_address() -> Option<IpAddr> {
     use std::net::{Ipv4Addr, UdpSocket};
 
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
@@ -227,7 +341,10 @@ pub async fn project(host: &TestHost, name: &str, ignored: &[&str], config: &str
     let repo = host.repo(name);
     fs::write(repo.join(".gitignore"), ignored.join("\n") + "\n").unwrap();
     commit_config(&repo, config);
-    host.core().add_project(&repo).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     repo
 }
 
@@ -315,14 +432,14 @@ pub fn process_exists(pid: i32) -> bool {
 
 /// Creates `project/feat-x` with one `worker` process while something else listens on the
 /// worker's preferred port at `occupied`, and returns the port the worker got.
-pub async fn worker_port_while_listening_on(
-    project: &str,
-    occupied: std::net::IpAddr,
-) -> (u16, u16) {
+pub async fn worker_port_while_listening_on(project: &str, occupied: IpAddr) -> (u16, u16) {
     let host = TestHost::start().await;
     let repo = host.repo(project);
     commit_config(&repo, "[processes]\nworker = \"exec sleep 60\"\n");
-    host.core().add_project(&repo).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let preferred = dailies_domain::environment::preferred_port(
         &project.parse().unwrap(),
         &"feat-x".parse().unwrap(),
@@ -330,7 +447,11 @@ pub async fn worker_port_while_listening_on(
     );
     let _listener = std::net::TcpListener::bind((occupied, preferred)).unwrap();
 
-    let session = host.core().create_session(project, "feat-x").await.unwrap();
+    let session = host
+        .core()
+        .create_session(project, "feat-x", &SessionChoices::default())
+        .await
+        .unwrap();
 
     (preferred, session.processes[0].port)
 }
@@ -344,4 +465,42 @@ pub fn pid_of(session: &dailies_core::view_models::SessionView, process: &str) -
         .and_then(|p| p.pid)
         .unwrap_or_else(|| panic!("{process} has no pid: {:?}", session.processes));
     i32::try_from(pid).unwrap()
+}
+
+/// Add-project choices with only the main checkout URL `url`.
+pub fn with_url(url: &str) -> ProjectChoices {
+    ProjectChoices {
+        url: Some(url.to_owned()),
+        ..Default::default()
+    }
+}
+
+/// Makes the local branch `branch` with one commit of its own, leaving `main` checked out.
+pub fn branch_with_commit(repo: &Path, branch: &str) {
+    git(repo, &["switch", "--quiet", "--create", branch]);
+    fs::write(repo.join(format!("{branch}.txt")), "work\n").unwrap();
+    commit_all(repo, &format!("work on {branch}"));
+    git(repo, &["switch", "--quiet", "main"]);
+}
+
+/// A bare repository added to `repo` as the remote `remote`, holding each of `pushed`,
+/// which `repo` then knows as remote-tracking branches only: the local ones are deleted.
+pub fn remote_with(host: &TestHost, repo: &Path, remote: &str, pushed: &[&str]) -> PathBuf {
+    let bare = host
+        .dir
+        .path()
+        .join("remotes")
+        .join(format!("{remote}.git"));
+    git(repo, &["init", "--quiet", "--bare", bare.to_str().unwrap()]);
+    git(repo, &["remote", "add", remote, bare.to_str().unwrap()]);
+    for branch in pushed {
+        if !branches(repo).iter().any(|name| name == branch) {
+            branch_with_commit(repo, branch);
+        }
+        git(repo, &["push", "--quiet", remote, branch]);
+    }
+    for branch in pushed {
+        git(repo, &["branch", "--quiet", "-D", branch]);
+    }
+    bare
 }

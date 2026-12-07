@@ -3,10 +3,17 @@
 //! serves it to clients over the control endpoint; nothing outside the core reaches the
 //! feature modules directly.
 
+mod agents;
+mod clean_urls;
 mod environments;
+mod host;
 mod launch;
+mod overview;
 mod projects;
+mod review;
 mod sessions;
+mod settings;
+mod terminals;
 mod trust;
 
 use std::error::Error;
@@ -15,9 +22,15 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-pub use environments::Events;
+pub(crate) use agents::all_agents;
+pub use agents::{AgentEdit, NewAgent};
+pub use environments::{Events, LogStream};
 pub(crate) use environments::{no_process, not_running};
-pub use sessions::BeforeDelete;
+pub use projects::ProjectChoices;
+pub use review::NewPullRequest;
+pub(crate) use sessions::WorktreeCall;
+pub use sessions::{BeforeDelete, KeepChoices, SessionChoices};
+pub use terminals::{Terminal, TerminalInput, TerminalKind};
 
 pub use crate::app::Core;
 use crate::store::StoreError;
@@ -47,6 +60,9 @@ pub enum ErrorKind {
     /// A lifecycle hook failed before the request changed anything, so the caller can ask
     /// whether to go on without it (EN-8).
     HookFailed,
+    /// Another single session of the project is active in the main checkout (SE-5), so the
+    /// caller can ask whether to start one anyway.
+    SingleSessionActive,
 }
 
 impl ApiError {
@@ -91,8 +107,10 @@ impl From<StoreError> for ApiError {
     }
 }
 
-/// Shows an error followed by each of its sources, separated by `: `.
-pub(crate) struct Chain<'a>(pub(crate) &'a (dyn Error + 'static));
+/// Shows an error followed by each of its sources, separated by `: `. Public so the shells
+/// show errors the way the core does.
+#[derive(Debug)]
+pub struct Chain<'a>(pub &'a (dyn Error + 'static));
 
 impl Display for Chain<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

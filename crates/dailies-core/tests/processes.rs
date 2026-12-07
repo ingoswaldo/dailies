@@ -17,8 +17,8 @@ use std::path::{Path, PathBuf};
 
 use std::time::Duration;
 
-use dailies_core::api::{BeforeDelete, ErrorKind, Events};
-use dailies_core::view_models::{EventView, SessionStatus, SessionView};
+use dailies_core::api::{BeforeDelete, ErrorKind, Events, ProjectChoices, SessionChoices};
+use dailies_core::view_models::{EventView, ProcessView, SessionStatus, SessionView};
 use support::{TestHost, commit_all, commit_config, pid_of, write};
 
 /// The `dev:list` of a Laravel 13 app that registers queue listeners and drops `server`
@@ -138,7 +138,10 @@ async fn laravel_project(host: &TestHost, name: &str, dev_list: &str, extra: &st
         &repo.join(".env"),
         &format!("APP_URL=http://{name}.test\nDB_CONNECTION=sqlite\n"),
     );
-    host.core().add_project(&repo).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     repo
 }
 
@@ -177,19 +180,26 @@ async fn the_processes_come_from_artisan_dev_list_run_after_the_env_file_names_t
     )
     .await;
 
-    let session = host.core().create_session("shop", "feat-x").await.unwrap();
+    let session = host
+        .core()
+        .create_session("shop", "feat-x", &SessionChoices::default())
+        .await
+        .unwrap();
 
     // `server` is listed because the session's APP_URL isn't a `.test` domain.
     assert_eq!(
         names(&session),
         ["logs", "queue", "queue-exports", "server", "vite"]
     );
-    assert!(session.processes.iter().all(|p| p.running), "{session:?}");
-    assert_eq!(session.status, SessionStatus::Running);
+    assert!(
+        session.processes.iter().all(ProcessView::is_running),
+        "{session:?}"
+    );
+    assert_eq!(session.status, Some(SessionStatus::Running));
     let server = port_of(&session, "server");
     let page = host.get("feat-x.shop.localhost").await;
     assert!(page.contains(&format!("served on {server}")), "{page}");
-    let env = session.worktree.join(".env");
+    let env = session.worktree.as_deref().unwrap().join(".env");
     assert_eq!(env_value(&env, "SERVER_PORT"), Some(server.to_string()));
     assert_eq!(
         env_value(&env, "APP_URL"),
@@ -198,7 +208,14 @@ async fn the_processes_come_from_artisan_dev_list_run_after_the_env_file_names_t
             host.host.proxy_addr().port()
         ))
     );
-    let queues = support::wait_for_file(&session.worktree.join("queue:listen.args")).await;
+    let queues = support::wait_for_file(
+        &session
+            .worktree
+            .as_deref()
+            .unwrap()
+            .join("queue:listen.args"),
+    )
+    .await;
     assert!(queues.contains("--queue=default"), "{queues}");
 }
 
@@ -217,16 +234,20 @@ async fn a_laravel_session_starts_from_the_main_checkouts_env_file_without_a_cop
         "APP_NAME=plain\nAPP_URL=http://plain.test\nDB_CONNECTION=sqlite\n",
     );
 
-    let session = host.core().create_session("plain", "feat-x").await.unwrap();
+    let session = host
+        .core()
+        .create_session("plain", "feat-x", &SessionChoices::default())
+        .await
+        .unwrap();
 
-    let env = session.worktree.join(".env");
+    let env = session.worktree.as_deref().unwrap().join(".env");
     assert!(!support::is_symlink(&env), "{} is a symlink", env.display());
     assert_eq!(env_value(&env, "APP_NAME"), Some("plain".to_owned()));
     assert_eq!(
         env_value(&repo.join(".env"), "APP_URL"),
         Some("http://plain.test".to_owned())
     );
-    assert_eq!(session.status, SessionStatus::Running);
+    assert_eq!(session.status, Some(SessionStatus::Running));
 }
 
 #[tokio::test]
@@ -240,14 +261,26 @@ async fn without_artisan_dev_the_laravel_presets_fallback_processes_run() {
     )
     .await;
 
-    let session = host.core().create_session("older", "feat-x").await.unwrap();
+    let session = host
+        .core()
+        .create_session("older", "feat-x", &SessionChoices::default())
+        .await
+        .unwrap();
 
     assert_eq!(names(&session), ["queue", "server", "vite"]);
     let page = host.get("feat-x.older.localhost").await;
     assert!(page.contains("served on"), "{page}");
-    let queue = support::wait_for_file(&session.worktree.join("queue:listen.args")).await;
+    let queue = support::wait_for_file(
+        &session
+            .worktree
+            .as_deref()
+            .unwrap()
+            .join("queue:listen.args"),
+    )
+    .await;
     assert_eq!(queue.trim(), "--tries=1");
-    let vite = support::wait_for_file(&session.worktree.join("vite.args")).await;
+    let vite =
+        support::wait_for_file(&session.worktree.as_deref().unwrap().join("vite.args")).await;
     assert_eq!(vite.trim(), "vite ran");
 }
 
@@ -263,7 +296,7 @@ async fn the_laravel_server_tells_the_app_its_requests_are_https_and_serves_stat
     .await;
     let session = host
         .core()
-        .create_session("secure", "feat-x")
+        .create_session("secure", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -295,7 +328,7 @@ async fn a_dev_list_that_fails_fails_setup_with_its_output_instead_of_falling_ba
 
     let error = host
         .core()
-        .create_session("broken", "feat-x")
+        .create_session("broken", "feat-x", &SessionChoices::default())
         .await
         .unwrap_err();
 
@@ -308,7 +341,7 @@ async fn a_dev_list_that_fails_fails_setup_with_its_output_instead_of_falling_ba
     );
     assert!(error.message.contains("not found"), "{error}");
     let [session] = host.core().sessions().await.unwrap().try_into().unwrap();
-    assert_eq!(session.status, SessionStatus::Failed);
+    assert_eq!(session.status, Some(SessionStatus::Failed));
     assert_eq!(session.processes, Vec::new());
 }
 
@@ -325,7 +358,7 @@ async fn a_process_dev_list_names_in_a_way_dailies_cannot_use_fails_setup_naming
 
     let error = host
         .core()
-        .create_session("bad-name", "feat-x")
+        .create_session("bad-name", "feat-x", &SessionChoices::default())
         .await
         .unwrap_err();
 
@@ -343,17 +376,22 @@ async fn each_process_gets_its_port_as_port_and_the_routed_one_also_as_server_po
          web = \"echo \\\"$PORT $SERVER_PORT\\\" > web.txt; exec php -S 127.0.0.1:$PORT -t public\"\n\
          worker = \"echo \\\"$PORT ${SERVER_PORT:-none}\\\" > worker.txt; exec sleep 60\"\n",
     );
-    host.core().add_project(&repo).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
 
     let session = host
         .core()
-        .create_session("own-ports", "feat-x")
+        .create_session("own-ports", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
     let (web, worker) = (port_of(&session, "web"), port_of(&session, "worker"));
-    let web_seen = support::wait_for_file(&session.worktree.join("web.txt")).await;
-    let worker_seen = support::wait_for_file(&session.worktree.join("worker.txt")).await;
+    let web_seen =
+        support::wait_for_file(&session.worktree.as_deref().unwrap().join("web.txt")).await;
+    let worker_seen =
+        support::wait_for_file(&session.worktree.as_deref().unwrap().join("worker.txt")).await;
     assert_eq!(web_seen.trim(), format!("{web} {web}"));
     assert_eq!(worker_seen.trim(), format!("{worker} none"));
 }
@@ -377,7 +415,10 @@ async fn next_event<T>(events: &mut Events, pick: impl Fn(EventView) -> Option<T
 async fn worker_project(host: &TestHost, name: &str, command: &str) {
     let repo = host.repo(name);
     commit_config(&repo, &format!("[processes]\nworker = \"{command}\"\n"));
-    host.core().add_project(&repo).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -386,7 +427,7 @@ async fn a_process_killed_from_outside_starts_again_and_both_are_events() {
     worker_project(&host, "killed", "exec sleep 60").await;
     let session = host
         .core()
-        .create_session("killed", "feat-x")
+        .create_session("killed", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     let mut events = host.core().subscribe();
@@ -424,7 +465,7 @@ async fn a_process_killed_from_outside_starts_again_and_both_are_events() {
         i32::try_from(restarted).unwrap()
     );
     assert_ne!(pid_of(&session, "worker"), first);
-    assert!(session.processes[0].running);
+    assert!(session.processes[0].is_running());
     assert!(!support::process_exists(first));
 }
 
@@ -435,7 +476,7 @@ async fn a_process_that_keeps_crashing_waits_twice_as_long_before_each_restart()
     worker_project(&host, "crashing", "echo starting; exit 1").await;
 
     host.core()
-        .create_session("crashing", "feat-x")
+        .create_session("crashing", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -471,14 +512,17 @@ async fn a_crashing_process_makes_the_session_crashing_with_its_last_line_as_the
     let mut events = host.core().subscribe();
     worker_project(&host, "flaky", "echo boom; exit 1").await;
 
-    host.core().create_session("flaky", "feat-x").await.unwrap();
+    host.core()
+        .create_session("flaky", "feat-x", &SessionChoices::default())
+        .await
+        .unwrap();
     next_event(&mut events, |event| {
         matches!(event, EventView::ProcessCrashed { .. }).then_some(())
     })
     .await;
 
     let session = host.core().session("flaky/feat-x").await.unwrap();
-    assert_eq!(session.status, SessionStatus::Crashing);
+    assert_eq!(session.status, Some(SessionStatus::Crashing));
     assert_eq!(
         session.problem.as_deref(),
         Some("worker crashed (exit status: 1); it starts again on its own\n  boom")
@@ -493,7 +537,7 @@ async fn a_process_whose_command_is_not_found_is_given_up_on_until_it_is_restart
 
     let session = host
         .core()
-        .create_session("missing", "feat-x")
+        .create_session("missing", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     let gave_up = next_event(&mut events, |event| match event {
@@ -517,7 +561,7 @@ async fn a_process_whose_command_is_not_found_is_given_up_on_until_it_is_restart
     .await;
     assert!(restarted.is_err(), "it started again on its own");
     let down = host.core().session("missing/feat-x").await.unwrap();
-    assert_eq!(down.status, SessionStatus::Crashing);
+    assert_eq!(down.status, Some(SessionStatus::Crashing));
     let problem = down.problem.unwrap();
     assert!(
         problem.starts_with(
@@ -527,7 +571,7 @@ async fn a_process_whose_command_is_not_found_is_given_up_on_until_it_is_restart
         "{problem}"
     );
     assert!(problem.contains("run.sh"), "{problem}");
-    assert!(!down.processes[0].running);
+    assert!(!down.processes[0].is_running());
     let logs = host
         .core()
         .logs("missing/feat-x", Some("worker"), None)
@@ -540,7 +584,7 @@ async fn a_process_whose_command_is_not_found_is_given_up_on_until_it_is_restart
         "{logs:?}"
     );
 
-    let script = session.worktree.join("run.sh");
+    let script = session.worktree.as_deref().unwrap().join("run.sh");
     write(&script, "#!/bin/sh\nexec sleep 60\n");
     fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let back = host
@@ -549,9 +593,9 @@ async fn a_process_whose_command_is_not_found_is_given_up_on_until_it_is_restart
         .await
         .unwrap();
 
-    assert_eq!(back.status, SessionStatus::Running);
+    assert_eq!(back.status, Some(SessionStatus::Running));
     assert_eq!(back.problem, None);
-    assert!(back.processes[0].running);
+    assert!(back.processes[0].is_running());
 }
 
 /// The processes `pid` started, and the ones they started, from `ps`.
@@ -630,10 +674,13 @@ async fn cutting_a_session_leaves_none_of_its_processes_or_their_children_runnin
     let host = TestHost::start().await;
     let repo = host.repo("tree-cut");
     commit_config(&repo, TREE);
-    host.core().add_project(&repo).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let session = host
         .core()
-        .create_session("tree-cut", "feat-x")
+        .create_session("tree-cut", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     let tree = process_tree(&session, &["one", "two"], 3).await;
@@ -651,10 +698,13 @@ async fn stopping_the_host_leaves_none_of_its_processes_or_their_children_runnin
     let host = TestHost::start().await;
     let repo = host.repo("tree-host");
     commit_config(&repo, TREE);
-    host.core().add_project(&repo).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let session = host
         .core()
-        .create_session("tree-host", "feat-x")
+        .create_session("tree-host", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     let tree = process_tree(&session, &["one", "two"], 3).await;
@@ -674,10 +724,13 @@ async fn restarting_a_process_starts_it_again_on_its_port_and_ends_what_its_last
          one = \"echo $PORT >> one.txt; sh -c 'sleep 60 & wait' & sleep 60 & wait\"\n\
          two = \"exec sleep 60\"\n",
     );
-    host.core().add_project(&repo).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let session = host
         .core()
-        .create_session("restart-one", "feat-x")
+        .create_session("restart-one", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
     let before = process_tree(&session, &["one"], 3).await;
@@ -695,7 +748,8 @@ async fn restarting_a_process_starts_it_again_on_its_port_and_ends_what_its_last
     assert_all_gone(&before).await;
     let port = port_of(&session, "one");
     for _ in 0..100 {
-        let runs = fs::read_to_string(session.worktree.join("one.txt")).unwrap();
+        let runs =
+            fs::read_to_string(session.worktree.as_deref().unwrap().join("one.txt")).unwrap();
         if runs.lines().count() == 2 {
             assert_eq!(runs, format!("{port}\n{port}\n"));
             return;
@@ -710,10 +764,13 @@ async fn restarting_a_session_restarts_every_process() {
     let host = TestHost::start().await;
     let repo = host.repo("restart-all");
     commit_config(&repo, TREE);
-    host.core().add_project(&repo).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let session = host
         .core()
-        .create_session("restart-all", "feat-x")
+        .create_session("restart-all", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -733,7 +790,7 @@ async fn restarting_a_process_the_session_does_not_have_is_refused() {
     let host = TestHost::start().await;
     worker_project(&host, "restart-none", "exec sleep 60").await;
     host.core()
-        .create_session("restart-none", "feat-x")
+        .create_session("restart-none", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -757,9 +814,15 @@ async fn the_logs_hold_each_processs_output_and_dailies_notes_in_the_order_they_
          worker = \"echo one; echo two >&2; exec sleep 60\"\n\
          crasher = \"echo crashing; sleep 0.2; exit 4\"\n",
     );
-    host.core().add_project(&repo).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
     let mut events = host.core().subscribe();
-    host.core().create_session("logs", "feat-x").await.unwrap();
+    host.core()
+        .create_session("logs", "feat-x", &SessionChoices::default())
+        .await
+        .unwrap();
     next_event(&mut events, |event| {
         matches!(event, EventView::ProcessCrashed { .. }).then_some(())
     })
@@ -815,7 +878,7 @@ async fn the_logs_of_a_process_the_session_does_not_have_are_refused() {
     let host = TestHost::start().await;
     worker_project(&host, "logs-none", "exec sleep 60").await;
     host.core()
-        .create_session("logs-none", "feat-x")
+        .create_session("logs-none", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
@@ -826,4 +889,34 @@ async fn the_logs_of_a_process_the_session_does_not_have_are_refused() {
         .unwrap_err();
 
     assert_eq!(error.kind, ErrorKind::NotFound);
+}
+
+#[tokio::test]
+async fn the_environment_view_names_the_stack_preset_and_the_process_source() {
+    let host = TestHost::start().await;
+    laravel_project(&host, "shop", LARAVEL_13, "").await;
+    host.core()
+        .create_session("shop", "feat-x", &SessionChoices::default())
+        .await
+        .unwrap();
+
+    let view = host.core().environment("shop/feat-x").await.unwrap();
+
+    assert_eq!(view.preset.as_deref(), Some("laravel"));
+    assert_eq!(view.process_source.as_deref(), Some("php artisan dev"));
+    assert_eq!(view.routed_process.as_deref(), Some("server"));
+    let order: Vec<&str> = view
+        .processes
+        .iter()
+        .map(|process| process.name.as_str())
+        .collect();
+    assert_eq!(order, ["server", "queue", "queue-exports", "logs", "vite"]);
+    assert!(
+        view.setup_steps
+            .iter()
+            .any(|step| step.label == "Listed the processes"
+                && step.detail == "server, queue, queue-exports, logs, vite from php artisan dev"),
+        "{:?}",
+        view.setup_steps
+    );
 }

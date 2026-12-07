@@ -10,7 +10,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use dailies_core::api::ErrorKind;
+use dailies_core::api::{ErrorKind, ProjectChoices, SessionChoices};
 use support::{TestHost, is_symlink, project, write};
 
 /// The URL of the session `feat-x` of `project`.
@@ -69,11 +69,11 @@ async fn the_worktrees_env_file_gets_the_sessions_values_and_keeps_its_other_lin
 
     let session = host
         .core()
-        .create_session("rewrite", "feat-x")
+        .create_session("rewrite", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
-    let env = session.worktree.join(".env");
+    let env = session.worktree.as_deref().unwrap().join(".env");
     assert_eq!(
         fs::read_to_string(&env).unwrap(),
         format!(
@@ -103,12 +103,12 @@ async fn a_linked_env_file_becomes_a_rewritten_copy_and_the_main_checkouts_is_ne
 
     let session = host
         .core()
-        .create_session("linked", "feat-x")
+        .create_session("linked", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
     assert_untouched(&main_env, main_text, modified);
-    let env = session.worktree.join(".env");
+    let env = session.worktree.as_deref().unwrap().join(".env");
     assert!(!is_symlink(&env), "{} is still a symlink", env.display());
     assert_eq!(
         fs::read_to_string(&env).unwrap(),
@@ -134,7 +134,7 @@ async fn a_value_with_no_value_for_its_placeholder_fails_setup_and_leaves_the_en
 
     let error = host
         .core()
-        .create_session("no-database", "feat-x")
+        .create_session("no-database", "feat-x", &SessionChoices::default())
         .await
         .unwrap_err();
 
@@ -160,11 +160,14 @@ async fn an_env_file_whose_folder_leads_out_of_the_worktree_is_refused_and_left_
         &repo,
         "[env]\nfile = \"config/.env\"\n\n[env.set]\nAPP_URL = \"{{url}}\"\n",
     );
-    host.core().add_project(&repo).await.unwrap();
+    host.core()
+        .add_project(&repo, ProjectChoices::default())
+        .await
+        .unwrap();
 
     let error = host
         .core()
-        .create_session("escape", "feat-x")
+        .create_session("escape", "feat-x", &SessionChoices::default())
         .await
         .unwrap_err();
 
@@ -198,12 +201,12 @@ async fn a_worktree_without_an_env_file_gets_one_with_the_values() {
 
     let session = host
         .core()
-        .create_session("no-env", "feat-x")
+        .create_session("no-env", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
     assert_eq!(
-        fs::read_to_string(session.worktree.join("config/app.env")).unwrap(),
+        fs::read_to_string(session.worktree.as_deref().unwrap().join("config/app.env")).unwrap(),
         format!("APP_URL={}\n", session_url(&host, "no-env"))
     );
 }
@@ -215,11 +218,11 @@ async fn without_env_values_no_env_file_is_made() {
 
     let session = host
         .core()
-        .create_session("nothing-set", "feat-x")
+        .create_session("nothing-set", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
-    assert!(!session.worktree.join(".env").exists());
+    assert!(!session.worktree.as_deref().unwrap().join(".env").exists());
 }
 
 #[tokio::test]
@@ -238,11 +241,12 @@ async fn every_process_gets_the_sessions_url_slug_and_every_processs_port() {
 
     let session = host
         .core()
-        .create_session("variables", "feat-x")
+        .create_session("variables", "feat-x", &SessionChoices::default())
         .await
         .unwrap();
 
-    let text = support::wait_for_file(&session.worktree.join("variables.txt")).await;
+    let text =
+        support::wait_for_file(&session.worktree.as_deref().unwrap().join("variables.txt")).await;
     let variables: BTreeMap<&str, &str> = text
         .lines()
         .filter_map(|line| line.split_once('='))

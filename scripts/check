@@ -1,21 +1,35 @@
 #!/usr/bin/env bash
-# The checks CI runs on every pull request; .github/workflows/ci.yml calls this script.
+# The checks CI runs on pull requests that change Rust code; .github/workflows/ci.yml
+# calls this script.
 #
-#   scripts/check               run every check
-#   scripts/check clippy test   run only the named checks: fmt, clippy, test
+#   scripts/check               run every check (linux only on Linux)
+#   scripts/check clippy test   run only the named checks: fmt, clippy, test, linux
+#
+# clippy and test leave out the Linux app's crates, which need GTK's development packages
+# (ADR-0017), so they pass on a Mac without GTK. `linux` lints and tests those crates, as
+# the Ubuntu CI job does; on Ubuntu it needs libgtk-4-dev, libadwaita-1-dev and
+# blueprint-compiler.
 #
 # CI also builds on the minimum Rust version (rust-version in Cargo.toml); that check runs
 # only in CI.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+linux_app=(-p dailies-linux-model -p dailies-linux)
+without_linux_app=(--workspace --exclude dailies-linux-model --exclude dailies-linux)
+
 run_check() {
   case "$1" in
     fmt) cargo fmt --all --check ;;
-    clippy) cargo clippy --workspace --all-targets --locked -- -D warnings ;;
-    test) cargo test --workspace --locked ;;
+    # --all-features: also the uniffi-bindgen binary, which needs dailies-ffi's `cli`.
+    clippy) cargo clippy "${without_linux_app[@]}" --all-targets --all-features --locked -- -D warnings ;;
+    test) cargo test "${without_linux_app[@]}" --locked ;;
+    linux)
+      cargo clippy "${linux_app[@]}" --all-targets --locked -- -D warnings
+      cargo test "${linux_app[@]}" --locked
+      ;;
     *)
-      echo "scripts/check: unknown check '$1' (expected fmt, clippy or test)" >&2
+      echo "scripts/check: unknown check '$1' (expected fmt, clippy, test or linux)" >&2
       exit 2
       ;;
   esac
@@ -23,6 +37,9 @@ run_check() {
 
 if [ "$#" -eq 0 ]; then
   set -- fmt clippy test
+  if [ "$(uname -s)" = Linux ]; then
+    set -- "$@" linux
+  fi
 fi
 for check in "$@"; do
   echo "==> $check" >&2

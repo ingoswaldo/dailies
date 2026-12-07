@@ -1,0 +1,273 @@
+using Gtk 4.0;
+using Adw 1;
+
+// Cut: the exact list of what cutting a worktree session loses, as the core lists it, then
+// a failing before_delete hook or the core's refusal; or what a cut that couldn't remove
+// everything did. Cancel is the default, so Enter alone never cuts; Escape cancels.
+template $DailiesCutDialog: Adw.Dialog {
+  title: "Cut";
+  content-width: 620;
+  content-height: 720;
+  default-widget: cancel_button;
+  focus-widget: cancel_button;
+
+  child: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {
+      show-start-title-buttons: false;
+      show-end-title-buttons: false;
+
+      [start]
+      Gtk.Button cancel_button {
+        label: "Cancel";
+        clicked => $cancel() swapped;
+      }
+
+      [end]
+      Gtk.Button cut_button {
+        label: "Cut";
+        sensitive: false;
+        clicked => $cut() swapped;
+
+        styles [
+          "destructive-action",
+        ]
+      }
+
+      [end]
+      Gtk.Button skip_hooks_button {
+        label: "Cut without the hooks";
+        visible: false;
+        clicked => $cut_without_hooks() swapped;
+
+        styles [
+          "destructive-action",
+        ]
+      }
+
+      [end]
+      Gtk.Button done_button {
+        label: "Done";
+        visible: false;
+        clicked => $cancel() swapped;
+
+        styles [
+          "suggested-action",
+        ]
+      }
+
+      [end]
+      Gtk.Spinner working {
+        visible: false;
+
+        accessibility {
+          label: "Cutting";
+        }
+      }
+    }
+
+    content: Gtk.Stack pages {
+      transition-type: crossfade;
+
+      Gtk.StackPage {
+        name: "reading";
+
+        child: Adw.StatusPage {
+          title: "Reading what cutting loses…";
+
+          child: Gtk.Spinner {
+            spinning: true;
+            halign: center;
+            width-request: 32;
+            height-request: 32;
+          };
+        };
+      }
+
+      // The losses couldn't be read: Dailies cuts nothing it can't list.
+      Gtk.StackPage {
+        name: "losses-problem";
+
+        child: Adw.StatusPage losses_problem {
+          icon-name: "dialog-warning-symbolic";
+          title: "Dailies couldn't read what cutting loses";
+        };
+      }
+
+      Gtk.StackPage {
+        name: "losses";
+
+        child: Gtk.ScrolledWindow {
+          hscrollbar-policy: never;
+          propagate-natural-height: true;
+
+          child: Adw.Clamp {
+            maximum-size: 580;
+
+            child: Gtk.Box {
+              orientation: vertical;
+              spacing: 16;
+              margin-top: 12;
+              margin-bottom: 24;
+              margin-start: 18;
+              margin-end: 18;
+
+              Gtk.Label intro {
+                xalign: 0;
+                wrap: true;
+
+                styles [
+                  "dim-label",
+                ]
+              }
+
+              // Each row reads as what it is and what happens to it, then what goes with it.
+              Gtk.ListBox losses {
+                selection-mode: none;
+
+                accessibility {
+                  labelled-by: intro;
+                }
+
+                styles [
+                  "boxed-list",
+                ]
+              }
+
+              Gtk.Label nothing {
+                visible: false;
+                xalign: 0;
+                wrap: true;
+
+                styles [
+                  "dim-label",
+                ]
+              }
+
+              Gtk.Label kept_branch {
+                visible: false;
+                xalign: 0;
+                wrap: true;
+              }
+
+              Gtk.Label footnote {
+                xalign: 0;
+                wrap: true;
+
+                styles [
+                  "dim-label",
+                ]
+              }
+
+              // A before_delete hook failed, so nothing was removed.
+              Gtk.Box hook_failure {
+                orientation: vertical;
+                spacing: 10;
+                visible: false;
+
+                styles [
+                  "cut-box",
+                  "error",
+                ]
+
+                Gtk.Label {
+                  label: "Nothing was removed. A before_delete hook failed:";
+                  xalign: 0;
+                  wrap: true;
+
+                  styles [
+                    "heading",
+                  ]
+                }
+
+                Gtk.Label hook_output {
+                  xalign: 0;
+                  wrap: true;
+                  selectable: true;
+
+                  styles [
+                    "monospace",
+                  ]
+                }
+              }
+
+              // Why the cut failed otherwise.
+              Gtk.Label problem {
+                visible: false;
+                xalign: 0;
+                wrap: true;
+                selectable: true;
+
+                styles [
+                  "cut-box",
+                  "error",
+                ]
+              }
+            };
+          };
+        };
+      }
+
+      // A cut that couldn't remove everything.
+      Gtk.StackPage {
+        name: "partly-cut";
+
+        child: Gtk.ScrolledWindow {
+          hscrollbar-policy: never;
+          propagate-natural-height: true;
+
+          child: Adw.Clamp {
+            maximum-size: 580;
+
+            child: Gtk.Box {
+              orientation: vertical;
+              spacing: 16;
+              margin-top: 12;
+              margin-bottom: 24;
+              margin-start: 18;
+              margin-end: 18;
+
+              Gtk.Label partly_removed {
+                visible: false;
+                xalign: 0;
+                wrap: true;
+                selectable: true;
+
+                styles [
+                  "cut-box",
+                  "success",
+                ]
+              }
+
+              Gtk.Label partly_left {
+                xalign: 0;
+                wrap: true;
+                selectable: true;
+
+                styles [
+                  "cut-box",
+                  "error",
+                ]
+              }
+
+              Gtk.Label partly_kept_branch {
+                visible: false;
+                xalign: 0;
+                wrap: true;
+
+                styles [
+                  "dim-label",
+                ]
+              }
+
+              Gtk.Label partly_note {
+                xalign: 0;
+                wrap: true;
+              }
+            };
+          };
+        };
+      }
+    };
+  };
+}

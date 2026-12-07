@@ -1,6 +1,7 @@
 //! `$DAILIES_HOME`: the one directory Dailies writes to at run time, `~/.dailies` unless
 //! `DAILIES_HOME` says otherwise (architecture §3).
 
+use std::ffi::OsString;
 use std::fs::DirBuilder;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
@@ -24,11 +25,21 @@ impl DailiesHome {
     /// taken from the current directory, so a host and its clients started in different
     /// directories still agree on it.
     pub fn from_env() -> Result<Self, HomeError> {
-        if let Some(root) = env::var_os("DAILIES_HOME").filter(|root| !root.is_empty()) {
+        Self::from_vars(|name| env::var_os(name))
+    }
+
+    /// [`from_env`](Self::from_env), with the variables `var` reads, such as the host's
+    /// (see `HostEnv`). Without `HOME` among them, the home directory is the user's.
+    pub(crate) fn from_vars(var: impl Fn(&str) -> Option<OsString>) -> Result<Self, HomeError> {
+        let set = |name| var(name).filter(|value: &OsString| !value.is_empty());
+        if let Some(root) = set("DAILIES_HOME") {
             let root = std::path::absolute(PathBuf::from(root)).map_err(HomeError::Resolve)?;
             return Ok(Self::new(root));
         }
-        let home = env::home_dir().ok_or(HomeError::NoHomeDirectory)?;
+        let home = set("HOME")
+            .map(PathBuf::from)
+            .or_else(env::home_dir)
+            .ok_or(HomeError::NoHomeDirectory)?;
         Ok(Self::new(home.join(".dailies")))
     }
 
@@ -67,10 +78,12 @@ impl DailiesHome {
 
     /// Where a worktree session's worktree goes (SE-11).
     pub(crate) fn worktree(&self, project: &ProjectName, slug: &SessionSlug) -> PathBuf {
-        self.root
-            .join("worktrees")
-            .join(project.as_str())
-            .join(slug.as_str())
+        self.project_worktrees(project).join(slug.as_str())
+    }
+
+    /// The folder holding `project`'s worktrees.
+    pub(crate) fn project_worktrees(&self, project: &ProjectName) -> PathBuf {
+        self.root.join("worktrees").join(project.as_str())
     }
 
     /// The same home with its path resolved: no symbolic links, `.` or `..`. It has to

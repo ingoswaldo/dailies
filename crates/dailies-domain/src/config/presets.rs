@@ -33,7 +33,8 @@ file = ".env"
 APP_URL = "{{url}}"
 DB_DATABASE = "{{database}}"
 SESSION_DOMAIN = "{{domain}}"
-SANCTUM_STATEFUL_DOMAINS = "{{domain}}:{{proxy_port}}"
+# Without the port too: with clean URLs the port is 443, which a browser's Origin leaves out.
+SANCTUM_STATEFUL_DOMAINS = "{{domain}},{{domain}}:{{proxy_port}}"
 SERVER_PORT = "{{ports.server}}"
 
 [database.connection]
@@ -98,6 +99,27 @@ impl Stack {
                 }
                 layer
             }
+        }
+    }
+}
+
+/// Where a stack keeps its database migrations, and the command that runs them: after Keep,
+/// the main checkout may need it for the migrations the merge added (RV-6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Migrations {
+    /// The folder, relative to the top of the checkout.
+    pub dir: &'static str,
+    pub command: &'static str,
+}
+
+impl Stack {
+    /// The stack's migrations, if it has them.
+    pub fn migrations(self) -> Option<Migrations> {
+        match self {
+            Self::Laravel => Some(Migrations {
+                dir: "database/migrations",
+                command: "php artisan migrate",
+            }),
         }
     }
 }

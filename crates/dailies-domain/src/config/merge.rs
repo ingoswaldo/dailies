@@ -7,6 +7,8 @@
 //! the `[copy]` lists add up, so a project that copies one more file keeps the preset's.
 
 use std::collections::BTreeMap;
+
+use indexmap::IndexMap;
 use std::fmt;
 
 use super::placeholders::Template;
@@ -19,6 +21,7 @@ use crate::checkout_path::CheckoutPath;
 use crate::database::DatabaseMode;
 use crate::env_file::EnvKey;
 use crate::environment::{LifecycleHook, ProcessName, ProcessSourceKind, ProcessSpec};
+use crate::pull_request::LandingMode;
 use crate::session::SessionMode;
 
 /// Where a config value came from.
@@ -56,6 +59,7 @@ pub struct Config {
     pub stack: Option<Sourced<Stack>>,
     pub default_mode: Option<Sourced<SessionMode>>,
     pub base_branch: Option<Sourced<BaseBranch>>,
+    pub landing: Option<Sourced<LandingMode>>,
     pub copy: CopyConfig,
     pub env: EnvConfig,
     pub database: DatabaseConfig,
@@ -106,7 +110,7 @@ fn names(paths: &[Sourced<CheckoutPath>], path: &CheckoutPath) -> bool {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EnvConfig {
     pub file: Option<Sourced<CheckoutPath>>,
-    pub set: BTreeMap<EnvKey, Sourced<Template>>,
+    pub set: IndexMap<EnvKey, Sourced<Template>>,
 }
 
 /// `[database]`.
@@ -169,6 +173,13 @@ pub struct ProxyConfig {
 }
 
 impl Config {
+    /// The landing mode the config sets, or merge when it sets none.
+    pub fn landing_mode(&self) -> LandingMode {
+        self.landing
+            .as_ref()
+            .map_or_else(LandingMode::default, |landing| landing.value)
+    }
+
     /// Merges `.dailies.toml` (`file`) and `.dailies.local.toml` (`local`) over the preset
     /// of the stack either names, the local file's first. `has_file` says whether the
     /// checkout has a file with this name at its top, for presets that depend on it.
@@ -190,6 +201,7 @@ impl Config {
             stack,
             default_mode,
             base_branch,
+            landing,
             copy,
             env: EnvTable { file, set },
             database:
@@ -213,9 +225,13 @@ impl Config {
         replace(&mut self.stack, stack, origin);
         replace(&mut self.default_mode, default_mode, origin);
         replace(&mut self.base_branch, base_branch, origin);
+        replace(&mut self.landing, landing, origin);
         self.copy.add(copy, origin);
         replace(&mut self.env.file, file, origin);
-        merge_entries(&mut self.env.set, set, origin);
+        // A key already set keeps its place; a new one goes after the others.
+        for (key, value) in set {
+            self.env.set.insert(key, Sourced { value, origin });
+        }
         replace(&mut self.database.mode, mode, origin);
         replace(&mut self.database.after, after, origin);
         replace(&mut self.database.connection.keys, keys, origin);

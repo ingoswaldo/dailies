@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# Runs the macOS app on a temporary DAILIES_HOME and checks that it is the host
+# (ADR-0001): the CLI creates a session on it, `dailies serve` refuses to be a second host,
+# and quitting it with SIGTERM, which doesn't ask, stops the session's process with
+# SIGTERM, not SIGKILL after the grace time, then frees the host lock. Opening it again
+# restores the session. Run scripts/build-apple and `swift build --package-path apps/macos`
+# first. Uses the host's default ports, so nothing else may listen on them.
+#
+#   scripts/smoke-macos-app
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+app=apps/macos/.build/debug/Dailies
+dailies=target/debug/dailies
+if [ ! -x "$app" ]; then
+  echo "scripts/smoke-macos-app: no $app; build the app first" >&2
+  exit 2
+fi
+echo "==> building the dailies CLI" >&2
+cargo build -p dailies-cli --locked --quiet
+
+work=$(mktemp -d)
+work=$(cd "$work" && pwd -P)
+export DAILIES_HOME="$work/home"
+repo="$work/smoke"
+stopped="$work/stopped-by-sigterm"
+app_pid=""
+
+cleanup() {
+  if [ -n "$app_pid" ]; then kill -KILL "$app_pid" 2>/dev/null || true; fi
+  pkill -KILL -f dailies-smoke-worker 2>/dev/null || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+fail() {
+  echo "scripts/smoke-macos-app: $*" >&2
+  if [ -f "$work/app.log" ]; then sed 's/^/  app: /' "$work/app.log" >&2; fi
+  exit 1
+}
+
+# `wait_for <seconds> <command...>`: runs the command every 0.1 s until it succeeds.
+wait_for() {
+  local tries=$(($1 * 10))
+  shift
+  until "$@" >/dev/null 2>&1; do
+    tries=$((tries - 1))
+    if [ "$tries" -le 0 ]; then return 1; fi
+    sleep 0.1
+  done
+}
+
+worker_running() { pgrep -f dailies-smoke-worker; }
+app_exited() { ! kill -0 "$app_pid"; }
+
+start_app() {
+  "$app" >>"$work/app.log" 2>&1 &
+  app_pid=$!
+  wait_for 60 "$dailies" session list || fail "the app didn't become the host"
+}
+
+# Quits the app with SIGTERM and checks that its session's process stopped with it.
+quit_app() {
+  rm -f "$stopped"
+  kill -TERM "$app_pid"
+  wait_for 30 app_exited || fail "the app didn't quit within 30 s of SIGTERM"
+  app_pid=""
+  [ -f "$stopped" ] || fail "the session's process wasn't stopped by SIGTERM (it ignored it)"
+  if worker_running >/dev/null; then fail "the session's process outlived the app"; fi
+}
+
+echo "==> making a project whose process notes the SIGTERM that stops it" >&2
+mkdir -p "$repo"
+cat >"$repo/dailies-smoke-worker.sh" <<EOF
+# A shell can't trap a signal it started with ignored, so no note means SIGTERM was ignored.
+trap 'touch "$stopped"; exit 0' TERM
+while true; do sleep 1; done
+EOF
+printf '[processes]\nworker = "sh dailies-smoke-worker.sh"\n' >"$repo/.dailies.toml"
+git_quiet=(-c user.name=Smoke -c user.email=smoke@dailies.invalid)
+git -C "$repo" init --quiet --initial-branch=main
+git -C "$repo" add --all
+git -C "$repo" "${git_quiet[@]}" commit --quiet --message "smoke project"
+
+echo "==> starting the app" >&2
+start_app
+"$dailies" project add "$repo" >/dev/null
+"$dailies" session create smoke feat-x >/dev/null
+wait_for 10 worker_running || fail "the session's process didn't start"
+wait_for 10 grep -q "the host lists" "$work/app.log" || fail "the app didn't list the sessions"
+
+echo "==> starting dailies serve as a second host" >&2
+if refused=$("$dailies" serve --proxy-port 0 --http-port 0 2>&1); then
+  fail "dailies serve started while the app is the host"
+fi
+case "$refused" in
+  *"another Dailies host is already running"*) ;;
+  *) fail "unexpected answer from a second host: $refused" ;;
+esac
+
+echo "==> quitting it with SIGTERM" >&2
+quit_app
+if listed=$("$dailies" session list 2>&1); then
+  fail "the host lock is still held after the app quit: $listed"
+fi
+case "$listed" in
+  *"open the Dailies app or run \`dailies serve\`"*) ;;
+  *) fail "unexpected answer once the app quit: $listed" ;;
+esac
+
+echo "==> opening it again" >&2
+start_app
+wait_for 30 worker_running || fail "the app didn't restore the session's process"
+quit_app
+
+echo "==> ok" >&2

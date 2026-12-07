@@ -1,0 +1,76 @@
+using Gtk 4.0;
+
+// A worktree session's summary beside its terminals (the prototype's screen 02): Environment,
+// each process's state dot, name, port and process state, then its session database's file,
+// with its full path in a tooltip.
+template $DailiesSessionSummaryCard: Gtk.Box {
+  orientation: vertical;
+  spacing: 12;
+  valign: start;
+  accessible-role: group;
+
+  accessibility {
+    label: "Session summary";
+  }
+
+  styles [
+    "card",
+    "session-summary",
+  ]
+
+  Gtk.Label {
+    label: "Environment";
+    xalign: 0;
+    accessible-role: heading;
+
+    styles [
+      "heading",
+    ]
+  }
+
+  // One row per process, made from the model's summary.
+  Gtk.Grid processes {
+    column-spacing: 10;
+    row-spacing: 10;
+  }
+
+  Gtk.Label no_processes {
+    label: "No processes yet.";
+    xalign: 0;
+    visible: false;
+
+    styles [
+      "dim-label",
+    ]
+  }
+
+  Gtk.Separator database_separator {
+    visible: false;
+  }
+
+  Gtk.Box database {
+    spacing: 8;
+    visible: false;
+
+    Gtk.Image {
+      icon-name: "drive-harddisk-symbolic";
+      accessible-role: presentation;
+
+      styles [
+        "dim-label",
+      ]
+    }
+
+    Gtk.Label database_name {
+      xalign: 0;
+      hexpand: true;
+      ellipsize: middle;
+      selectable: true;
+
+      styles [
+        "monospace",
+        "caption",
+      ]
+    }
+  }
+}
