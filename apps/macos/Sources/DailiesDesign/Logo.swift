@@ -28,8 +28,19 @@ public enum Logo {
         return icon
     }()
 
+    /// The bundle with DailiesDesign's resources. In Dailies.app, scripts/release puts it in
+    /// `Contents/Resources`, where codesign allows it; `Bundle.module` looks only in the
+    /// bundle's root and the build folder, and stops the app when neither has it.
+    private static let resources: Bundle = {
+        if let url = Bundle.main.resourceURL?.appendingPathComponent("Dailies_DailiesDesign.bundle"),
+           let bundle = Bundle(url: url) {
+            return bundle
+        }
+        return Bundle.module
+    }()
+
     private static func resource(named name: String, extension type: String) -> NSImage {
-        guard let url = Bundle.module.url(forResource: name, withExtension: type),
+        guard let url = resources.url(forResource: name, withExtension: type),
               let image = NSImage(contentsOf: url)
         else { fatalError("DailiesDesign has no \(name).\(type): run scripts/make-logo") }
         return image

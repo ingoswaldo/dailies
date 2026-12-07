@@ -1,0 +1,201 @@
+name: Release
+
+# Pushing a vX.Y.Z tag releases it (ADR-0018): builds the universal macOS app signed with
+# Dailies' certificate and the Linux tarball, checks them, publishes the GitHub release
+# with install.sh, then updates the cask and the formula in ingoswaldo/homebrew-tap.
+#
+# Pull requests that change the release files, and runs by hand, are dry runs: they build
+# (signing ad hoc unless the certificate's secret is there), check everything the release
+# checks, and upload the packages as workflow artifacts. A dry run never publishes and
+# never touches the tap. The steps are scripts/release's; docs/releasing.md has the setup.
+on:
+  push:
+    tags: ["v*.*.*"]
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "scripts/release"
+      - "scripts/smoke-install"
+      - "scripts/make-signing-certificate"
+      - "packaging/**"
+      - "apps/macos/Package.swift"
+      - "apps/macos/Support/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its older dry run. Releases always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_ENV_HINTS: "1"
+
+jobs:
+  preflight:
+    name: Version and secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      # Both fail before anything builds, naming what is wrong.
+      - name: The tag is the workspace version
+        if: github.event_name == 'push'
+        run: scripts/release version "$GITHUB_REF_NAME"
+      - name: Every release secret is set
+        if: github.event_name == 'push'
+        env:
+          DAILIES_SIGNING_CERTIFICATE: ${{ secrets.DAILIES_SIGNING_CERTIFICATE }}
+          DAILIES_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.DAILIES_SIGNING_CERTIFICATE_PASSWORD }}
+          DAILIES_TAP_DEPLOY_KEY: ${{ secrets.DAILIES_TAP_DEPLOY_KEY }}
+        run: scripts/release secrets
+
+  macos:
+    name: macOS app
+    needs: preflight
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      # --signed on a release: it fails rather than sign ad hoc.
+      - name: Build, sign and package Dailies.app
+        env:
+          DAILIES_SIGNING_CERTIFICATE: ${{ secrets.DAILIES_SIGNING_CERTIFICATE }}
+          DAILIES_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.DAILIES_SIGNING_CERTIFICATE_PASSWORD }}
+          SIGNED: ${{ github.event_name == 'push' && '--signed' || '' }}
+        run: scripts/release macos $SIGNED
+      - name: Install it with install.sh
+        run: scripts/smoke-install
+      # In a tap of its own, as audit and style check casks only in taps.
+      - name: Check the cask
+        run: |
+          brew tap-new --no-git dailies/check >/dev/null
+          # Homebrew loads casks and formulae only from taps it trusts.
+          brew trust dailies/check
+          tap=$(brew --repository dailies/check)
+          scripts/release cask "$tap"
+          brew style --cask dailies/check/dailies
+          brew audit --cask dailies/check/dailies
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-macos
+          path: target/dist/Dailies-*.zip
+          if-no-files-found: error
+
+  linux:
+    name: Linux app
+    needs: preflight
+    # The app's floor (ADR-0017), and the oldest system the tarball runs on (glibc 2.39).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install GTK, libadwaita, VTE and Blueprint
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libgtk-4-dev libadwaita-1-dev \
+            libvte-2.91-gtk4-dev blueprint-compiler
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build and package the Linux app
+        run: scripts/release linux
+      - name: Package the source
+        run: scripts/release source
+      - name: Install it with install.sh
+        run: scripts/smoke-install
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-linux
+          path: |
+            target/dist/dailies-*-linux-*.tar.gz
+            target/dist/dailies-*-source.tar.gz
+          if-no-files-found: error
+
+  formula:
+    name: Homebrew formula
+    needs: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist-linux
+          path: target/dist
+      - name: Set up Homebrew
+        run: |
+          if [ ! -x /home/linuxbrew/.linuxbrew/bin/brew ]; then
+            NONINTERACTIVE=1 /bin/bash -c \
+              "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+          fi
+          echo /home/linuxbrew/.linuxbrew/bin >> "$GITHUB_PATH"
+      - name: Check the formula
+        run: |
+          brew tap-new --no-git dailies/check >/dev/null
+          # Homebrew loads casks and formulae only from taps it trusts.
+          brew trust dailies/check
+          tap=$(brew --repository dailies/check)
+          scripts/release formula "$tap"
+          brew style dailies/check/dailies
+          brew audit --formula dailies/check/dailies
+      # From this run's source tarball, as the release's would be: the same build a user's
+      # `brew install` does.
+      - name: Install it from source with Homebrew
+        run: |
+          version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          releases="$RUNNER_TEMP/releases"
+          mkdir -p "$releases/download/v$version"
+          cp target/dist/dailies-*-source.tar.gz "$releases/download/v$version/"
+          DAILIES_RELEASES_URL="file://$releases" scripts/release formula "$(brew --repository dailies/check)"
+          brew install --build-from-source dailies/check/dailies
+          brew test dailies/check/dailies
+
+  publish:
+    name: Publish the release
+    if: github.event_name == 'push'
+    needs: [macos, linux, formula]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The only job that writes to this repository.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*
+          path: target/dist
+          merge-multiple: true
+      - name: Add install.sh and the checksums
+        run: |
+          scripts/release installer
+          scripts/release checksums
+      - name: Create the release, or replace its assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release publish "$GITHUB_REF_NAME"
+
+  tap:
+    name: Update the Homebrew tap
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*
+          path: target/dist
+          merge-multiple: true
+      - name: Push the cask and the formula
+        env:
+          DAILIES_TAP_DEPLOY_KEY: ${{ secrets.DAILIES_TAP_DEPLOY_KEY }}
+        run: scripts/release tap

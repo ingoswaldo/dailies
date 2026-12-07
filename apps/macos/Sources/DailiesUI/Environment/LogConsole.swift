@@ -73,10 +73,8 @@ final class LogConsole {
         lineCount = 0
     }
 
-    #if DEBUG
     /// Shows `lines` as if the core had sent them: for previews.
     func show(_ lines: [LogLineView]) { append(lines) }
-    #endif
 
     private func append(_ lines: [LogLineView]) {
         guard let storage = textView.textStorage, !lines.isEmpty else { return }

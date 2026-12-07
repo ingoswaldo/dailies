@@ -207,7 +207,6 @@ public final class HostModel {
 
     public init() {}
 
-    #if DEBUG
     /// A model already showing `snapshot`, `agents`, `domains` and `knownApps`, with no host
     /// or core: for previews.
     public init(
@@ -219,7 +218,6 @@ public final class HostModel {
         self.domains = domains
         self.knownApps = knownApps
     }
-    #endif
 
     /// Until `start()` returns.
     public var isStarting: Bool {

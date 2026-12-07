@@ -54,7 +54,9 @@ dailies/
 ├── Cargo.toml                          # [workspace]
 ├── tests/fixtures/                     # small generated Laravel / Rails / Node repos for e2e
 ├── docs/
-├── .github/workflows/                  # CI (M0) + releases (M1)
+├── .github/workflows/                  # CI (M0) + releases (M1): ci.yml, release.yml
+├── scripts/                            # check, build-apple, release, install-linux, smoke tests
+├── packaging/                          # install.sh and the Homebrew cask and formula templates (ADR-0018)
 │
 ├── apps/
 │   ├── macos/                          # SwiftUI + SwiftTerm → dailies-ffi; clean-URL LaunchAgent  M1
@@ -340,6 +342,7 @@ apps/linux/
 - One main window, in a single-instance GTK application: starting the app again presents the existing window, and only the first instance becomes the host, as it starts up. Without a D-Bus session bus GLib can't make the app single-instance, so a second instance opens a window of its own, finds the host lock held and shows that another host is running: the host lock still guarantees one host. Closing the window (or Ctrl+Q) asks first, with the core's account of what quitting stops, then stops the host; SIGTERM and SIGINT quit without asking, as on macOS.
 - Started from the desktop rather than a terminal, the host reads the login shell's variables, as the macOS app does when opened from Finder.
 - An install script (`scripts/install-linux`) builds the release binaries and installs the app and the `dailies` CLI in the user's local `bin` directory, a `.desktop` entry and the icon in the user's hicolor theme, without `sudo`.
+- Releases ship the same files prebuilt, as an x86_64 tarball built on Ubuntu 24.04, which the release's `install.sh` installs in the same places (ADR-0018). A Homebrew formula builds them from source on any other distribution.
 
 ---
 
@@ -449,7 +452,7 @@ Not needed for M0: `agents`, `herd`, `ffi`.
 | Milestone | Architecture work |
 |-----------|-------------------|
 | **M1 — macOS MVP** | Add `dailies-agents` (PTY, hooks, heuristics), `dailies-ffi`, `apps/macos` (the app becomes the host), the clean-URL LaunchAgent and `proxy/resolver`. Promote stable modules to feature crates. |
-| **M1.2 — Linux** | `apps/linux` on `dailies-core` directly (§4.13); the core's `platform/` layer for macOS and Linux; the Ubuntu CI job builds and tests the app. Packaged releases follow parity separately. |
+| **M1.2 — Linux** | `apps/linux` on `dailies-core` directly (§4.13); the core's `platform/` layer for macOS and Linux; the Ubuntu CI job builds and tests the app. Releases ship an x86_64 tarball and a Homebrew formula (ADR-0018). |
 | **M2 — Any stack** | Rails / Node / Django presets, `env/stack_detect`, `procs/source/procfile`, Postgres + MariaDB + Redis in `dailies-db`, `idle_watcher`. |
 | **M3 — Agents & compare** | ACP in `dailies-agents`, `context_file`, `compare` workflow, side-by-side launch, overlap detection, review comments. |
 | **M5 — Windows** | `apps/windows` via `dailies-ffi` (C# bindings); ConPTY + path handling. |

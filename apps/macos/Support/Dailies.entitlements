@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The entitlements scripts/release signs Dailies.app with, under the hardened runtime. It
+  grants none, on purpose:
+
+  - No App Sandbox: Dailies runs the user's own tools, git and agent CLIs, in their projects.
+  - No JIT or unsigned executable memory: the Rust core and Swift are compiled ahead of time.
+  - No library validation exception: everything links statically except Apple's frameworks.
+  - No Apple Events automation: the app only receives the system's quit event. Admin
+    commands for clean URLs run through /usr/bin/osascript, a process of its own.
+
+  Add an entitlement only with a line here saying why the app needs it.
+-->
+<plist version="1.0">
+<dict/>
+</plist>
