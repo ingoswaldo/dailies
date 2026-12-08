@@ -11,8 +11,7 @@ mod support;
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use dailies_core::DailiesHome;
@@ -26,7 +25,7 @@ use dailies_core::view_models::{
     EventView, PromptArgumentView, ResumeArgumentView, SessionStatus, TerminalOutputView,
     TerminalRunView,
 };
-use support::{TestHost, commit_config, project, write};
+use support::{TestHost, commit_config, project, write, write_script};
 
 /// The fake shell: prints its arguments, its folder and its variables, then answers each
 /// line of input: `size` prints the terminal's size, `child` starts a `sleep` in the
@@ -51,21 +50,15 @@ while IFS= read -r line; do
 done
 "#;
 
-fn script(path: &Path, body: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, body).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
-}
-
 /// A host whose login shell sets `$SHELL` to `shell`, a script holding `body`, and also a
 /// `PORT`, a `SERVER_PORT` and another session's `DAILIES_URL`, as a host started from a
 /// process's terminal might inherit; the session shell may get none of them.
 async fn host_with_shell(body: &str) -> TestHost {
     let dir = tempfile::tempdir().unwrap();
     let shell = dir.path().join("bin/fake-shell");
-    script(&shell, body);
+    write_script(&shell, body);
     let login = dir.path().join("login-shell");
-    script(
+    write_script(
         &login,
         &format!(
             "#!/bin/sh\n[ \"$1\" = -l ] && [ \"$2\" = -c ] || exit 64\n\

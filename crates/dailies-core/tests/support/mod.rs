@@ -359,6 +359,32 @@ pub fn write(path: &Path, text: &str) {
     fs::write(path, text).unwrap();
 }
 
+/// Writes `body` to `path` as an executable script, creating its folder.
+///
+/// A `cat` child process writes the file, so the test process never has it open for
+/// writing. Otherwise a process that another test forks in that moment inherits the open
+/// file until it starts its own program, and on Linux running the script then fails with
+/// "Text file busy" (ETXTBSY, rust-lang/rust#114554).
+pub fn write_script(path: &Path, body: &str) {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut cat = Command::new("sh")
+        .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    cat.stdin
+        .take()
+        .unwrap()
+        .write_all(body.as_bytes())
+        .unwrap();
+    let status = cat.wait().unwrap();
+    assert!(status.success(), "writing {} failed", path.display());
+}
+
 /// Waits up to ten seconds for `path` to exist with some content, and returns it.
 pub async fn wait_for_file(path: &Path) -> String {
     wait_for_file_until(path, |text| !text.is_empty()).await
