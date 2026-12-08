@@ -37,6 +37,11 @@ SESSION_DOMAIN = "{{domain}}"
 SANCTUM_STATEFUL_DOMAINS = "{{domain}},{{domain}}:{{proxy_port}}"
 SERVER_PORT = "{{ports.server}}"
 
+# Each session gets its own copy of the main checkout's database, which DB_DATABASE names:
+# without a mode it would get none, and `{{database}}` would have no value.
+[database]
+mode = "clone"
+
 [database.connection]
 keys = "DB_*"
 

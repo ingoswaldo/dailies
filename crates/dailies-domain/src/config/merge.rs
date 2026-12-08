@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use indexmap::IndexMap;
 use std::fmt;
 
-use super::placeholders::Template;
+use super::placeholders::{Placeholder, Template};
 use super::presets::Stack;
 use super::schema::{
     AdminTable, BaseBranch, ConnectionTable, CopyTable, DatabaseTable, DependencyPair, EnvTable,
@@ -111,6 +111,22 @@ fn names(paths: &[Sourced<CheckoutPath>], path: &CheckoutPath) -> bool {
 pub struct EnvConfig {
     pub file: Option<Sourced<CheckoutPath>>,
     pub set: IndexMap<EnvKey, Sourced<Template>>,
+}
+
+impl EnvConfig {
+    /// The first `[env.set]` entry whose value names the session database, through
+    /// `{{database}}` or `{{database_url}}`: it has no value unless the session has a
+    /// database.
+    pub fn naming_database(&self) -> Option<(&EnvKey, &Sourced<Template>)> {
+        self.set.iter().find(|(_, template)| {
+            template.value.placeholders().any(|placeholder| {
+                matches!(
+                    placeholder,
+                    Placeholder::Database | Placeholder::DatabaseUrl
+                )
+            })
+        })
+    }
 }
 
 /// `[database]`.

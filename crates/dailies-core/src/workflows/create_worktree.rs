@@ -287,6 +287,7 @@ async fn set_up(
         (Some(chosen), Some(_)) => Some(chosen),
         (None, configured) => configured.as_ref().map(|configured| configured.value),
     };
+    check_database_given(&config)?;
     copy_files(&of, CopyList::from(config.copy), steps).await?;
     let pairs = config.install.map(|pairs| pairs.value).unwrap_or_default();
     bring_in_pairs(&of, &pairs, steps).await?;
@@ -833,6 +834,22 @@ async fn load_config_committed_to(
         });
     }
     Ok(config::load(&session.worktree, main_checkout).await?)
+}
+
+/// Refuses `config` when an `[env.set]` value names the session database while the config
+/// sets no `[database] mode`: the session would have no database, and filling in the env
+/// file would fail only after copying files and bringing in dependencies.
+pub(crate) fn check_database_given(config: &Config) -> Result<(), SetupError> {
+    if config.database.mode.is_some() {
+        return Ok(());
+    }
+    match config.env.naming_database() {
+        Some((key, template)) => Err(SetupError::DatabaseNotGiven {
+            key: key.clone(),
+            origin: template.origin,
+        }),
+        None => Ok(()),
+    }
 }
 
 /// Gives the worktree the folder of each dependency pair (EN-2), in the order the config
@@ -1640,6 +1657,12 @@ pub(crate) enum SetupError {
          [database] mode, so it gives the session no database"
     )]
     NoDatabase,
+    #[error(
+        "{key} in [env.set] (from the {origin}) names the session database, but the config \
+         sets no [database] mode, so the session would have none; set one, such as \
+         mode = \"clone\" under [database]"
+    )]
+    DatabaseNotGiven { key: EnvKey, origin: Origin },
     #[error(transparent)]
     ReadConnection(#[from] ReadConnectionError),
     #[error(transparent)]
