@@ -213,15 +213,26 @@ async fn the_processes_come_from_artisan_dev_list_run_after_the_env_file_names_t
             host.host.proxy_addr().port()
         ))
     );
-    let queues = support::wait_for_file(
+    // Both queue processes append their arguments to this file, in whichever order they
+    // start.
+    let queues = support::wait_for_file_until(
         &session
             .worktree
             .as_deref()
             .unwrap()
             .join("queue:listen.args"),
+        |text| text.lines().count() == 2,
     )
     .await;
-    assert!(queues.contains("--queue=default"), "{queues}");
+    let mut queues: Vec<&str> = queues.lines().collect();
+    queues.sort_unstable();
+    assert_eq!(
+        queues,
+        [
+            "--queue=default --tries=1 --timeout=0",
+            "--queue=exports --tries=1 --timeout=0"
+        ]
+    );
 }
 
 #[tokio::test]

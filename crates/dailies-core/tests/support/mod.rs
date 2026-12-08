@@ -361,15 +361,26 @@ pub fn write(path: &Path, text: &str) {
 
 /// Waits up to ten seconds for `path` to exist with some content, and returns it.
 pub async fn wait_for_file(path: &Path) -> String {
+    wait_for_file_until(path, |text| !text.is_empty()).await
+}
+
+/// Waits up to ten seconds for `path` to exist with content that `is_done` accepts, such
+/// as a line from each of several processes that append to it, and returns it.
+pub async fn wait_for_file_until(path: &Path, is_done: impl Fn(&str) -> bool) -> String {
+    let mut last = None;
     for _ in 0..200 {
-        if let Ok(text) = fs::read_to_string(path)
-            && !text.is_empty()
-        {
-            return text;
+        if let Ok(text) = fs::read_to_string(path) {
+            if is_done(&text) {
+                return text;
+            }
+            last = Some(text);
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
-    panic!("{} never appeared", path.display());
+    match last {
+        Some(text) => panic!("{} never got there; it holds:\n{text}", path.display()),
+        None => panic!("{} never appeared", path.display()),
+    }
 }
 
 /// The owned resources of `session` as `(kind, name)` pairs.
