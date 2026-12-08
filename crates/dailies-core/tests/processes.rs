@@ -109,9 +109,20 @@ switch ($command) {{
 
 /// A Laravel project `name` on SQLite whose artisan runs `dev_list` for `dev:list`, and
 /// whose main checkout is served by Valet at `http://<name>.test`. Its `.dailies.toml`
-/// names the laravel preset, copies `.env`, gives sessions an empty database, and holds
-/// `extra` after that. Returns its main checkout.
+/// names the laravel preset, gives sessions an empty database, and holds `extra` after
+/// that. Returns its main checkout.
 async fn laravel_project(host: &TestHost, name: &str, dev_list: &str, extra: &str) -> PathBuf {
+    let config = format!("stack = \"laravel\"\n\n[database]\nmode = \"empty\"\n\n{extra}");
+    laravel_project_with(host, name, dev_list, &config).await
+}
+
+/// [`laravel_project`], with `config` as its whole `.dailies.toml`.
+async fn laravel_project_with(
+    host: &TestHost,
+    name: &str,
+    dev_list: &str,
+    config: &str,
+) -> PathBuf {
     support::require_php();
     let repo = host.repo(name);
     write(
@@ -127,13 +138,7 @@ async fn laravel_project(host: &TestHost, name: &str, dev_list: &str, extra: &st
         LARAVEL_SERVER_PHP,
     );
     commit_all(&repo, "a Laravel app");
-    commit_config(
-        &repo,
-        &format!(
-            "stack = \"laravel\"\n\n[database]\nmode = \"empty\"\n\n\
-             {extra}"
-        ),
-    );
+    commit_config(&repo, config);
     write(
         &repo.join(".env"),
         &format!("APP_URL=http://{name}.test\nDB_CONNECTION=sqlite\n"),
@@ -217,6 +222,44 @@ async fn the_processes_come_from_artisan_dev_list_run_after_the_env_file_names_t
     )
     .await;
     assert!(queues.contains("--queue=default"), "{queues}");
+}
+
+#[tokio::test]
+async fn a_project_that_names_only_the_laravel_preset_runs_its_sessions_on_a_cloned_database() {
+    let host = TestHost::start().await;
+    // What Add project writes for a Laravel folder; `vite` stands in for `npm run dev`.
+    let repo = laravel_project_with(
+        &host,
+        "bare",
+        LARAVEL_13,
+        "stack = \"laravel\"\n\n[processes]\nvite = \"exec sleep 60\"\n",
+    )
+    .await;
+    rusqlite::Connection::open(repo.join("database/database.sqlite"))
+        .and_then(|db| db.execute_batch("CREATE TABLE products (name TEXT)"))
+        .unwrap();
+
+    let session = host
+        .core()
+        .create_session("bare", "feat-x", &SessionChoices::default())
+        .await
+        .unwrap();
+
+    assert_eq!(session.status, Some(SessionStatus::Running), "{session:?}");
+    let worktree = session.worktree.as_deref().unwrap();
+    let file = worktree.join("database/database.sqlite");
+    assert_eq!(
+        env_value(&worktree.join(".env"), "DB_DATABASE"),
+        Some(file.display().to_string())
+    );
+    let tables: String = rusqlite::Connection::open(&file)
+        .and_then(|db| {
+            db.query_row("SELECT group_concat(name) FROM sqlite_schema", [], |row| {
+                row.get(0)
+            })
+        })
+        .unwrap();
+    assert_eq!(tables, "products");
 }
 
 #[tokio::test]
