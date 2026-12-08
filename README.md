@@ -55,7 +55,7 @@ The full scope is in the [requirements](docs/requirements/requirements.md#11-mil
 
 ## Install
 
-On macOS 14 or later, with [Homebrew](https://brew.sh):
+Releases install with [Homebrew](https://brew.sh) from Dailies' tap, [`ingoswaldo/homebrew-tap`](https://github.com/ingoswaldo/homebrew-tap). On macOS 14 or later:
 
 ```bash
 brew install --cask ingoswaldo/tap/dailies
@@ -67,7 +67,7 @@ On Linux, Homebrew builds it from source:
 brew install ingoswaldo/tap/dailies
 ```
 
-Either way, you can also tap first and use the short name: `brew tap ingoswaldo/tap`, then `brew install --cask dailies` on macOS or `brew install dailies` on Linux. `brew upgrade` picks up new releases.
+Either way, you can also tap first and use the short name: `brew tap ingoswaldo/tap`, then `brew install --cask dailies` on macOS or `brew install dailies` on Linux. `brew upgrade` picks up new releases. The [tap's README](https://github.com/ingoswaldo/homebrew-tap#readme) also covers adding Dailies to the Linux application menu and uninstalling.
 
 ### Without Homebrew
 

@@ -537,6 +537,25 @@ async fn a_dailies_toml_the_checked_out_branch_does_not_have_is_a_problem() {
 }
 
 #[tokio::test]
+async fn a_value_naming_the_session_database_without_a_database_mode_is_a_problem() {
+    let (host, repo) = host_with("no-database-mode").await;
+    commit_config(&repo, "[env.set]\nDATABASE_URL = \"{{database_url}}\"\n");
+
+    let preview = preview(
+        &host,
+        "no-database-mode",
+        "feat-x",
+        &SessionChoices::default(),
+    )
+    .await;
+
+    let problem = preview.config_problem.unwrap();
+    assert!(problem.contains("DATABASE_URL"), "{problem}");
+    assert!(problem.contains("no [database] mode"), "{problem}");
+    assert!(!preview.can_create);
+}
+
+#[tokio::test]
 async fn previewing_changes_nothing_in_the_repository_or_the_store() {
     let host = TestHost::start().await;
     let repo = mysql_project(&host, "untouched", "clone").await;

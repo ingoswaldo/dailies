@@ -55,6 +55,9 @@ SESSION_DOMAIN           = "{{domain}}"
 SANCTUM_STATEFUL_DOMAINS = "{{domain}},{{domain}}:{{proxy_port}}"
 SERVER_PORT              = "{{ports.server}}"
 
+[database]
+mode = "clone"                     # each session gets a copy of the main checkout's database
+
 [database.connection]              # where the connection is read from
 keys = "DB_*"                      # DB_CONNECTION, DB_HOST, DB_PORT, DB_DATABASE, DB_USERNAME, DB_PASSWORD
 
@@ -844,4 +847,24 @@ fn an_unknown_landing_mode_is_an_error_naming_the_known_ones() {
         message.contains("`merge`") && message.contains("`pull-request`"),
         "{message}"
     );
+}
+
+#[test]
+fn the_env_value_naming_the_session_database_is_the_first_with_database_or_database_url() {
+    let named = |file: &str| {
+        merged(file, "")
+            .env
+            .naming_database()
+            .map(|(key, template)| (key.to_string(), template.origin))
+    };
+
+    assert_eq!(
+        named("stack = \"laravel\"\n"),
+        Some(("DB_DATABASE".to_owned(), PRESET))
+    );
+    assert_eq!(
+        named("[env.set]\nAPP_URL = \"{{url}}\"\nDATABASE_URL = \"{{database_url}}\"\n"),
+        Some(("DATABASE_URL".to_owned(), Origin::File))
+    );
+    assert_eq!(named("[env.set]\nAPP_URL = \"{{url}}\"\n"), None);
 }
