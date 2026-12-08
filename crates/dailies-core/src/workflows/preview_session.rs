@@ -11,7 +11,7 @@ use dailies_domain::session::SessionMode;
 use dailies_domain::session_url::SessionHost;
 
 use super::create_single::main_checkout_branch;
-use super::create_worktree::{SetupError, free_slug, no_database};
+use super::create_worktree::{SetupError, check_database_given, free_slug, no_database};
 use super::database;
 use super::show_config::config_failed;
 use crate::api::{ApiError, ErrorKind, SessionChoices};
@@ -84,12 +84,11 @@ pub(crate) async fn run(
         .map(|(_, slug)| slug);
     let (database, database_problem) =
         database_preview(&project, config.as_ref(), choices.database.as_deref(), slug).await;
-    if let (Some(base), Some((checkout, _)), None) = (
-        &base_branch,
-        checked.as_ref().and_then(|(_, usable)| usable.as_ref()),
-        &config_problem,
-    ) {
-        config_problem = uncommitted_file(core, &project, branch, base, checkout).await?;
+    if let Some(config) = &config {
+        let usable = checked.as_ref().and_then(|(_, usable)| usable.as_ref());
+        let checkout = usable.map(|(checkout, _)| checkout);
+        let base = base_branch.as_deref();
+        config_problem = setup_problem(core, &project, branch, base, checkout, config).await?;
     }
     let agents = core.agents().await?;
     let agent_problem = agent_problem(&agents, mode, choices);
@@ -214,6 +213,27 @@ fn single_warning(
         );
     }
     Some(warning)
+}
+
+/// Why setup would stop at the config, `config` being the main checkout's: a
+/// `.dailies.toml` the worktree would lack, which it stops at first, or a database the
+/// config doesn't give. `base` and `checkout` are the session's, once they are known.
+async fn setup_problem(
+    core: &Core,
+    project: &ProjectRow,
+    branch: &str,
+    base: Option<&str>,
+    checkout: Option<&Checkout>,
+    config: &Config,
+) -> Result<Option<String>, ApiError> {
+    if let (Some(base), Some(checkout)) = (base, checkout)
+        && let Some(uncommitted) = uncommitted_file(core, project, branch, base, checkout).await?
+    {
+        return Ok(Some(uncommitted));
+    }
+    Ok(check_database_given(config)
+        .err()
+        .map(|error| error.to_string()))
 }
 
 /// Why setup of a session on `branch`, from `base`, which `checkout` gives its branch,

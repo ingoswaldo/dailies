@@ -848,3 +848,23 @@ fn an_unknown_landing_mode_is_an_error_naming_the_known_ones() {
         "{message}"
     );
 }
+
+#[test]
+fn the_env_value_naming_the_session_database_is_the_first_with_database_or_database_url() {
+    let named = |file: &str| {
+        merged(file, "")
+            .env
+            .naming_database()
+            .map(|(key, template)| (key.to_string(), template.origin))
+    };
+
+    assert_eq!(
+        named("stack = \"laravel\"\n"),
+        Some(("DB_DATABASE".to_owned(), PRESET))
+    );
+    assert_eq!(
+        named("[env.set]\nAPP_URL = \"{{url}}\"\nDATABASE_URL = \"{{database_url}}\"\n"),
+        Some(("DATABASE_URL".to_owned(), Origin::File))
+    );
+    assert_eq!(named("[env.set]\nAPP_URL = \"{{url}}\"\n"), None);
+}

@@ -119,18 +119,47 @@ async fn a_linked_env_file_becomes_a_rewritten_copy_and_the_main_checkouts_is_ne
 #[tokio::test]
 async fn a_value_with_no_value_for_its_placeholder_fails_setup_and_leaves_the_env_file_as_it_was() {
     let host = TestHost::start().await;
+    // The session has no `web` process, so no port for it.
     let repo = project(
         &host,
-        "no-database",
+        "no-web",
         &[".env"],
         "[copy]\nfiles = [\".env\"]\n\n[env.set]\nAPP_URL = \"{{url}}\"\n\
-         DB_DATABASE = \"{{database}}\"\n",
+         WEB_PORT = \"{{ports.web}}\"\n\n[processes]\nworker = \"exec sleep 60\"\n",
     )
     .await;
     write(
         &repo.join(".env"),
-        "APP_URL=http://localhost\nDB_DATABASE=shop\n",
+        "APP_URL=http://localhost\nWEB_PORT=8000\n",
     );
+
+    let error = host
+        .core()
+        .create_session("no-web", "feat-x", &SessionChoices::default())
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.kind, ErrorKind::Failed);
+    assert!(error.message.contains("WEB_PORT"), "{error}");
+    assert!(error.message.contains("{{ports.web}}"), "{error}");
+    let worktree = host.home().join("worktrees/no-web/feat-x");
+    assert_eq!(
+        fs::read_to_string(worktree.join(".env")).unwrap(),
+        "APP_URL=http://localhost\nWEB_PORT=8000\n"
+    );
+}
+
+#[tokio::test]
+async fn a_value_naming_the_session_database_without_a_database_mode_fails_setup_before_copying() {
+    let host = TestHost::start().await;
+    let repo = project(
+        &host,
+        "no-database",
+        &[".env"],
+        "[copy]\nfiles = [\".env\"]\n\n[env.set]\nDB_DATABASE = \"{{database}}\"\n",
+    )
+    .await;
+    write(&repo.join(".env"), "DB_DATABASE=shop\n");
 
     let error = host
         .core()
@@ -140,12 +169,9 @@ async fn a_value_with_no_value_for_its_placeholder_fails_setup_and_leaves_the_en
 
     assert_eq!(error.kind, ErrorKind::Failed);
     assert!(error.message.contains("DB_DATABASE"), "{error}");
-    assert!(error.message.contains("{{database}}"), "{error}");
+    assert!(error.message.contains("no [database] mode"), "{error}");
     let worktree = host.home().join("worktrees/no-database/feat-x");
-    assert_eq!(
-        fs::read_to_string(worktree.join(".env")).unwrap(),
-        "APP_URL=http://localhost\nDB_DATABASE=shop\n"
-    );
+    assert!(!worktree.join(".env").exists(), "setup copied .env first");
 }
 
 #[tokio::test]
