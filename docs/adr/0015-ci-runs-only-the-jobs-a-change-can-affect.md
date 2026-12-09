@@ -13,3 +13,5 @@ CI is one workflow whose first job reads which paths a change touches, and each 
 - The path filters must follow the crate graph: if the app starts linking `dailies-cli`, or a new path feeds a job, the filter in `.github/workflows/ci.yml` changes too.
 - `cargo fmt --check` runs on the Linux runner only, as formatting doesn't depend on the OS.
 - A breakage that only shows when two pull requests meet on `develop` is caught by the next pull request's run, the release pull request into `main`, or a manual run.
+- The Release workflow's dry run (ADR-0018) runs only on pull requests into `main`, so it reports no status on pull requests into `develop`. It must not become a required check for `develop`.
+- The repository has since gone public (ADR-0018), so standard runners' minutes are no longer billed. The filters still save wall-clock time and the few macOS runners an account can use at once.

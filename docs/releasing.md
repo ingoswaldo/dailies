@@ -8,7 +8,7 @@ Pushing a `vX.Y.Z` tag publishes a release ([ADR-0018](adr/0018-free-releases-wi
 4. **Publish.** It creates the GitHub release `vX.Y.Z` with generated notes, or replaces its assets on a rerun. It attaches both packages, the source, `install.sh` (with the version filled in) and `SHA256SUMS`.
 5. **Tap.** It pushes `Casks/dailies.rb` and `Formula/dailies.rb`, with the new version and checksums, to [`ingoswaldo/homebrew-tap`](https://github.com/ingoswaldo/homebrew-tap).
 
-A pull request that changes the release files runs steps 2 and 3 as a **dry run**: it signs ad hoc unless the certificate's secret is there, and uploads the packages as workflow artifacts. Run it by hand from the Actions tab (`workflow_dispatch`) to try a build without a release. Who tags and when is in [`.ai/rules/git-flow.md`](../.ai/rules/git-flow.md).
+A pull request into `main` (a release or hotfix) runs steps 2 and 3 as a **dry run**, whatever it changes, as the tag push after it builds what it merges: it signs ad hoc unless the certificate's secret is there, and uploads the packages as workflow artifacts. Pull requests into `develop` don't run it; a branch that changes the release files can run it by hand. Run it by hand from the Actions tab (`workflow_dispatch`) to try a build without a release. Who tags and when is in [`.ai/rules/git-flow.md`](../.ai/rules/git-flow.md).
 
 You can run the same steps locally with the same environment variables. For example, `scripts/release macos` then `scripts/smoke-install` on a Mac, or `scripts/release linux` then `scripts/smoke-install` on Ubuntu 24.04. The comment at the top of `scripts/release` lists every step.
 

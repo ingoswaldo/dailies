@@ -4,22 +4,18 @@ name: Release
 # Dailies' certificate and the Linux tarball, checks them, publishes the GitHub release
 # with install.sh, then updates the cask and the formula in ingoswaldo/homebrew-tap.
 #
-# Pull requests that change the release files, and runs by hand, are dry runs: they build
+# Pull requests into main (a release or hotfix) and runs by hand are dry runs: they build
 # (signing ad hoc unless the certificate's secret is there), check everything the release
 # checks, and upload the packages as workflow artifacts. A dry run never publishes and
-# never touches the tap. The steps are scripts/release's; docs/releasing.md has the setup.
+# never touches the tap. Pull requests into develop don't run it: the release pull request
+# into main checks everything before its tag is pushed, and a branch that changes the
+# release files can run it by hand. The steps are scripts/release's; docs/releasing.md
+# has the setup.
 on:
   push:
     tags: ["v*.*.*"]
   pull_request:
-    paths:
-      - ".github/workflows/release.yml"
-      - "scripts/release"
-      - "scripts/smoke-install"
-      - "scripts/make-signing-certificate"
-      - "packaging/**"
-      - "apps/macos/Package.swift"
-      - "apps/macos/Support/**"
+    branches: [main]
   workflow_dispatch:
 
 permissions:

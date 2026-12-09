@@ -21,7 +21,8 @@ apps/macos/
 ├── Support/                       # Info.plist, entitlements, LaunchAgents/ (the clean URLs agent's plist)
 └── Tests/
     ├── DailiesDesignTests/
-    └── DailiesModelTests/         # against a fake DailiesCoreProtocol
+    ├── DailiesModelTests/         # against a fake DailiesCoreProtocol
+    └── DailiesUITests/            # how screens lay out, measured with PreviewData
 ```
 
 ## Where a change goes

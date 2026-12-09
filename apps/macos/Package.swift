@@ -43,6 +43,7 @@ let package = Package(
         .executableTarget(name: "DailiesCleanURLs", dependencies: ["CLaunch", "DailiesBindings"]),
         .testTarget(name: "DailiesDesignTests", dependencies: ["DailiesDesign"]),
         .testTarget(name: "DailiesModelTests", dependencies: ["DailiesModel", "DailiesBindings"]),
+        .testTarget(name: "DailiesUITests", dependencies: ["DailiesUI", "DailiesBindings"]),
     ],
     swiftLanguageModes: [.v6]
 )

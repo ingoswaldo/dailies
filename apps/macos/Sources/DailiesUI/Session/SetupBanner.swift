@@ -6,6 +6,10 @@ import SwiftUI
 /// Why a worktree session's setup failed (SE-10), in an error box: a failed session whose
 /// agent never started can start it anyway. A setup that still runs shows in
 /// `SetupProgressBar` instead.
+///
+/// Its text wraps without `fixedSize`: the window measures the session screen at zero width,
+/// where text kept at its full height stands a character a line and pushes the whole screen
+/// out of the window (`SessionDetailLayoutTests`).
 struct SetupBanner: View {
     let model: HostModel
     let session: SessionView
@@ -20,11 +24,9 @@ struct SetupBanner: View {
                         Text(message)
                             .font(.system(size: 12, design: .monospaced))
                             .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
                     if let problem {
                         Text(problem).textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer(minLength: 0)
