@@ -3,7 +3,8 @@ import DailiesDesign
 import SwiftUI
 
 /// A worktree session's setup while it runs (SE-10): an info bar under the tab bar, as a
-/// single session's, with a small spinner.
+/// single session's, with a small spinner. Its text wraps without `fixedSize`, as
+/// `SetupBanner`'s does.
 struct SetupProgressBar: View {
     let session: SessionView
 
@@ -13,7 +14,6 @@ struct SetupProgressBar: View {
                 .controlSize(.small)
                 .accessibilityLabel("Setting up")
             Text(text)
-                .fixedSize(horizontal: false, vertical: true)
         }
         .infoBar()
     }
