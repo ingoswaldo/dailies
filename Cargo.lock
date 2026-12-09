@@ -493,7 +493,7 @@ dependencies = [
 
 [[package]]
 name = "dailies-agents"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "dailies-domain",
  "nix 0.31.3",
@@ -509,7 +509,7 @@ dependencies = [
 
 [[package]]
 name = "dailies-cli"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -521,7 +521,7 @@ dependencies = [
 
 [[package]]
 name = "dailies-core"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "bytes",
  "dailies-agents",
@@ -553,7 +553,7 @@ dependencies = [
 
 [[package]]
 name = "dailies-domain"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "indexmap",
  "insta",
@@ -565,7 +565,7 @@ dependencies = [
 
 [[package]]
 name = "dailies-ffi"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "dailies-core",
  "nix 0.31.3",
@@ -577,7 +577,7 @@ dependencies = [
 
 [[package]]
 name = "dailies-linux"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "dailies-core",
@@ -596,7 +596,7 @@ dependencies = [
 
 [[package]]
 name = "dailies-linux-model"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "async-channel",
  "dailies-core",
