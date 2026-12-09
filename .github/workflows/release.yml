@@ -4,18 +4,18 @@ name: Release
 # Dailies' certificate and the Linux tarball, checks them, publishes the GitHub release
 # with install.sh, then updates the cask and the formula in ingoswaldo/homebrew-tap.
 #
-# Pull requests and runs by hand are dry runs: they build (signing ad hoc unless the
-# certificate's secret is there), check everything the release checks, and upload the
-# packages as workflow artifacts. A dry run never publishes and never touches the tap.
-# The steps are scripts/release's; docs/releasing.md has the setup.
-#
-# A pull request into main (a release or hotfix) runs every job, as the next tag push
-# builds what it merges. A pull request into develop runs only the jobs whose release
-# files it changes (ADR-0015), and none for most changes.
+# Pull requests into main (a release or hotfix) and runs by hand are dry runs: they build
+# (signing ad hoc unless the certificate's secret is there), check everything the release
+# checks, and upload the packages as workflow artifacts. A dry run never publishes and
+# never touches the tap. Pull requests into develop don't run it: the release pull request
+# into main checks everything before its tag is pushed, and a branch that changes the
+# release files can run it by hand. The steps are scripts/release's; docs/releasing.md
+# has the setup.
 on:
   push:
     tags: ["v*.*.*"]
   pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -33,51 +33,11 @@ env:
 
 jobs:
   preflight:
-    name: Preflight
+    name: Version and secrets
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      macos: ${{ steps.all.outputs.all == 'true' || steps.filter.outputs.macos == 'true' }}
-      linux: ${{ steps.all.outputs.all == 'true' || steps.filter.outputs.linux == 'true' }}
-      formula: ${{ steps.all.outputs.all == 'true' || steps.filter.outputs.formula == 'true' }}
     steps:
-      - name: Every job runs
-        id: all
-        env:
-          ALL: ${{ github.event_name != 'pull_request' || github.base_ref == 'main' }}
-        run: echo "all=$ALL" >> "$GITHUB_OUTPUT"
-      # Pull requests into develop: the files each job packages or checks. The formula
-      # job builds from the Linux job's source tarball, so its files run that job too.
-      - uses: dorny/paths-filter@v4
-        id: filter
-        if: steps.all.outputs.all != 'true'
-        with:
-          filters: |
-            macos:
-              - '.github/workflows/release.yml'
-              - 'scripts/release'
-              - 'scripts/smoke-install'
-              - 'packaging/install.sh'
-              - 'packaging/homebrew/Casks/**'
-              - 'apps/macos/Support/**'
-              - 'apps/macos/Sources/DailiesDesign/Resources/AppIcon.icns'
-            linux:
-              - '.github/workflows/release.yml'
-              - 'scripts/release'
-              - 'scripts/smoke-install'
-              - 'packaging/install.sh'
-              - 'packaging/homebrew/Formula/**'
-              - 'apps/linux/app/data/*.desktop'
-              - 'apps/linux/app/data/icons/**'
-            formula:
-              - '.github/workflows/release.yml'
-              - 'scripts/release'
-              - 'packaging/homebrew/Formula/**'
       - uses: actions/checkout@v7
-        if: github.event_name == 'push'
       # Both fail before anything builds, naming what is wrong.
       - name: The tag is the workspace version
         if: github.event_name == 'push'
@@ -93,7 +53,6 @@ jobs:
   macos:
     name: macOS app
     needs: preflight
-    if: needs.preflight.outputs.macos == 'true'
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -130,7 +89,6 @@ jobs:
   linux:
     name: Linux app
     needs: preflight
-    if: needs.preflight.outputs.linux == 'true'
     # The app's floor (ADR-0017), and the oldest system the tarball runs on (glibc 2.39).
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -159,8 +117,7 @@ jobs:
 
   formula:
     name: Homebrew formula
-    needs: [preflight, linux]
-    if: needs.preflight.outputs.formula == 'true'
+    needs: linux
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
