@@ -6,6 +6,8 @@ import SwiftUI
 /// The main window, which the app declares and the menu-bar menu opens.
 public enum MainWindow {
     public static let id = "main"
+    /// The smallest the window's content gets: every screen fits in it.
+    static let minSize = CGSize(width: 860, height: 540)
 }
 
 /// The window: the sidebar, and Home or the selected session's screen. Reads the core
@@ -57,7 +59,7 @@ public struct MainView: View {
                     .padding()
             }
         }
-        .frame(minWidth: 860, minHeight: 540)
+        .frame(minWidth: MainWindow.minSize.width, minHeight: MainWindow.minSize.height)
         .foregroundStyle(Color(.textPrimary))
         .background(Color(.surfaceApp))
         .sheet(isPresented: $model.isAddingProject) { AddProjectDialog(model: model) }
