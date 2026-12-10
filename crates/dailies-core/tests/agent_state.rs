@@ -29,7 +29,10 @@ use dailies_core::view_models::{
 use support::{TestHost, commit_config};
 
 /// The stand-in Claude Code: prints its hook token and hook URL, then POSTs each line it
-/// reads to the hook URL and prints the status, until `exit N`.
+/// reads to the hook URL and prints the status, until `exit N`. When `claude.first` sits
+/// next to it, it first POSTs that file's event the moment it starts, as Claude Code's
+/// `SessionStart` hook does, writes the status to `claude.first-status` and its hook token
+/// to `claude.first-token`, and removes it.
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
 url=''
 previous=''
@@ -39,6 +42,15 @@ for arg in "$@"; do
   fi
   previous="$arg"
 done
+first="$(dirname "$0")/claude.first"
+if [ -f "$first" ]; then
+  code=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
+    -H "Authorization: Bearer $DAILIES_HOOK_TOKEN" -H 'Content-Type: application/json' \
+    --data "@$first" "$url")
+  rm -f "$first"
+  printf '%s' "$DAILIES_HOOK_TOKEN" > "$first-token"
+  printf '%s' "$code" > "$first-status"
+fi
 printf 'token: [%s]\n' "$DAILIES_HOOK_TOKEN"
 printf 'url: [%s]\n' "$url"
 printf 'ready\n'
@@ -596,6 +608,114 @@ async fn stopping_the_agent_clears_its_state_and_a_new_launch_gets_a_new_token()
             Some(hooks(AgentStateView::Working)),
         ]
     );
+}
+
+#[tokio::test]
+async fn a_hook_event_posted_the_moment_the_agent_starts_is_taken() {
+    let host = host().await;
+    host.core()
+        .create_session(
+            "shop",
+            "feat-x",
+            &SessionChoices::with_agent("claude-code", Some("go")),
+        )
+        .await
+        .unwrap();
+    Viewer::attach(&host, "shop/feat-x")
+        .await
+        .read_until(0, "ready")
+        .await;
+    host.core().stop_agent("shop/feat-x").await.unwrap();
+    let first = host.dir.path().join("bin/claude.first");
+    fs::write(&first, r#"{"hook_event_name":"UserPromptSubmit"}"#).unwrap();
+    let mut events = host.core().subscribe();
+
+    // A new conversation's launch writes the store, which waits here while the agent runs.
+    let held = support::HeldStore::hold(&host);
+    let (started, status) =
+        tokio::join!(host.core().start_new_conversation("shop/feat-x"), async {
+            let status = support::wait_for_file(&first.with_extension("first-status")).await;
+            drop(held);
+            status
+        });
+
+    assert_eq!(status, "200");
+    assert_eq!(
+        agent_state(&started.unwrap()),
+        Some(hooks(AgentStateView::Working))
+    );
+    let mut changes = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_millis(500), async {
+        while let Some(event) = events.next().await {
+            match event {
+                EventView::AgentStarted { session, .. } if session == "shop/feat-x" => {
+                    changes.push("started".to_owned());
+                }
+                EventView::AgentStateChanged { session, state } if session == "shop/feat-x" => {
+                    changes.push(format!("{state:?}"));
+                }
+                _ => {}
+            }
+        }
+    })
+    .await;
+    assert_eq!(
+        changes,
+        [
+            "started".to_owned(),
+            format!("{:?}", Some(hooks(AgentStateView::Working)))
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_launch_whose_store_write_fails_leaves_the_earlier_launch_as_it_was() {
+    let host = host().await;
+    host.core()
+        .create_session(
+            "shop",
+            "feat-x",
+            &SessionChoices::with_agent("claude-code", Some("go")),
+        )
+        .await
+        .unwrap();
+    let viewer = Viewer::attach(&host, "shop/feat-x").await;
+    viewer.type_line("exit 0").await;
+    let done = Some(hooks(AgentStateView::Done));
+    wait_for_state(&host, "shop/feat-x", done.clone(), Duration::from_secs(10)).await;
+    let first = host.dir.path().join("bin/claude.first");
+    fs::write(&first, r#"{"hook_event_name":"UserPromptSubmit"}"#).unwrap();
+    // The write that records a new conversation's launch fails, once the agent has run.
+    rusqlite::Connection::open(host.home().join("dailies.db"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER refuse_launch BEFORE UPDATE OF agent_launched ON sessions \
+             BEGIN SELECT RAISE(ABORT, 'refused'); END",
+        )
+        .unwrap();
+    let mut events = host.core().subscribe();
+
+    let held = support::HeldStore::hold(&host);
+    let (started, ()) = tokio::join!(host.core().start_new_conversation("shop/feat-x"), async {
+        support::wait_for_file(&first.with_extension("first-status")).await;
+        drop(held);
+    });
+
+    assert!(started.is_err());
+    assert_eq!(state_of(&host, "shop/feat-x").await, done);
+    assert_eq!(
+        state_changes(&mut events, "shop/feat-x", Duration::from_millis(500)).await,
+        []
+    );
+    let token = fs::read_to_string(first.with_extension("first-token")).unwrap();
+    let response = post_hook(
+        &host,
+        "shop/feat-x",
+        &token,
+        r#"{"hook_event_name":"UserPromptSubmit"}"#,
+    )
+    .await;
+    assert!(status_line(&response).contains(" 401 "), "{response}");
 }
 
 #[tokio::test]

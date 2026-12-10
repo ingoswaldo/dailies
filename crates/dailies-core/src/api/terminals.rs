@@ -183,6 +183,7 @@ impl Core {
                     if !states.is_running(launch) {
                         return Ok(());
                     }
+                    states.keep_starting_conversation(launch.session, launch.launch, &conversation);
                     store.set_agent_conversation(launch.session, &conversation)
                 })
                 .await;

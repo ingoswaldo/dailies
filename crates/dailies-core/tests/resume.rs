@@ -47,7 +47,10 @@ done
 /// reads `exit`. `report <id>` runs the command of the `SessionStart` hook its `-c`
 /// argument gave it, unescaped from its TOML string, with a `SessionStart` input for the
 /// conversation `id`, as Codex does, then appends `id` to `<launches>/codex.reports`. `report-to <slug> <id>` does the same
-/// with the hook route of the session `shop/<slug>` instead of its own.
+/// with the hook route of the session `shop/<slug>` instead of its own. When
+/// `<launches>/codex.first` holds an id, it reports that one the moment it starts, as Codex
+/// does when it starts a conversation, after writing `<launches>/codex.first-sent`, and
+/// removes it.
 fn fake_codex(launches: &Path) -> String {
     format!(
         r#"#!/bin/sh
@@ -68,6 +71,12 @@ run_hook() {{
     sh -c "$hook"
   printf '%s\n' "$1" >> '{launches}.reports'
 }}
+if [ -f '{launches}.first' ]; then
+  first=$(cat '{launches}.first')
+  rm -f '{launches}.first'
+  : > '{launches}.first-sent'
+  run_hook "$first"
+fi
 while IFS= read -r input; do
   case "$input" in
     exit) exit 0 ;;
@@ -405,6 +414,45 @@ async fn start_new_conversation_for_codex_resumes_the_one_it_reports_next() {
     host.core().start_new_conversation(&session).await.unwrap();
     assert_eq!(launches(&host, "codex", 2).await[1], Vec::<String>::new());
     report(&host, &session, SECOND, None).await;
+    stop(&host, &session).await;
+    host.core().start_agent(&session).await.unwrap();
+
+    assert_eq!(launches(&host, "codex", 3).await[2], ["resume", SECOND]);
+    host.host.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_conversation_codex_reports_the_moment_it_starts_is_the_one_it_resumes() {
+    let host = host().await;
+    let session = create(&host, "codex", "fix the bug").await;
+    launches(&host, "codex", 1).await;
+    report(&host, &session, FIRST, None).await;
+    stop(&host, &session).await;
+    let codex = launches_file(&host, "codex");
+    fs::write(codex.with_extension("first"), SECOND).unwrap();
+
+    // A new conversation's launch writes the store, which waits here while Codex starts
+    // and reports. A hook the route refuses is answered at once, which ends the wait; one
+    // it takes waits behind the launch's store write, so the wait ends after a second.
+    let held = support::HeldStore::hold(&host);
+    let reports = codex.with_extension("reports");
+    let (started, ()) = tokio::join!(host.core().start_new_conversation(&session), async {
+        support::wait_for_file_until(&codex.with_extension("first-sent"), |_| true).await;
+        let _ = tokio::time::timeout(Duration::from_secs(1), async {
+            while fs::read_to_string(&reports)
+                .unwrap_or_default()
+                .lines()
+                .count()
+                < 2
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        drop(held);
+    });
+    started.unwrap();
+    support::wait_for_file_until(&reports, |text| text.lines().count() == 2).await;
     stop(&host, &session).await;
     host.core().start_agent(&session).await.unwrap();
 

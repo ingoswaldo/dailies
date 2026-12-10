@@ -35,7 +35,7 @@ use crate::app::Core;
 use crate::events::EventBus;
 use crate::proxy::auth::Token;
 use crate::proxy::control;
-use crate::store::{SessionAgent, SessionEntry, SessionRecord, SingleRow};
+use crate::store::{SessionAgent, SessionEntry, SessionRecord, SingleRow, StoreError};
 use crate::view_models::SessionStatus;
 
 /// Which conversation a start of a session's agent is in (AG-7).
@@ -198,15 +198,22 @@ async fn launch_in(
         dir: dir.to_owned(),
         env,
     };
-    let runner = TerminalRunner::start(&command).map_err(|error| {
-        ApiError::failed(format!("could not start the agent of {reference}"), &error)
-    })?;
+    // Before the agent runs, so its hook token is taken from its first moment.
+    let launch = core.agent_states.starting(id, reference, hooks);
+    let runner = match TerminalRunner::start(&command) {
+        Ok(runner) => runner,
+        Err(error) => {
+            core.agent_states.abandoned(id, launch);
+            return Err(ApiError::failed(
+                format!("could not start the agent of {reference}"),
+                &error,
+            ));
+        }
+    };
     if (!agent.launched || conversation.id != agent.conversation)
-        && let Err(error) = core
-            .store
-            .run(move |store| store.set_agent_launched(id, conversation.id.as_ref()))
-            .await
+        && let Err(error) = record_launch(core, id, launch, conversation.id).await
     {
+        core.agent_states.abandoned(id, launch);
         runner.stop().await;
         return Err(error.into());
     }
@@ -220,8 +227,27 @@ async fn launch_in(
         state: definition.state_at_launch(first_prompt),
         source: definition.state_source,
     };
-    follow_state(core, reference, id, launch_state, hooks, runner);
+    follow_state(core, reference, id, launch, launch_state, runner);
     Ok(())
+}
+
+/// Records that `launch`, starting for the session `id`, launched in `conversation`, or in
+/// the conversation its hooks reported while it started, which is newer.
+async fn record_launch(
+    core: &Core,
+    id: SessionId,
+    launch: LaunchId,
+    conversation: Option<ConversationId>,
+) -> Result<(), StoreError> {
+    let states = core.agent_states.clone();
+    core.store
+        .run(move |store| {
+            let current = states
+                .kept_starting_conversation(id, launch)
+                .or(conversation);
+            store.set_agent_launched(id, current.as_ref())
+        })
+        .await
 }
 
 /// A fresh id for a conversation a launch may start.
@@ -233,19 +259,17 @@ fn new_conversation_id() -> Result<ConversationId, ApiError> {
     Ok(ConversationId::from_random(random))
 }
 
-/// Records a new launch of the agent of the session `id`, which `reference` names, in
-/// `launch_state`, with its `hooks` when it has some, and follows its state until it exits.
+/// Records that `launch`, starting for the session `id`, which `reference` names, launched
+/// in `launch_state`, and follows its state until it exits.
 fn follow_state(
     core: &Core,
     reference: &SessionRef,
     id: SessionId,
+    launch: LaunchId,
     launch_state: SourcedState,
-    hooks: Option<LaunchHooks>,
     runner: TerminalRunner,
 ) {
-    let launch = core
-        .agent_states
-        .launched(id, reference, launch_state, hooks);
+    core.agent_states.launched(id, launch, launch_state);
     let heuristics = (launch_state.source == StateSource::Guess)
         .then(|| Heuristics::new(launch_state.state, Instant::now(), Thresholds::default()));
     tokio::spawn(follow(
