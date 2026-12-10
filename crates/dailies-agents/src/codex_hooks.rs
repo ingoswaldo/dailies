@@ -35,14 +35,16 @@ struct HookInput {
 /// nothing: an event that says nothing about the state, a subagent's stop, or input that
 /// isn't a hook event at all. Codex has its own events, so its own mapping: it reports a
 /// subagent's stop as `SubagentStop`, has no failed-turn event, and its `Interrupt` ends a
-/// turn the user stopped, after which Codex waits for the next prompt.
+/// turn the user stopped themselves, so it is done, as after `Stop`, rather than waiting
+/// on a user who is already there.
 pub fn state_after(input: &[u8]) -> Option<AgentState> {
     let input: HookInput = serde_json::from_slice(input).ok()?;
     let in_subagent = input.agent_id.is_some_and(|id| !id.is_empty());
     match input.hook_event_name.as_str() {
         "UserPromptSubmit" | "PreToolUse" | "PostToolUse" => Some(AgentState::Working),
-        "PermissionRequest" | "Interrupt" => Some(AgentState::NeedsInput),
+        "PermissionRequest" => Some(AgentState::NeedsInput),
         "Stop" if !in_subagent => Some(AgentState::Done),
+        "Interrupt" => Some(AgentState::Done),
         _ => None,
     }
 }
@@ -65,8 +67,9 @@ const EVENTS: [&str; 7] = [
 ];
 
 /// The arguments that make Codex report its conversation and its state to the URL in
-/// [`URL_VARIABLE`]: for each of [`EVENTS`], `-c` and its hook, as a dotted key and its TOML
-/// value. Every launch gets the same ones, so Codex reviews them only when they change.
+/// [`URL_VARIABLE`]: for each of [`EVENTS`], `-c` and its hook, as a dotted key and its
+/// TOML value. Every launch gets the same ones, so Codex reviews them only when they
+/// change.
 pub fn launch_arguments() -> Vec<String> {
     // A JSON string is a TOML basic string: both escape `"` and `\` the same way.
     let command = serde_json::Value::from(command()).to_string();
@@ -119,7 +122,7 @@ mod tests {
             ("PreToolUse", AgentState::Working),
             ("PostToolUse", AgentState::Working),
             ("PermissionRequest", AgentState::NeedsInput),
-            ("Interrupt", AgentState::NeedsInput),
+            ("Interrupt", AgentState::Done),
             ("Stop", AgentState::Done),
         ];
         for (event, expected) in cases {
