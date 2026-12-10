@@ -86,8 +86,8 @@ impl DailiesApplication {
         app
     }
 
-    /// Quit and About Dailies, from the main menu, and the shortcuts every window has:
-    /// Ctrl+Q, Ctrl+W, and Ctrl+? for Keyboard Shortcuts.
+    /// Quit and About Dailies, from the main menu, and the shortcut every window has:
+    /// Ctrl+Q.
     fn add_actions(&self) {
         let quit = gio::ActionEntry::builder("quit")
             .activate(|app: &Self, _, _| app.after_the_menu_closes(Self::request_quit))

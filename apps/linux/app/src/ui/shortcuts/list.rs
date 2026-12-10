@@ -8,14 +8,15 @@ use gtk::prelude::*;
 /// Where a shortcut is bound, which decides where it works.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Binding {
-    /// The application's accelerators, which work in every window and which menus show
-    /// beside their items.
+    /// The application's accelerators, which work in every window, even from inside a
+    /// terminal: GTK catches them on the way down to the focused widget.
     Application,
     /// The main window's, while the keyboard focus isn't in a terminal, which takes the
-    /// keys first.
+    /// keys first: agent CLIs and shells use them (Ctrl+N is the next line in history,
+    /// Ctrl+W deletes a word).
     Window,
     /// The main window's, caught on the way down to the focused widget, so they work even
-    /// from inside a terminal.
+    /// from inside a terminal: keys its programs don't use.
     WindowCapture,
     /// The Agent tab's, caught on the way down, so they work from inside its terminals.
     AgentTab,
@@ -62,21 +63,21 @@ pub const SHORTCUTS: &[ShortcutGroup] = &[
                 accelerator: "<Control>comma",
                 action: "win.settings",
                 target: None,
-                binding: Binding::Window,
+                binding: Binding::WindowCapture,
             },
             Shortcut {
                 title: "Keyboard shortcuts",
                 accelerator: "<Control>question",
                 action: "win.show-help-overlay",
                 target: None,
-                binding: Binding::Application,
+                binding: Binding::Window,
             },
             Shortcut {
                 title: "Close the window",
                 accelerator: "<Control>w",
                 action: "window.close",
                 target: None,
-                binding: Binding::Application,
+                binding: Binding::Window,
             },
             Shortcut {
                 title: "Quit",
@@ -98,35 +99,35 @@ pub const SHORTCUTS: &[ShortcutGroup] = &[
                 accelerator: "<Control><Alt>k",
                 action: "win.keep-session",
                 target: None,
-                binding: Binding::Window,
+                binding: Binding::WindowCapture,
             },
             Shortcut {
                 title: "Stop the session",
                 accelerator: "<Control><Alt>s",
                 action: "win.stop-session",
                 target: None,
-                binding: Binding::Window,
+                binding: Binding::WindowCapture,
             },
             Shortcut {
                 title: "Start the session",
                 accelerator: "<Control><Alt>r",
                 action: "win.start-session",
                 target: None,
-                binding: Binding::Window,
+                binding: Binding::WindowCapture,
             },
             Shortcut {
                 title: "Cut the session",
                 accelerator: "<Control><Alt>x",
                 action: "win.cut-session",
                 target: None,
-                binding: Binding::Window,
+                binding: Binding::WindowCapture,
             },
             Shortcut {
                 title: "End the session",
                 accelerator: "<Control><Alt>e",
                 action: "win.end-session",
                 target: None,
-                binding: Binding::Window,
+                binding: Binding::WindowCapture,
             },
             Shortcut {
                 title: "Show or hide the shell",
@@ -315,7 +316,7 @@ fn key_label(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{SHORTCUTS, Shortcut, find};
+    use super::{Binding, SHORTCUTS, Shortcut, bound_by, find};
 
     #[test]
     fn it_lists_every_shortcut_the_app_has_grouped() {
@@ -371,6 +372,30 @@ mod tests {
         assert_eq!(listed, expected);
     }
 
+    /// Agent CLIs and shells use Ctrl+N (next in history), Ctrl+W (delete a word) and
+    /// Ctrl+? (some terminals send it as Delete, or readline's undo), so a terminal with the
+    /// focus keeps them; the window's other shortcuts are caught before it.
+    #[test]
+    fn a_terminal_keeps_only_the_keys_its_programs_use() {
+        let labels = |binding| bound_by(binding).map(Shortcut::label).collect::<Vec<_>>();
+        assert_eq!(labels(Binding::Window), ["Ctrl+N", "Ctrl+?", "Ctrl+W"]);
+        assert_eq!(
+            labels(Binding::WindowCapture),
+            [
+                "Ctrl+,",
+                "Ctrl+Alt+K",
+                "Ctrl+Alt+S",
+                "Ctrl+Alt+R",
+                "Ctrl+Alt+X",
+                "Ctrl+Alt+E",
+                "Alt+1",
+                "Alt+2",
+                "Alt+3",
+            ]
+        );
+        assert_eq!(labels(Binding::Application), ["Ctrl+Q"]);
+    }
+
     #[test]
     fn a_screen_reader_names_a_shortcut_as_aria_does() {
         let named = [
@@ -395,5 +420,327 @@ mod tests {
     fn an_action_without_a_shortcut_has_none() {
         assert!(find("win.open-in-editor", None).is_none());
         assert!(find("win.session-tab", Some("logs")).is_none());
+    }
+}
+
+/// Presses the window's and the application's shortcuts, as a user would, on a window bound
+/// as the main window is, once with a terminal focused and once with a button focused.
+#[cfg(test)]
+mod keys_tests {
+    use std::cell::RefCell;
+    use std::process::Command;
+    use std::rc::Rc;
+    use std::time::{Duration, Instant};
+
+    use gtk::prelude::*;
+    use gtk::{gio, glib};
+    use vte4::prelude::*;
+
+    use super::{Binding, Shortcut, add_window_shortcuts, bound_by, set_application_accels};
+
+    /// The shortcuts whose keys agent CLIs and shells use, which a focused terminal keeps.
+    const LEFT_TO_A_TERMINAL: [&str; 3] = ["Ctrl+N", "Ctrl+?", "Ctrl+W"];
+
+    /// The window's title, by which xdotool finds it.
+    const TITLE: &str = "dailies-shortcut-keys-test";
+
+    /// A window bound as the main window is, with a terminal and a button to focus, which
+    /// records the actions its shortcuts activate and what the terminal sends its program.
+    struct KeysWindow {
+        window: gtk::ApplicationWindow,
+        terminal: vte4::Terminal,
+        button: gtk::Button,
+        /// Each action activated, with its target: `win.session-tab::changes`.
+        fired: Rc<RefCell<Vec<String>>>,
+        /// The bytes the terminal sent its program.
+        typed: Rc<RefCell<Vec<u8>>>,
+    }
+
+    /// The shortcuts this test presses: those the window and the application bind.
+    fn window_and_application_shortcuts() -> impl Iterator<Item = &'static Shortcut> {
+        [
+            Binding::Window,
+            Binding::WindowCapture,
+            Binding::Application,
+        ]
+        .into_iter()
+        .flat_map(bound_by)
+    }
+
+    /// How a fired action is recorded: its name, and its target after `::`.
+    fn fired_name(action: &str, target: Option<&str>) -> String {
+        match target {
+            Some(target) => format!("{action}::{target}"),
+            None => action.to_owned(),
+        }
+    }
+
+    /// `shortcut`'s keys as xdotool names them: `ctrl+alt+k`.
+    fn xdotool_keys(shortcut: &Shortcut) -> String {
+        let mut keys = Vec::new();
+        let mut rest = shortcut.accelerator;
+        while let Some(after) = rest.strip_prefix('<') {
+            let (modifier, after) = after.split_once('>').expect("a modifier ends with >");
+            keys.push(match modifier {
+                "Control" => "ctrl",
+                "Alt" => "alt",
+                "Shift" => "shift",
+                other => panic!("no xdotool name for {other}"),
+            });
+            rest = after;
+        }
+        keys.push(rest);
+        keys.join("+")
+    }
+
+    /// Records an activation of the action `name` in `group`, with a string target if
+    /// `with_target`.
+    fn recorder(
+        name: &str,
+        with_target: bool,
+        fired: &Rc<RefCell<Vec<String>>>,
+    ) -> gio::SimpleAction {
+        let action = gio::SimpleAction::new(name, with_target.then_some(glib::VariantTy::STRING));
+        let fired = fired.clone();
+        action.connect_activate(move |action, target| {
+            let target = target.and_then(glib::Variant::get::<String>);
+            let group = if action.name() == "quit" {
+                "app"
+            } else {
+                "win"
+            };
+            let name = format!("{group}.{}", action.name());
+            fired
+                .borrow_mut()
+                .push(fired_name(&name, target.as_deref()));
+        });
+        action
+    }
+
+    thread_local! {
+        /// The test application, registered once: GTK's test thread runs every test, and a
+        /// second application without an id can't register beside the first.
+        static APPLICATION: gtk::Application = {
+            let application =
+                gtk::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
+            application
+                .register(None::<&gio::Cancellable>)
+                .expect("the test application registers");
+            application
+        };
+    }
+
+    impl KeysWindow {
+        fn new() -> Self {
+            let application = APPLICATION.with(Clone::clone);
+            set_application_accels(&application);
+            let window = gtk::ApplicationWindow::new(&application);
+            window.set_title(Some(TITLE));
+            add_window_shortcuts(&window);
+            let fired = Rc::new(RefCell::new(Vec::new()));
+            for shortcut in window_and_application_shortcuts() {
+                let with_target = shortcut.target.is_some();
+                // Added again for each shortcut that names it, which replaces it; the shared
+                // application's, so it records into this window's list.
+                match shortcut.action.split_once('.') {
+                    Some(("win", name)) => window.add_action(&recorder(name, with_target, &fired)),
+                    Some(("app", name)) => {
+                        application.add_action(&recorder(name, with_target, &fired));
+                    }
+                    Some(("window", "close")) => {}
+                    _ => panic!("the test can't record {}", shortcut.action),
+                }
+            }
+            // window.close is GtkWindow's own: it asks to close.
+            window.connect_close_request(glib::clone!(
+                #[strong]
+                fired,
+                move |_| {
+                    fired.borrow_mut().push("window.close".to_owned());
+                    glib::Propagation::Stop
+                }
+            ));
+            let terminal = vte4::Terminal::new();
+            terminal.set_size_request(400, 200);
+            let typed = Rc::new(RefCell::new(Vec::new()));
+            terminal.connect_commit(glib::clone!(
+                #[strong]
+                typed,
+                move |_, text, _| typed.borrow_mut().extend_from_slice(text.as_bytes())
+            ));
+            let button = gtk::Button::with_label("Elsewhere");
+            let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            column.append(&terminal);
+            column.append(&button);
+            window.set_child(Some(&column));
+            window.present();
+            Self {
+                window,
+                terminal,
+                button,
+                fired,
+                typed,
+            }
+        }
+
+        /// Presses `keys` on the window, then runs the main loop until `done` holds, for up
+        /// to five seconds; whether it did.
+        fn press(&self, keys: &str, done: impl Fn(&Self) -> bool) -> bool {
+            let pressed = Command::new("sh")
+                .arg("-c")
+                .arg(format!(
+                    "id=$(xdotool search --name '^{TITLE}$' | head -n 1) && \
+                     xdotool windowfocus --sync \"$id\" && xdotool key --clearmodifiers {keys}"
+                ))
+                .status()
+                .expect("xdotool runs");
+            assert!(pressed.success(), "xdotool pressed {keys}");
+            settles(|| done(self))
+        }
+
+        /// Clears what was recorded, before the next key.
+        fn forget(&self) {
+            self.fired.borrow_mut().clear();
+            self.typed.borrow_mut().clear();
+        }
+    }
+
+    /// Closed even when a test fails, so the next test's xdotool finds only its own.
+    impl Drop for KeysWindow {
+        fn drop(&mut self) {
+            self.window.destroy();
+        }
+    }
+
+    /// Runs the main loop until `condition` holds, for up to five seconds; whether it did.
+    fn settles(condition: impl Fn() -> bool) -> bool {
+        let context = glib::MainContext::default();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            while context.iteration(false) {}
+            if condition() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    }
+
+    /// Runs `test` on GTK's test thread with a [`KeysWindow`]. Without a display, as
+    /// `cargo test` has on a Mac, or without xdotool, it says so and passes; CI runs the
+    /// Linux app's tests under `xvfb-run`, with xdotool installed.
+    fn with_keys_window(test: impl FnOnce(&KeysWindow) + Send + std::panic::UnwindSafe + 'static) {
+        if std::env::var_os("DISPLAY").is_none() {
+            eprintln!("no X display: skipping a test that presses keys");
+            return;
+        }
+        if Command::new("xdotool").arg("version").output().is_err() {
+            eprintln!("no xdotool: skipping a test that presses keys");
+            return;
+        }
+        gtk::test_synced(move || {
+            gtk::init().expect("GTK starts on the display");
+            let window = KeysWindow::new();
+            assert!(
+                settles(|| window.window.is_active()),
+                "the window became active"
+            );
+            test(&window);
+        });
+    }
+
+    #[test]
+    fn a_focused_terminal_keeps_its_programs_keys_and_the_rest_act() {
+        with_keys_window(|window| {
+            window.terminal.grab_focus();
+            for shortcut in window_and_application_shortcuts() {
+                window.forget();
+                let keys = xdotool_keys(shortcut);
+                let expected = fired_name(shortcut.action, shortcut.target);
+                if LEFT_TO_A_TERMINAL.contains(&shortcut.label().as_str()) {
+                    assert!(
+                        window.press(&keys, |w| !w.typed.borrow().is_empty()),
+                        "{keys} reached the terminal's program"
+                    );
+                    assert!(
+                        window.fired.borrow().is_empty(),
+                        "{keys} fired {:?}",
+                        window.fired.borrow()
+                    );
+                } else {
+                    assert!(
+                        window.press(&keys, |w| w.fired.borrow().contains(&expected)),
+                        "{keys} fired {expected} from the terminal"
+                    );
+                    assert!(
+                        window.typed.borrow().is_empty(),
+                        "{keys} reached the terminal's program"
+                    );
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn a_focused_terminal_keeps_the_keys_agents_and_shells_use() {
+        with_keys_window(|window| {
+            window.terminal.grab_focus();
+            let keys = [
+                "ctrl+c", "ctrl+d", "ctrl+r", "ctrl+l", "Up", "Down", "Left", "Right", "Tab",
+                "Escape",
+            ];
+            for keys in keys {
+                window.forget();
+                assert!(
+                    window.press(keys, |w| !w.typed.borrow().is_empty()),
+                    "{keys} reached the terminal's program"
+                );
+                assert!(
+                    window.fired.borrow().is_empty(),
+                    "{keys} fired {:?}",
+                    window.fired.borrow()
+                );
+            }
+        });
+    }
+
+    /// With no session selected, its outcomes' actions are disabled: their keys go on to the
+    /// terminal rather than vanish.
+    #[test]
+    fn a_disabled_action_leaves_its_keys_to_a_focused_terminal() {
+        with_keys_window(|window| {
+            let keep = window
+                .window
+                .lookup_action("keep-session")
+                .and_downcast::<gio::SimpleAction>()
+                .expect("the window records win.keep-session");
+            keep.set_enabled(false);
+            window.terminal.grab_focus();
+            assert!(
+                window.press("ctrl+alt+k", |w| !w.typed.borrow().is_empty()),
+                "ctrl+alt+k reached the terminal's program"
+            );
+            assert!(
+                window.fired.borrow().is_empty(),
+                "ctrl+alt+k fired {:?}",
+                window.fired.borrow()
+            );
+        });
+    }
+
+    #[test]
+    fn outside_a_terminal_every_shortcut_acts() {
+        with_keys_window(|window| {
+            window.button.grab_focus();
+            for shortcut in window_and_application_shortcuts() {
+                window.forget();
+                let keys = xdotool_keys(shortcut);
+                let expected = fired_name(shortcut.action, shortcut.target);
+                assert!(
+                    window.press(&keys, |w| w.fired.borrow().contains(&expected)),
+                    "{keys} fired {expected}"
+                );
+            }
+        });
     }
 }
