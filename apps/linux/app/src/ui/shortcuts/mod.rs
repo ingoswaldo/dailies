@@ -4,5 +4,8 @@
 mod list;
 mod shortcuts_window;
 
-pub use self::list::{Binding, SHORTCUTS, all, bound_by, capture_controller, find, show_shortcut};
+pub use self::list::{
+    Binding, SHORTCUTS, add_window_shortcuts, all, capture_controller, find,
+    set_application_accels, show_shortcut,
+};
 pub use self::shortcuts_window::shortcuts_window;

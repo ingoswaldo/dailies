@@ -2,6 +2,7 @@
 //! Where each one is bound reads it from here too, so the list and the keys can't drift
 //! apart.
 
+use gtk::gio;
 use gtk::prelude::*;
 
 /// Where a shortcut is bound, which decides where it works.
@@ -266,6 +267,26 @@ pub fn capture_controller(binding: Binding) -> gtk::ShortcutController {
         controller.add_shortcut(shortcut.to_gtk());
     }
     controller
+}
+
+/// Binds the main window's shortcuts on `window`: those it catches on the way down to the
+/// focused widget, and those it leaves to a focused terminal.
+pub fn add_window_shortcuts(window: &impl IsA<gtk::Widget>) {
+    window.add_controller(capture_controller(Binding::WindowCapture));
+    let controller = gtk::ShortcutController::new();
+    for shortcut in bound_by(Binding::Window) {
+        controller.add_shortcut(shortcut.to_gtk());
+    }
+    window.add_controller(controller);
+}
+
+/// Sets the application's accelerators on `application`.
+pub fn set_application_accels(application: &impl IsA<gtk::Application>) {
+    for shortcut in bound_by(Binding::Application) {
+        let target = shortcut.target.map(ToVariant::to_variant);
+        let action = gio::Action::print_detailed_name(shortcut.action, target.as_ref());
+        application.set_accels_for_action(&action, &[shortcut.accelerator]);
+    }
 }
 
 /// Names the shortcut that activates `action` on `widget`: in its tooltip, after

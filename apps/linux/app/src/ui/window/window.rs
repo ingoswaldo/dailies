@@ -41,7 +41,7 @@ mod imp {
     use crate::ui::new_session::NewSessionDialog;
     use crate::ui::session::{CreatePullRequestDialog, SessionScreen};
     use crate::ui::settings::SettingsDialog;
-    use crate::ui::shortcuts::{self, Binding};
+    use crate::ui::shortcuts;
     use crate::ui::sidebar::Sidebar;
 
     #[derive(Debug, Default, gtk::CompositeTemplate)]
@@ -200,10 +200,6 @@ mod imp {
                     window.choose(outcome);
                 });
             }
-            // Its shortcuts that a terminal with the focus takes first.
-            for shortcut in shortcuts::bound_by(Binding::Window) {
-                klass.add_shortcut(&shortcut.to_gtk());
-            }
         }
 
         fn instance_init(obj: &glib::subclass::InitializingObject<Self>) {
@@ -214,11 +210,9 @@ mod imp {
     impl ObjectImpl for DailiesWindow {
         fn constructed(&self) {
             self.parent_constructed();
-            // Alt+1 to Alt+3 switch the session's tabs from anywhere in the window, even
-            // from inside a terminal, which would take the keys otherwise: caught on the
-            // way down to it.
-            self.obj()
-                .add_controller(shortcuts::capture_controller(Binding::WindowCapture));
+            // Its shortcuts: some caught on the way down to a focused terminal, the rest
+            // left to it.
+            shortcuts::add_window_shortcuts(&*self.obj());
         }
 
         fn dispose(&self) {

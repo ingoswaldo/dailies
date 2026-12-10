@@ -14,7 +14,7 @@ use gtk::{gio, glib};
 use nix::sys::signal::Signal;
 use tracing::info;
 
-use crate::ui::shortcuts::{self, Binding};
+use crate::ui::shortcuts;
 use crate::ui::window::DailiesWindow;
 
 /// The application ID, which also names its D-Bus name, its resources and its desktop
@@ -96,11 +96,7 @@ impl DailiesApplication {
             .activate(|app: &Self, _, _| app.after_the_menu_closes(Self::show_about))
             .build();
         self.add_action_entries([quit, about]);
-        for shortcut in shortcuts::bound_by(Binding::Application) {
-            let target = shortcut.target.map(ToVariant::to_variant);
-            let action = gio::Action::print_detailed_name(shortcut.action, target.as_ref());
-            self.set_accels_for_action(&action, &[shortcut.accelerator]);
-        }
+        shortcuts::set_application_accels(self);
     }
 
     /// Runs `then` once the main menu, which may have activated the action, has closed,
