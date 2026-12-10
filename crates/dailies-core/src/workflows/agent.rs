@@ -6,10 +6,10 @@
 //!
 //! An agent with hooks gets the arguments that point them at the session's hook route, and
 //! a fresh hook token in its environment: Claude Code's `--settings` report its agent state
-//! (AG-5), and Codex's `-c` hooks its conversation (AG-7) and its agent state. Codex's state
-//! is guessed from its terminal until its hooks first report one, as Codex runs them only
-//! once the user trusted them; every other agent's is guessed as it runs. Either way its
-//! exit makes it done or in error.
+//! (AG-5), and Codex's `-c` hooks its conversation (AG-7) and its agent state. Codex's
+//! state is guessed from its terminal until its hooks first report one, as Codex runs them
+//! only once the user trusted them; every other agent's is guessed as it runs. Either way
+//! its exit makes it done or in error.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -289,7 +289,8 @@ struct Following {
 }
 
 /// Follows a launch until its agent exits, guessing its state with `heuristics` when its
-/// state is guessed at launch, until its hooks report one. Then, unless Dailies stopped it, it is done or in error, and it exited.
+/// state is guessed at launch, until its hooks report one. Then, unless Dailies stopped
+/// it, it is done or in error, and it exited.
 async fn follow(following: Following, heuristics: Option<Heuristics>) {
     let exit = match heuristics {
         Some(heuristics) => guess(&following, heuristics).await,
@@ -318,7 +319,7 @@ async fn guess(following: &Following, mut heuristics: Heuristics) -> TerminalExi
     let mut activity = runner.activity();
     let mut seen = Activity::default();
     loop {
-        if states.hooks_report(*session, *launch) {
+        if states.is_owned_by_hooks(*session, *launch) {
             return runner.exited().await;
         }
         let now = *activity.borrow_and_update();

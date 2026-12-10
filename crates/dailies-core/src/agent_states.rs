@@ -4,9 +4,9 @@
 //! A launch starts in its launch state. Its hooks or its guesses change the state while it
 //! runs. A launch whose state is guessed but that has hooks, as Codex's, is guessed until
 //! its hooks first report a state: from then on they own it, with the source `Hooks`, and
-//! guesses change nothing. When it exits on its own the state becomes `done` or `error` and stays, and its
-//! hook token is refused. When Dailies stops it, the session has no agent state and the
-//! token is refused too. Every change is published on the event bus, and only a change.
+//! guesses change nothing. When it exits on its own the state becomes `done` or `error`
+//! and stays, and its hook token is refused. When Dailies stops it, the session has no
+//! agent state and the token is refused too. Every change is published on the event bus, and only a change.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -76,7 +76,8 @@ impl AgentStates {
     }
 
     /// Records a new launch of the agent of the session `id`, which `reference` names, in
-    /// `state`, with its `hooks` when it has some. It replaces the session's earlier launch.
+    /// `state`, with its `hooks` when it has some. It replaces the session's earlier
+    /// launch.
     pub(crate) fn launched(
         &self,
         id: SessionId,
@@ -127,7 +128,7 @@ impl AgentStates {
     /// Whether the hooks of `launch` own its state: it launched with them, or they
     /// reported since. A launch that is no longer its session's last counts as owned, so
     /// whoever guesses for it stops.
-    pub(crate) fn hooks_report(&self, id: SessionId, launch: LaunchId) -> bool {
+    pub(crate) fn is_owned_by_hooks(&self, id: SessionId, launch: LaunchId) -> bool {
         self.lock().by_session.get(&id).is_none_or(|current| {
             current.id != launch || current.state.source == StateSource::Hooks
         })
