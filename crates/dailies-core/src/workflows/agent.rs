@@ -180,7 +180,7 @@ async fn launch_in(
                 AgentHooks::ClaudeCode => hooks::launch_arguments(&url).to_vec(),
                 AgentHooks::Codex => {
                     env.insert(hooks::URL_VARIABLE.into(), url.into());
-                    codex_hooks::launch_arguments().to_vec()
+                    codex_hooks::launch_arguments()
                 }
             };
             (Some(token), arguments)
