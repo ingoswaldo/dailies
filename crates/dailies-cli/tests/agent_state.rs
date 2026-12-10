@@ -1,5 +1,5 @@
 //! `dailies session list` and `dailies session show` print a session's agent state (AG-5),
-//! with `(guess)` after a guessed one.
+//! with `(guess)` after a guessed one, which Codex's is until its hooks report.
 
 #![allow(
     clippy::unwrap_used,
@@ -11,6 +11,7 @@ mod support;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use support::{Sandbox, Serve, assert_success, commit_all, stdout, write};
 
@@ -18,17 +19,36 @@ use support::{Sandbox, Serve, assert_success, commit_all, stdout, write};
 /// was at launch.
 const SILENT_AGENT: &str = "#!/bin/sh\nexec sleep 600\n";
 
+/// A stand-in Codex that, as Codex does once its first prompt is submitted, runs the
+/// command of the hook its `-c` arguments gave it, unescaped from its TOML string, with a
+/// `UserPromptSubmit` input, then waits silently until it is stopped.
+const HOOKED_CODEX: &str = r#"#!/bin/sh
+hook=''
+for arg in "$@"; do
+  case "$arg" in
+    hooks.UserPromptSubmit=*)
+      hook=$(printf '%s' "$arg" | sed -n 's/.*command="\(.*\)",timeout=.*/\1/p' |
+        sed 's/\\"/"/g; s/\\\\/\\/g')
+      ;;
+  esac
+done
+printf '{"hook_event_name":"UserPromptSubmit","turn_id":"t1","prompt":"go"}' | sh -c "$hook"
+exec sleep 600
+"#;
+
 fn script(path: &Path, body: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, body).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// A host that finds a silent stand-in `claude` first on its `PATH`, with the project
+/// A host that finds a silent stand-in `claude` and a hooked stand-in `codex` first on its
+/// `PATH`, with the project
 /// `shop` and the silent custom agent `fake`.
 fn serve_shop(sandbox: &Sandbox) -> Serve {
     let bin = sandbox.path().join("bin");
     script(&bin.join("claude"), SILENT_AGENT);
+    script(&bin.join("codex"), HOOKED_CODEX);
     script(&bin.join("fake-agent"), SILENT_AGENT);
     let path = format!(
         "{}:{}",
@@ -111,6 +131,36 @@ fn a_hooks_agent_state_is_printed_as_reported() {
     ]));
 
     let row = listed(&sandbox, "shop/feat-x");
+    assert!(row.contains("working"), "{row}");
+    assert!(!row.contains("(guess)"), "{row}");
+    let show = shown(&sandbox, "shop/feat-x");
+    assert!(show.contains("  state     working\n"), "{show}");
+}
+
+#[test]
+fn codexs_agent_state_is_printed_as_reported_once_its_hooks_report() {
+    let sandbox = Sandbox::new();
+    let _serve = serve_shop(&sandbox);
+
+    assert_success(&sandbox.dailies(&[
+        "session",
+        "create",
+        "shop",
+        "feat-x",
+        "--agent",
+        "codex",
+        "--prompt",
+        "fix the cart",
+    ]));
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let row = loop {
+        let row = listed(&sandbox, "shop/feat-x");
+        if !row.contains("(guess)") || Instant::now() > deadline {
+            break row;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
     assert!(row.contains("working"), "{row}");
     assert!(!row.contains("(guess)"), "{row}");
     let show = shown(&sandbox, "shop/feat-x");

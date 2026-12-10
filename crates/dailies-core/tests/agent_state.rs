@@ -1,10 +1,11 @@
-//! A session's agent state (AG-5): reported by the built-in Claude Code's hooks through the
-//! control endpoint, with a hook token for each launch, or guessed from every other
-//! agent's output.
+//! A session's agent state (AG-5): reported by the built-in Claude Code's and Codex's hooks
+//! through the control endpoint, with a hook token for each launch, or guessed from every
+//! other agent's output, and from Codex's until its hooks report.
 //!
 //! The Claude Code here is a stand-in `claude` on the PATH of the host's login shell. Like
 //! the real one, it takes the hooks from `--settings`; each line typed into it is a hook
-//! event's JSON, which it POSTs to the hook URL with `$DAILIES_HOOK_TOKEN`.
+//! event's JSON, which it POSTs to the hook URL with `$DAILIES_HOOK_TOKEN`. The stand-in
+//! `codex` runs the command of the hook its `-c` arguments gave it, as Codex does.
 
 #![allow(
     clippy::unwrap_used,
@@ -18,6 +19,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
 
+use dailies_agents::heuristics;
 use dailies_core::api::{Events, NewAgent, ProjectChoices, SessionChoices, Terminal, TerminalKind};
 use dailies_core::host::{Host, LoginShell};
 use dailies_core::view_models::{
@@ -53,6 +55,32 @@ while IFS= read -r line; do
 done
 "#;
 
+/// The stand-in Codex: prints `ready`, then runs the command of the `SessionStart` hook its
+/// `-c` arguments gave it, unescaped from its TOML string, with each line it reads as the
+/// hook's input, as Codex runs every hook it trusts, and prints `posted`, until `exit N`.
+/// Every Codex hook has the same command.
+const FAKE_CODEX: &str = r#"#!/bin/sh
+hook=''
+for arg in "$@"; do
+  case "$arg" in
+    hooks.SessionStart=*)
+      hook=$(printf '%s' "$arg" | sed -n 's/.*command="\(.*\)",timeout=.*/\1/p' |
+        sed 's/\\"/"/g; s/\\\\/\\/g')
+      ;;
+  esac
+done
+printf 'ready\n'
+while IFS= read -r line; do
+  case "$line" in
+    exit\ *) exit "${line#exit }" ;;
+    *)
+      printf '%s' "$line" | sh -c "$hook"
+      printf 'posted 200\n'
+      ;;
+  esac
+done
+"#;
+
 /// An agent without hooks: prints `ready`, then answers each line it reads with `echo:`
 /// and the line, until `exit N`.
 const FAKE_AGENT: &str = r#"#!/bin/sh
@@ -80,6 +108,7 @@ async fn host() -> TestHost {
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("bin");
     script(&bin.join("claude"), FAKE_CLAUDE);
+    script(&bin.join("codex"), FAKE_CODEX);
     script(&bin.join("fake-agent"), FAKE_AGENT);
     let shell = dir.path().join("login-shell");
     script(
@@ -757,4 +786,115 @@ async fn a_guessed_need_for_input_says_the_agent_may_need_it() {
     .expect("the session was never listed as needing input");
     assert!(entry.guess);
     assert_eq!(entry.message, "shop / feat-x — Fake may need your input");
+}
+
+#[tokio::test]
+async fn codex_is_guessed_until_its_hooks_report_then_its_hooks_own_its_state() {
+    let host = host().await;
+    let session = host
+        .core()
+        .create_session("shop", "feat-x", &SessionChoices::with_agent("codex", None))
+        .await
+        .unwrap();
+    assert_eq!(
+        agent_state(&session),
+        Some(guess(AgentStateView::NeedsInput))
+    );
+    let mut viewer = Viewer::attach(&host, "shop/feat-x").await;
+    viewer.read_until(0, "ready").await;
+
+    // Its conversation alone says nothing of its state: the user may trust that hook only.
+    viewer
+        .post(r#"{"hook_event_name":"SessionStart","session_id":"01a22cce-ff15-7c43-954b-ee43cdfd828d","source":"startup"}"#)
+        .await;
+    wait_for_state(
+        &host,
+        "shop/feat-x",
+        Some(guess(AgentStateView::NeedsInput)),
+        Duration::from_secs(10),
+    )
+    .await;
+
+    viewer
+        .post(r#"{"hook_event_name":"UserPromptSubmit","turn_id":"t1","prompt":"go"}"#)
+        .await;
+    assert_eq!(
+        state_of(&host, "shop/feat-x").await,
+        Some(hooks(AgentStateView::Working))
+    );
+
+    // The heuristics stopped: going quiet no longer makes it guessed to need input.
+    tokio::time::sleep(heuristics::QUIET + Duration::from_secs(1)).await;
+    assert_eq!(
+        state_of(&host, "shop/feat-x").await,
+        Some(hooks(AgentStateView::Working))
+    );
+
+    let steps = [
+        (
+            r#"{"hook_event_name":"PermissionRequest","turn_id":"t1","tool_name":"Bash"}"#,
+            AgentStateView::NeedsInput,
+        ),
+        (
+            r#"{"hook_event_name":"PostToolUse","turn_id":"t1","tool_name":"Bash"}"#,
+            AgentStateView::Working,
+        ),
+        (
+            r#"{"hook_event_name":"SubagentStop","turn_id":"t1","agent_id":"a1"}"#,
+            AgentStateView::Working,
+        ),
+        (
+            r#"{"hook_event_name":"Stop","turn_id":"t1"}"#,
+            AgentStateView::Done,
+        ),
+    ];
+    for (hook, expected) in steps {
+        viewer.post(hook).await;
+        assert_eq!(
+            state_of(&host, "shop/feat-x").await,
+            Some(hooks(expected)),
+            "{hook}"
+        );
+    }
+
+    viewer.type_line("exit 0").await;
+    wait_for_state(
+        &host,
+        "shop/feat-x",
+        Some(hooks(AgentStateView::Done)),
+        Duration::from_secs(10),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn codex_whose_hooks_never_report_is_guessed_until_it_exits() {
+    let host = host().await;
+    host.core()
+        .create_session(
+            "shop",
+            "feat-x",
+            &SessionChoices::with_agent("codex", Some("fix the cart")),
+        )
+        .await
+        .unwrap();
+    let viewer = Viewer::attach(&host, "shop/feat-x").await;
+
+    // It goes quiet after its first output, so it is guessed to need input.
+    wait_for_state(
+        &host,
+        "shop/feat-x",
+        Some(guess(AgentStateView::NeedsInput)),
+        Duration::from_secs(10),
+    )
+    .await;
+
+    viewer.type_line("exit 0").await;
+    wait_for_state(
+        &host,
+        "shop/feat-x",
+        Some(guess(AgentStateView::Done)),
+        Duration::from_secs(10),
+    )
+    .await;
 }
