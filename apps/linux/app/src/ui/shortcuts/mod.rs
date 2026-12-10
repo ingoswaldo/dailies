@@ -1,6 +1,8 @@
 //! Keyboard Shortcuts: the list of every shortcut the app has, which where each is bound
 //! reads, and the window that shows it.
 
+#[cfg(test)]
+mod keys_tests;
 mod list;
 mod shortcuts_window;
 
