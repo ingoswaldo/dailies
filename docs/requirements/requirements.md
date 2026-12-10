@@ -2,7 +2,7 @@
 
 > **Name:** Dailies (in film, "dailies" are the raw footage reviewed each day to decide what makes the cut)
 > **Tagline:** Watch every agent's work run before it makes the cut.
-> **Status:** Draft v0.4 — 2026-11-24 (Linux milestone after M1.1; decisions in `docs/adr/`, vocabulary in `GLOSSARY.md`)
+> **Status:** Draft v0.5 — 2026-12-10 (MVP shipped as v1.0; M1 leftovers before M2; decisions in `docs/adr/`, vocabulary in `GLOSSARY.md`)
 > **Owner:** Personal project, to be published as open source on GitHub
 
 Terms in **bold** throughout (project, main checkout, session, environment, keep, cut…) are defined in [`GLOSSARY.md`](../../GLOSSARY.md).
@@ -332,8 +332,8 @@ What differs between the systems (trusting the certificate authority, detecting 
 | **M1 — macOS MVP** | SwiftUI app as the host: projects, single and worktree sessions, agent terminal with basic agent state, environment status and logs, changes with live diffs, staging and commit, Keep / Cut / Stop / End, session shell, open in browser and editor, opt-in clean URLs, signed releases through GitHub Releases, Homebrew and `install.sh`. All P0. |
 | **M1.1 — Push, resume, pull requests** | Push and Commit & push (RV-8), resume the agent's conversation (AG-7, SE-7), the `pull-request` landing mode with pull requests through `gh` or `glab` and Keep after the merge (RV-5, RV-9). |
 | **M1.2 — Linux** | A GTK4 and libadwaita app as the host on Linux ([ADR-0016](../adr/0016-on-linux-the-gtk-app-is-the-host.md)), with the macOS MVP's features and M1.1's (push, resume, the `pull-request` landing mode): the same screens, VTE agent terminals and session shells, Keep / Cut / Stop / End, Settings. The core's platform layer trusts the certificate authority, detects browsers and editors, and opens URLs and the editor on Linux. Closing the window quits Dailies, after confirming. Installed from source with one script, which adds Dailies to the desktop's application menu. Built and tested by CI on Ubuntu. Released with the macOS app (NF-9) as an x86_64 tarball that `install.sh` installs, and as a Homebrew formula. **Out of scope:** clean URLs (session URLs keep the proxy's port), `.deb`, AppImage, Flatpak and Snap packages, running under WSL, the Windows app (M5). From parity on, every new feature ships in the macOS and Linux apps together; until then macOS gets only fixes. |
-| **M2 — Any stack** | Rails, Node and Django presets, stack detection, PostgreSQL and MariaDB, `Procfile.dev`, Redis isolation, idle auto-stop, session database re-clone and reset. |
-| **M3 — Agents & compare** | ACP structured view, agent environment context (AG-6), notifications, same prompt to many agents, side-by-side browser compare, overlap warning, review comments to the agent. |
+| **M2 — Any stack** | Rails, Node and Django presets, stack detection, PostgreSQL and MariaDB, `Procfile.dev`, Redis isolation, idle auto-stop, session database re-clone and reset. Starts after the M1 leftovers (the Linux acceptance and the macOS and Linux parity gaps) ship as v1.0.x. Each feature is done only when it works in the core, the CLI where it has a command, and both the macOS and Linux apps. |
+| **M3 — Agents & compare** | ACP structured view, agent environment context (AG-6), notifications, agent state from Codex's hooks, following conversation switches made inside Gemini CLI and OpenCode, same prompt to many agents, side-by-side browser compare, overlap warning, review comments to the agent. |
 | **M5 — Windows** | WinUI shell; ConPTY and path handling verified. |
 | **Later (P2)** | Herd delegation, per-session Docker Compose, move a single session into a worktree. |
 
