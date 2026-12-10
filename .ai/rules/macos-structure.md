@@ -22,7 +22,7 @@ apps/macos/
 └── Tests/
     ├── DailiesDesignTests/
     ├── DailiesModelTests/         # against a fake DailiesCoreProtocol
-    └── DailiesUITests/            # how screens lay out, measured with PreviewData
+    └── DailiesUITests/            # how screens lay out, measured with PreviewData, and how views take keys
 ```
 
 ## Where a change goes
