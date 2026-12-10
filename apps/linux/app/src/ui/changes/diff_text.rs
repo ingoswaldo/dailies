@@ -5,7 +5,12 @@
 //! In the diff's colours from the tokens, light or dark as the system is. Each column is a
 //! read-only text view, so its text can be selected and copied, and a screen reader reads
 //! it; long lines scroll sideways rather than wrap, so the numbers stay in their column and
-//! the two sides' rows stay level.
+//! the two sides' rows stay level. Each side scrolls sideways on its own, and both scroll up
+//! and down together.
+//!
+//! A text view tells only its own scroll adjustments how wide its text is, and a scrolled
+//! window passes it those only when the text view is its direct child: so each side has its
+//! own scrolled window, and the two share one vertical adjustment.
 
 use adw::subclass::prelude::*;
 use dailies_linux_model::{DiffLayout, DiffLine, DiffLineKind, FileDiff};
@@ -44,6 +49,16 @@ struct Tags {
     note: gtk::TextTag,
 }
 
+/// Where a diff is scrolled to: down, and across on each side.
+#[derive(Debug, Default, Clone, Copy)]
+struct Place {
+    down: f64,
+    /// The unified diff's, or a split diff's old side's.
+    left_across: f64,
+    /// A split diff's new side's.
+    right_across: f64,
+}
+
 mod imp {
     use std::cell::{Cell, OnceCell, RefCell};
 
@@ -58,10 +73,13 @@ mod imp {
         pub(super) text: gtk::TextView,
         /// A split diff's new side.
         pub(super) right: gtk::TextView,
-        /// The two sides, as wide as each other.
+        /// Around the left text view, its only child.
+        pub(super) left_scroll: gtk::ScrolledWindow,
+        /// Around the right text view, its only child; in a split diff, it shares the left
+        /// one's vertical adjustment.
+        pub(super) right_scroll: gtk::ScrolledWindow,
+        /// Its only child: the two sides, as wide as each other.
         pub(super) columns: gtk::Box,
-        /// Its only child, around the columns, which scroll together.
-        pub(super) scrolled: gtk::ScrolledWindow,
         pub(super) tags: OnceCell<super::Tags>,
         /// The diff it shows.
         pub(super) shown: RefCell<Option<dailies_linux_model::FileDiff>>,
@@ -99,11 +117,18 @@ mod imp {
                 text.set_vexpand(true);
                 text.add_css_class("diff-lines");
             }
-            self.right.add_css_class("split-side");
-            self.right.set_visible(false);
+            for (scroll, text) in [
+                (&self.left_scroll, &self.text),
+                (&self.right_scroll, &self.right),
+            ] {
+                scroll.set_child(Some(text));
+                scroll.set_hexpand(true);
+                scroll.set_vexpand(true);
+                self.columns.append(scroll);
+            }
+            self.right_scroll.add_css_class("split-side");
+            self.right_scroll.set_visible(false);
             self.columns.set_homogeneous(true);
-            self.columns.append(&self.text);
-            self.columns.append(&self.right);
             let tag = |name: &str| {
                 let tag = gtk::TextTag::new(Some(name));
                 table.add(&tag);
@@ -122,8 +147,7 @@ mod imp {
             tags.note.set_scale(0.85);
             tags.note.set_style(gtk::pango::Style::Italic);
             self.tags.set(tags).expect("constructed once");
-            self.scrolled.set_child(Some(&self.columns));
-            self.scrolled.set_parent(&*self.obj());
+            self.columns.set_parent(&*self.obj());
             // Light and dark follow the system, as the stylesheets do.
             let style = adw::StyleManager::default();
             self.obj().apply_colours(style.is_dark());
@@ -139,7 +163,7 @@ mod imp {
             if let Some(handler) = self.dark_handler.take() {
                 adw::StyleManager::default().disconnect(handler);
             }
-            self.scrolled.unparent();
+            self.columns.unparent();
         }
     }
 
@@ -153,21 +177,39 @@ glib::wrapper! {
 }
 
 impl DiffText {
-    /// Lays the diff out as `layout`, keeping its place.
+    /// Lays the diff out as `layout`, keeping its place: as far down, and each side as far
+    /// across as the left side was.
     pub fn set_layout(&self, layout: DiffLayout) {
         let imp = self.imp();
         if imp.layout.replace(layout) == layout {
             return;
         }
-        imp.right.set_visible(layout == DiffLayout::Split);
+        let across = imp.left_scroll.hadjustment().value();
+        let place = Place {
+            down: imp.left_scroll.vadjustment().value(),
+            left_across: across,
+            right_across: across,
+        };
+        let is_split = layout == DiffLayout::Split;
+        imp.right_scroll.set_visible(is_split);
+        // In a split diff both sides scroll down together, and the right one's scroll bar
+        // stands for both; unified, the right side is hidden and empty, so it would
+        // otherwise make the shared adjustment as short as its empty text.
+        let shared = is_split.then(|| imp.left_scroll.vadjustment());
+        imp.right_scroll.set_vadjustment(shared.as_ref());
+        imp.left_scroll.set_vscrollbar_policy(if is_split {
+            gtk::PolicyType::External
+        } else {
+            gtk::PolicyType::Automatic
+        });
         let shown = imp.shown.borrow().clone();
         if let Some(shown) = shown {
-            self.draw(&shown, true);
+            self.draw(&shown, Some(place));
         }
     }
 
     /// Shows `diff`, unless it shows it already. Read again, the same file keeps its place;
-    /// another starts at the top.
+    /// another starts at the top and the far left.
     pub fn show(&self, diff: &FileDiff) {
         let imp = self.imp();
         if imp.shown.borrow().as_ref() == Some(diff) {
@@ -179,15 +221,30 @@ impl DiffText {
             .as_ref()
             .is_some_and(|shown| shown.path == diff.path);
         imp.shown.replace(Some(diff.clone()));
-        self.draw(diff, is_same_file);
+        self.draw(diff, is_same_file.then(|| self.place()));
     }
 
-    /// Draws `diff` in the layout chosen, at the place it was when `keeps_place`, else at
-    /// the top.
-    fn draw(&self, diff: &FileDiff, keeps_place: bool) {
+    /// Where the diff is scrolled to now.
+    fn place(&self) -> Place {
         let imp = self.imp();
-        let vertical = imp.scrolled.vadjustment();
-        let place = keeps_place.then(|| vertical.value());
+        Place {
+            down: imp.left_scroll.vadjustment().value(),
+            left_across: imp.left_scroll.hadjustment().value(),
+            right_across: imp.right_scroll.hadjustment().value(),
+        }
+    }
+
+    /// Scrolls the diff to `place`.
+    fn go_to(&self, place: Place) {
+        let imp = self.imp();
+        imp.left_scroll.vadjustment().set_value(place.down);
+        imp.left_scroll.hadjustment().set_value(place.left_across);
+        imp.right_scroll.hadjustment().set_value(place.right_across);
+    }
+
+    /// Draws `diff` in the layout chosen, at `place`, else at the top and the far left.
+    fn draw(&self, diff: &FileDiff, place: Option<Place>) {
+        let imp = self.imp();
         let (left, right) = match imp.layout.get() {
             DiffLayout::Unified => (format!("Diff of {}", diff.path), String::new()),
             DiffLayout::Split => (
@@ -205,10 +262,13 @@ impl DiffText {
         }
         if let Some(place) = place {
             // Once the new text is laid out, so the place is within it.
-            glib::idle_add_local_once(move || vertical.set_value(place));
+            glib::idle_add_local_once(glib::clone!(
+                #[weak(rename_to = diff)]
+                self,
+                move || diff.go_to(place)
+            ));
         } else {
-            vertical.set_value(0.0);
-            imp.scrolled.hadjustment().set_value(0.0);
+            self.go_to(Place::default());
         }
     }
 
@@ -276,6 +336,8 @@ impl DiffText {
                 " Diff truncated at 10,000 lines\n",
                 &[&tags.number, &tags.note],
             );
+            // As tall, so both sides scroll down as far, sharing one adjustment.
+            right.insert_with_tags(&mut right_end, " \n", &[&tags.number, &tags.note]);
         }
     }
 
@@ -349,4 +411,168 @@ fn write_line(
         );
     }
     buffer.insert_with_tags(end, "\n", &[tag]);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use adw::subclass::prelude::*;
+    use dailies_linux_model::{DiffHunk, DiffLayout, DiffLine, DiffLineKind, FileDiff, SplitRow};
+    use gtk::glib;
+    use gtk::prelude::*;
+
+    use super::DiffText;
+
+    /// Runs `test` on GTK's test thread in a 500 px window, as the issue measured it; without
+    /// a display, as `cargo test` has on a Mac or in a plain terminal, it says so and passes.
+    /// CI runs the Linux app's tests under `xvfb-run`.
+    fn in_a_window(test: impl FnOnce(&DiffText) + Send + std::panic::UnwindSafe + 'static) {
+        if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
+            eprintln!("no display: skipping a test that lays out a diff");
+            return;
+        }
+        gtk::test_synced(move || {
+            adw::init().expect("libadwaita starts on the display");
+            let diff = glib::Object::new::<DiffText>();
+            let window = gtk::Window::builder()
+                .default_width(500)
+                .default_height(300)
+                .child(&diff)
+                .build();
+            window.present();
+            test(&diff);
+            window.destroy();
+        });
+    }
+
+    /// Runs the main loop until `condition` holds, for up to five seconds; whether it did.
+    fn settles(condition: impl Fn() -> bool) -> bool {
+        let context = glib::MainContext::default();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            while context.iteration(false) {}
+            if condition() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    }
+
+    /// Whether `scroll` has more to show sideways than fits.
+    fn scrolls_sideways(scroll: &gtk::ScrolledWindow) -> bool {
+        let across = scroll.hadjustment();
+        across.page_size() > 0.0 && across.upper() > across.page_size()
+    }
+
+    /// Whether `adjustment` is scrolled to `value`, give or take a pixel's fraction.
+    fn is_at(adjustment: &gtk::Adjustment, value: f64) -> bool {
+        (adjustment.value() - value).abs() < 0.5
+    }
+
+    fn line(kind: DiffLineKind, old: Option<u32>, new: Option<u32>, text: &str) -> DiffLine {
+        DiffLine {
+            kind,
+            old,
+            new,
+            text: text.to_owned(),
+            no_newline: false,
+        }
+    }
+
+    /// A short line replaced by one 300 characters long, as in the issue.
+    fn long_new_line(truncated: bool) -> FileDiff {
+        let old = line(DiffLineKind::Removed, Some(1), None, "short");
+        let new = line(DiffLineKind::Added, None, Some(1), &"x".repeat(300));
+        FileDiff {
+            path: "notes.txt".to_owned(),
+            hunks: vec![DiffHunk {
+                header: "@@ -1 +1 @@".to_owned(),
+                lines: vec![old.clone(), new.clone()],
+                split: vec![SplitRow {
+                    left: Some(old),
+                    right: Some(new),
+                }],
+            }],
+            truncated,
+        }
+    }
+
+    #[test]
+    fn a_unified_line_wider_than_the_pane_scrolls_sideways() {
+        in_a_window(|diff| {
+            diff.show(&long_new_line(false));
+            let imp = diff.imp();
+            assert!(
+                settles(|| scrolls_sideways(&imp.left_scroll)),
+                "the long line can't be scrolled to"
+            );
+        });
+    }
+
+    #[test]
+    fn split_sides_scroll_sideways_on_their_own_and_down_together() {
+        in_a_window(|diff| {
+            diff.set_layout(DiffLayout::Split);
+            diff.show(&long_new_line(false));
+            let imp = diff.imp();
+            assert!(
+                settles(|| scrolls_sideways(&imp.right_scroll)),
+                "the new side's long line can't be scrolled to"
+            );
+            assert!(
+                !scrolls_sideways(&imp.left_scroll),
+                "the new side's long line widens the old side"
+            );
+            imp.right_scroll.hadjustment().set_value(100.0);
+            assert!(is_at(&imp.left_scroll.hadjustment(), 0.0));
+            assert_eq!(
+                imp.left_scroll.vadjustment(),
+                imp.right_scroll.vadjustment()
+            );
+        });
+    }
+
+    #[test]
+    fn switching_to_split_keeps_the_place_down_and_across() {
+        in_a_window(|diff| {
+            let mut tall = long_new_line(false);
+            let context = line(DiffLineKind::Context, Some(2), Some(2), "context");
+            for _ in 0..200 {
+                tall.hunks[0].lines.push(context.clone());
+                tall.hunks[0].split.push(SplitRow {
+                    left: Some(context.clone()),
+                    right: Some(context.clone()),
+                });
+            }
+            diff.show(&tall);
+            let imp = diff.imp();
+            let (down, across) = (imp.left_scroll.vadjustment(), imp.left_scroll.hadjustment());
+            assert!(settles(|| down.upper() > 1000.0 && across.upper() > 1000.0));
+            down.set_value(500.0);
+            across.set_value(300.0);
+            diff.set_layout(DiffLayout::Split);
+            let right_across = imp.right_scroll.hadjustment();
+            assert!(
+                settles(|| is_at(&down, 500.0) && is_at(&right_across, 300.0)),
+                "Split is at {} down and {} across on the new side",
+                down.value(),
+                right_across.value()
+            );
+        });
+    }
+
+    #[test]
+    fn a_truncated_split_diff_has_as_many_rows_on_each_side() {
+        in_a_window(|diff| {
+            diff.set_layout(DiffLayout::Split);
+            diff.show(&long_new_line(true));
+            let imp = diff.imp();
+            assert_eq!(
+                imp.text.buffer().line_count(),
+                imp.right.buffer().line_count()
+            );
+        });
+    }
 }

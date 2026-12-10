@@ -59,6 +59,6 @@ Each widget is one `.rs` (its `mod imp`, its wrapper, its methods) with its `.bl
 
 - Crate features stay at the Ubuntu 24.04 floor: `gtk4` `v4_14`, `libadwaita` `v1_5`, `vte4` `v0_76`. `scripts/install-linux` checks the same floors with `pkg-config` and names their Ubuntu packages, as do the CI job and `CONTRIBUTING.md`: change them together.
 - Every model object that widgets show is a GObject with `#[derive(glib::Properties)]`; widgets bind to its properties.
-- New model behaviour gets a test in `model/tests/` with the fake core, with no display. Widget tests use `#[gtk::test]` and stay few.
+- New model behaviour gets a test in `model/tests/` with the fake core, with no display. Widget tests stay few: they need a display, so they run on GTK's test thread through `gtk::test_synced` and pass without running when there is none (`ui/changes/diff_text.rs`).
 - Both crates opt into the workspace lints (`[lints] workspace = true`).
-- Verify as the Ubuntu CI job does: `scripts/check fmt linux` (clippy with warnings as errors and the tests of both crates), then `dbus-run-session -- xvfb-run -a scripts/smoke-linux-app`, which runs the app as the host.
+- Verify as the Ubuntu CI job does: `xvfb-run -a scripts/check fmt linux` (clippy with warnings as errors and the tests of both crates, the widget tests on Xvfb's display), then `dbus-run-session -- xvfb-run -a scripts/smoke-linux-app`, which runs the app as the host.

@@ -32,7 +32,7 @@ Before every commit and pull request, run the checks CI runs: formatting, clippy
 scripts/check
 ```
 
-`scripts/check clippy test` runs only the checks you name. The Linux app's crates need GTK, so `clippy` and `test` leave them out and `scripts/check linux` lints and tests them; on Linux, `scripts/check` runs it too. CI also builds on Rust 1.96; that check runs only in CI. Some tests serve a page with PHP's built-in server, so they need `php` on your `PATH`. The MySQL session database tests run only when `DAILIES_TEST_MYSQL_URL` names an admin login on a MySQL server, as CI's MySQL 8.4 container does:
+`scripts/check clippy test` runs only the checks you name. The Linux app's crates need GTK, so `clippy` and `test` leave them out and `scripts/check linux` lints and tests them; on Linux, `scripts/check` runs it too. The Linux app's widget tests lay out GTK widgets, so they run only with a display, as under `xvfb-run`, which CI uses; without one, they pass without running. CI also builds on Rust 1.96; that check runs only in CI. Some tests serve a page with PHP's built-in server, so they need `php` on your `PATH`. The MySQL session database tests run only when `DAILIES_TEST_MYSQL_URL` names an admin login on a MySQL server, as CI's MySQL 8.4 container does:
 
 ```bash
 docker run --detach --name dailies-mysql --env MYSQL_ROOT_PASSWORD=password \
