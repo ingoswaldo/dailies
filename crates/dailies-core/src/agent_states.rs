@@ -2,15 +2,17 @@
 //! in memory only: agents don't outlive the host.
 //!
 //! A launch starts in its launch state. Its hooks or its guesses change the state while it
-//! runs; when it exits on its own the state becomes `done` or `error` and stays, and its
-//! hook token is refused. When Dailies stops it, the session has no agent state and the
-//! token is refused too. Every change is published on the event bus, and only a change.
+//! runs. A launch whose state is guessed but that has hooks, as Codex's, is guessed until
+//! its hooks first report a state: from then on they own it, with the source `Hooks`, and
+//! guesses change nothing. When it exits on its own the state becomes `done` or `error`
+//! and stays, and its hook token is refused. When Dailies stops it, the session has no
+//! agent state and the token is refused too. Every change is published on the event bus, and only a change.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use dailies_domain::agent::{AgentState, SourcedState};
+use dailies_domain::agent::{AgentHooks, AgentState, SourcedState, StateSource};
 use dailies_domain::events::{AgentChange, AgentEvent};
 use dailies_domain::naming::SessionRef;
 use dailies_domain::session::SessionId;
@@ -28,6 +30,15 @@ pub(crate) struct LaunchId(u64);
 pub(crate) struct HookLaunch {
     pub(crate) session: SessionId,
     pub(crate) launch: LaunchId,
+    /// The hooks it was launched with, which say what its hook events mean.
+    pub(crate) hooks: AgentHooks,
+}
+
+/// The hooks a launch was given, and its hook token.
+#[derive(Debug)]
+pub(crate) struct LaunchHooks {
+    pub(crate) kind: AgentHooks,
+    pub(crate) token: Token,
 }
 
 /// Every session's agent state. Cheap to clone; clones share the states.
@@ -50,6 +61,8 @@ struct Launch {
     state: SourcedState,
     /// When it entered `state`.
     since: Instant,
+    /// The hooks it was launched with, if any.
+    hooks: Option<AgentHooks>,
     /// The hook token, while the launch runs and has hooks.
     token: Option<Token>,
 }
@@ -63,14 +76,16 @@ impl AgentStates {
     }
 
     /// Records a new launch of the agent of the session `id`, which `reference` names, in
-    /// `state`, with `token` when it has hooks. It replaces the session's earlier launch.
+    /// `state`, with its `hooks` when it has some. It replaces the session's earlier
+    /// launch.
     pub(crate) fn launched(
         &self,
         id: SessionId,
         reference: &SessionRef,
         state: SourcedState,
-        token: Option<Token>,
+        hooks: Option<LaunchHooks>,
     ) -> LaunchId {
+        let (hooks, token) = hooks.map(|hooks| (hooks.kind, hooks.token)).unzip();
         let mut launches = self.lock();
         let launch = LaunchId(launches.next);
         launches.next += 1;
@@ -81,6 +96,7 @@ impl AgentStates {
                 session: reference.clone(),
                 state,
                 since: Instant::now(),
+                hooks,
                 token,
             },
         );
@@ -90,18 +106,57 @@ impl AgentStates {
         launch
     }
 
-    /// The agent of `launch` is in `state` now, from the same source.
-    pub(crate) fn update(&self, id: SessionId, launch: LaunchId, state: AgentState) {
+    /// The heuristics guess the agent of `launch` is in `state` now. Nothing changes once
+    /// its hooks have reported.
+    pub(crate) fn guessed(&self, id: SessionId, launch: LaunchId, state: AgentState) {
+        self.change(id, launch, |current| {
+            (current.source == StateSource::Guess).then_some(SourcedState { state, ..current })
+        });
+    }
+
+    /// The hooks of `launch` report its agent is in `state` now: they own its state from
+    /// now on.
+    pub(crate) fn reported(&self, id: SessionId, launch: LaunchId, state: AgentState) {
+        self.change(id, launch, |_| {
+            Some(SourcedState {
+                state,
+                source: StateSource::Hooks,
+            })
+        });
+    }
+
+    /// Whether the hooks of `launch` own its state: it launched with them, or they
+    /// reported since. A launch that is no longer its session's last counts as owned, so
+    /// whoever guesses for it stops.
+    pub(crate) fn is_owned_by_hooks(&self, id: SessionId, launch: LaunchId) -> bool {
+        self.lock().by_session.get(&id).is_none_or(|current| {
+            current.id != launch || current.state.source == StateSource::Hooks
+        })
+    }
+
+    /// Changes the state of `launch` to what `next` makes of the current one, if it is
+    /// still its session's last and `next` makes a different one.
+    fn change(
+        &self,
+        id: SessionId,
+        launch: LaunchId,
+        next: impl FnOnce(SourcedState) -> Option<SourcedState>,
+    ) {
         let mut launches = self.lock();
         let Some(current) = launches.by_session.get_mut(&id) else {
             return;
         };
-        if current.id != launch || current.state.state == state {
+        if current.id != launch {
             return;
         }
-        current.state.state = state;
-        current.since = Instant::now();
-        let (session, changed) = (current.session.clone(), current.state);
+        let Some(changed) = next(current.state).filter(|changed| *changed != current.state) else {
+            return;
+        };
+        if changed.state != current.state.state {
+            current.since = Instant::now();
+        }
+        current.state = changed;
+        let session = current.session.clone();
         self.publish(&session, Some(changed));
     }
 
@@ -114,7 +169,10 @@ impl AgentStates {
         {
             current.token = None;
         }
-        self.update(id, launch, AgentState::after_exit(exit));
+        let state = AgentState::after_exit(exit);
+        self.change(id, launch, |current| {
+            Some(SourcedState { state, ..current })
+        });
     }
 
     /// Dailies is stopping the agent of the session `id`: it has no agent state any more.
@@ -173,9 +231,12 @@ impl AgentStates {
                     .as_ref()
                     .is_some_and(|token| token.matches(presented))
             })
-            .map(|(session, launch)| HookLaunch {
-                session: *session,
-                launch: launch.id,
+            .and_then(|(session, launch)| {
+                Some(HookLaunch {
+                    session: *session,
+                    launch: launch.id,
+                    hooks: launch.hooks?,
+                })
             })
     }
 

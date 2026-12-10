@@ -1,38 +1,90 @@
-//! Codex's hooks (AG-7): the `-c` argument that makes the built-in Codex report the id of
-//! each conversation it starts or resumes to the control endpoint, as Codex can't be given
-//! one at launch.
+//! Codex's hooks: the `-c` arguments that make the built-in Codex report the id of each
+//! conversation it starts or resumes (AG-7), as Codex can't be given one at launch, and its
+//! agent state (AG-5), and what each of its hook events means for that state.
 //!
-//! The hook is a `SessionStart` command hook, passed on the command line only: Dailies
-//! never writes Codex's config or hooks files, and the user's own hooks keep working, as
-//! Codex runs the hooks of each of its config layers, the command line's included. Its
-//! command posts the hook's JSON input to the session's hook route, from [`URL_VARIABLE`],
-//! with the launch's hook token from [`TOKEN_VARIABLE`] as a bearer token. Both come from
-//! the agent's environment, so the token is in no process's arguments, and the command
-//! never changes.
+//! They are command hooks, one per event, passed on the command line only: Dailies never
+//! writes Codex's `config.toml`, `hooks.json` or trust state, and the user's own hooks keep
+//! working, as Codex runs the hooks of each of its config layers, the command line's
+//! included. Every event runs the same command, which posts the hook's JSON input to the
+//! session's hook route, from [`URL_VARIABLE`], with the launch's hook token from
+//! [`TOKEN_VARIABLE`] as a bearer token. Both come from the agent's environment, so the
+//! token is in no process's arguments, and the hooks never change from launch to launch.
 //!
-//! Codex runs a hook only once the user trusted it: the first launch shows Codex's own
-//! review of new hooks, and Codex saves the user's choice. As the command never changes,
-//! that review comes once; changing the hook brings it back. A launch whose hook doesn't run
-//! reports nothing, and the session resumes with Codex's picker.
+//! Codex runs a hook only once the user trusted it: a launch with new or changed hooks
+//! shows Codex's own review of them, and Codex saves the user's choice per hook. As the
+//! hooks never change, that review comes once per change of them in Dailies; adding the
+//! state events brought it back once for users who had trusted the `SessionStart` hook
+//! alone. A launch whose hooks don't run reports nothing: the session resumes with Codex's
+//! picker, and its agent state stays a guess.
+
+use dailies_domain::agent::AgentState;
+use serde::Deserialize;
 
 use crate::hooks::{TOKEN_VARIABLE, URL_VARIABLE};
 
-/// Seconds Codex waits for the hook. Short, so a host that is gone or slow never holds up
-/// the agent; curl gives up a second sooner, so the hook itself never times out.
+/// The fields of a Codex hook's JSON input that say what happened; the rest is ignored.
+#[derive(Debug, Deserialize)]
+struct HookInput {
+    hook_event_name: String,
+    /// Set on the events of a subagent, whose `session_id` is its parent's.
+    #[serde(default)]
+    agent_id: Option<String>,
+}
+
+/// The agent state a Codex hook event's JSON input means, or `None` when it changes
+/// nothing: an event that says nothing about the state, a subagent's stop, or input that
+/// isn't a hook event at all. Codex has its own events, so its own mapping: it reports a
+/// subagent's stop as `SubagentStop`, has no failed-turn event, and its `Interrupt` ends a
+/// turn the user stopped themselves, so it is done, as after `Stop`, rather than waiting
+/// on a user who is already there.
+pub fn state_after(input: &[u8]) -> Option<AgentState> {
+    let input: HookInput = serde_json::from_slice(input).ok()?;
+    let in_subagent = input.agent_id.is_some_and(|id| !id.is_empty());
+    match input.hook_event_name.as_str() {
+        "UserPromptSubmit" | "PreToolUse" | "PostToolUse" => Some(AgentState::Working),
+        "PermissionRequest" => Some(AgentState::NeedsInput),
+        "Stop" if !in_subagent => Some(AgentState::Done),
+        "Interrupt" => Some(AgentState::Done),
+        _ => None,
+    }
+}
+
+/// Seconds Codex waits for a hook. Short, so a host that is gone or slow never holds up the
+/// agent, and no more than Codex allows an `Interrupt` hook; curl gives up a second sooner,
+/// so the hook itself never times out.
 const TIMEOUT_SECONDS: u64 = 3;
 
-/// The arguments that make Codex report its conversation to the URL in [`URL_VARIABLE`]:
-/// `-c` and the hook, as a dotted key and its TOML value. Every launch gets the same ones.
-pub fn launch_arguments() -> [String; 2] {
+/// The Codex events that are hooked: `SessionStart` for the conversation, and every event
+/// [`state_after`] maps to a state. A subagent's stop changes nothing, so it isn't hooked.
+const EVENTS: [&str; 7] = [
+    "SessionStart",
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PostToolUse",
+    "PermissionRequest",
+    "Interrupt",
+    "Stop",
+];
+
+/// The arguments that make Codex report its conversation and its state to the URL in
+/// [`URL_VARIABLE`]: for each of [`EVENTS`], `-c` and its hook, as a dotted key and its
+/// TOML value. Every launch gets the same ones, so Codex reviews them only when they
+/// change.
+pub fn launch_arguments() -> Vec<String> {
     // A JSON string is a TOML basic string: both escape `"` and `\` the same way.
     let command = serde_json::Value::from(command()).to_string();
-    [
-        "-c".to_owned(),
-        format!(
-            "hooks.SessionStart=[{{hooks=[{{type=\"command\",command={command},\
-             timeout={TIMEOUT_SECONDS}}}]}}]"
-        ),
-    ]
+    EVENTS
+        .iter()
+        .flat_map(|event| {
+            [
+                "-c".to_owned(),
+                format!(
+                    "hooks.{event}=[{{hooks=[{{type=\"command\",command={command},\
+                     timeout={TIMEOUT_SECONDS}}}]}}]"
+                ),
+            ]
+        })
+        .collect()
 }
 
 /// The hook's command. Codex runs it with the user's login shell, so it is one `sh -c`
@@ -55,41 +107,153 @@ fn command() -> String {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
+
     use super::*;
 
-    /// The `hooks` table the `-c` argument sets, as Codex reads it: the dotted key and its
-    /// value are one line of TOML.
-    fn hooks() -> toml::Table {
-        let [flag, setting] = launch_arguments();
-        assert_eq!(flag, "-c");
-        let (key, value) = setting.split_once('=').unwrap();
-        assert_eq!(key, "hooks.SessionStart");
-        let parsed: toml::Table = toml::from_str(&format!("{key} = {value}")).unwrap();
-        parsed["hooks"].as_table().unwrap().clone()
+    fn state(input: &Value) -> Option<AgentState> {
+        state_after(input.to_string().as_bytes())
     }
 
     #[test]
-    fn the_argument_adds_one_session_start_command_hook_for_every_source() {
+    fn each_codex_hook_event_maps_to_its_agent_state() {
+        let cases = [
+            ("UserPromptSubmit", AgentState::Working),
+            ("PreToolUse", AgentState::Working),
+            ("PostToolUse", AgentState::Working),
+            ("PermissionRequest", AgentState::NeedsInput),
+            ("Interrupt", AgentState::Done),
+            ("Stop", AgentState::Done),
+        ];
+        for (event, expected) in cases {
+            let input = json!({
+                "session_id": "01a22cce-ff15-7c43-954b-ee43cdfd828d",
+                "turn_id": "t1",
+                "hook_event_name": event,
+                "cwd": "/repo",
+                "model": "gpt-5",
+                "permission_mode": "default",
+            });
+            assert_eq!(state(&input), Some(expected), "{event}");
+        }
+    }
+
+    #[test]
+    fn a_subagents_stop_never_ends_the_sessions_turn() {
+        let input = json!({
+            "hook_event_name": "SubagentStop",
+            "turn_id": "t1",
+            "agent_id": "a1",
+            "agent_type": "explorer",
+            "stop_hook_active": false,
+        });
+        assert_eq!(state(&input), None);
+        let stop = json!({"hook_event_name": "Stop", "agent_id": "a1"});
+        assert_eq!(state(&stop), None);
+    }
+
+    #[test]
+    fn other_codex_events_and_input_that_isnt_one_change_nothing() {
+        for event in [
+            "SessionStart",
+            "SessionEnd",
+            "SubagentStart",
+            "PreCompact",
+            "PostCompact",
+            "PreModelRequest",
+            "PostModelRequest",
+            "SomeEventNotYetInvented",
+        ] {
+            assert_eq!(state(&json!({"hook_event_name": event})), None, "{event}");
+        }
+        for input in [
+            &b""[..],
+            b"not json",
+            b"[]",
+            b"{}",
+            b"{\"hook_event_name\": 3}",
+        ] {
+            assert_eq!(
+                state_after(input),
+                None,
+                "{}",
+                String::from_utf8_lossy(input)
+            );
+        }
+    }
+
+    /// The `hooks` table the `-c` arguments set, as Codex reads them: each is a flag, then
+    /// a dotted key and its value, one line of TOML. Codex merges them into one table.
+    fn hooks() -> toml::Table {
+        let arguments = launch_arguments();
+        assert_eq!(arguments.len() % 2, 0, "{arguments:?}");
+        let mut lines = Vec::new();
+        for pair in arguments.chunks(2) {
+            assert_eq!(pair[0], "-c", "{arguments:?}");
+            let (key, value) = pair[1].split_once('=').unwrap();
+            assert!(key.starts_with("hooks."), "{key}");
+            lines.push(format!("{key} = {value}"));
+        }
+        let parsed: toml::Table = toml::from_str(&lines.join("\n")).unwrap();
+        parsed["hooks"].as_table().unwrap().clone()
+    }
+
+    /// The command of the hook for `event`.
+    fn command_of(hooks: &toml::Table, event: &str) -> String {
+        hooks[event][0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    #[test]
+    fn the_arguments_add_one_command_hook_for_each_event_that_reports_something() {
         let hooks = hooks();
 
-        let groups = hooks["SessionStart"].as_array().unwrap();
-        assert_eq!(groups.len(), 1);
-        let group = groups[0].as_table().unwrap();
-        assert!(!group.contains_key("matcher"), "{group:?}");
-        let handlers = group["hooks"].as_array().unwrap();
-        assert_eq!(handlers.len(), 1);
-        let hook = handlers[0].as_table().unwrap();
-        assert_eq!(hook["type"].as_str(), Some("command"));
-        let timeout = hook["timeout"].as_integer().unwrap();
-        assert!((1..=5).contains(&timeout), "timeout {timeout}");
+        let mut events: Vec<&str> = hooks.keys().map(String::as_str).collect();
+        events.sort_unstable();
+        assert_eq!(
+            events,
+            [
+                "Interrupt",
+                "PermissionRequest",
+                "PostToolUse",
+                "PreToolUse",
+                "SessionStart",
+                "Stop",
+                "UserPromptSubmit",
+            ]
+        );
+        for (event, groups) in &hooks {
+            let groups = groups.as_array().unwrap();
+            assert_eq!(groups.len(), 1, "{event}");
+            let group = groups[0].as_table().unwrap();
+            assert!(!group.contains_key("matcher"), "{event}: {group:?}");
+            let handlers = group["hooks"].as_array().unwrap();
+            assert_eq!(handlers.len(), 1, "{event}");
+            let hook = handlers[0].as_table().unwrap();
+            assert_eq!(hook["type"].as_str(), Some("command"), "{event}");
+            assert!(!hook.contains_key("async"), "{event}: {hook:?}");
+            // Codex caps an `Interrupt` hook's timeout at 3 seconds.
+            let timeout = hook["timeout"].as_integer().unwrap();
+            assert!((1..=3).contains(&timeout), "{event}: timeout {timeout}");
+        }
+    }
+
+    #[test]
+    fn every_event_runs_the_same_command_at_every_launch() {
+        let hooks = hooks();
+        let command = command_of(&hooks, "SessionStart");
+
+        for event in hooks.keys() {
+            assert_eq!(command_of(&hooks, event), command, "{event}");
+        }
+        assert_eq!(launch_arguments(), launch_arguments());
     }
 
     #[test]
     fn the_command_reads_the_url_and_token_from_the_environment_and_never_fails() {
-        let hooks = hooks();
-        let command = hooks["SessionStart"][0]["hooks"][0]["command"]
-            .as_str()
-            .unwrap();
+        let command = command_of(&hooks(), "SessionStart");
 
         // Codex runs it with the user's login shell, which may not be a POSIX one.
         let script = command
@@ -120,12 +284,9 @@ mod tests {
             "http://{}/v1/sessions/shop/feat-x/agent/hook",
             listener.local_addr().unwrap()
         );
-        let hooks = hooks();
-        let command = hooks["SessionStart"][0]["hooks"][0]["command"]
-            .as_str()
-            .unwrap();
+        let command = command_of(&hooks(), "SessionStart");
         let mut hook = Command::new("/bin/sh")
-            .args(["-c", command])
+            .args(["-c", &command])
             .env(URL_VARIABLE, &url)
             .env(TOKEN_VARIABLE, token)
             .stdin(Stdio::piped())
