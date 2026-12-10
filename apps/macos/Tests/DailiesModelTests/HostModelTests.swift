@@ -255,6 +255,48 @@ final class HostModelTests: XCTestCase {
         XCTAssertEqual(model.selectedSession?.reference, "shop/checkout")
     }
 
+    func testAtHomeNoTabCanBeShown() async throws {
+        let model = HostModel()
+        try await model.run(FakeCore(sessions: [session("shop", "checkout")]))
+
+        XCTAssertFalse(model.canShow(.agent))
+        XCTAssertFalse(model.canShow(.changes))
+        XCTAssertFalse(model.canShow(.environment))
+        model.show(.changes)
+        XCTAssertEqual(model.sessionTab, .agent)
+    }
+
+    func testAWorktreeSessionShowsEveryTabAndASingleSessionNoEnvironment() async throws {
+        var single = session("shop", "main")
+        single.mode = .single
+        let model = HostModel()
+        try await model.run(FakeCore(sessions: [session("shop", "checkout"), single]))
+
+        model.selection = .session("shop/checkout")
+        model.show(.environment)
+        XCTAssertEqual(model.sessionTab, .environment)
+        model.show(.changes)
+        XCTAssertEqual(model.sessionTab, .changes)
+
+        model.selection = .session("shop/main")
+        XCTAssertTrue(model.canShow(.agent))
+        XCTAssertTrue(model.canShow(.changes))
+        XCTAssertFalse(model.canShow(.environment))
+        model.show(.environment)
+        XCTAssertEqual(model.sessionTab, .changes)
+    }
+
+    func testNoTabCanBeShownWhileADialogIsOpen() async throws {
+        let model = HostModel()
+        try await model.run(FakeCore(sessions: [session("shop", "checkout")]))
+        model.selection = .session("shop/checkout")
+
+        model.isAddingProject = true
+        XCTAssertFalse(model.canShow(.changes))
+        model.show(.changes)
+        XCTAssertEqual(model.sessionTab, .agent)
+    }
+
     func testKeepingCallsTheCoreAndTheKeptSessionLeavesTheModel() async throws {
         let core = FakeCore(sessions: [session("shop", "checkout")])
         let model = HostModel()

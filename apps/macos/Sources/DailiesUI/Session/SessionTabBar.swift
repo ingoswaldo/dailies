@@ -11,7 +11,6 @@ struct SessionTabBar: View {
     /// One tab, with a count beside its title when it has one (Changes).
     struct Item: Identifiable {
         let tab: SessionTab
-        let title: String
         var count: Int?
 
         var id: SessionTab { tab }
@@ -37,7 +36,7 @@ private struct TabButton: View {
     var body: some View {
         Button(action: select) {
             HStack(spacing: 6) {
-                Text(item.title)
+                Text(item.tab.title)
                 if let count = item.count {
                     Text(count, format: .number)
                         .font(.system(size: 11))
@@ -65,7 +64,7 @@ private struct TabButton: View {
 
 #Preview("Tab bar") {
     @Previewable @State var selection = SessionTab.agent
-    SessionTabBar(selection: $selection, tabs: [.init(tab: .agent, title: "Agent", count: 12)])
+    SessionTabBar(selection: $selection, tabs: [.init(tab: .agent), .init(tab: .changes, count: 12)])
         .frame(width: 600)
         .background(Color(.surfaceApp))
 }

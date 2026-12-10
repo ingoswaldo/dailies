@@ -5,7 +5,8 @@ import SwiftUI
 /// The Session menu: every session outcome, each enabled as the selected session's header
 /// button is, and all disabled on Home. An item does what its button does: Stop…, Cut… and
 /// End… open their confirmation, and so do their shortcuts. Then Start new conversation
-/// (AG-7), once the selected session's agent has launched and while it isn't running.
+/// (AG-7), once the selected session's agent has launched and while it isn't running. Then
+/// the selected session's tabs, ⌘1–⌘3 in their order, each enabled when its screen has it.
 public struct SessionMenu: View {
     let model: HostModel
 
@@ -27,6 +28,12 @@ public struct SessionMenu: View {
             if let session { Task { await model.startNewConversation(session) } }
         }
         .disabled(!(session.map { model.canStartNewConversation(for: $0) } ?? false))
+        Divider()
+        ForEach(SessionTab.allCases, id: \.self) { tab in
+            Button(tab.title) { model.show(tab) }
+                .keyboardShortcut(tab.shortcut)
+                .disabled(!model.canShow(tab))
+        }
     }
 }
 

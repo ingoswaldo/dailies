@@ -260,10 +260,19 @@ private struct SessionSidebarRow: View {
         Button(action: select) {
             HStack(spacing: 8) {
                 StateDot(colour: session.state.colour)
-                Text(session.name)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(session.name)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    // The row state in words, in its dot's colour, as on Linux. The row's
+                    // accessibility value says it, so VoiceOver reads it once.
+                    Text(session.state.label)
+                        .font(.system(size: 11))
+                        .foregroundStyle(session.state.colour.textColor)
+                        .lineLimit(1)
+                        .accessibilityHidden(true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 if session.isPullRequestMerged {
                     Image(systemName: "arrow.triangle.merge")
                         .font(.system(size: 11))
@@ -280,10 +289,11 @@ private struct SessionSidebarRow: View {
             // Room for the icon (20pt and its 8pt margin), which sits over the row so the
             // row keeps its highlight.
             .padding(.trailing, session.url == nil ? 8 : 32)
+            .padding(.vertical, 6)
             .frame(minHeight: 34)
         }
         .buttonStyle(.sidebarRow(isSelected: isSelected))
-        // The dot shows the state only by colour: say it too.
+        // The state, as the row's value rather than part of its label.
         .accessibilityElement(children: .combine)
         .accessibilityValue(session.state.label)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
