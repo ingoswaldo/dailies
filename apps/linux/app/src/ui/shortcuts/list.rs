@@ -2,19 +2,21 @@
 //! Where each one is bound reads it from here too, so the list and the keys can't drift
 //! apart.
 
+use gtk::gio;
 use gtk::prelude::*;
 
 /// Where a shortcut is bound, which decides where it works.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Binding {
-    /// The application's accelerators, which work in every window and which menus show
-    /// beside their items.
+    /// The application's accelerators, which work in every window, even from inside a
+    /// terminal: GTK catches them on the way down to the focused widget.
     Application,
     /// The main window's, while the keyboard focus isn't in a terminal, which takes the
-    /// keys first.
+    /// keys first: agent CLIs and shells use them (Ctrl+N is the next line in history,
+    /// Ctrl+W deletes a word).
     Window,
     /// The main window's, caught on the way down to the focused widget, so they work even
-    /// from inside a terminal.
+    /// from inside a terminal: keys its programs don't use.
     WindowCapture,
     /// The Agent tab's, caught on the way down, so they work from inside its terminals.
     AgentTab,
@@ -61,21 +63,21 @@ pub const SHORTCUTS: &[ShortcutGroup] = &[
                 accelerator: "<Control>comma",
                 action: "win.settings",
                 target: None,
-                binding: Binding::Window,
+                binding: Binding::WindowCapture,
             },
             Shortcut {
                 title: "Keyboard shortcuts",
                 accelerator: "<Control>question",
                 action: "win.show-help-overlay",
                 target: None,
-                binding: Binding::Application,
+                binding: Binding::Window,
             },
             Shortcut {
                 title: "Close the window",
                 accelerator: "<Control>w",
                 action: "window.close",
                 target: None,
-                binding: Binding::Application,
+                binding: Binding::Window,
             },
             Shortcut {
                 title: "Quit",
@@ -97,35 +99,35 @@ pub const SHORTCUTS: &[ShortcutGroup] = &[
                 accelerator: "<Control><Alt>k",
                 action: "win.keep-session",
                 target: None,
-                binding: Binding::Window,
+                binding: Binding::WindowCapture,
             },
             Shortcut {
                 title: "Stop the session",
                 accelerator: "<Control><Alt>s",
                 action: "win.stop-session",
                 target: None,
-                binding: Binding::Window,
+                binding: Binding::WindowCapture,
             },
             Shortcut {
                 title: "Start the session",
                 accelerator: "<Control><Alt>r",
                 action: "win.start-session",
                 target: None,
-                binding: Binding::Window,
+                binding: Binding::WindowCapture,
             },
             Shortcut {
                 title: "Cut the session",
                 accelerator: "<Control><Alt>x",
                 action: "win.cut-session",
                 target: None,
-                binding: Binding::Window,
+                binding: Binding::WindowCapture,
             },
             Shortcut {
                 title: "End the session",
                 accelerator: "<Control><Alt>e",
                 action: "win.end-session",
                 target: None,
-                binding: Binding::Window,
+                binding: Binding::WindowCapture,
             },
             Shortcut {
                 title: "Show or hide the shell",
@@ -268,6 +270,26 @@ pub fn capture_controller(binding: Binding) -> gtk::ShortcutController {
     controller
 }
 
+/// Binds the main window's shortcuts on `window`: those it catches on the way down to the
+/// focused widget, and those it leaves to a focused terminal.
+pub fn add_window_shortcuts(window: &impl IsA<gtk::Widget>) {
+    window.add_controller(capture_controller(Binding::WindowCapture));
+    let controller = gtk::ShortcutController::new();
+    for shortcut in bound_by(Binding::Window) {
+        controller.add_shortcut(shortcut.to_gtk());
+    }
+    window.add_controller(controller);
+}
+
+/// Sets the application's accelerators on `application`.
+pub fn set_application_accels(application: &impl IsA<gtk::Application>) {
+    for shortcut in bound_by(Binding::Application) {
+        let target = shortcut.target.map(ToVariant::to_variant);
+        let action = gio::Action::print_detailed_name(shortcut.action, target.as_ref());
+        application.set_accels_for_action(&action, &[shortcut.accelerator]);
+    }
+}
+
 /// Names the shortcut that activates `action` on `widget`: in its tooltip, after
 /// `tooltip`, and to a screen reader. Without one, its tooltip is `tooltip`.
 pub fn show_shortcut(widget: &impl IsA<gtk::Widget>, tooltip: &str, action: &str) {
@@ -294,7 +316,7 @@ fn key_label(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{SHORTCUTS, Shortcut, find};
+    use super::{Binding, SHORTCUTS, Shortcut, bound_by, find};
 
     #[test]
     fn it_lists_every_shortcut_the_app_has_grouped() {
@@ -348,6 +370,30 @@ mod tests {
             ),
         ];
         assert_eq!(listed, expected);
+    }
+
+    /// Agent CLIs and shells use Ctrl+N (next in history), Ctrl+W (delete a word) and
+    /// Ctrl+? (some terminals send it as Delete, or readline's undo), so a terminal with the
+    /// focus keeps them; the window's other shortcuts are caught before it.
+    #[test]
+    fn a_terminal_keeps_only_the_keys_its_programs_use() {
+        let labels = |binding| bound_by(binding).map(Shortcut::label).collect::<Vec<_>>();
+        assert_eq!(labels(Binding::Window), ["Ctrl+N", "Ctrl+?", "Ctrl+W"]);
+        assert_eq!(
+            labels(Binding::WindowCapture),
+            [
+                "Ctrl+,",
+                "Ctrl+Alt+K",
+                "Ctrl+Alt+S",
+                "Ctrl+Alt+R",
+                "Ctrl+Alt+X",
+                "Ctrl+Alt+E",
+                "Alt+1",
+                "Alt+2",
+                "Alt+3",
+            ]
+        );
+        assert_eq!(labels(Binding::Application), ["Ctrl+Q"]);
     }
 
     #[test]

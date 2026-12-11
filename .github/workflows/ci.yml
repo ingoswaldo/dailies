@@ -168,8 +168,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Format
         run: scripts/check fmt
+      # A display for the widget tests, which lay out GTK widgets.
       - name: Lint and test the app
-        run: scripts/check linux
+        run: xvfb-run --auto-servernum scripts/check linux
       # A display for GTK, a session bus for its single instance, xdotool for its keys.
       - name: Run the app as the host
         run: dbus-run-session -- xvfb-run --auto-servernum scripts/smoke-linux-app

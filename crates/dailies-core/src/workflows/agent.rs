@@ -6,9 +6,10 @@
 //!
 //! An agent with hooks gets the arguments that point them at the session's hook route, and
 //! a fresh hook token in its environment: Claude Code's `--settings` report its agent state
-//! (AG-5), and Codex's `-c` hook its conversation (AG-7). Every other agent's state is
-//! guessed from its terminal as it runs, Codex's included. Either way its exit makes it
-//! done or in error.
+//! (AG-5), and Codex's `-c` hooks its conversation (AG-7) and its agent state. Codex's
+//! state is guessed from its terminal until its hooks first report one, as Codex runs them
+//! only once the user trusted them; every other agent's is guessed as it runs. Either way
+//! its exit makes it done or in error.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -28,13 +29,13 @@ use dailies_domain::session::{SessionId, SetupState};
 use dailies_domain::terminal::{TERMINAL_VARIABLES, TerminalExit};
 use tracing::info;
 
-use crate::agent_states::{AgentStates, LaunchId};
+use crate::agent_states::{AgentStates, LaunchHooks, LaunchId};
 use crate::api::{ApiError, all_agents};
 use crate::app::Core;
 use crate::events::EventBus;
 use crate::proxy::auth::Token;
 use crate::proxy::control;
-use crate::store::{SessionAgent, SessionEntry, SessionRecord, SingleRow};
+use crate::store::{SessionAgent, SessionEntry, SessionRecord, SingleRow, StoreError};
 use crate::view_models::SessionStatus;
 
 /// Which conversation a start of a session's agent is in (AG-7).
@@ -172,7 +173,7 @@ async fn launch_in(
     // Ones the host inherited, as from a Dailies agent terminal, aren't this agent's.
     env.remove(OsStr::new(hooks::TOKEN_VARIABLE));
     env.remove(OsStr::new(hooks::URL_VARIABLE));
-    let (token, extra) = match definition.hooks {
+    let (hooks, extra) = match definition.hooks {
         Some(kind) => {
             let (token, url) = hook_token_and_route(core, reference)?;
             env.insert(hooks::TOKEN_VARIABLE.into(), token.secret().into());
@@ -180,10 +181,10 @@ async fn launch_in(
                 AgentHooks::ClaudeCode => hooks::launch_arguments(&url).to_vec(),
                 AgentHooks::Codex => {
                     env.insert(hooks::URL_VARIABLE.into(), url.into());
-                    codex_hooks::launch_arguments().to_vec()
+                    codex_hooks::launch_arguments()
                 }
             };
-            (Some(token), arguments)
+            (Some(LaunchHooks { kind, token }), arguments)
         }
         None => (None, Vec::new()),
     };
@@ -197,15 +198,22 @@ async fn launch_in(
         dir: dir.to_owned(),
         env,
     };
-    let runner = TerminalRunner::start(&command).map_err(|error| {
-        ApiError::failed(format!("could not start the agent of {reference}"), &error)
-    })?;
+    // Before the agent runs, so its hook token is taken from its first moment.
+    let launch = core.agent_states.starting(id, reference, hooks);
+    let runner = match TerminalRunner::start(&command) {
+        Ok(runner) => runner,
+        Err(error) => {
+            core.agent_states.abandoned(id, launch);
+            return Err(ApiError::failed(
+                format!("could not start the agent of {reference}"),
+                &error,
+            ));
+        }
+    };
     if (!agent.launched || conversation.id != agent.conversation)
-        && let Err(error) = core
-            .store
-            .run(move |store| store.set_agent_launched(id, conversation.id.as_ref()))
-            .await
+        && let Err(error) = record_launch(core, id, launch, conversation.id).await
     {
+        core.agent_states.abandoned(id, launch);
         runner.stop().await;
         return Err(error.into());
     }
@@ -219,8 +227,27 @@ async fn launch_in(
         state: definition.state_at_launch(first_prompt),
         source: definition.state_source,
     };
-    follow_state(core, reference, id, launch_state, token, runner);
+    follow_state(core, reference, id, launch, launch_state, runner);
     Ok(())
+}
+
+/// Records that `launch`, starting for the session `id`, launched in `conversation`, or in
+/// the conversation its hooks reported while it started, which is newer.
+async fn record_launch(
+    core: &Core,
+    id: SessionId,
+    launch: LaunchId,
+    conversation: Option<ConversationId>,
+) -> Result<(), StoreError> {
+    let states = core.agent_states.clone();
+    core.store
+        .run(move |store| {
+            let current = states
+                .kept_starting_conversation(id, launch)
+                .or(conversation);
+            store.set_agent_launched(id, current.as_ref())
+        })
+        .await
 }
 
 /// A fresh id for a conversation a launch may start.
@@ -232,19 +259,17 @@ fn new_conversation_id() -> Result<ConversationId, ApiError> {
     Ok(ConversationId::from_random(random))
 }
 
-/// Records a new launch of the agent of the session `id`, which `reference` names, in
-/// `launch_state`, with `token` when it has hooks, and follows its state until it exits.
+/// Records that `launch`, starting for the session `id`, which `reference` names, launched
+/// in `launch_state`, and follows its state until it exits.
 fn follow_state(
     core: &Core,
     reference: &SessionRef,
     id: SessionId,
+    launch: LaunchId,
     launch_state: SourcedState,
-    token: Option<Token>,
     runner: TerminalRunner,
 ) {
-    let launch = core
-        .agent_states
-        .launched(id, reference, launch_state, token);
+    core.agent_states.launched(id, launch, launch_state);
     let heuristics = (launch_state.source == StateSource::Guess)
         .then(|| Heuristics::new(launch_state.state, Instant::now(), Thresholds::default()));
     tokio::spawn(follow(
@@ -287,8 +312,9 @@ struct Following {
     runner: TerminalRunner,
 }
 
-/// Follows a launch until its agent exits, guessing its state with `heuristics` when it has
-/// no hooks. Then, unless Dailies stopped it, it is done or in error, and it exited.
+/// Follows a launch until its agent exits, guessing its state with `heuristics` when its
+/// state is guessed at launch, until its hooks report one. Then, unless Dailies stopped
+/// it, it is done or in error, and it exited.
 async fn follow(following: Following, heuristics: Option<Heuristics>) {
     let exit = match heuristics {
         Some(heuristics) => guess(&following, heuristics).await,
@@ -305,7 +331,7 @@ async fn follow(following: Following, heuristics: Option<Heuristics>) {
 }
 
 /// Feeds what the agent terminal sees to `heuristics`, and their guesses to the agent
-/// state, until the agent exits.
+/// state, until the agent exits, or its hooks report its state, as they then own it.
 async fn guess(following: &Following, mut heuristics: Heuristics) -> TerminalExit {
     let Following {
         states,
@@ -317,9 +343,12 @@ async fn guess(following: &Following, mut heuristics: Heuristics) -> TerminalExi
     let mut activity = runner.activity();
     let mut seen = Activity::default();
     loop {
+        if states.is_owned_by_hooks(*session, *launch) {
+            return runner.exited().await;
+        }
         let now = *activity.borrow_and_update();
         for state in replay(&mut heuristics, seen, now) {
-            states.update(*session, *launch, state);
+            states.guessed(*session, *launch, state);
         }
         seen = now;
         let deadline = heuristics.deadline();
@@ -332,7 +361,7 @@ async fn guess(following: &Following, mut heuristics: Heuristics) -> TerminalExi
             }
             () = sleep_until(deadline) => {
                 if let Some(state) = heuristics.tick(Instant::now()) {
-                    states.update(*session, *launch, state);
+                    states.guessed(*session, *launch, state);
                 }
             }
         }

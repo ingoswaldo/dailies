@@ -64,8 +64,8 @@ public struct NewSessionRequest: Identifiable, Sendable {
     }
 }
 
-/// The tabs of a session's screen.
-public enum SessionTab: Hashable, Sendable {
+/// The tabs of a session's screen, in their order on it.
+public enum SessionTab: Hashable, Sendable, CaseIterable {
     case agent
     /// The session's changes: every session has them.
     case changes
@@ -297,6 +297,20 @@ public final class HostModel {
     public var selectedSession: SessionView? {
         guard case .session(let reference) = selection else { return nil }
         return session(reference)
+    }
+
+    /// Whether `tab` can be shown now, as the Session menu's tab items show it: the selected
+    /// session's screen has it (a single session has no Environment tab; Home has no tabs),
+    /// and no dialog is open.
+    public func canShow(_ tab: SessionTab) -> Bool {
+        guard !isShowingDialog, let session = selectedSession else { return false }
+        return tab != .environment || session.mode == .worktree
+    }
+
+    /// Shows `tab` on the selected session's screen. Does nothing when it has no such tab.
+    public func show(_ tab: SessionTab) {
+        guard canShow(tab) else { return }
+        sessionTab = tab
     }
 
     /// Whether a dialog covers the window, so nothing else can be chosen until it closes.

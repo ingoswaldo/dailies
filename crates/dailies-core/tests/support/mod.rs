@@ -235,6 +235,23 @@ impl TestHost {
 
 /// Runs git in `repo` with the user's and system's git config left out, so a developer's
 /// hooks or settings can't change what the fixtures look like.
+/// Holds the store's write lock, as another writer or a slow disk would, so every store
+/// write the host makes waits, for up to SQLite's busy timeout, until it is dropped.
+pub struct HeldStore {
+    /// Holds the lock in an open transaction, which dropping rolls back.
+    _transaction: rusqlite::Connection,
+}
+
+impl HeldStore {
+    pub fn hold(host: &TestHost) -> Self {
+        let connection = rusqlite::Connection::open(host.home().join("dailies.db")).unwrap();
+        connection.execute_batch("BEGIN IMMEDIATE").unwrap();
+        Self {
+            _transaction: connection,
+        }
+    }
+}
+
 pub fn git(repo: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
         .current_dir(repo)

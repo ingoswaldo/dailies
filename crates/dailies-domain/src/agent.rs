@@ -182,7 +182,10 @@ pub enum AgentOrigin {
 pub enum AgentHooks {
     /// Claude Code's, which report its agent state (AG-5).
     ClaudeCode,
-    /// Codex's, which report the id of each conversation it starts or resumes (AG-7).
+    /// Codex's, which report the id of each conversation it starts or resumes (AG-7), and
+    /// its agent state once the user trusted them in Codex's own review of new or changed
+    /// hooks. Adding the state events changed them, so users who trusted the conversation
+    /// hook alone see that review once more.
     Codex,
 }
 
@@ -263,8 +266,10 @@ pub struct AgentDefinition {
     /// ids must start a certain way: `ses_` for the built-in `opencode`, as its ids start
     /// with `ses`. Only a built-in agent has one; a custom agent is passed the bare id.
     pub conversation_id_prefix: Option<&'static str>,
-    /// How its state is known. Only the built-in Claude Code's hooks report it; every
-    /// other agent's, custom ones included, is guessed.
+    /// How its state is known at launch. Only the built-in Claude Code's hooks report it
+    /// from the start. The built-in Codex's is guessed until its hooks first report one, as
+    /// Codex runs them only once the user trusted them; from then on they own it for that
+    /// launch. Every other agent's, custom ones included, is guessed.
     pub state_source: StateSource,
 }
 
@@ -776,7 +781,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_built_in_claude_code_reports_its_state_through_hooks() {
+    fn only_the_built_in_claude_code_starts_with_its_state_from_its_hooks() {
         for agent in built_ins() {
             let expected = if agent.key.as_str() == "claude-code" {
                 StateSource::Hooks

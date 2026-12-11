@@ -16,10 +16,10 @@ struct SessionDetailView: View {
     /// Environment tab.
     private var tabs: [SessionTabBar.Item] {
         var tabs: [SessionTabBar.Item] = [
-            .init(tab: .agent, title: "Agent"),
-            .init(tab: .changes, title: "Changes", count: model.changeCount(of: session)),
+            .init(tab: .agent),
+            .init(tab: .changes, count: model.changeCount(of: session)),
         ]
-        if session.mode == .worktree { tabs.append(.init(tab: .environment, title: "Environment")) }
+        if session.mode == .worktree { tabs.append(.init(tab: .environment)) }
         return tabs
     }
 

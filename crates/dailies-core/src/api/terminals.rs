@@ -5,9 +5,10 @@
 //! shells in the host's process only; the control endpoint serves the agent's start and
 //! stop, and its hooks.
 
-use dailies_agents::hooks;
 use dailies_agents::pty::TerminalSize;
 use dailies_agents::runner::{TerminalChunk, TerminalRunner, Viewer};
+use dailies_agents::{codex_hooks, hooks};
+use dailies_domain::agent::AgentHooks;
 use dailies_domain::naming::SessionRef;
 use tracing::warn;
 
@@ -159,13 +160,18 @@ impl Core {
     }
 
     /// Takes a hook event's JSON `input` from the agent of `launch`: the events that say
-    /// what the agent is doing change its agent state (AG-5), and one that reports the
+    /// what the agent is doing, as its own hooks mean them, report its agent state (AG-5),
+    /// which its hooks own from then on, and one that reports the
     /// conversation the agent started or resumed makes it the session's current one
     /// (AG-7). Anything else, input that isn't a hook event included, changes nothing.
     pub(crate) async fn report_agent_hook(&self, launch: HookLaunch, input: &[u8]) {
-        if let Some(state) = hooks::state_after(input) {
+        let state = match launch.hooks {
+            AgentHooks::ClaudeCode => hooks::state_after(input),
+            AgentHooks::Codex => codex_hooks::state_after(input),
+        };
+        if let Some(state) = state {
             self.agent_states
-                .update(launch.session, launch.launch, state);
+                .reported(launch.session, launch.launch, state);
         }
         if let Some(conversation) = hooks::conversation_after(input) {
             // Checked again where the store writes, one call at a time: a launch that ended
@@ -177,6 +183,7 @@ impl Core {
                     if !states.is_running(launch) {
                         return Ok(());
                     }
+                    states.keep_starting_conversation(launch.session, launch.launch, &conversation);
                     store.set_agent_conversation(launch.session, &conversation)
                 })
                 .await;
