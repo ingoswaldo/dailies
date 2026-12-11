@@ -21,12 +21,7 @@ const SILENT_AGENT: &str = "#!/bin/sh\nexec sleep 600\n";
 
 /// A stand-in Codex that, as Codex does once its first prompt is submitted, runs the
 /// command of the hook its `-c` arguments gave it, unescaped from its TOML string, with a
-/// `UserPromptSubmit` input, then waits silently until it is stopped.
-///
-/// The host takes its launch's hook token only once it recorded the launch, a moment after
-/// the agent started; the real Codex takes far longer to start up than that. So the
-/// stand-in first waits for its hook route to take its token, posting `{}`, which reports
-/// nothing.
+/// `UserPromptSubmit` input the moment it starts, then waits silently until it is stopped.
 const HOOKED_CODEX: &str = r#"#!/bin/sh
 hook=''
 for arg in "$@"; do
@@ -36,14 +31,6 @@ for arg in "$@"; do
         sed 's/\\"/"/g; s/\\\\/\\/g')
       ;;
   esac
-done
-tries=0
-until [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST \
-  -H "Authorization: Bearer $DAILIES_HOOK_TOKEN" -H 'Content-Type: application/json' \
-  --data '{}' "$DAILIES_HOOK_URL")" = 200 ]; do
-  tries=$((tries + 1))
-  [ "$tries" -lt 200 ] || exit 1
-  sleep 0.05
 done
 printf '{"hook_event_name":"UserPromptSubmit","turn_id":"t1","prompt":"go"}' | sh -c "$hook"
 exec sleep 600
