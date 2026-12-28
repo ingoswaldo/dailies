@@ -1968,6 +1968,7 @@ pub fn session_preview_of(
         active_single_sessions: Vec::new(),
         single_warning: None,
         config_problem: None,
+        config_warning: None,
     }
 }
 

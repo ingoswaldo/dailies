@@ -320,6 +320,10 @@ struct CreateSession {
     /// same main checkout.
     #[arg(long, requires = "single")]
     anyway: bool,
+    /// Run the branch's own .dailies.toml, though it differs from the main checkout's.
+    /// Its commands run as you, so read it first.
+    #[arg(long, conflicts_with = "single")]
+    accept_config: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -861,6 +865,7 @@ fn create_session(create: CreateSession) -> anyhow::Result<()> {
         agent,
         prompt,
         anyway,
+        accept_config,
     } = create;
     match (single, branch, agent) {
         (true, _, Some(agent)) => {
@@ -874,6 +879,7 @@ fn create_session(create: CreateSession) -> anyhow::Result<()> {
                 first_prompt: prompt,
                 base_branch: base,
                 database,
+                accepts_branch_config: accept_config,
             },
         ),
         // clap already requires --agent with --single, and a branch without it.

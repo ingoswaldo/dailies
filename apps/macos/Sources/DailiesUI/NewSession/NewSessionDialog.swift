@@ -27,6 +27,8 @@ struct NewSessionDialog: View {
     @State private var prompt = ""
     /// The user confirmed starting a single session beside an active one (SE-5).
     @State private var isActiveAcknowledged = false
+    /// The user lets the branch's own `.dailies.toml` run. Another branch needs it again.
+    @State private var isConfigAccepted = false
     @State private var preview: SessionPreviewView?
     /// The inputs `preview` is of; Create waits until it matches the form.
     @State private var previewed: Inputs?
@@ -131,7 +133,10 @@ struct NewSessionDialog: View {
                 TextField("feat-checkout-v2", text: $branch)
                     .textFieldStyle(.field)
                     .font(.body.monospaced())
-                    .onChange(of: branch) { createProblem = nil }
+                    .onChange(of: branch) {
+                        createProblem = nil
+                        isConfigAccepted = false
+                    }
                 if let check = preview.branch, previewed?.branch == branch {
                     Text(check.message)
                         .font(.system(size: 12))
@@ -155,6 +160,9 @@ struct NewSessionDialog: View {
         if let problem = preview.configProblem {
             Text(problem).font(.system(size: 12)).foregroundStyle(Color(.signalDanger))
                 .fixedSize(horizontal: false, vertical: true)
+        }
+        if let warning = preview.configWarning {
+            ConsentBox(warning: warning, consent: "I've read it; run its commands", isOn: $isConfigAccepted)
         }
         if preview.database != nil || preview.databaseProblem != nil {
             Field(label: "Database", problem: preview.databaseProblem) {
@@ -184,23 +192,7 @@ struct NewSessionDialog: View {
     private func singleFields(_ preview: SessionPreviewView) -> some View {
         Hint("Works in \(tilde(preview.mainCheckout)), on \(preview.mainCheckoutBranch).")
         if let warning = preview.singleWarning {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "exclamationmark.triangle").foregroundStyle(Color(.accentIcon))
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(warning).fixedSize(horizontal: false, vertical: true)
-                    Toggle("Start anyway", isOn: $isActiveAcknowledged)
-                        .toggleStyle(.checkbox)
-                        .foregroundStyle(Color(.textPrimary))
-                        // Checkboxes take the amber fill, not the darker text shade.
-                        .tint(Color(.accentFill))
-                }
-            }
-            .font(.system(size: 13))
-            .lineSpacing(3)
-            .padding(.vertical, 10)
-            .padding(.horizontal, 14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .box(.warning)
+            ConsentBox(warning: warning, consent: "Start anyway", isOn: $isActiveAcknowledged)
         }
     }
 
@@ -276,10 +268,12 @@ struct NewSessionDialog: View {
     }
 
     /// The core sees no problem in the form as it is now, and a single session beside an
-    /// active one is confirmed.
+    /// active one is confirmed, or a branch's own config accepted.
     private var canCreate: Bool {
         guard let preview, !isCreating, previewed == inputs, preview.canCreate else { return false }
-        return isWorktree || preview.singleWarning == nil || isActiveAcknowledged
+        return isWorktree
+            ? preview.configWarning == nil || isConfigAccepted
+            : preview.singleWarning == nil || isActiveAcknowledged
     }
 
     private var projectBinding: Binding<String> {
@@ -293,6 +287,7 @@ struct NewSessionDialog: View {
                 database = nil
                 isAgentPicked = false
                 isActiveAcknowledged = false
+                isConfigAccepted = false
                 createProblem = nil
             })
     }
@@ -300,7 +295,10 @@ struct NewSessionDialog: View {
     private func baseBinding(_ preview: SessionPreviewView) -> Binding<String?> {
         Binding(
             get: { baseBranch ?? preview.baseBranch },
-            set: { baseBranch = $0 })
+            set: {
+                baseBranch = $0
+                isConfigAccepted = false
+            })
     }
 
     private func pickMode(_ picked: String) {
@@ -336,7 +334,8 @@ struct NewSessionDialog: View {
             firstPrompt: agent == nil || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ? nil : prompt,
             baseBranch: isWorktree ? baseBranch : nil,
-            database: isWorktree ? database : nil)
+            database: isWorktree ? database : nil,
+            acceptsBranchConfig: isWorktree && isConfigAccepted)
     }
 
     /// Previews the form once typing pauses. A newer change cancels this one. Preselects the
@@ -390,6 +389,35 @@ struct NewSessionDialog: View {
                 createProblem = message(of: error)
             }
         }
+    }
+}
+
+/// A warning that needs the user's consent before the session can be created.
+private struct ConsentBox: View {
+    let warning: String
+    /// What the checkbox says.
+    let consent: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle").foregroundStyle(Color(.accentIcon))
+            VStack(alignment: .leading, spacing: 8) {
+                Text(warning).fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                Toggle(consent, isOn: $isOn)
+                    .toggleStyle(.checkbox)
+                    .foregroundStyle(Color(.textPrimary))
+                    // Checkboxes take the amber fill, not the darker text shade.
+                    .tint(Color(.accentFill))
+            }
+        }
+        .font(.system(size: 13))
+        .lineSpacing(3)
+        .padding(.vertical, 10)
+        .padding(.horizontal, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .box(.warning)
     }
 }
 

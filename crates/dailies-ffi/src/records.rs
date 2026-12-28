@@ -986,6 +986,8 @@ pub struct SessionChoices {
     pub base_branch: Option<String>,
     /// `shared`, `clone` or `empty`; the config's `[database] mode` when `None`.
     pub database: Option<String>,
+    /// The user lets the branch's own `.dailies.toml` run.
+    pub accepts_branch_config: bool,
 }
 
 impl From<SessionChoices> for api::SessionChoices {
@@ -995,6 +997,7 @@ impl From<SessionChoices> for api::SessionChoices {
             first_prompt: choices.first_prompt,
             base_branch: choices.base_branch,
             database: choices.database,
+            accepts_branch_config: choices.accepts_branch_config,
         }
     }
 }
@@ -1018,6 +1021,8 @@ pub struct SessionPreviewView {
     pub active_single_sessions: Vec<ActiveSingleView>,
     pub single_warning: Option<String>,
     pub config_problem: Option<String>,
+    /// The branch's own `.dailies.toml` needs the user's consent, and why.
+    pub config_warning: Option<String>,
     pub can_create: bool,
 }
 
@@ -1044,6 +1049,7 @@ impl From<view_models::SessionPreviewView> for SessionPreviewView {
                 .collect(),
             single_warning: view.single_warning,
             config_problem: view.config_problem,
+            config_warning: view.config_warning,
             can_create: view.can_create,
         }
     }
