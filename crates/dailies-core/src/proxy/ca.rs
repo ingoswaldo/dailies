@@ -12,6 +12,7 @@ use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+use rustls::crypto::CryptoProvider;
 use tracing::warn;
 
 pub(crate) use authority::{Authority, COMMON_NAME};
@@ -66,6 +67,16 @@ impl CaError {
             source,
         }
     }
+}
+
+/// ring, the one crypto library Dailies builds.
+#[expect(
+    deprecated,
+    reason = "rustls deprecates ring only for lacking post-quantum algorithms, and this TLS \
+              never leaves the computer; aws-lc-rs would add a second crypto library"
+)]
+pub(crate) fn crypto_provider() -> CryptoProvider {
+    rustls::crypto::ring::default_provider()
 }
 
 /// Creates `dir` and its parents, if missing, for its owner only.

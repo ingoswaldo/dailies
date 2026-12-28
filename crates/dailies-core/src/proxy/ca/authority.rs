@@ -234,7 +234,7 @@ mod tests {
             .unwrap();
         let verifier = WebPkiServerVerifier::builder_with_provider(
             Arc::new(roots),
-            Arc::new(rustls::crypto::ring::default_provider()),
+            Arc::new(crate::proxy::ca::crypto_provider()),
         )
         .build()
         .unwrap();

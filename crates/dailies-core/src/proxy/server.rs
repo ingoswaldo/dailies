@@ -375,13 +375,12 @@ mod tests {
             let ca = CertificateDer::from_pem_file(self.dir.path().join("ca/ca.crt")).unwrap();
             let mut roots = RootCertStore::empty();
             roots.add(ca).unwrap();
-            let mut config = ClientConfig::builder_with_provider(Arc::new(
-                rustls::crypto::ring::default_provider(),
-            ))
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+            let mut config =
+                ClientConfig::builder_with_provider(Arc::new(crate::proxy::ca::crypto_provider()))
+                    .with_safe_default_protocol_versions()
+                    .unwrap()
+                    .with_root_certificates(roots)
+                    .with_no_client_auth();
             config.alpn_protocols = alpn.iter().map(|protocol| protocol.to_vec()).collect();
             TlsConnector::from(Arc::new(config))
         }
