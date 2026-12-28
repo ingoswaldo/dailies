@@ -1,5 +1,8 @@
 # Weekly update pull requests into develop, the default branch. Minor and patch updates of
 # one kind come together, so they take one review.
+#
+# Not SwiftTerm: Dependabot can't read apps/macos/Package.swift, whose DailiesFFI library
+# exists only once scripts/build-apple has built it. Watch SwiftTerm's releases by hand.
 version: 2
 updates:
   - package-ecosystem: cargo
@@ -9,10 +12,6 @@ updates:
     groups:
       rust:
         update-types: [minor, patch]
-  - package-ecosystem: swift
-    directory: /apps/macos
-    schedule:
-      interval: weekly
   # Also moves the commits the workflows pin their actions to.
   - package-ecosystem: github-actions
     directory: /
