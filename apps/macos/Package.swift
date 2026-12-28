@@ -10,7 +10,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     dependencies: [
         // The terminal view the Agent tab shows a session's agent terminal in (AG-2).
-        .package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.20.0"),
+        .package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.21.0"),
     ],
     targets: [
         .binaryTarget(name: "DailiesFFI", path: "Frameworks/DailiesFFI.xcframework"),
