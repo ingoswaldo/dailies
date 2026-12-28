@@ -17,7 +17,7 @@ use rustls::server::{ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
 use rustls::{ClientConfig, RootCertStore, ServerConfig};
 
-use super::{Authority, CaError, create_private_dir, write_private, write_whole};
+use super::{Authority, CaError, create_private_dir, crypto_provider, write_private, write_whole};
 use crate::proxy::routes::host_of;
 
 /// The name only Dailies' proxy has a certificate for: one label under `localhost`, which
@@ -40,7 +40,6 @@ struct Inner {
     authority: Authority,
     /// `$DAILIES_HOME/certs`.
     dir: PathBuf,
-    /// ring, the one crypto library Dailies builds.
     provider: Arc<CryptoProvider>,
     by_host: RwLock<HashMap<String, Arc<CertifiedKey>>>,
 }
@@ -63,7 +62,7 @@ impl Certificates {
         Self(Arc::new(Inner {
             authority,
             dir,
-            provider: Arc::new(rustls::crypto::ring::default_provider()),
+            provider: Arc::new(crypto_provider()),
             by_host: RwLock::default(),
         }))
     }
