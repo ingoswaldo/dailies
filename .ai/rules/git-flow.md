@@ -57,7 +57,7 @@ PRs merge as merge commits, so each atomic commit survives. Squash and rebase me
    gh run watch "$(gh run list --workflow release.yml --branch vX.Y.Z --limit 1 --json databaseId --jq '.[0].databaseId')" --exit-status
    ```
 
-   If it fails, report why, from `gh run view --log-failed`. Never publish a release by hand: fix the cause on a branch, or ask the maintainer to rerun the workflow. A rerun for the same tag replaces the release's assets.
+   If it fails, report why, from `gh run view --log-failed`. Never publish a release by hand: fix the cause on a branch, or ask the maintainer to rerun the workflow. A rerun (`gh run rerun <run-id> --failed`) works while the release isn't published, or when only the tap step failed. A published release is immutable and its tag can't be moved, so fixing one takes a new version.
 4. Back-merge: point the release branch at `main` and open a PR from it into `develop`:
 
    ```bash
