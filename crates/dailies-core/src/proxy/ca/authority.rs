@@ -7,14 +7,15 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use rcgen::{
-    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
-    Issuer, KeyPair, KeyUsagePurpose,
+    BasicConstraints, CertificateParams, CidrSubnet, DistinguishedName, DnType,
+    ExtendedKeyUsagePurpose, GeneralSubtree, IsCa, Issuer, KeyPair, KeyUsagePurpose,
+    NameConstraints,
 };
 use ring::digest::{SHA256, digest};
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
 use time::{Duration, OffsetDateTime};
-use tracing::info;
+use tracing::{info, warn};
 
 use super::{CaError, create_private_dir, write_private, write_whole};
 
@@ -35,6 +36,9 @@ pub(crate) struct Authority {
     certificate_file: PathBuf,
     /// The SHA-256 of the certificate, in uppercase hex.
     fingerprint: String,
+    /// It can sign only for names under `localhost`. One made before 1.1.1 can sign for any
+    /// site, and stays as it is until the user replaces it: they trusted that certificate.
+    is_constrained: bool,
     issuer: Issuer<'static, KeyPair>,
 }
 
@@ -73,8 +77,13 @@ impl Authority {
             path: key_file.to_owned(),
             source,
         })?;
+        let is_constrained = has_name_constraints(&certificate);
+        if !is_constrained {
+            warn!(certificate = %certificate_file.display(), "this certificate authority can sign for any site; replace it as `dailies trust` says");
+        }
         Ok(Self {
             fingerprint: fingerprint(&certificate),
+            is_constrained,
             certificate_file,
             issuer: Issuer::new(params(), key),
         })
@@ -93,6 +102,7 @@ impl Authority {
         info!(certificate = %certificate_file.display(), "created the Dailies certificate authority");
         Ok(Self {
             fingerprint: fingerprint(certificate.der()),
+            is_constrained: true,
             certificate_file,
             issuer: Issuer::new(params, key),
         })
@@ -106,6 +116,11 @@ impl Authority {
     /// The SHA-256 of the certificate in uppercase hex, how the macOS keychain names it.
     pub(crate) fn fingerprint(&self) -> &str {
         &self.fingerprint
+    }
+
+    /// Whether it can sign only for names under `localhost`.
+    pub(crate) fn is_constrained(&self) -> bool {
+        self.is_constrained
     }
 
     /// Whether `certificate` (DER) is this CA's certificate.
@@ -146,6 +161,15 @@ impl fmt::Debug for Authority {
     }
 }
 
+/// Whether `certificate` (DER), one Dailies made, has the name constraints extension. Looks
+/// for its object identifier, 2.5.29.30, as nothing here parses certificates.
+fn has_name_constraints(certificate: &[u8]) -> bool {
+    const NAME_CONSTRAINTS: &[u8] = &[0x06, 0x03, 0x55, 0x1d, 0x1e];
+    certificate
+        .windows(NAME_CONSTRAINTS.len())
+        .any(|bytes| bytes == NAME_CONSTRAINTS)
+}
+
 fn fingerprint(certificate: &[u8]) -> String {
     const HEX_DIGITS: &[u8; 16] = b"0123456789ABCDEF";
     digest(&SHA256, certificate)
@@ -162,7 +186,8 @@ fn fingerprint(certificate: &[u8]) -> String {
 }
 
 /// What every Dailies CA is: a root that signs leaf certificates directly, with no
-/// intermediates.
+/// intermediates, and only for names under `localhost`. Whoever gets hold of its key can't
+/// use it to pose as any other site.
 fn params() -> CertificateParams {
     let mut name = DistinguishedName::new();
     name.push(DnType::OrganizationName, ORGANIZATION);
@@ -175,5 +200,84 @@ fn params() -> CertificateParams {
         KeyUsagePurpose::CrlSign,
         KeyUsagePurpose::DigitalSignature,
     ];
+    params.name_constraints = Some(NameConstraints {
+        // `localhost` and every name under it.
+        permitted_subtrees: vec![GeneralSubtree::DnsName("localhost".to_owned())],
+        // Permitted DNS names say nothing about IP addresses, so all of them are excluded.
+        excluded_subtrees: vec![
+            GeneralSubtree::IpAddress(CidrSubnet::V4([0; 4], [0; 4])),
+            GeneralSubtree::IpAddress(CidrSubnet::V6([0; 16], [0; 16])),
+        ],
+    });
     params
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use rustls::RootCertStore;
+    use rustls::client::WebPkiServerVerifier;
+    use rustls::client::danger::ServerCertVerifier;
+    use rustls::pki_types::{ServerName, UnixTime};
+
+    use super::*;
+
+    /// Whether a client that trusts only `authority` accepts the certificate it issues for
+    /// `host`.
+    fn is_accepted(authority: &Authority, host: &str) -> bool {
+        let mut roots = RootCertStore::empty();
+        roots
+            .add(CertificateDer::from_pem_file(authority.certificate_file()).unwrap())
+            .unwrap();
+        let verifier = WebPkiServerVerifier::builder_with_provider(
+            Arc::new(roots),
+            Arc::new(rustls::crypto::ring::default_provider()),
+        )
+        .build()
+        .unwrap();
+        let leaf = authority.issue(host).unwrap();
+        let name = ServerName::try_from(host.to_owned()).unwrap();
+        verifier
+            .verify_server_cert(leaf.certificate.der(), &[], &name, &[], UnixTime::now())
+            .is_ok()
+    }
+
+    #[test]
+    fn its_certificates_are_accepted_only_under_localhost() {
+        let dir = tempfile::tempdir().unwrap();
+        let authority = Authority::load_or_create(&dir.path().join("ca")).unwrap();
+
+        for host in ["feat-x.shop.localhost", "dailies.localhost"] {
+            assert!(is_accepted(&authority, host), "{host}");
+        }
+        for host in [
+            "example.com",
+            "localhost.example.com",
+            "192.0.2.1",
+            "2001:db8::1",
+        ] {
+            assert!(!is_accepted(&authority, host), "{host}");
+        }
+    }
+
+    #[test]
+    fn one_made_without_constraints_is_kept_and_known() {
+        let dir = tempfile::tempdir().unwrap();
+        let ca = dir.path().join("ca");
+        assert!(Authority::load_or_create(&ca).unwrap().is_constrained());
+        assert!(Authority::load_or_create(&ca).unwrap().is_constrained());
+        let mut old = params();
+        old.name_constraints = None;
+        let key = KeyPair::generate().unwrap();
+        let certificate = old.self_signed(&key).unwrap();
+        write_private(&ca.join("ca.key"), &key.serialize_pem()).unwrap();
+        write_whole(&ca.join("ca.crt"), &certificate.pem()).unwrap();
+
+        let authority = Authority::load_or_create(&ca).unwrap();
+
+        assert!(!authority.is_constrained());
+        assert!(authority.matches(certificate.der()));
+        assert!(is_accepted(&authority, "feat-x.shop.localhost"));
+    }
 }

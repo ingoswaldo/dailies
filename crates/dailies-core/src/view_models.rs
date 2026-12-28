@@ -1393,6 +1393,10 @@ pub struct TrustView {
     /// system's store. It takes `sudo`, so Dailies leaves it to the user. `None` where the
     /// step already covers the system.
     pub system_command: Option<String>,
+    /// The certificate authority was made by an older Dailies and can sign for any site, not
+    /// only `localhost` names, so the user should replace it.
+    #[serde(default)]
+    pub should_replace: bool,
 }
 
 /// What a trust step did.
