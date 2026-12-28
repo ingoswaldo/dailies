@@ -44,7 +44,7 @@ hyper-util = { version = "0.1.21", features = ["tokio"] }
 # Snapshot tests: `.snap` files sit next to the tests and are reviewed like code.
 insta = "1.49.0"
 # Process groups and signals, so stopping a process also stops what it started.
-nix = { version = "0.31.3", features = ["process", "signal"] }
+nix = { version = "0.32.0", features = ["process", "signal"] }
 # The local certificate authority and session certificates (EN-6). rcgen, rustls and
 # tokio-rustls all use ring rather than rustls's default aws-lc-rs, so only one crypto
 # library is built.
