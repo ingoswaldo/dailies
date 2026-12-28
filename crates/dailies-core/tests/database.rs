@@ -266,6 +266,7 @@ async fn a_database_mode_for_a_branch_whose_own_config_gives_no_database_fails_s
             "teammate",
             &SessionChoices {
                 database: Some("empty".to_owned()),
+                accepts_branch_config: true,
                 ..SessionChoices::default()
             },
         )

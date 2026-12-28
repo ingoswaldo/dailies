@@ -114,6 +114,23 @@ pub(crate) async fn has_file_at(
     Ok(found.is_some())
 }
 
+/// The text of the file at `path`, relative to the top of the work tree, in the commit
+/// `revision` names in `repo`, trimmed; `None` when the commit has no such file.
+pub(crate) async fn file_at(
+    host_env: &HostEnv,
+    repo: &Path,
+    revision: &str,
+    path: &str,
+) -> Result<Option<String>, GitError> {
+    if !has_file_at(host_env, repo, revision, path).await? {
+        return Ok(None);
+    }
+    let object = format!("{revision}:{path}");
+    git(host_env, repo, ["cat-file", "blob", object.as_str()])
+        .await
+        .map(Some)
+}
+
 /// The local branches of `repo`, sorted by name.
 pub(crate) async fn local_branches(
     host_env: &HostEnv,

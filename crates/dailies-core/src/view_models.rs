@@ -218,9 +218,13 @@ pub struct SessionPreviewView {
     /// show` says it: the config is invalid or unreadable, or the main checkout has a
     /// `.dailies.toml` the branch the worktree checks out doesn't.
     pub config_problem: Option<String>,
+    /// What to know before the session runs the branch's own `.dailies.toml`, which differs
+    /// from the main checkout's: creating it needs the caller's consent.
+    #[serde(default)]
+    pub config_warning: Option<String>,
     /// Whether creating the session in the mode previewed would be refused for none of
     /// the problems here. A single session while another is active still needs the
-    /// caller's acknowledgement (SE-5).
+    /// caller's acknowledgement (SE-5), and a `config_warning` their consent.
     pub can_create: bool,
 }
 

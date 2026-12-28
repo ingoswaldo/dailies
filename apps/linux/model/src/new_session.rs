@@ -72,6 +72,9 @@ pub struct SessionPreview {
     pub database_problem: Option<String>,
     /// Why a worktree session's setup would fail for its config.
     pub config_problem: Option<String>,
+    /// The branch's own `.dailies.toml` differs from the main checkout's: running its
+    /// commands needs the user's consent.
+    pub config_warning: Option<String>,
     /// The agents detected, which the session can have.
     pub agents: Vec<AgentChoice>,
     /// A worktree session can have no agent; a single session can't.
@@ -167,6 +170,7 @@ impl SessionPreview {
             }),
             database_problem: preview.database_problem.clone(),
             config_problem: preview.config_problem.clone(),
+            config_warning: preview.config_warning.clone(),
             allows_no_agent: is_worktree,
             agents,
             agent_problem,
@@ -352,6 +356,10 @@ mod imp {
         /// anyway.
         #[property(get, set = Self::acknowledge_active)]
         pub(super) acknowledges_active: Cell<bool>,
+        /// The user lets the branch's own `.dailies.toml` run. Another branch or base
+        /// branch needs it again.
+        #[property(get, set = Self::accept_config)]
+        pub(super) accepts_config: Cell<bool>,
         /// What the core's last preview of the form showed; `None` until it answered.
         #[property(get, nullable)]
         pub(super) preview: RefCell<Option<SessionPreview>>,
@@ -365,7 +373,8 @@ mod imp {
         #[property(get)]
         pub(super) is_creating: Cell<bool>,
         /// The preview is of what the form shows now, the core refuses none of it, and a
-        /// single session beside an active one is acknowledged.
+        /// single session beside an active one is acknowledged, or a branch's own config
+        /// accepted.
         #[property(get)]
         pub(super) can_create: Cell<bool>,
         /// Counts the form's changes, so a preview of an older form is dropped.
@@ -402,6 +411,7 @@ mod imp {
             self.is_database_picked.set(false);
             self.is_agent_picked.set(false);
             self.obj().set_acknowledges_active(false);
+            self.obj().set_accepts_config(false);
             self.obj().form_changed();
         }
 
@@ -424,6 +434,7 @@ mod imp {
                 return;
             }
             self.branch.replace(branch);
+            self.obj().set_accepts_config(false);
             self.obj().form_changed();
         }
 
@@ -433,6 +444,7 @@ mod imp {
             }
             self.is_base_branch_picked.set(true);
             self.base_branch.replace(base_branch);
+            self.obj().set_accepts_config(false);
             self.obj().form_changed();
         }
 
@@ -457,6 +469,13 @@ mod imp {
         fn acknowledge_active(&self, is_acknowledged: bool) {
             if self.acknowledges_active.replace(is_acknowledged) != is_acknowledged {
                 self.obj().notify_acknowledges_active();
+                self.obj().update();
+            }
+        }
+
+        fn accept_config(&self, is_accepted: bool) {
+            if self.accepts_config.replace(is_accepted) != is_accepted {
+                self.obj().notify_accepts_config();
                 self.obj().update();
             }
         }
@@ -628,6 +647,7 @@ impl NewSession {
             first_prompt: None,
             base_branch: picked(imp.is_base_branch_picked.get(), &imp.base_branch.borrow()),
             database: picked(imp.is_database_picked.get(), &imp.database.borrow()),
+            accepts_branch_config: false,
         }
     }
 
@@ -651,6 +671,7 @@ impl NewSession {
                 choices: SessionChoices {
                     agent,
                     first_prompt,
+                    accepts_branch_config: imp.accepts_config.get(),
                     ..self.preview_choices()
                 },
             }
@@ -706,9 +727,11 @@ impl NewSession {
             let is_current = imp.previewed.get() == Some(imp.generation.get());
             preview.as_ref().is_some_and(|preview| {
                 preview.can_create
-                    && (preview.is_worktree
-                        || preview.single_warning.is_none()
-                        || imp.acknowledges_active.get())
+                    && if preview.is_worktree {
+                        preview.config_warning.is_none() || imp.accepts_config.get()
+                    } else {
+                        preview.single_warning.is_none() || imp.acknowledges_active.get()
+                    }
             }) && is_current
                 && !imp.is_creating.get()
         };

@@ -388,6 +388,10 @@ pub struct SessionChoices {
     /// `shared`, `clone` or `empty`, in place of the config's `[database] mode` for this
     /// session. Refused when the config gives the session no database.
     pub database: Option<String>,
+    /// The user has seen that the branch's `.dailies.toml` differs from the main
+    /// checkout's, and lets the session run its commands. Without it, such a session is
+    /// refused.
+    pub accepts_branch_config: bool,
 }
 
 impl SessionChoices {
@@ -412,6 +416,7 @@ impl SessionChoices {
             agent: agent.map(|key| (key, self.first_prompt.clone())),
             base_branch: self.base_branch.clone(),
             database: self.database.as_deref().map(parse).transpose()?,
+            accepts_branch_config: self.accepts_branch_config,
         })
     }
 }

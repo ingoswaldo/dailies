@@ -274,6 +274,32 @@ async fn a_single_session_beside_an_active_one_waits_for_the_users_acknowledgeme
 }
 
 #[glib::async_test]
+async fn a_branch_with_its_own_config_waits_for_the_users_consent_to_run_it() {
+    let core = FakeCore::new(vec![project("shop", "main", &[])]);
+    *core.session_preview.borrow_mut() = Box::new(|project, mode, branch, choices| {
+        let mut preview = fake::session_preview_of(project, mode, branch, choices);
+        preview.config_warning = Some(format!("{branch} has its own .dailies.toml"));
+        Ok(preview)
+    });
+    let model = running(&core).await;
+    model.open_new_session(None).await;
+    let dialog = dialog(&model);
+    dialog.set_branch("teammate");
+    dialog.refresh_preview().await;
+
+    assert!(!dialog.can_create());
+    assert_eq!(model.confirm_new_session().await, None);
+    dialog.set_accepts_config(true);
+    assert!(dialog.can_create());
+
+    // Consent is for one branch's config.
+    dialog.set_branch("another");
+    dialog.refresh_preview().await;
+    assert!(!dialog.accepts_config());
+    assert!(!dialog.can_create());
+}
+
+#[glib::async_test]
 async fn a_refused_create_keeps_the_dialog_open_with_the_cores_refusal() {
     let core = FakeCore::new(vec![project("shop", "main", &[])]);
     *core.create_refusal.borrow_mut() = Some(invalid("the branch feat-cart is checked out"));

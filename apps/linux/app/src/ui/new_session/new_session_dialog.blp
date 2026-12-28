@@ -215,6 +215,27 @@ template $DailiesNewSessionDialog: Adw.Dialog {
                 "error",
               ]
             }
+
+            // The branch's own .dailies.toml differs from the main checkout's.
+            Gtk.Box config_warning {
+              orientation: vertical;
+              spacing: 8;
+              visible: false;
+
+              styles [
+                "single-warning",
+              ]
+
+              Gtk.Label config_warning_text {
+                xalign: 0;
+                wrap: true;
+                selectable: true;
+              }
+
+              Gtk.CheckButton accept_config {
+                label: "I've read it; run its commands";
+              }
+            }
           }
 
           // Where a single session's agent works, and the warning while another is active.
