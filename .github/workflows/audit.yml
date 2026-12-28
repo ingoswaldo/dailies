@@ -1,0 +1,43 @@
+name: Audit
+
+# Checks Cargo.lock against the RustSec advisories. Advisories appear without any change
+# here, so it also runs weekly, and on every pull request rather than through a `paths:`
+# filter, which would report no status (ADR-0015). It takes seconds: nothing is built.
+#
+# It covers Rust only. SwiftTerm publishes its advisories on its own repository, where
+# neither RustSec nor Dependabot alerts sees them, so watch that repository's releases.
+on:
+  pull_request:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # The project's own binary, checked against a checksum kept here.
+      - name: Install cargo-audit
+        env:
+          VERSION: 0.23.0
+          SHA256: 4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811
+        run: |
+          name="cargo-audit-x86_64-unknown-linux-musl-v$VERSION"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o audit.tgz \
+            "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v$VERSION/$name.tgz"
+          echo "$SHA256  audit.tgz" | sha256sum --check
+          tar -xzf audit.tgz
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+      - name: Audit
+        run: scripts/check audit

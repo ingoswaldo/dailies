@@ -3,12 +3,15 @@
 # calls this script.
 #
 #   scripts/check               run every check (linux only on Linux)
-#   scripts/check clippy test   run only the named checks: fmt, clippy, test, linux
+#   scripts/check clippy test   run only the named checks: fmt, clippy, test, linux, audit
 #
 # clippy and test leave out the Linux app's crates, which need GTK's development packages
 # (ADR-0017), so they pass on a Mac without GTK. `linux` lints and tests those crates, as
 # the Ubuntu CI job does; on Ubuntu it needs libgtk-4-dev, libadwaita-1-dev and
 # blueprint-compiler.
+#
+# `audit` checks Cargo.lock against the RustSec advisories. It needs cargo-audit and the
+# network, so it runs only when named, as .github/workflows/audit.yml does.
 #
 # CI also builds on the minimum Rust version (rust-version in Cargo.toml); that check runs
 # only in CI.
@@ -28,8 +31,9 @@ run_check() {
       cargo clippy "${linux_app[@]}" --all-targets --locked -- -D warnings
       cargo test "${linux_app[@]}" --locked
       ;;
+    audit) cargo audit ;;
     *)
-      echo "scripts/check: unknown check '$1' (expected fmt, clippy, test or linux)" >&2
+      echo "scripts/check: unknown check '$1' (expected fmt, clippy, test, linux or audit)" >&2
       exit 2
       ;;
   esac
