@@ -193,6 +193,8 @@ Each worktree session gets an **environment**. The main checkout has none in Dai
 
 Committed to the repo; `.dailies.local.toml` (gitignored) holds personal overrides. Values merge in this order: **stack preset → `.dailies.toml` → `.dailies.local.toml`**. Unknown keys are errors.
 
+A worktree session reads the file of the branch it checks out. When that differs from the main checkout's, creating the session needs the user's consent, as its hooks and processes run as the user and the branch may be someone else's.
+
 A typical Laravel project needs only this, because the `laravel` preset supplies everything else:
 
 ```toml

@@ -64,6 +64,12 @@ mod imp {
         #[template_child]
         pub(super) config_problem: TemplateChild<gtk::Label>,
         #[template_child]
+        pub(super) config_warning: TemplateChild<gtk::Box>,
+        #[template_child]
+        pub(super) config_warning_text: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub(super) accept_config: TemplateChild<gtk::CheckButton>,
+        #[template_child]
         pub(super) single_fields: TemplateChild<gtk::Box>,
         #[template_child]
         pub(super) works_in: TemplateChild<gtk::Label>,
@@ -250,6 +256,11 @@ impl NewSessionDialog {
             .build();
         new_session
             .bind_property("acknowledges-active", &*imp.acknowledge, "active")
+            .bidirectional()
+            .sync_create()
+            .build();
+        new_session
+            .bind_property("accepts-config", &*imp.accept_config, "active")
             .bidirectional()
             .sync_create()
             .build();
@@ -447,6 +458,10 @@ impl NewSessionDialog {
         show(&imp.database_description, database.as_deref());
         show(&imp.database_problem, preview.database_problem.as_deref());
         show(&imp.config_problem, preview.config_problem.as_deref());
+        imp.config_warning
+            .set_visible(preview.config_warning.is_some());
+        imp.config_warning_text
+            .set_label(preview.config_warning.as_deref().unwrap_or_default());
         imp.single_row.set_subtitle(&preview.single_mode_hint);
         imp.works_in.set_label(&preview.works_in);
         imp.single_warning

@@ -24,6 +24,7 @@ use crate::view_models::{
     ActiveSingleView, AgentView, BaseBranchView, BranchCheckView, BranchOutcomeView,
     DatabasePreviewView, ResumeArgumentView, SessionPreviewView,
 };
+use crate::workflows::branch_config;
 use crate::workflows::session_branch::{self, Checkout};
 
 pub(crate) async fn run(
@@ -78,18 +79,16 @@ pub(crate) async fn run(
         Some(base) if !branch.is_empty() => Some(check_branch(core, &project, branch, base).await?),
         _ => None,
     };
-    let slug = checked
-        .as_ref()
-        .and_then(|(_, usable)| usable.as_ref())
-        .map(|(_, slug)| slug);
+    let usable = checked.as_ref().and_then(|(_, usable)| usable.as_ref());
+    let slug = usable.map(|(_, slug)| slug);
+    let checkout = usable.map(|(checkout, _)| checkout);
+    let base = base_branch.as_deref();
     let (database, database_problem) =
         database_preview(&project, config.as_ref(), choices.database.as_deref(), slug).await;
     if let Some(config) = &config {
-        let usable = checked.as_ref().and_then(|(_, usable)| usable.as_ref());
-        let checkout = usable.map(|(checkout, _)| checkout);
-        let base = base_branch.as_deref();
         config_problem = setup_problem(core, &project, branch, base, checkout, config).await?;
     }
+    let config_warning = config_warning(core, &project, branch, base, checkout).await?;
     let agents = core.agents().await?;
     let agent_problem = agent_problem(&agents, mode, choices);
     let is_worktree_ready = base_branch_problem.is_none()
@@ -126,8 +125,26 @@ pub(crate) async fn run(
         active_single_sessions,
         single_warning,
         config_problem,
+        config_warning,
         can_create,
     })
+}
+
+/// What to know before a session on `branch` runs its own `.dailies.toml`; nothing until
+/// there is a usable branch and a base branch.
+async fn config_warning(
+    core: &Core,
+    project: &ProjectRow,
+    branch: &str,
+    base: Option<&str>,
+    checkout: Option<&Checkout>,
+) -> Result<Option<String>, ApiError> {
+    match (base, checkout) {
+        (Some(base), Some(checkout)) => {
+            branch_config::warning(core, project, branch, base, checkout).await
+        }
+        _ => Ok(None),
+    }
 }
 
 /// The branch check of a session on `branch` from `base`, and, unless the check found a

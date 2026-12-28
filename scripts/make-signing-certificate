@@ -73,6 +73,6 @@ cat >&2 <<NEXT
 Add the secrets to ingoswaldo/dailies, then keep the .p12 and its password somewhere safe
 and delete $out:
 
-  gh secret set DAILIES_SIGNING_CERTIFICATE --repo ingoswaldo/dailies < "$out/dailies-signing.p12.base64"
-  gh secret set DAILIES_SIGNING_CERTIFICATE_PASSWORD --repo ingoswaldo/dailies < "$out/password"
+  gh secret set DAILIES_SIGNING_CERTIFICATE --env release --repo ingoswaldo/dailies < "$out/dailies-signing.p12.base64"
+  gh secret set DAILIES_SIGNING_CERTIFICATE_PASSWORD --env release --repo ingoswaldo/dailies < "$out/password"
 NEXT

@@ -232,7 +232,13 @@ async fn drop_mysql(session: &SessionRow, server: &Server, name: &str) -> Result
     };
     may_drop_database(name, &main.database)?;
     let admin = database::admin(&config.database.admin, &env, &main.app);
-    let mut connection = MysqlAdmin::connect(&session.project.name, server, &admin).await?;
+    let mut connection = MysqlAdmin::connect(
+        &session.project.name,
+        server,
+        &admin,
+        main.ssl_ca.as_deref(),
+    )
+    .await?;
     let dropped = connection.drop_database(name).await;
     connection.close().await;
     Ok(dropped?)

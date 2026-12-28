@@ -281,7 +281,7 @@ The host's platform is the system it was built for: **macOS** or **Linux**. Ever
 
 | Operation | macOS | Linux |
 |---|---|---|
-| **Trust** the certificate authority, and remove it | A trusted root in the login keychain through `security` (a password prompt) | Added to the user's NSS databases (the shared one Chrome and Chromium use, and each Firefox profile's) with `certutil`, without `sudo`; prints the command for the system store, and names the package when `certutil` is missing |
+| **Trust** the certificate authority, and remove it | A root in the login keychain trusted only for websites, through `security` (a password prompt) | Added to the user's NSS databases (the shared one Chrome and Chromium use, and each Firefox profile's) with `certutil`, without `sudo`; prints the command for the system store, and names the package when `certutil` is missing |
 | **Detect** which known browsers and editors are installed | LaunchServices, by bundle identifier | The XDG applications directories (the user's data directory, then each in `XDG_DATA_DIRS`), by desktop-file ID; a `Hidden=true` desktop file takes the app away |
 | **Open a URL** in the browser setting | The chosen app (`open -b`), or `$BROWSER`, or `open` | The chosen app's desktop file (`gio launch`), or `$BROWSER`, or `xdg-open` |
 | **Open in the editor** a checkout or a file | The chosen or first detected app (`open -b`) | The chosen or first detected app's desktop file (`gio launch`) |

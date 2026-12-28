@@ -198,13 +198,13 @@ impl TestHost {
         let ca = CertificateDer::from_pem_file(self.home().join("ca/ca.crt")).unwrap();
         let mut roots = rustls::RootCertStore::empty();
         roots.add(ca).unwrap();
-        let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+        #[expect(deprecated, reason = "the provider the host itself uses")]
+        let provider = rustls::crypto::ring::default_provider();
+        let config = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
         // The name in the handshake has no port, as a browser sends it.
         let name = host.split(':').next().unwrap().to_owned();
         let tcp = tokio::net::TcpStream::connect(addr).await?;

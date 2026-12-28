@@ -12,6 +12,9 @@ use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+use rustls::crypto::CryptoProvider;
+use tracing::warn;
+
 pub(crate) use authority::{Authority, COMMON_NAME};
 pub(crate) use leaf::{Certificates, PROBE_HOST, TlsFiles};
 
@@ -66,6 +69,16 @@ impl CaError {
     }
 }
 
+/// ring, the one crypto library Dailies builds.
+#[expect(
+    deprecated,
+    reason = "rustls deprecates ring only for lacking post-quantum algorithms, and this TLS \
+              never leaves the computer; aws-lc-rs would add a second crypto library"
+)]
+pub(crate) fn crypto_provider() -> CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 /// Creates `dir` and its parents, if missing, for its owner only.
 fn create_private_dir(dir: &Path) -> Result<(), CaError> {
     DirBuilder::new()
@@ -90,6 +103,19 @@ fn write_private(path: &Path, contents: &str) -> Result<(), CaError> {
         fs::set_permissions(path, Permissions::from_mode(OWNER_ONLY))
     };
     write().map_err(CaError::io(path))
+}
+
+/// Makes the private key at `path` readable by its owner only, if it isn't already.
+fn restrict_to_owner(path: &Path) -> Result<(), CaError> {
+    let mode = fs::metadata(path)
+        .map_err(CaError::io(path))?
+        .permissions()
+        .mode();
+    if mode & 0o077 != 0 {
+        warn!(path = %path.display(), mode = format!("{mode:o}"), "a private key was readable by others; restricting it to its owner");
+        fs::set_permissions(path, Permissions::from_mode(OWNER_ONLY)).map_err(CaError::io(path))?;
+    }
+    Ok(())
 }
 
 /// Writes `contents` to `path` through a temporary file, so a reader never sees half of it.

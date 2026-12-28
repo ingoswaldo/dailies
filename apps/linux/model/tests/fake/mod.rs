@@ -1968,6 +1968,7 @@ pub fn session_preview_of(
         active_single_sessions: Vec::new(),
         single_warning: None,
         config_problem: None,
+        config_warning: None,
     }
 }
 
@@ -2354,6 +2355,7 @@ pub fn trusted_in_nss(outcome: TrustOutcome) -> TrustView {
                 PathBuf::from("/home/dev/.mozilla/firefox/abc.default-release"),
             ],
         },
+        should_replace: false,
         system_command: Some(
             "sudo cp /home/dev/.dailies/ca/root.crt /usr/local/share/ca-certificates/dailies.crt && sudo update-ca-certificates".to_owned(),
         ),

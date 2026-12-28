@@ -537,6 +537,67 @@ async fn a_dailies_toml_the_checked_out_branch_does_not_have_is_a_problem() {
 }
 
 #[tokio::test]
+async fn a_branch_with_its_own_dailies_toml_needs_consent_to_run_it() {
+    let (host, repo) = host_with("branch-config").await;
+    commit_config(&repo, "[processes]\nworker = \"exec sleep 60\"\n");
+    branch_with_commit(&repo, "same");
+    git(&repo, &["switch", "--quiet", "--create", "changed"]);
+    commit_config(&repo, "[processes]\nworker = \"exec sleep 61\"\n");
+    git(&repo, &["switch", "--quiet", "main"]);
+    let none = SessionChoices::default();
+
+    let new = preview(&host, "branch-config", "feat-x", &none).await;
+    let same = preview(&host, "branch-config", "same", &none).await;
+    let changed = preview(&host, "branch-config", "changed", &none).await;
+    let from_changed = SessionChoices {
+        base_branch: Some("changed".to_owned()),
+        ..none.clone()
+    };
+    let based = preview(&host, "branch-config", "feat-y", &from_changed).await;
+
+    assert_eq!(new.config_warning, None);
+    assert_eq!(same.config_warning, None);
+    let warning = changed.config_warning.unwrap();
+    assert!(
+        warning.contains("git show 'refs/heads/changed:.dailies.toml'"),
+        "{warning}"
+    );
+    assert!(changed.can_create);
+    assert!(based.config_warning.is_some());
+}
+
+#[tokio::test]
+async fn a_session_of_a_branch_with_its_own_dailies_toml_is_refused_without_consent() {
+    let (host, repo) = host_with("branch-config-create").await;
+    commit_config(&repo, "[processes]\nworker = \"exec sleep 60\"\n");
+    git(&repo, &["switch", "--quiet", "--create", "changed"]);
+    commit_config(&repo, "[processes]\nworker = \"exec sleep 61\"\n");
+    git(&repo, &["switch", "--quiet", "main"]);
+
+    let refused = host
+        .core()
+        .create_session(
+            "branch-config-create",
+            "changed",
+            &SessionChoices::default(),
+        )
+        .await
+        .unwrap_err();
+    let accepted = SessionChoices {
+        accepts_branch_config: true,
+        ..SessionChoices::default()
+    };
+    let session = host
+        .core()
+        .create_session("branch-config-create", "changed", &accepted)
+        .await
+        .unwrap();
+
+    assert!(refused.message.contains("--accept-config"), "{refused:?}");
+    assert_eq!(session.name, "changed");
+}
+
+#[tokio::test]
 async fn a_value_naming_the_session_database_without_a_database_mode_is_a_problem() {
     let (host, repo) = host_with("no-database-mode").await;
     commit_config(&repo, "[env.set]\nDATABASE_URL = \"{{database_url}}\"\n");

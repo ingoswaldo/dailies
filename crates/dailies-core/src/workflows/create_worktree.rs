@@ -55,7 +55,7 @@ use crate::workflows::setup_steps::{
 };
 use crate::workflows::show_config::config_failed;
 use crate::workflows::values::{SessionValues, path_name};
-use crate::workflows::{agent, changes};
+use crate::workflows::{agent, branch_config, changes};
 
 /// The process the session URL routes to when the config's `[proxy] process` names none
 /// (EN-5).
@@ -75,6 +75,8 @@ pub(crate) struct Request {
     pub(crate) base_branch: Option<String>,
     /// The database mode, in place of the config's `[database] mode`.
     pub(crate) database: Option<DatabaseMode>,
+    /// The branch's own `.dailies.toml` may run, though it isn't the main checkout's.
+    pub(crate) accepts_branch_config: bool,
 }
 
 /// A session recorded as `creating`, whose setup hasn't run yet.
@@ -167,6 +169,15 @@ async fn record(
     )
     .await?;
     let checkout = session_branch::check(core, &project, branch, &base).await?;
+    if !request.accepts_branch_config
+        && let Some(warning) =
+            branch_config::warning(core, &project, branch, &base, &checkout).await?
+    {
+        return Err(ApiError::conflict(format!(
+            "{warning} Then accept it to create the session (`--accept-config` in the \
+             command line)."
+        )));
+    }
 
     let slug = free_slug(core, &project.name, project.id, branch).await?;
     let worktree = core.home.worktree(&project.name, &slug);
@@ -1188,7 +1199,13 @@ async fn set_up_mysql(
     admin: &Login,
 ) -> Result<Database, SetupError> {
     let name = SessionDatabaseName::new(&session.project.name, &session.slug);
-    let mut server = MysqlAdmin::connect(&session.project.name, &mysql.server, admin).await?;
+    let mut server = MysqlAdmin::connect(
+        &session.project.name,
+        &mysql.server,
+        admin,
+        mysql.ssl_ca.as_deref(),
+    )
+    .await?;
     let outcome = make_mysql(core, session, start, mysql, admin, &name, &mut server).await;
     server.close().await;
     outcome?;

@@ -36,6 +36,18 @@ final class SessionTerminalViewTests: XCTestCase {
         XCTAssertEqual(sent, [Data("a".utf8)])
     }
 
+    func testOnlyWebLinksOpen() {
+        for link in ["https://example.com/a?b=c", "http://localhost:5173", "HTTPS://example.com"] {
+            XCTAssertNotNil(TerminalDelegate.webURL(link), link)
+        }
+        for link in [
+            "file:///tmp/run.command", "/tmp/run.command", "run.command", "ssh://host", "vscode://file/a",
+            "https:", "",
+        ] {
+            XCTAssertNil(TerminalDelegate.webURL(link), link)
+        }
+    }
+
     /// What `view`, focused in a window, sends its program for `event`.
     private func bytesSent(for event: NSEvent, in view: SessionTerminalView) async -> [Data] {
         let window = NSWindow(

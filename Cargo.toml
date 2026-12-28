@@ -6,7 +6,7 @@ default-members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "1.1.0"
+version = "1.1.1"
 edition = "2024"
 # The Rust version the project's guidelines target (.ai/skills/rust-skills). CI checks it.
 rust-version = "1.96"
@@ -44,7 +44,7 @@ hyper-util = { version = "0.1.21", features = ["tokio"] }
 # Snapshot tests: `.snap` files sit next to the tests and are reviewed like code.
 insta = "1.49.0"
 # Process groups and signals, so stopping a process also stops what it started.
-nix = { version = "0.31.3", features = ["process", "signal"] }
+nix = { version = "0.32.0", features = ["process", "signal"] }
 # The local certificate authority and session certificates (EN-6). rcgen, rustls and
 # tokio-rustls all use ring rather than rustls's default aws-lc-rs, so only one crypto
 # library is built.
@@ -57,21 +57,21 @@ reflink-copy = "0.1.32"
 indexmap = { version = "2.14.2", features = ["serde"] }
 # Watches each session's checkout for the Changes tab's live updates (RV-1): FSEvents on
 # macOS, inotify on Linux, so CI tests it too.
-notify = "8.2.2"
+notify = "9.0.1"
 # The pseudo-terminal each session's agent runs in (AG-2), from WezTerm.
 portable-pty = "0.9.0"
 # The SHA-256 fingerprint that names the CA in the macOS keychain. Already built for rustls.
 ring = "0.17.14"
 # bundled: the store doesn't depend on the system's SQLite version. backup: SQLite session
 # databases are cloned with SQLite's backup API (EN-3).
-rusqlite = { version = "0.41.1", features = ["backup", "bundled"] }
+rusqlite = { version = "0.44.0", features = ["backup", "bundled"] }
 rustls = { version = "0.23.46", default-features = false, features = ["logging", "ring", "std", "tls12"] }
 # MySQL session databases (EN-3, ADR-0007): created and cloned with SQL, so no MySQL client
 # tools are needed. TLS through rustls on ring, like the rest of the workspace: MySQL 8's
 # default login sends the password only over TLS (or with RSA, which `rsa` would add).
 sqlx = { version = "0.9.0", default-features = false, features = ["mysql", "runtime-tokio", "tls-rustls-ring-webpki"] }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 syn = { version = "3.0.9", default-features = false, features = ["full", "parsing", "visit"] }
 # A new file next to one to replace, renamed over it: the session's env file (EN-4) is
 # replaced this way, so the rewrite never writes through a symlink.
@@ -87,9 +87,9 @@ toml = { version = "1.1.8", features = ["preserve_order"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 # The Swift bindings for the macOS app (dailies-ffi, architecture §4.11).
-uniffi = "0.32.2"
+uniffi = "0.33.0"
 # Tests only: reads back the session database's connection URL as a client would.
-url = "2.5.8"
+url = "2.5.9"
 
 # Members opt in with `[lints] workspace = true`. Warnings fail CI (`-D warnings`).
 # crates/dailies-ffi copies this table (it relaxes unsafe_code), so change it there too.

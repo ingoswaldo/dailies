@@ -127,6 +127,22 @@ final class TerminalDelegate: TerminalViewDelegate {
         resized?(newCols, newRows)
     }
 
+    /// Opens a web link the user clicked, and nothing else. SwiftTerm's own default opens
+    /// any URL or file path, and a program can put any target behind a link's text, such as
+    /// a script in the worktree.
+    func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
+        guard let url = Self.webURL(link) else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    /// `link` as a URL when it is an `http` or `https` one with a host.
+    static func webURL(_ link: String) -> URL? {
+        guard let url = URL(string: link), let scheme = url.scheme?.lowercased(),
+              ["http", "https"].contains(scheme), url.host()?.isEmpty == false
+        else { return nil }
+        return url
+    }
+
     func setTerminalTitle(source: TerminalView, title: String) {}
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
     func scrolled(source: TerminalView, position: Double) {}

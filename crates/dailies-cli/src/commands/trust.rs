@@ -52,5 +52,24 @@ fn message(view: &TrustView, remove: bool) -> String {
         });
         text.push_str(command);
     }
+    if view.should_replace {
+        text.push_str(&replacing(view, remove));
+    }
     text
+}
+
+/// How to replace a certificate authority that can vouch for any site.
+fn replacing(view: &TrustView, is_removed: bool) -> String {
+    let folder = view.certificate.parent().unwrap_or(&view.certificate);
+    let first = if is_removed {
+        ""
+    } else {
+        "run `dailies trust --remove`, "
+    };
+    format!(
+        "\nAn older Dailies made this certificate authority, and it can vouch for any site. To \
+         replace it with one limited to localhost names: {first}quit Dailies, delete {}, start \
+         Dailies again and run `dailies trust`.",
+        folder.display()
+    )
 }

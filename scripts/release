@@ -335,13 +335,16 @@ publish() {
   local tag=$1
   check_version "$tag"
   [ -f "$dist/SHA256SUMS" ] || die "no $dist/SHA256SUMS: run checksums first"
+  # A draft until every asset is on it: nobody downloads half a release, and with immutable
+  # releases on, a published one takes no more assets.
   if gh release view "$tag" --repo "$repository" >/dev/null 2>&1; then
     step "release $tag exists: replacing its assets"
   else
     step "creating release $tag"
-    gh release create "$tag" --repo "$repository" --verify-tag --generate-notes --title "$tag"
+    gh release create "$tag" --repo "$repository" --draft --verify-tag --generate-notes --title "$tag"
   fi
   gh release upload "$tag" --repo "$repository" --clobber "$dist"/*
+  gh release edit "$tag" --repo "$repository" --draft=false
 }
 
 update_tap() {
