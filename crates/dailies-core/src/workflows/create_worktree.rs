@@ -1188,7 +1188,13 @@ async fn set_up_mysql(
     admin: &Login,
 ) -> Result<Database, SetupError> {
     let name = SessionDatabaseName::new(&session.project.name, &session.slug);
-    let mut server = MysqlAdmin::connect(&session.project.name, &mysql.server, admin).await?;
+    let mut server = MysqlAdmin::connect(
+        &session.project.name,
+        &mysql.server,
+        admin,
+        mysql.ssl_ca.as_deref(),
+    )
+    .await?;
     let outcome = make_mysql(core, session, start, mysql, admin, &name, &mut server).await;
     server.close().await;
     outcome?;

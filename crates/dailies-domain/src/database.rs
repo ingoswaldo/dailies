@@ -79,6 +79,9 @@ const DEFAULT_MYSQL_PORT: u16 = 3306;
 /// reaches a Sail container.
 const LOOPBACK: &str = "127.0.0.1";
 
+/// The env file key Laravel's MySQL connection reads its certificate authority from.
+pub const MYSQL_SSL_CA_KEY: &str = "MYSQL_ATTR_SSL_CA";
+
 /// The names Sail gives its database containers, which only other containers can reach by
 /// name.
 const SAIL_HOSTS: [&str; 2] = ["mysql", "mariadb"];
@@ -107,6 +110,9 @@ pub struct Mysql {
     /// The values the session's env file needs so that its processes, which run on the
     /// host, reach [`server`](Self::server). Empty when the env file already names it.
     pub env_values: BTreeMap<EnvKey, String>,
+    /// The certificate authority file the app checks the server's certificate against, as
+    /// Laravel's `MYSQL_ATTR_SSL_CA` names it.
+    pub ssl_ca: Option<PathBuf>,
 }
 
 /// A database server's address.
@@ -256,6 +262,9 @@ fn mysql(prefix: &str, env: &str) -> Result<Mysql, ConnectionError> {
             password: env_file::value(env, &key("PASSWORD")).unwrap_or_default(),
         },
         env_values,
+        ssl_ca: env_file::value(env, MYSQL_SSL_CA_KEY)
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from),
     })
 }
 
@@ -591,6 +600,7 @@ mod tests {
                 database: "shop".to_owned(),
                 app: login("shop_app", "s3cret pass"),
                 env_values: BTreeMap::new(),
+                ssl_ca: None,
             }
         );
     }
