@@ -70,8 +70,8 @@ rustls = { version = "0.23.46", default-features = false, features = ["logging",
 # tools are needed. TLS through rustls on ring, like the rest of the workspace: MySQL 8's
 # default login sends the password only over TLS (or with RSA, which `rsa` would add).
 sqlx = { version = "0.9.0", default-features = false, features = ["mysql", "runtime-tokio", "tls-rustls-ring-webpki"] }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 syn = { version = "3.0.9", default-features = false, features = ["full", "parsing", "visit"] }
 # A new file next to one to replace, renamed over it: the session's env file (EN-4) is
 # replaced this way, so the rewrite never writes through a symlink.
@@ -89,7 +89,7 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 # The Swift bindings for the macOS app (dailies-ffi, architecture §4.11).
 uniffi = "0.32.2"
 # Tests only: reads back the session database's connection URL as a client would.
-url = "2.5.8"
+url = "2.5.9"
 
 # Members opt in with `[lints] workspace = true`. Warnings fail CI (`-D warnings`).
 # crates/dailies-ffi copies this table (it relaxes unsafe_code), so change it there too.
