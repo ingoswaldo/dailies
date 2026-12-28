@@ -1,0 +1,23 @@
+# Weekly update pull requests into develop, the default branch. Minor and patch updates of
+# one kind come together, so they take one review.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      rust:
+        update-types: [minor, patch]
+  - package-ecosystem: swift
+    directory: /apps/macos
+    schedule:
+      interval: weekly
+  # Also moves the commits the workflows pin their actions to.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        update-types: [minor, patch]
