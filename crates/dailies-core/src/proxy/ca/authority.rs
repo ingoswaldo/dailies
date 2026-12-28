@@ -17,7 +17,7 @@ use rustls::pki_types::pem::PemObject;
 use time::{Duration, OffsetDateTime};
 use tracing::{info, warn};
 
-use super::{CaError, create_private_dir, write_private, write_whole};
+use super::{CaError, create_private_dir, restrict_to_owner, write_private, write_whole};
 
 /// The CA's name. Each certificate it signs names it as the issuer, rebuilt from here
 /// rather than read back from `ca.crt`, so changing it would orphan every existing CA.
@@ -73,6 +73,7 @@ impl Authority {
             }
             Err(error) => return Err(CaError::io(key_file)(error)),
         };
+        restrict_to_owner(key_file)?;
         let key = KeyPair::from_pem(&key_pem).map_err(|source| CaError::InvalidKey {
             path: key_file.to_owned(),
             source,
@@ -214,6 +215,7 @@ fn params() -> CertificateParams {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
     use std::sync::Arc;
 
     use rustls::RootCertStore;
@@ -279,5 +281,19 @@ mod tests {
         assert!(!authority.is_constrained());
         assert!(authority.matches(certificate.der()));
         assert!(is_accepted(&authority, "feat-x.shop.localhost"));
+    }
+
+    #[test]
+    fn loading_it_makes_a_key_others_can_read_its_owners_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let ca = dir.path().join("ca");
+        Authority::load_or_create(&ca).unwrap();
+        let key = ca.join("ca.key");
+        fs::set_permissions(&key, fs::Permissions::from_mode(0o644)).unwrap();
+
+        Authority::load_or_create(&ca).unwrap();
+
+        let mode = fs::metadata(&key).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 }
