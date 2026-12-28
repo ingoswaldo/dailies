@@ -12,6 +12,8 @@ use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+use tracing::warn;
+
 pub(crate) use authority::{Authority, COMMON_NAME};
 pub(crate) use leaf::{Certificates, PROBE_HOST, TlsFiles};
 
@@ -90,6 +92,19 @@ fn write_private(path: &Path, contents: &str) -> Result<(), CaError> {
         fs::set_permissions(path, Permissions::from_mode(OWNER_ONLY))
     };
     write().map_err(CaError::io(path))
+}
+
+/// Makes the private key at `path` readable by its owner only, if it isn't already.
+fn restrict_to_owner(path: &Path) -> Result<(), CaError> {
+    let mode = fs::metadata(path)
+        .map_err(CaError::io(path))?
+        .permissions()
+        .mode();
+    if mode & 0o077 != 0 {
+        warn!(path = %path.display(), mode = format!("{mode:o}"), "a private key was readable by others; restricting it to its owner");
+        fs::set_permissions(path, Permissions::from_mode(OWNER_ONLY)).map_err(CaError::io(path))?;
+    }
+    Ok(())
 }
 
 /// Writes `contents` to `path` through a temporary file, so a reader never sees half of it.

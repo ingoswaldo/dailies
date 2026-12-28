@@ -135,7 +135,9 @@ pub(super) fn default_browser(host_env: &HostEnv, url: &str) -> Command {
 
 // Trust.
 
-/// Makes the login keychain trust `authority` as a root, unless macOS already does.
+/// Makes the login keychain trust `authority` as a root, unless macOS already does: only to
+/// identify websites (`ssl`), and for the plain chain check (`basic`) [`is_trusted`] makes.
+/// Without `-p` macOS would trust it for everything, signed email included.
 pub(super) async fn trust(authority: &Authority) -> Result<Trust, TrustError> {
     let certificate = authority.certificate_file();
     if is_trusted(certificate).await? {
@@ -146,6 +148,10 @@ pub(super) async fn trust(authority: &Authority) -> Result<Trust, TrustError> {
         "add-trusted-cert".as_ref(),
         "-r".as_ref(),
         "trustRoot".as_ref(),
+        "-p".as_ref(),
+        "ssl".as_ref(),
+        "-p".as_ref(),
+        "basic".as_ref(),
         "-k".as_ref(),
         keychain.as_os_str(),
         certificate.as_os_str(),

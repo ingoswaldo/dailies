@@ -69,6 +69,7 @@ impl Core {
                 TrustStore::NssDatabases(databases) => TrustStoreView::NssDatabases { databases },
             },
             system_command: report.system_command,
+            should_replace: !self.certificates.authority().is_constrained(),
         }
     }
 }

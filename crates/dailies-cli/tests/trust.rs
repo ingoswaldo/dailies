@@ -141,7 +141,7 @@ mod macos {
         assert_eq!(
             security.calls_to("add-trusted-cert"),
             [format!(
-                "add-trusted-cert -r trustRoot -k {} {}",
+                "add-trusted-cert -r trustRoot -p ssl -p basic -k {} {}",
                 login_keychain().display(),
                 ca.display()
             )]

@@ -2354,6 +2354,7 @@ pub fn trusted_in_nss(outcome: TrustOutcome) -> TrustView {
                 PathBuf::from("/home/dev/.mozilla/firefox/abc.default-release"),
             ],
         },
+        should_replace: false,
         system_command: Some(
             "sudo cp /home/dev/.dailies/ca/root.crt /usr/local/share/ca-certificates/dailies.crt && sudo update-ca-certificates".to_owned(),
         ),

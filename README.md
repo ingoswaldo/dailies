@@ -144,7 +144,7 @@ Session URLs are HTTPS, with certificates from a local certificate authority Dai
 - **macOS**: Install certificate in Settings › Domains & HTTPS. It adds the certificate authority to your login keychain and asks for your password.
 - **Linux**: Trust in Settings › Certificate Authority. It adds the certificate authority to your NSS databases: the shared one Chrome and Chromium read, and each Firefox profile's. It needs `certutil` (`sudo apt install libnss3-tools` on Ubuntu), and shows the command that trusts it system-wide too, for tools that don't read those databases.
 
-`dailies trust` does the same from [the command line](docs/cli.md) while Dailies runs, and `dailies trust --remove` undoes it. Every install above puts `dailies` on your `PATH` except the macOS source build; build it there as [its guide](docs/cli.md) says.
+`dailies trust` does the same from [the command line](docs/cli.md) while Dailies runs, and `dailies trust --remove` undoes it. Every install above puts `dailies` on your `PATH` except the macOS source build; build it there as [its guide](docs/cli.md) says. If an older Dailies made your certificate authority, `dailies trust` also says how to replace it with one that can vouch only for `localhost` names.
 
 ## Uninstall
 
