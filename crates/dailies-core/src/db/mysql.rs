@@ -3,11 +3,15 @@
 //! SQL that runs on the server. So the host needs no MySQL client tools, and no row leaves
 //! the server.
 
+use std::net::IpAddr;
+use std::path::Path;
 use std::time::Duration;
 
-use dailies_domain::database::{Login, Server};
+use dailies_domain::database::{Login, MYSQL_SSL_CA_KEY, Server};
 use dailies_domain::naming::ProjectName;
-use sqlx::mysql::{MySqlConnectOptions, MySqlConnection, MySqlDatabaseError, MySqlRow};
+use sqlx::mysql::{
+    MySqlConnectOptions, MySqlConnection, MySqlDatabaseError, MySqlRow, MySqlSslMode,
+};
 use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Executor, Row};
 
 /// How long connecting to the server may take before Dailies takes it to be down.
@@ -29,6 +33,25 @@ pub(crate) struct Charset {
     collation: String,
 }
 
+/// How a connection to `server` uses TLS. sqlx's default, `Preferred`, falls back to plain
+/// text and accepts any certificate, which is fine only while nothing leaves this computer.
+fn ssl_mode(server: &Server) -> MySqlSslMode {
+    if is_local(server) {
+        MySqlSslMode::Preferred
+    } else {
+        MySqlSslMode::VerifyIdentity
+    }
+}
+
+/// Whether `server` is on this computer, so nothing sent to it crosses a network.
+fn is_local(server: &Server) -> bool {
+    let host = server.host.trim_start_matches('[').trim_end_matches(']');
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
+}
+
 /// A connection to a project's MySQL server with the admin login.
 #[derive(Debug)]
 pub(crate) struct MysqlAdmin {
@@ -39,18 +62,26 @@ pub(crate) struct MysqlAdmin {
 impl MysqlAdmin {
     /// Logs in to `server` as `login`. A server that doesn't answer means the shared
     /// services of `project` aren't running; Dailies never starts them (ADR-0002).
+    ///
+    /// The admin login goes to a server on another computer only over TLS, once its
+    /// certificate is verified against the public authorities or the one in `ssl_ca`.
     pub(crate) async fn connect(
         project: &ProjectName,
         server: &Server,
         login: &Login,
+        ssl_ca: Option<&Path>,
     ) -> Result<Self, MysqlError> {
-        let options = MySqlConnectOptions::new()
+        let mut options = MySqlConnectOptions::new()
             .host(&server.host)
             .port(server.port)
             .username(&login.user)
             .password(&login.password)
+            .ssl_mode(ssl_mode(server))
             // A clone's copies run long by design; sqlx would warn about each one.
             .disable_statement_logging();
+        if let Some(ssl_ca) = ssl_ca {
+            options = options.ssl_ca(ssl_ca);
+        }
         let unreachable = |source| MysqlError::Unreachable {
             project: project.clone(),
             server: server.clone(),
@@ -59,6 +90,10 @@ impl MysqlAdmin {
         match tokio::time::timeout(CONNECT_TIMEOUT, MySqlConnection::connect_with(&options)).await {
             Err(_) => Err(unreachable(None)),
             Ok(Err(source @ sqlx::Error::Io(_))) => Err(unreachable(Some(source))),
+            Ok(Err(source @ sqlx::Error::Tls(_))) => Err(MysqlError::Unverified {
+                server: server.clone(),
+                source,
+            }),
             Ok(Err(source)) => Err(MysqlError::Login {
                 server: server.clone(),
                 user: login.user.clone(),
@@ -437,6 +472,16 @@ pub(crate) enum MysqlError {
         #[source]
         source: Option<sqlx::Error>,
     },
+    #[error(
+        "could not make a verified TLS connection to the MySQL server at {server}; when its \
+         certificate comes from a private authority, set {MYSQL_SSL_CA_KEY} in the env file \
+         to that authority's certificate"
+    )]
+    Unverified {
+        server: Server,
+        #[source]
+        source: sqlx::Error,
+    },
     #[error("could not log in to the MySQL server at {server} as {user}")]
     Login {
         server: Server,
@@ -461,4 +506,34 @@ pub(crate) enum MysqlError {
         #[source]
         source: sqlx::Error,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_server_on_this_computer_may_skip_verified_tls() {
+        for (host, is_local) in [
+            ("127.0.0.1", true),
+            ("localhost", true),
+            ("::1", true),
+            ("[::1]", true),
+            ("192.168.1.20", false),
+            ("db.example.com", false),
+            ("localhost.example.com", false),
+        ] {
+            let server = Server {
+                host: host.to_owned(),
+                port: 3306,
+            };
+            let mode = ssl_mode(&server);
+            assert_eq!(matches!(mode, MySqlSslMode::Preferred), is_local, "{host}");
+            assert_eq!(
+                matches!(mode, MySqlSslMode::VerifyIdentity),
+                !is_local,
+                "{host}"
+            );
+        }
+    }
 }
